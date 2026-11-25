@@ -192,8 +192,6 @@ describe("backend commands", () => {
 		["mpvSetVolume", () => tauri.mpvSetVolume(80), "plugin:mpv|mpv_set_volume", { volume: 80 }],
 		["mpvGetState", () => tauri.mpvGetState(), "plugin:mpv|mpv_get_state"],
 		["mpvGetMediaInfo", () => tauri.mpvGetMediaInfo(), "plugin:mpv|mpv_get_media_info"],
-		["mpvGetTracks", () => tauri.mpvGetTracks(), "plugin:mpv|mpv_get_tracks"],
-		["mpvSetAudio", () => tauri.mpvSetAudio(2), "plugin:mpv|mpv_set_audio", { id: 2 }],
 		["mpvSetSpeed", () => tauri.mpvSetSpeed(1.5), "plugin:mpv|mpv_set_speed", { speed: 1.5 }],
 		[
 			"mpvSetVisible",

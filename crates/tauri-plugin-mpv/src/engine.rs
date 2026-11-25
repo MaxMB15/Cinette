@@ -627,15 +627,6 @@ impl MpvEngine {
             .map_err(|e| e.to_string())
     }
 
-    /// Plays audio track `id`, one of the ids `tracks` lists.
-    pub fn set_audio(&self, id: i64) -> Result<(), String> {
-        self.mpv
-            .as_ref()
-            .ok_or_else(|| "no mpv instance".to_string())?
-            .set_property("aid", id)
-            .map_err(|e| e.to_string())
-    }
-
     /// Plays `speed` times as fast. A new instance starts at normal speed.
     pub fn set_speed(&self, speed: f64) -> Result<(), String> {
         self.mpv
@@ -643,11 +634,6 @@ impl MpvEngine {
             .ok_or_else(|| "no mpv instance".to_string())?
             .set_property("speed", speed)
             .map_err(|e| e.to_string())
-    }
-
-    /// The current item's tracks. Empty with no item or no instance.
-    pub fn tracks(&self) -> Vec<ListedTrack> {
-        self.mpv.as_ref().map(track_list).unwrap_or_default()
     }
 
     /// What the current item holds. Empty with no item or no instance.

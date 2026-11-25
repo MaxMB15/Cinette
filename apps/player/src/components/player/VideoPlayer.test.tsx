@@ -108,8 +108,6 @@ const tauri = vi.hoisted(() => ({
 	mpvSubAdd: vi.fn<typeof Bridge.mpvSubAdd>(async () => {}),
 	mpvSubRemove: vi.fn<typeof Bridge.mpvSubRemove>(async () => {}),
 	mpvSetSubDelay: vi.fn<typeof Bridge.mpvSetSubDelay>(async () => {}),
-	mpvGetTracks: vi.fn<typeof Bridge.mpvGetTracks>(async () => []),
-	mpvSetAudio: vi.fn<typeof Bridge.mpvSetAudio>(async () => {}),
 	mpvSetSpeed: vi.fn<typeof Bridge.mpvSetSpeed>(async () => {}),
 	recordPlayStart: vi.fn<typeof Bridge.recordPlayStart>(async () => {}),
 	recordPlayEnd: vi.fn<typeof Bridge.recordPlayEnd>(async () => {}),
@@ -4585,45 +4583,9 @@ describe("the TV player", () => {
 				expect(hasTvTile("Audio")).toBe(false);
 			});
 
-			it("asks mpv what the stream has only as the tray opens", async () => {
-				await openItem(lanternKeeper());
-				await openTvRow();
-				expect(tauri.mpvGetTracks).not.toHaveBeenCalled();
-				await press("ArrowDown");
-				expect(tauri.mpvGetTracks).toHaveBeenCalledTimes(1);
-			});
-
-			it("drops an answer that comes after the tray closed", async () => {
-				let answer: (tracks: MpvTrack[]) => void = () => {};
-				tauri.mpvGetTracks.mockReturnValue(
-					new Promise((resolve) => {
-						answer = resolve;
-					})
-				);
-				await openItem(lanternKeeper());
-				await openTvTray();
-				await press("Escape");
-				await setMpv({ loadId: 1 });
-				tauri.mpvGetTracks.mockReturnValue(new Promise(() => {}));
-				await act(async () => answer(tracks));
-				await openTvTray();
-				expect(hasTvTile("Audio")).toBe(false);
-			});
-
-			it("empties the list as another stream loads under it", async () => {
-				tauri.mpvGetTracks.mockResolvedValue(tracks);
-				await openItem(lanternKeeper());
-				await openTvTray();
-				fireEvent.click(tvTile("Audio"));
-				await flush();
-				await setMpv({ loadId: 1 });
-				expect(dialog("Audio")).toBeInTheDocument();
-				expect(screen.queryAllByRole("option")).toEqual([]);
-			});
-
 			it("names the track that plays, and plays the one picked", async () => {
-				tauri.mpvGetTracks.mockResolvedValue(tracks);
 				await openItem(lanternKeeper());
+				await setMpv({ state: { tracks } });
 				await openTvTray();
 				expect(tvTile("Audio")).toHaveTextContent("English Stereo");
 				fireEvent.click(tvTile("Audio"));
@@ -4638,22 +4600,21 @@ describe("the TV player", () => {
 				await press("ArrowDown");
 				await press("Enter");
 				expect(dialog("Audio")).not.toBeInTheDocument();
-				expect(tauri.mpvSetAudio).toHaveBeenCalledWith(2);
-				// The tile says so before mpv answers again.
-				tauri.mpvGetTracks.mockReturnValue(new Promise(() => {}));
-				await openTvTray();
-				expect(tvTile("Audio")).toHaveTextContent("French 5.1");
+				expect(fakeMpv.actions.selectAudio).toHaveBeenCalledWith(2);
 			});
 
-			it("forgets the tracks of what played before", async () => {
-				tauri.mpvGetTracks.mockResolvedValue(tracks);
+			it("shows a track another device picked as mpv reports it", async () => {
 				await openItem(lanternKeeper());
+				await setMpv({ state: { tracks } });
 				await openTvTray();
-				tauri.mpvGetTracks.mockReturnValue(new Promise(() => {}));
-				await setMpv({ loadId: 1 });
-				await press("Escape");
-				await openTvTray();
-				expect(hasTvTile("Audio")).toBe(false);
+				await setMpv({
+					state: {
+						tracks: tracks.map((t) =>
+							t.type === "audio" ? { ...t, selected: t.id === 2 } : t
+						),
+					},
+				});
+				expect(tvTile("Audio")).toHaveTextContent("French 5.1");
 			});
 		});
 

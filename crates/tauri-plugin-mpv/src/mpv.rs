@@ -4,7 +4,7 @@
 //! Thread-safe MPV plugin state.
 //! Owns MpvEngine + the platform renderer, coordinates load/fallback.
 
-pub use crate::engine::{ListedTrack, MediaInfo, PlayerState};
+pub use crate::engine::{MediaInfo, PlayerState};
 use crate::engine::MpvEngine;
 use crate::idle_inhibit::IdleInhibitor;
 use crate::lock::lock_or_recover;
@@ -742,14 +742,6 @@ impl MpvState {
 
     pub fn media_info(&self) -> MediaInfo {
         lock_or_recover(&self.inner).media_info()
-    }
-
-    pub fn tracks(&self) -> Vec<ListedTrack> {
-        lock_or_recover(&self.inner).tracks()
-    }
-
-    pub fn set_audio(&self, id: i64) -> Result<(), String> {
-        lock_or_recover(&self.inner).set_audio(id)
     }
 
     pub fn set_speed(&self, speed: f64) -> Result<(), String> {

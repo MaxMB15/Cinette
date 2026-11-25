@@ -9,7 +9,6 @@ import type { CommandOutcome, RemoteCommand, RemotePlayerState } from "@/lib/rem
 import type { ConverterSupport, PlayingInfo, StreamFormats } from "@/lib/route-profiles";
 import type {
 	MpvPlayerState,
-	MpvTrack,
 	Channel,
 	Provider,
 	ContentCounts,
@@ -86,13 +85,6 @@ export const mpvGetState = (): Promise<MpvPlayerState> => invoke("plugin:mpv|mpv
 
 /** The playing item's container and codecs, for deciding how to cast it. */
 export const mpvGetMediaInfo = (): Promise<PlayingInfo> => invoke("plugin:mpv|mpv_get_media_info");
-
-/** The tracks of what plays, of every kind. */
-export const mpvGetTracks = (): Promise<MpvTrack[]> => invoke("plugin:mpv|mpv_get_tracks");
-
-/** Plays audio track `id`, from `mpvGetTracks`. */
-export const mpvSetAudio = (id: number): Promise<void> =>
-	invoke("plugin:mpv|mpv_set_audio", { id });
 
 /** Plays `speed` times as fast, until the next load. */
 export const mpvSetSpeed = (speed: number): Promise<void> =>

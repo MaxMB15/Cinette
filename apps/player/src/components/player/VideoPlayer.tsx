@@ -60,12 +60,10 @@ import {
 	stopDownload,
 	removeDownload,
 	warmStreamFormats,
-	mpvGetTracks,
-	mpvSetAudio,
 	mpvSetSpeed,
 } from "@/lib/tauri";
 import { parseSrt } from "@/lib/subtitle-parser";
-import type { Channel, MpvTrack, SubtitleCue, SubtitleEntry } from "@/lib/types";
+import type { Channel, SubtitleCue, SubtitleEntry } from "@/lib/types";
 import { useFullscreen } from "@/lib/fullscreen-context";
 import { useLeaveFullscreenOnUnmount } from "@/hooks/useLeaveFullscreenOnUnmount";
 import { useDownloads } from "@/hooks/useDownloads";
@@ -1730,31 +1728,15 @@ export const PlayerView = () => {
 
 	// --- A TV's tray ---
 	const liveRewind = usePlayerPref(readLiveRewind, LIVE_REWIND_EVENT);
-	// Stryker disable next-line ArrayDeclaration: a list with no selected track shows no audio option, and the tray asks mpv again before one can open.
-	const [audioTracks, setAudioTracks] = useState<MpvTrack[]>([]);
 	const [speed, setSpeed] = useState(1);
-	// Each load is a new mpv, at normal speed and with tracks of its own.
+	// Each load is a new mpv, at normal speed.
 	const loadChanged = useChanged(mpv.loadId);
-	if (loadChanged) {
-		setAudioTracks([]);
-		setSpeed(1);
-	}
-	useEffect(() => {
-		if (tvView !== "tray") return;
-		let current = true;
-		mpvGetTracks()
-			.then((tracks) => {
-				if (current) setAudioTracks(tracks.filter((t) => t.type === "audio"));
-			})
-			.catch(() => {});
-		return () => {
-			current = false;
-		};
-	}, [tvView]);
+	if (loadChanged) setSpeed(1);
+	// mpv's polls list the tracks, so a pick from a device controlling this one shows too.
+	const audioTracks = mpv.state.tracks.filter((t) => t.type === "audio");
 	const audioTrack = audioTracks.find((t) => t.selected);
 	const pickAudio = (id: number) => {
-		setAudioTracks((tracks) => tracks.map((t) => ({ ...t, selected: t.id === id })));
-		mpvSetAudio(id).catch(() => {});
+		mpv.selectAudio(id).catch(() => {});
 	};
 	const pickSpeed = (next: number) => {
 		setSpeed(next);
