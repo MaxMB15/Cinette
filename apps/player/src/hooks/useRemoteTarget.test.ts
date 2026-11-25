@@ -513,6 +513,7 @@ const mpvPlaying = (currentUrl: string | null): LocalPlayer => ({
 		reachedEnd: false,
 		waiting: false,
 		fallbackActive: false,
+		tracks: [],
 		positionAt: 0,
 	} satisfies PolledMpvState,
 	error: null,
@@ -526,6 +527,8 @@ const mpvPlaying = (currentUrl: string | null): LocalPlayer => ({
 	seek: vi.fn(async () => {}),
 	setVolume: vi.fn(async () => {}),
 	stop: vi.fn(async () => {}),
+	selectSubtitle: vi.fn(async () => {}),
+	selectAudio: vi.fn(async () => {}),
 });
 
 /** Opens the player page on `shown`, then closes it. */
@@ -581,7 +584,7 @@ describe("usePlayingOnTarget", () => {
 		pageClosesOn(channel);
 		const first = mpvPlaying("http://x.test/1.ts");
 		mpv.player = first;
-		renderHook(() => useRemoteTarget());
+		renderTarget();
 		const playingOn = renderHook(() => usePlayingOnTarget());
 		await waitFor(() => expect(handlers.has("remote://command")).toBe(true));
 		emit("remote://command", { token: 11, command: { action: "pause", itemId: "live-1" } });
