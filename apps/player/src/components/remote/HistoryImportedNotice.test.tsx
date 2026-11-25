@@ -144,7 +144,7 @@ describe("HistoryImportedNotice", () => {
 		render(<HistoryImportedNotice />, { wrapper: wrapperFor(client) });
 		expect(screen.queryByRole("status")).toBeNull();
 		show(imported());
-		expect(screen.getByRole("status")).toHaveTextContent("Added history from Mac.");
+		expect(screen.getByRole("status")).toHaveTextContent("History added from Mac");
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["local", "history"] });
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["local", "channels"] });
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["local", "pinnedGroups"] });
@@ -156,9 +156,12 @@ describe("HistoryImportedNotice", () => {
 	it("continues the other device's item here at its place", async () => {
 		render(<HistoryImportedNotice />, { wrapper: wrapperFor() });
 		show(imported());
-		fireEvent.click(
-			await screen.findByRole("button", { name: "Continue watching Heat at 20:34" })
-		);
+		const resume = await screen.findByRole("button", {
+			name: "Continue watching Heat at 20:34",
+		});
+		expect(resume).toHaveTextContent(/^Continue$/);
+		expect(screen.getByText("Heat").parentElement).toHaveTextContent(/^Heat at 20:34$/);
+		fireEvent.click(resume);
 		await waitFor(() =>
 			expect(target.load).toHaveBeenCalledWith(
 				{ kind: "local", channel: heat },
@@ -190,10 +193,9 @@ describe("HistoryImportedNotice", () => {
 		await waitFor(() => expect(getPlaybackPosition).toHaveBeenCalledTimes(2));
 		// The first one's answer comes last and is for an import no longer shown.
 		await act(async () => answer(saved(900)));
-		expect(screen.getByRole("status")).toHaveTextContent("Added history from TV.");
-		expect(screen.getByRole("button", { name: /Continue watching Heat/ })).toHaveTextContent(
-			/^Continue watching Heat$/
-		);
+		expect(screen.getByRole("status")).toHaveTextContent("History added from TV");
+		expect(screen.getByRole("button", { name: "Continue watching Heat" })).toBeInTheDocument();
+		expect(screen.getByText("Heat").parentElement).toHaveTextContent(/^Heat$/);
 	});
 
 	it("starts from the place saved here when it's pressed", async () => {
@@ -247,7 +249,7 @@ describe("HistoryImportedNotice", () => {
 	it("offers nothing to continue without a match, and names an unnamed device", () => {
 		render(<HistoryImportedNotice />, { wrapper: wrapperFor() });
 		show(imported({ from: "", channel: undefined }));
-		expect(screen.getByRole("status")).toHaveTextContent("Added history from another device.");
+		expect(screen.getByRole("status")).toHaveTextContent(/^History added from another device$/);
 		expect(screen.queryByRole("button", { name: /Continue watching/ })).toBeNull();
 	});
 
@@ -257,9 +259,7 @@ describe("HistoryImportedNotice", () => {
 			act(() => remote.set({ phase: { phase } }));
 			show(imported());
 			await act(async () => {});
-			expect(screen.getByRole("status"), phase).toHaveTextContent(
-				/^Added history from Mac\.$/
-			);
+			expect(screen.getByRole("status"), phase).toHaveTextContent(/^History added from Mac$/);
 			expect(screen.queryByRole("button", { name: /Continue watching/ }), phase).toBeNull();
 		}
 		// While it only waits to be let in, nothing is controlled yet.

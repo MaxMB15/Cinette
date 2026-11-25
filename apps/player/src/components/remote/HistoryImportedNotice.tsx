@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
+import { BUTTON, ICON_BUTTON } from "@/components/remote/RemoteControls";
 import { useRemoteControl } from "@/hooks/useRemoteControl";
 import { useTauriEvent } from "@/hooks/useRemoteTarget";
 import { useTvNoticeFocus } from "@/hooks/useTvNoticeFocus";
@@ -16,6 +17,7 @@ import { channelsQuery, historyKey } from "@/lib/queries";
 import { applyRemoteCommand, getMountedPlayer, waitForMountedPlayer } from "@/lib/remote-target";
 import { getPlaybackPosition, mpvStop, type RemoteHistoryImported } from "@/lib/tauri";
 import type { Channel } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 /** Where `channel` would continue here: the place saved for it now, or
  *  undefined to start from the beginning. */
@@ -28,11 +30,11 @@ const savedPlace = async (channel: Channel): Promise<number | undefined> => {
 /**
  * Says history from another device was added here, and loads the history,
  * favorites and pinned groups again, so they show without a restart. When
- * the other device's last item matched one here, it offers to continue it
- * at the place saved here, which the button names. Nothing plays until
- * that's chosen, and then it starts from the place saved by then. While
- * this device controls another, Continue would play here, not there, so it
- * isn't offered.
+ * the other device's last item matched one here, it names the item and the
+ * place saved here, and offers to continue it. Nothing plays until that's
+ * chosen, and then it starts from the place saved by then. While this
+ * device controls another, Continue would play here, not there, so the
+ * item isn't offered.
  */
 export const HistoryImportedNotice = () =>
 	controlsOthers() ? <ControllerNotice /> : <ImportedNotice controlling={false} />;
@@ -72,6 +74,7 @@ const ImportedNotice = ({ controlling }: { controlling: boolean }) => {
 	if (!shown) return null;
 	const { imported, at } = shown;
 	const channel = controlling ? undefined : imported.channel;
+	const place = at ? ` at ${formatTime(at)}` : "";
 	const resume = async (channel: Channel) => {
 		setShown(null);
 		// It may have been watched here since the button showed.
@@ -91,25 +94,39 @@ const ImportedNotice = ({ controlling }: { controlling: boolean }) => {
 		<div
 			role="status"
 			{...tv}
-			className="fixed left-1/2 -translate-x-1/2 bottom-4 z-10000 flex flex-wrap items-center gap-3 rounded-md border border-border bg-card px-4 py-2 text-sm shadow-xl max-w-[calc(100vw-2rem)] break-words"
+			className="fixed left-1/2 -translate-x-1/2 bottom-4 z-10000 flex w-max max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 shadow-2xl break-words"
 		>
-			<span>
-				Added history from <bdi>{imported.from || "another device"}</bdi>.
-			</span>
+			<div className="min-w-0 flex-1">
+				<p className="text-sm font-semibold leading-tight">
+					History added from <bdi>{imported.from || "another device"}</bdi>
+				</p>
+				{channel && (
+					<p className="mt-0.5 text-xs text-muted-foreground">
+						<bdi>{channel.name}</bdi>
+						{place}
+					</p>
+				)}
+			</div>
 			{channel && (
 				<button
 					type="button"
-					className="px-3 py-1 text-xs rounded-md bg-primary text-primary-foreground hover:bg-primary/90"
+					aria-label={`Continue watching ${channel.name}${place}`}
+					className={cn(
+						BUTTON,
+						"shrink-0 font-semibold bg-primary text-primary-foreground hover:bg-primary/90"
+					)}
 					onClick={() => void resume(channel)}
 				>
-					Continue watching <bdi>{channel.name}</bdi>
-					{at ? ` at ${formatTime(at)}` : ""}
+					Continue
 				</button>
 			)}
 			<button
 				type="button"
 				aria-label="Dismiss"
-				className="text-muted-foreground hover:text-foreground"
+				className={cn(
+					ICON_BUTTON,
+					"shrink-0 rounded-md text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+				)}
 				onClick={() => setShown(null)}
 			>
 				<X className="h-4 w-4" aria-hidden />

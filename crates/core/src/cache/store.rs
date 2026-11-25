@@ -1661,6 +1661,10 @@ impl CacheStore {
         self.write_position(content_key, duration_seconds, duration_seconds, true)
     }
 
+    /// Saves the position, stamped with the time now. The same place saved
+    /// again keeps its time, so a paused item that's saved again, as before
+    /// an export, doesn't look newer than a later viewing on another device
+    /// when history is merged.
     fn write_position(
         &self,
         content_key: &str,
@@ -1679,7 +1683,10 @@ impl CacheStore {
                 position_seconds = excluded.position_seconds,
                 duration_seconds = excluded.duration_seconds,
                 updated_at       = excluded.updated_at,
-                finished         = excluded.finished",
+                finished         = excluded.finished
+             WHERE position_seconds <> excluded.position_seconds
+                OR duration_seconds <> excluded.duration_seconds
+                OR finished <> excluded.finished",
             params![content_key, position_seconds, duration_seconds, now, finished],
         )?;
         Ok(())
@@ -3284,6 +3291,43 @@ mod tests {
         store.save_playback_position("k", 55.0, 100.0).unwrap();
         let pos = store.get_playback_position("k").unwrap().unwrap();
         assert_eq!(pos.position_seconds, 55.0);
+    }
+
+    #[test]
+    fn the_same_place_saved_again_keeps_its_time() {
+        let store = CacheStore::open_in_memory().unwrap();
+        let updated_at = |store: &CacheStore| {
+            store
+                .get_playback_position("movie:heat")
+                .unwrap()
+                .unwrap()
+                .updated_at
+        };
+        let set_old = |store: &CacheStore| {
+            store
+                .conn
+                .execute("UPDATE playback_positions SET updated_at = 5", [])
+                .unwrap();
+        };
+        store.save_playback_position("movie:heat", 960.0, 6000.0).unwrap();
+        set_old(&store);
+        // Paused, and saved again before an export.
+        store.save_playback_position("movie:heat", 960.0, 6000.0).unwrap();
+        assert_eq!(updated_at(&store), 5);
+        // Watched on: a new place, a new length or the end is a new time.
+        store.save_playback_position("movie:heat", 1500.0, 6000.0).unwrap();
+        assert!(updated_at(&store) > 5);
+        set_old(&store);
+        store.save_playback_position("movie:heat", 1500.0, 6010.0).unwrap();
+        assert!(updated_at(&store) > 5);
+        set_old(&store);
+        store.mark_position_finished("movie:heat", 6010.0).unwrap();
+        assert!(updated_at(&store) > 5);
+        set_old(&store);
+        store.save_playback_position("movie:heat", 6010.0, 6010.0).unwrap();
+        let pos = store.get_playback_position("movie:heat").unwrap().unwrap();
+        assert!(pos.updated_at > 5);
+        assert!(!pos.finished);
     }
 
     #[test]

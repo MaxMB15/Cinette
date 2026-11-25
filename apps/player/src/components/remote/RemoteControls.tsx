@@ -49,7 +49,8 @@ import { cn } from "@/lib/utils";
 /** At least 44 points each way on a touch screen, as iOS asks. */
 export const TOUCH = "pointer-coarse:min-h-11 pointer-coarse:min-w-11";
 
-const BUTTON = cn(
+/** A button with text, with a focus ring for the keyboard. */
+export const BUTTON = cn(
 	"px-3 py-1.5 text-xs rounded-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
 	TOUCH
 );
@@ -63,7 +64,7 @@ const TINT = "border-b border-border bg-card bg-linear-to-r from-primary/10 to-p
 const BAR = cn("flex min-h-12 items-center gap-2 px-4 py-1.5", TINT);
 
 /** A button with only an icon. */
-const ICON_BUTTON = cn("inline-flex items-center justify-center", TOUCH);
+export const ICON_BUTTON = cn("inline-flex items-center justify-center", TOUCH);
 
 /**
  * Opens the device picker. While another device is controlled, it shows in
