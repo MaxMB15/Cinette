@@ -5089,6 +5089,36 @@ describe("the TV player", () => {
 		});
 	});
 
+	describe("for a device controlling it", () => {
+		it("plays what that device sends over the resume prompt, and the remote still drives it", async () => {
+			remember(saved(MOVIE_KEY, 900, 3600));
+			await openItem(lanternKeeper());
+			expect(screen.getByRole("button", { name: "Resume" })).toHaveFocus();
+			await act(() =>
+				getMountedPlayer()!.load(
+					{ kind: "local", channel: harborLights() },
+					{ startAt: 120 }
+				)
+			);
+			await flush();
+			expect(dialog("Resume The Lantern Keeper")).not.toBeInTheDocument();
+			expect(fakeMpv.actions.load).toHaveBeenLastCalledWith(harborLights().url, 120);
+			expect(getMountedPlayer()?.getState().item?.ref).toBe(harborLights().id);
+			await setMpv({ state: playing(harborLights().url, 120, 5400) });
+			await press("ArrowUp");
+			expect(tvTitle()).toHaveTextContent("Harbor Lights");
+		});
+
+		it("goes back to the list as Back does when that device stops it", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 700, 3600) });
+			await act(() => getMountedPlayer()!.stop());
+			await flush();
+			expect(fakeMpv.actions.stop).toHaveBeenCalledTimes(1);
+			expect(screen.getByText("Channel list")).toBeInTheDocument();
+		});
+	});
+
 	describe("the details", () => {
 		it("shows its own for a movie, and plays the other source in place", async () => {
 			tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
