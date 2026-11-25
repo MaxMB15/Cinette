@@ -2854,6 +2854,7 @@ dependencies = [
  "chrono",
  "curve25519-dalek",
  "flate2",
+ "futures-util",
  "getrandom 0.3.4",
  "memmap2",
  "percent-encoding",

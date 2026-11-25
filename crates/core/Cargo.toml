@@ -40,6 +40,9 @@ zeroize = "1"
 # Packs a library sent to a controller, and reads it there.
 flate2 = "1.1"
 base64 = "0.22"
+# Asks for a panel's categories a few at a time. Already in the build through
+# reqwest.
+futures-util = "0.3"
 
 # reqwest 0.13 switched its default TLS to rustls with aws-lc. Desktop and iOS
 # keep 0.12's default, the system's TLS: Security.framework on Apple platforms
