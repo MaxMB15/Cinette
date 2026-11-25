@@ -20,7 +20,7 @@ use crate::discovery::{Registration, Txt};
 use mvp_core::remote::catalog::{CatalogItem, CatalogQuery};
 use mvp_core::remote::consent::{Answer, RequestId};
 use mvp_core::remote::identity::{DeviceId, DeviceKey};
-use mvp_core::remote::library::{self, LibraryCall};
+use mvp_core::remote::library::{self, LibraryCall, LibraryChange};
 use mvp_core::remote::message::{Command, DeviceType, ErrorCode, PlaybackSnapshot, RequestKind};
 use mvp_core::remote::settings::RemoteSettings;
 use mvp_core::remote::target::{
@@ -145,6 +145,7 @@ enum Input {
     Settings(RemoteSettings),
     ResetIdentity(DeviceKey),
     State(Box<PlaybackSnapshot>),
+    LibraryChanged(LibraryChange),
     Finished(u64, Result<(), ErrorCode>),
     CatalogDone(Epoch, ConnId, u64, CatalogPage),
     LibraryDone(Epoch, ConnId, u64, Result<Vec<u8>, ErrorCode>),
@@ -203,6 +204,11 @@ impl TargetHandle {
 
     pub fn set_state(&self, state: PlaybackSnapshot) {
         self.send(Input::State(Box::new(state)));
+    }
+
+    /// Tells the controllers in a session that this device's library changed.
+    pub fn library_changed(&self, change: LibraryChange) {
+        self.send(Input::LibraryChanged(change));
     }
 
     pub fn finish_command(&self, token: u64, result: Result<(), ErrorCode>) {
@@ -567,6 +573,7 @@ impl Task {
                 ]
             }
             Input::State(state) => self.target.set_state(*state, now),
+            Input::LibraryChanged(change) => self.target.library_changed(change),
             Input::Finished(token, result) => {
                 self.finish(token, result);
                 Vec::new()

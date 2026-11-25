@@ -13,7 +13,7 @@ use mvp_core::models::channel::Channel;
 use mvp_core::models::playlist::{Provider, ProviderType};
 use mvp_core::remote::catalog::CatalogItem;
 use mvp_core::remote::controller::Event;
-use mvp_core::remote::library::{unpack, LibraryCall, MAX_UNPACKED};
+use mvp_core::remote::library::{unpack, LibraryCall, LibraryChange, MAX_UNPACKED};
 use mvp_core::remote::message::{CloseReason, ErrorCode};
 use mvp_core::remote::settings::ControlMode;
 use serde_json::{json, Value};
@@ -35,7 +35,7 @@ struct Running {
     kept: Arc<Mutex<Vec<bool>>>,
 }
 
-const EVENTS: [&str; 16] = [
+const EVENTS: [&str; 17] = [
     "remote://save-progress",
     "remote://library-changed",
     "remote://history-imported",
@@ -52,6 +52,7 @@ const EVENTS: [&str; 16] = [
     "remote://renamed",
     "remote://blocked",
     "remote://library-progress",
+    "remote://link-library-changed",
 ];
 
 impl Running {
@@ -699,6 +700,50 @@ async fn library_episodes_can_be_played_and_an_edit_shows_on_this_device_too() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn edits_on_this_device_and_by_a_controller_reach_every_controller() {
+    let (running, _, _) = with_series().await;
+    let mut phone = connected(&running).await;
+    running
+        .invoke(
+            "record_play_start",
+            json!({ "channelId": "p1-series-7", "channelName": "The Show",
+                    "channelLogo": null, "contentType": "series" }),
+        )
+        .unwrap();
+    running
+        .invoke(
+            "pin_group",
+            json!({ "providerId": "p1", "contentType": "series",
+                    "groupName": "Drama", "sortOrder": 0 }),
+        )
+        .unwrap();
+    let call = LibraryCall::ToggleFavorite {
+        id: "p1-series-7".into(),
+    };
+    assert_eq!(ask_library(&mut phone, call).await, json!(true));
+    let mut changes = Vec::new();
+    phone
+        .wait_for(|e| {
+            if let Event::LibraryChanged(change) = e {
+                changes.push(change.clone());
+            }
+            (changes.len() == 3).then_some(())
+        })
+        .await;
+    assert_eq!(
+        changes,
+        [
+            LibraryChange::History,
+            LibraryChange::PinnedGroups,
+            LibraryChange::Favorite {
+                id: "p1-series-7".into(),
+                favorite: true,
+            },
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn loads_find_the_episodes_of_the_last_four_series_asked_for() {
     let series = |n: u32| format!("p1-series-{n}");
     let episode = |n: u32| format!("p1-ep-{n}");
@@ -976,6 +1021,21 @@ async fn a_new_name_reaches_an_open_session_both_ways() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_change_to_the_controlled_devices_library_reaches_the_webview() {
+    let (mut mac, tv) = pair("always").await;
+    let tv_id = tv.device_id().to_string();
+    mac.event("remote://devices").await;
+    mac.invoke("remote_connect", json!({ "deviceId": tv_id, "link": 1 }))
+        .unwrap();
+    phase(&mut mac, "connected").await;
+    tv.invoke("clear_watch_history", json!({})).unwrap();
+    assert_eq!(
+        mac.event("remote://link-library-changed").await,
+        json!({ "link": 1, "change": { "part": "history" } })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_name_changed_while_asking_reaches_the_session() {
     let (mut mac, mut tv) = pair("ask").await;
     let tv_id = tv.device_id().to_string();
@@ -1188,7 +1248,7 @@ async fn only_the_current_link_reaches_the_webview() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn library_progress_reaches_the_webview_for_the_current_link_only() {
+async fn library_progress_and_changes_reach_the_webview_for_the_current_link_only() {
     let mut running = Running::start(|_| {}).await;
     let own = DeviceKey::generate().device_id();
     let device = DeviceKey::generate().device_id();
@@ -1209,6 +1269,13 @@ async fn library_progress_reaches_the_webview_for_the_current_link_only() {
     assert_eq!(first, json!({ "link": 2, "received": 3, "total": 8 }));
     let second = running.event("remote://library-progress").await;
     assert_eq!(second, json!({ "link": 2, "received": 5, "total": null }));
+
+    host.library_changed(1, LibraryChange::History);
+    host.library_changed(2, LibraryChange::PinnedGroups);
+    assert_eq!(
+        running.event("remote://link-library-changed").await,
+        json!({ "link": 2, "change": { "part": "pinnedGroups" } })
+    );
 }
 
 #[test]
@@ -2182,6 +2249,16 @@ async fn history_sent_to_another_instance_resumes_there() {
     assert_eq!(imported["channel"]["id"], json!("xt-tv-movie-8"));
     assert_eq!(imported["report"]["resume"]["position"], json!(1234.0));
     assert_eq!(position_of(&tv), Some(1234.0));
+    // The Mac shows the TV's library, so it loads what an import adds.
+    let mut parts = Vec::new();
+    for _ in 0..3 {
+        let changed = mac.event("remote://link-library-changed").await;
+        parts.push(changed["change"]["part"].clone());
+    }
+    assert_eq!(
+        parts,
+        [json!("history"), json!("channels"), json!("pinnedGroups")]
+    );
     loop {
         let event = transfer_step(&mut mac, "progress").await;
         if event["progress"]["state"] == json!("done") {

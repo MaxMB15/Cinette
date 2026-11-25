@@ -199,6 +199,31 @@ impl LibraryCall {
     }
 }
 
+/// A part of the target's library that changed, by its own screens or by a
+/// controller. The target sends it in [`Message::LibraryChanged`] so each
+/// controller shows the change. A controller reloads a part it reads by
+/// name, and drops one it doesn't know.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "part",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum LibraryChange {
+    /// The watch history: something started or ended, or entries went.
+    History,
+    /// The pinned groups of any provider and content type.
+    PinnedGroups,
+    /// Every channel, movie and series, as after a history import adds
+    /// favorites.
+    Channels,
+    /// One item became a favorite, or stopped being one.
+    Favorite { id: String, favorite: bool },
+    /// A part a newer Cinette names.
+    #[serde(other)]
+    Unknown,
+}
+
 /// Deflates an answer's JSON.
 pub fn pack(json: &[u8]) -> Vec<u8> {
     let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());

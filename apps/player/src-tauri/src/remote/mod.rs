@@ -57,6 +57,21 @@ pub use service::{set_foreground, Lifecycle};
 #[cfg(remote)]
 pub use service::{open, start_at_launch, stop_for_exit, RemoteService};
 
+/// Tells the devices controlling this one that its library changed, so the
+/// screens they show for it show the change. Does nothing while remote
+/// control isn't running.
+pub fn library_changed<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    change: mvp_core::remote::library::LibraryChange,
+) {
+    #[cfg(remote)]
+    if let Some(service) = tauri::Manager::try_state::<RemoteService>(app) {
+        service.handle.library_changed(change);
+    }
+    #[cfg(not(remote))]
+    let _ = (app, change);
+}
+
 /// Where remote-control settings are kept, beside the app's other settings.
 #[cfg(remote)]
 pub const SETTINGS_STORE_FILE: &str = "settings.json";

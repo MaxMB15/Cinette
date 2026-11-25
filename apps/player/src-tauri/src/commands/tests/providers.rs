@@ -554,7 +554,7 @@ async fn refreshing_an_xtream_provider_keeps_the_movies_its_panel_failed_to_list
         ..channel(&movie_id, "Heat", "http://example.test/movie/5.mkv")
     });
     cache(&app).save_channels(&id, &channels).unwrap();
-    toggle_favorite(app.state(), movie_id.clone())
+    toggle_favorite(app.handle(), app.state(), movie_id.clone())
         .await
         .unwrap();
     let logged = Logged::default();
@@ -677,16 +677,16 @@ async fn a_favorite_toggles_on_and_off() {
     add_provider(&app, &list, &channels);
 
     assert_eq!(
-        toggle_favorite(app.state(), "p-ch-1".into()).await,
+        toggle_favorite(app.handle(), app.state(), "p-ch-1".into()).await,
         Ok(true)
     );
     assert_eq!(favorite_ids(&app).await, ["p-ch-1"]);
     assert_eq!(
-        toggle_favorite(app.state(), "p-ch-1".into()).await,
+        toggle_favorite(app.handle(), app.state(), "p-ch-1".into()).await,
         Ok(false)
     );
     assert!(favorite_ids(&app).await.is_empty());
-    assert!(toggle_favorite(app.state(), "missing".into())
+    assert!(toggle_favorite(app.handle(), app.state(), "missing".into())
         .await
         .is_err());
 }
@@ -895,6 +895,7 @@ async fn playing_counts_plays_and_adds_up_the_time_watched() {
     let logo = Some("http://example.test/logo.png".to_string());
     for _ in 0..2 {
         record_play_start(
+            app.handle(),
             app.state(),
             "ch-1".into(),
             "News One".into(),
@@ -904,14 +905,14 @@ async fn playing_counts_plays_and_adds_up_the_time_watched() {
         .await
         .unwrap();
     }
-    record_play_end(app.state(), "ch-1".into(), 30)
+    record_play_end(app.handle(), app.state(), "ch-1".into(), 30)
         .await
         .unwrap();
-    record_play_end(app.state(), "ch-1".into(), 15)
+    record_play_end(app.handle(), app.state(), "ch-1".into(), 15)
         .await
         .unwrap();
     // A negative length, as from a clock that went backwards, adds nothing.
-    record_play_end(app.state(), "ch-1".into(), -10)
+    record_play_end(app.handle(), app.state(), "ch-1".into(), -10)
         .await
         .unwrap();
 
@@ -937,6 +938,7 @@ async fn play_one_of_each(app: &TestApp) {
         ("ep-2", "Show S01E02", "series"),
     ] {
         record_play_start(
+            app.handle(),
             app.state(),
             id.into(),
             name.into(),
@@ -977,6 +979,7 @@ async fn series_history_is_grouped_and_deleted_by_show() {
     let app = TestApp::new();
     play_one_of_each(&app).await;
     record_play_start(
+        app.handle(),
         app.state(),
         "other-1".into(),
         "Other S02E05".into(),
@@ -996,7 +999,7 @@ async fn series_history_is_grouped_and_deleted_by_show() {
     assert_eq!(show_of("ep-1").as_deref(), Some("Show"));
     assert_eq!(show_of("other-1").as_deref(), Some("Other"));
 
-    delete_history_series(app.state(), "Show".into())
+    delete_history_series(app.handle(), app.state(), "Show".into())
         .await
         .unwrap();
 
@@ -1013,18 +1016,18 @@ async fn history_is_cleared_by_entry_by_type_or_all_at_once() {
         .unwrap();
     let position = || get_playback_position(app.state(), "movie:A Film".into());
 
-    delete_history_entry(app.state(), "live-1".into())
+    delete_history_entry(app.handle(), app.state(), "live-1".into())
         .await
         .unwrap();
     assert_eq!(history_ids(&app, None).await, ["ep-1", "ep-2", "movie-1"]);
 
-    clear_watch_history_of_type(app.state(), "series".into())
+    clear_watch_history_of_type(app.handle(), app.state(), "series".into())
         .await
         .unwrap();
     assert_eq!(history_ids(&app, None).await, ["movie-1"]);
     assert!(position().await.unwrap().is_some());
 
-    clear_watch_history(app.state()).await.unwrap();
+    clear_watch_history(app.handle(), app.state()).await.unwrap();
     assert!(history_ids(&app, None).await.is_empty());
     assert_eq!(position().await, Ok(None));
 }
@@ -1129,7 +1132,7 @@ async fn a_category_is_renamed_or_removed_in_all_its_groups() {
 async fn groups_are_pinned_in_order_and_unpinned() {
     let app = TestApp::new();
     let pin = |group: &str, order: i64| {
-        pin_group(app.state(), "p".into(), "live".into(), group.into(), order)
+        pin_group(app.handle(), app.state(), "p".into(), "live".into(), group.into(), order)
     };
     let pinned =
         |content_type: &str| get_pinned_groups(app.state(), "p".into(), content_type.into());
@@ -1138,7 +1141,7 @@ async fn groups_are_pinned_in_order_and_unpinned() {
     let names = |pins: Vec<PinnedGroup>| pins.into_iter().map(|g| g.group_name).collect::<Vec<_>>();
     assert_eq!(names(pinned("live").await.unwrap()), ["News", "Sport"]);
 
-    unpin_group(app.state(), "p".into(), "live".into(), "News".into())
+    unpin_group(app.handle(), app.state(), "p".into(), "live".into(), "News".into())
         .await
         .unwrap();
 

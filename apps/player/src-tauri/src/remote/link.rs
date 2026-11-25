@@ -16,7 +16,7 @@ use super::conn::{self, Read, Writer};
 use mvp_core::remote::catalog::{CatalogItem, CatalogQuery};
 use mvp_core::remote::controller::{AskError, Controller, Event, PING_INTERVAL};
 use mvp_core::remote::identity::{DeviceId, DeviceKey};
-use mvp_core::remote::library::LibraryCall;
+use mvp_core::remote::library::{LibraryCall, LibraryChange};
 use mvp_core::remote::message::{CloseReason, Command, ErrorCode, Feature, Hello, VersionedState};
 use mvp_core::remote::target::IDLE_TIMEOUT;
 use mvp_core::remote::transfer::flow::{
@@ -146,6 +146,8 @@ pub trait LinkHost: Send + Sync + 'static {
     fn transfer(&self, _link: u64, _device: &DeviceId, _event: &ControllerEvent) {}
     /// The other device has a new name.
     fn renamed(&self, _link: u64, _device: &DeviceId, _name: &str) {}
+    /// Part of the other device's library changed.
+    fn library_changed(&self, _link: u64, _change: LibraryChange) {}
     /// A piece of a library answer that comes in pieces came: `received`
     /// deflated bytes of `total`, when the other device said.
     fn library_progress(
@@ -794,6 +796,7 @@ async fn connection(
                         }
                         Event::Transfer(event) => host.transfer(link, device, &event),
                         Event::Renamed(name) => show_name(host, link, device, shown, &name),
+                        Event::LibraryChanged(change) => host.library_changed(link, change),
                         Event::Closed(reason) if !verified => {
                             // Another device is at this address, which it
                             // may have taken over, or claims the target's id

@@ -119,7 +119,7 @@ pub fn answer<R: Runtime>(
             kind,
         ))?),
         LibraryCall::ToggleFavorite { id } => {
-            json(&run(commands::toggle_favorite(state(), id))?)
+            json(&run(commands::toggle_favorite(app.clone(), state(), id))?)
         }
         LibraryCall::PinGroup {
             provider_id,
@@ -127,6 +127,7 @@ pub fn answer<R: Runtime>(
             group,
             order,
         } => json(&run(commands::pin_group(
+            app.clone(),
             state(),
             provider_id,
             content_type,
@@ -138,25 +139,27 @@ pub fn answer<R: Runtime>(
             content_type,
             group,
         } => json(&run(commands::unpin_group(
+            app.clone(),
             state(),
             provider_id,
             content_type,
             group,
         ))?),
         LibraryCall::DeleteHistory { channel_id } => {
-            json(&run(commands::delete_history_entry(state(), channel_id))?)
+            json(&run(commands::delete_history_entry(app.clone(), state(), channel_id))?)
         }
         LibraryCall::DeleteHistorySeries { series_title } => {
-            json(&run(commands::delete_history_series(state(), series_title))?)
+            json(&run(commands::delete_history_series(app.clone(), state(), series_title))?)
         }
         LibraryCall::ClearHistory {
             content_type: Some(content_type),
         } => json(&run(commands::clear_watch_history_of_type(
+            app.clone(),
             state(),
             content_type,
         ))?),
         LibraryCall::ClearHistory { content_type: None } => {
-            json(&run(commands::clear_watch_history(state()))?)
+            json(&run(commands::clear_watch_history(app.clone(), state()))?)
         }
     }
 }
