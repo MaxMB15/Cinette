@@ -13,19 +13,13 @@ import { LibraryProvider, type PlayState } from "@/hooks/useLibrary";
 import { deriveCategories } from "@/lib/channels";
 import type { PlaybackItem } from "@/lib/destination";
 import { libraryOf, remoteItemId, remoteSource, type Source } from "@/lib/library";
-import { channelsQuery, providersQuery, showFavorite } from "@/lib/queries";
+import { REMOTE_KEEP_MS, channelsQuery, providersQuery, showFavorite } from "@/lib/queries";
 import type { Link } from "@/lib/remote-control";
 import type { Channel, Provider } from "@/lib/types";
 
 // The lists before their first load, kept the same between renders.
 const NO_CHANNELS: Channel[] = [];
 const NO_PROVIDERS: Provider[] = [];
-
-/**
- * How long the other device's channel list stays loaded once no screen
- * shows it, so coming back from its player shows it straight away.
- */
-const KEEP_MS = 60 * 60 * 1000;
 
 /**
  * The last link to each device, by its id. A new link to the same device
@@ -58,7 +52,7 @@ export const RemoteLibrary = ({ link, onLeave }: { link: Link; onLeave: () => vo
 		earlier === undefined
 			? undefined
 			: queryClient.getQueryData<T>(query(remoteSource(earlier)).queryKey);
-	const reuse = { gcTime: KEEP_MS, staleTime: loadIfEarlier, initialDataUpdatedAt: 0 };
+	const reuse = { gcTime: REMOTE_KEEP_MS, staleTime: loadIfEarlier, initialDataUpdatedAt: 0 };
 	const channels = useQuery({
 		...channelsQuery(source),
 		...reuse,

@@ -60,6 +60,7 @@ import { getMountedPlayer } from "@/lib/remote-target";
 import { nowPlaying } from "@/lib/now-playing";
 import { saveProgressNow } from "@/lib/player-progress";
 import { readSubtitleSession } from "@/lib/subtitle-session";
+import { wrapperFor } from "@/test/query";
 import { PlayerView } from "./VideoPlayer";
 
 type Mpv = ReturnType<typeof useMpv>;
@@ -685,7 +686,8 @@ const renderPlayer = (state: NavState, { from = "/", fullscreen = false }: Rende
 				</Routes>
 				<PageOpens />
 			</MemoryRouter>
-		</FullscreenHarness>
+		</FullscreenHarness>,
+		{ wrapper: wrapperFor() }
 	);
 };
 

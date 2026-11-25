@@ -21,6 +21,7 @@ import { useAirPlay } from "@/hooks/useAirPlay";
 import { useCast } from "@/hooks/useCast";
 import { useRemoteControl } from "@/hooks/useRemoteControl";
 import { useRemoteEpisodes } from "@/hooks/useRemoteEpisodes";
+import { useRemoteItem } from "@/hooks/useRemoteItem";
 import { nowPlaying, sentMessage } from "@/lib/now-playing";
 import { airplayConvertWarning, airplaySeekMessage, airplayKey } from "@/lib/airplay";
 import { AirPlayButton } from "@/components/player/AirPlayButton";
@@ -676,6 +677,8 @@ export const PlayerView = () => {
 	const tvRef = useLatestRef(tv);
 	// The other device's episodes, where a link plays one.
 	const remoteEpisodes = useRemoteEpisodes(remoteLink);
+	// What the other device plays, from its library.
+	const remotePlaying = useRemoteItem(remoteLink);
 	const reportFailureRef = useLatestRef(reportFailure);
 	/** Stops what plays here before something else takes over, keeping
 	 *  where it got to. */
@@ -959,15 +962,18 @@ export const PlayerView = () => {
 		[subtitleSessionRef]
 	);
 
+	// The item the info and subtitles are for: the other device's while this
+	// one controls it, since nothing plays here then.
+	const detailsChannel = remoteLink ? remotePlaying.channel : activeChannel;
 	// Load the details up front for a movie or series, so the info sheet opens
 	// with them and subtitles can search by IMDb id. A recording is live TV.
 	const mediaKind =
-		activeChannel?.contentType === "movie" || activeChannel?.contentType === "series"
-			? activeChannel.contentType
+		detailsChannel?.contentType === "movie" || detailsChannel?.contentType === "series"
+			? detailsChannel.contentType
 			: null;
 	const mediaDetails = useMediaDetails(
-		activeChannel && mediaKind
-			? { id: activeChannel.id, title: seriesTitleOf(activeChannel), kind: mediaKind }
+		detailsChannel && mediaKind
+			? { id: detailsChannel.id, title: seriesTitleOf(detailsChannel), kind: mediaKind }
 			: null
 	);
 	// The sheets load their own until OMDb has answered here.
@@ -977,16 +983,14 @@ export const PlayerView = () => {
 	const activeImdbId = mediaDetails.omdbData?.imdbId ?? null;
 	// A recording has no info drawer.
 	const hasInfo = !!activeChannel && activeChannel.contentType !== "recording";
-	const canShowSubtitles =
-		activeImdbId !== null &&
-		(activeChannel?.contentType === "movie" || activeChannel?.contentType === "series");
+	const canShowSubtitles = activeImdbId !== null && mediaKind !== null;
 
 	// Season/episode for subtitle search: prefer structured channel data, fall back to parsing the name
-	const { season: parsedSeason, episode: parsedEpisode } = activeChannel
-		? parseSeasonEpisode(activeChannel.name)
+	const { season: parsedSeason, episode: parsedEpisode } = detailsChannel
+		? parseSeasonEpisode(detailsChannel.name)
 		: {};
-	const subtitleSeason = activeChannel?.season ?? parsedSeason;
-	const subtitleEpisode = activeChannel?.episode ?? parsedEpisode;
+	const subtitleSeason = detailsChannel?.season ?? parsedSeason;
+	const subtitleEpisode = detailsChannel?.episode ?? parsedEpisode;
 
 	// Refs so the auto-load effect can read fresh values without stale closures.
 	const subtitleSeasonRef = useLatestRef(subtitleSeason);

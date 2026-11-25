@@ -28,6 +28,19 @@ export const channelsQuery = (source: Source = LOCAL) =>
 		queryFn: () => libraryOf(source).getAllChannels(),
 	});
 
+/**
+ * How long the other device's lists stay loaded once no screen shows them,
+ * so coming back from its player shows them straight away.
+ */
+export const REMOTE_KEEP_MS = 60 * 60 * 1000;
+
+/** The episodes of series `seriesId`, as its device loads them. */
+export const seriesEpisodesQuery = (seriesId: string, source: Source = LOCAL) =>
+	queryOptions({
+		queryKey: [source, "seriesEpisodes", seriesId] as const,
+		queryFn: () => libraryOf(source).getXtreamSeriesEpisodes(seriesId),
+	});
+
 /** Shows a channel's new favorite mark in the channel list, which isn't loaded again for it. */
 export const showFavorite = (
 	client: QueryClient,
