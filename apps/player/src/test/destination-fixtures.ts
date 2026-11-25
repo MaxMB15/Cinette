@@ -32,6 +32,7 @@ export const mpvTrack = (patch: Partial<MpvTrack> = {}): MpvTrack => ({
 	default: false,
 	selected: false,
 	external: false,
+	channels: null,
 	...patch,
 });
 

@@ -143,6 +143,7 @@ const idleMpv: MpvPlayerState = {
 	waiting: false,
 	fallbackActive: false,
 	tracks: [],
+	buffered: null,
 };
 
 /**

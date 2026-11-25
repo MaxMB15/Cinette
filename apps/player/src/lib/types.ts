@@ -42,6 +42,13 @@ export interface Provider {
 	epgUrl?: string;
 }
 
+/** How many live channels, movies and shows a provider has. */
+export interface ContentCounts {
+	live: number;
+	movies: number;
+	series: number;
+}
+
 export interface Playlist {
 	provider: Provider;
 	channels: Channel[];
@@ -76,6 +83,10 @@ export interface MpvPlayerState extends PlayerState {
 	fallbackActive: boolean;
 	/** The item's tracks of every kind. Empty until mpv has opened it. */
 	tracks: MpvTrack[];
+	/** The stretch around `position` mpv holds and can seek in without asking
+	 *  the server again, as `[start, end]` in seconds. A live channel can go
+	 *  back this far. */
+	buffered: [number, number] | null;
 }
 
 /** One of the item's tracks, as mpv lists it. */
@@ -90,6 +101,8 @@ export interface MpvTrack {
 	selected: boolean;
 	/** The track came from a file of its own, as a subtitle file does. */
 	external: boolean;
+	/** How many audio channels, as the file gives them. */
+	channels: number | null;
 }
 
 /** What useMpv keeps of mpv's state, which adds when the position was read. */

@@ -15,7 +15,12 @@ import {
 	mpvSelectSubtitle,
 	mpvSelectAudio,
 } from "@/lib/tauri";
-import { readHwdecEnabled, readVolumePreference, writeVolumePreference } from "@/lib/player-prefs";
+import {
+	readBackBufferMib,
+	readHwdecEnabled,
+	readVolumePreference,
+	writeVolumePreference,
+} from "@/lib/player-prefs";
 import { isOpeningStream } from "@/lib/stream-opening";
 import { createChangeTracker } from "@/lib/change-tracker";
 import { useLatestRef } from "@/hooks/useLatestRef";
@@ -33,6 +38,7 @@ const DEFAULT_STATE: PolledMpvState = {
 	waiting: false,
 	fallbackActive: false,
 	tracks: [],
+	buffered: null,
 	positionAt: 0,
 };
 
@@ -145,6 +151,7 @@ export const useMpv = () => {
 							? prev.fallbackActive
 							: s.fallbackActive,
 						tracks: s.tracks,
+						buffered: s.buffered ?? null,
 					};
 				});
 			})
@@ -383,9 +390,16 @@ export const useMpv = () => {
 				waiting: false,
 				fallbackActive: false,
 				tracks: [],
+				buffered: null,
 			}));
 			try {
-				await mpvLoad(url, startPos, readHwdecEnabled(), keepSubtitles);
+				await mpvLoad(
+					url,
+					startPos,
+					readHwdecEnabled(),
+					keepSubtitles,
+					readBackBufferMib()
+				);
 				const userVolume = userVolumeRef.current;
 				if (userVolume !== 100) {
 					try {

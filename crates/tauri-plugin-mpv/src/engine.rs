@@ -49,6 +49,38 @@ pub struct ListedTrack {
     pub selected: bool,
     /// The track came from a file of its own, as a subtitle file does.
     pub external: bool,
+    /// How many audio channels, as the file gives them.
+    #[serde(alias = "demux-channel-count")]
+    pub channels: Option<i64>,
+}
+
+/// A text property, or `None` when mpv has none or it's empty.
+fn text(mpv: &Mpv, name: &str) -> Option<String> {
+    mpv.get_property::<String>(name)
+        .ok()
+        .filter(|v| !v.is_empty())
+}
+
+/// The seekable stretch of mpv's `demuxer-cache-state` that holds `position`,
+/// as `[start, end]`. mpv gives the state as JSON, in the same seconds as
+/// `time-pos`.
+fn buffered_range(cache_state: &str, position: f64) -> Option<[f64; 2]> {
+    #[derive(Deserialize)]
+    struct Range {
+        start: f64,
+        end: f64,
+    }
+    #[derive(Deserialize)]
+    struct CacheState {
+        #[serde(rename = "seekable-ranges", default)]
+        seekable_ranges: Vec<Range>,
+    }
+    let state: CacheState = serde_json::from_str(cache_state).ok()?;
+    state
+        .seekable_ranges
+        .into_iter()
+        .find(|r| r.start <= position && position <= r.end)
+        .map(|r| [r.start, r.end])
 }
 
 /// The codec of the audio track a receiver plays from `tracks`: the one
@@ -99,6 +131,10 @@ pub struct PlayerState {
     pub fallback_active: bool,
     /// The item's tracks of every kind. Empty until mpv has opened it.
     pub tracks: Vec<ListedTrack>,
+    /// The stretch around `position` mpv holds and can seek in without asking
+    /// the server again, as `[start, end]` in seconds. A live stream can go
+    /// back this far. `None` while mpv holds none.
+    pub buffered: Option<[f64; 2]>,
 }
 
 /// Written out by hand so a logged state shows only the stream's origin,
@@ -120,6 +156,7 @@ impl fmt::Debug for PlayerState {
             .field("reached_end", &self.reached_end)
             .field("waiting", &self.waiting)
             .field("fallback_active", &self.fallback_active)
+            .field("buffered", &self.buffered)
             .finish()
     }
 }
@@ -590,24 +627,42 @@ impl MpvEngine {
             .map_err(|e| e.to_string())
     }
 
+    /// Plays audio track `id`, one of the ids `tracks` lists.
+    pub fn set_audio(&self, id: i64) -> Result<(), String> {
+        self.mpv
+            .as_ref()
+            .ok_or_else(|| "no mpv instance".to_string())?
+            .set_property("aid", id)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Plays `speed` times as fast. A new instance starts at normal speed.
+    pub fn set_speed(&self, speed: f64) -> Result<(), String> {
+        self.mpv
+            .as_ref()
+            .ok_or_else(|| "no mpv instance".to_string())?
+            .set_property("speed", speed)
+            .map_err(|e| e.to_string())
+    }
+
+    /// The current item's tracks. Empty with no item or no instance.
+    pub fn tracks(&self) -> Vec<ListedTrack> {
+        self.mpv.as_ref().map(track_list).unwrap_or_default()
+    }
+
     /// What the current item holds. Empty with no item or no instance.
     pub fn media_info(&self) -> MediaInfo {
         let Some(ref mpv) = self.mpv else {
             return MediaInfo::default();
         };
-        let text = |k: &str| {
-            mpv.get_property::<String>(k)
-                .ok()
-                .filter(|v| !v.is_empty())
-        };
         MediaInfo {
-            file_format: text("file-format"),
-            video_codec: text("current-tracks/video/codec"),
+            file_format: text(mpv, "file-format"),
+            video_codec: text(mpv, "current-tracks/video/codec"),
             audio_codec: receiver_audio(&track_list(mpv)),
             interlaced: mpv
                 .get_property::<bool>("video-frame-info/interlaced")
                 .unwrap_or(false),
-            hdr: text("video-params/gamma").is_some_and(|g| hdr_gamma(&g)),
+            hdr: text(mpv, "video-params/gamma").is_some_and(|g| hdr_gamma(&g)),
         }
     }
 
@@ -625,6 +680,8 @@ impl MpvEngine {
             state.is_playing = !state.is_paused && state.current_url.is_some();
             state.waiting =
                 state.is_playing && mpv.get_property::<bool>("core-idle").unwrap_or(false);
+            state.buffered = text(mpv, "demuxer-cache-state")
+                .and_then(|cache| buffered_range(&cache, state.position));
             if state.current_url.is_some() {
                 // Once playback has started the properties aren't read again.
                 let started = self.playback_started;
@@ -794,8 +851,8 @@ mod playback_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        can_skip, libmpv_in_maps, open_status, receiver_audio, subtitle_uri, ListedTrack,
-        PlayerState,
+        buffered_range, can_skip, libmpv_in_maps, open_status, receiver_audio, subtitle_uri,
+        ListedTrack, PlayerState,
     };
     use libmpv2::mpv_error;
 
@@ -808,6 +865,24 @@ mod tests {
         let logged = format!("{state:?}");
         assert!(logged.contains("http://host.test:8080"), "{logged}");
         assert!(!logged.contains("USER") && !logged.contains("SECRET"), "{logged}");
+    }
+
+    #[test]
+    fn the_buffered_range_is_the_one_that_holds_the_position() {
+        // Trimmed from what mpv gives for a live stream with a seek earlier on.
+        let cache = r#"{"cache-end":130.5,"eof":false,"seekable-ranges":[{"start":0,"end":5},{"start":10.5,"end":130.5}],"raw-input-rate":512000}"#;
+        assert_eq!(buffered_range(cache, 10.5), Some([10.5, 130.5]));
+        assert_eq!(buffered_range(cache, 130.5), Some([10.5, 130.5]));
+        assert_eq!(buffered_range(cache, 0.0), Some([0.0, 5.0]));
+        assert_eq!(buffered_range(cache, 7.0), None);
+        assert_eq!(buffered_range(cache, 131.0), None);
+    }
+
+    #[test]
+    fn no_buffered_range_without_seekable_ranges() {
+        assert_eq!(buffered_range(r#"{"cache-end":3,"eof":false}"#, 1.0), None);
+        assert_eq!(buffered_range(r#"{"seekable-ranges":[]}"#, 1.0), None);
+        assert_eq!(buffered_range("not json", 1.0), None);
     }
 
     fn track(kind: &str, codec: &str, default: bool) -> ListedTrack {
@@ -921,6 +996,16 @@ mod tests {
         let sent = serde_json::to_value(&track).unwrap();
         assert_eq!(sent["type"], "sub");
         assert_eq!(sent["title"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn a_track_reads_its_channel_count_from_mpv_and_sends_it_as_channels() {
+        let json = serde_json::json!({ "id": 1, "type": "audio", "demux-channel-count": 6 });
+        let track = serde_json::from_value::<ListedTrack>(json).unwrap();
+        assert_eq!(track.channels, Some(6));
+        let sent = serde_json::to_value(&track).unwrap();
+        assert_eq!(sent["channels"], 6);
+        assert_eq!(serde_json::from_value::<ListedTrack>(sent).unwrap(), track);
     }
 
     #[test]

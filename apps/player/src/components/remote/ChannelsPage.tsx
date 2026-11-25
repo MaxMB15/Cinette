@@ -6,6 +6,7 @@ import { ChannelList } from "@/components/channels/ChannelList";
 import { RemoteCatalog } from "@/components/remote/RemoteCatalog";
 import { useLeave } from "@/components/remote/RemoteControls";
 import { RemoteLibrary } from "@/components/remote/RemoteLibrary";
+import { TvBrowse } from "@/components/tv/TvBrowse";
 import { useRemoteControl } from "@/hooks/useRemoteControl";
 import { controlsOthers } from "@/lib/platform";
 
@@ -13,9 +14,10 @@ import { controlsOthers } from "@/lib/platform";
  * The channels page: this device's channels, or, while another device is
  * the one that plays, that device's, since its ids and channels are its own.
  * A device that sends its library shows in the same screens as this one's,
- * and an older one in its catalog.
+ * and an older one in its catalog. A TV doesn't control others and has its
+ * own screens.
  */
-export const ChannelsPage = () => (controlsOthers() ? <ChannelsOrRemote /> : <ChannelList />);
+export const ChannelsPage = () => (controlsOthers() ? <ChannelsOrRemote /> : <TvBrowse />);
 
 const ChannelsOrRemote = () => {
 	const { link } = useRemoteControl();
