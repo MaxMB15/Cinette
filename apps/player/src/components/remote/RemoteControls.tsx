@@ -377,8 +377,9 @@ export const ControllersBar = () => {
  * independent playback. When a link ends by itself, it says why once.
  */
 export const RemoteBar = () => {
-	const { link, ended } = useRemoteControl();
-	const [dismissed, setDismissed] = useState<typeof ended>(null);
+	// The store keeps a dismissed notice gone, though the bar isn't shown
+	// over a full screen player.
+	const { link, ended, dismiss } = useRemoteControl();
 	const { leave, failed } = useLeave();
 	// The link each dialog was opened for, so neither comes back by itself
 	// on the next link.
@@ -434,17 +435,11 @@ export const RemoteBar = () => {
 			</DestinationBar>
 		);
 	}
-	const text = ended && ended !== dismissed ? endedText(ended.name, ended.reason) : null;
+	const text = ended ? endedText(ended.name, ended.reason) : null;
 	return (
 		<>
 			{failed}
-			{text && (
-				<EndedRow
-					icon={MonitorSmartphone}
-					text={text}
-					onDismiss={() => setDismissed(ended)}
-				/>
-			)}
+			{text && <EndedRow icon={MonitorSmartphone} text={text} onDismiss={dismiss} />}
 		</>
 	);
 };
