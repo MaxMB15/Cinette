@@ -1426,6 +1426,7 @@ export const PlayerView = () => {
 				if (key.kind === "play") void tv.play().catch(failed(false));
 				if (key.kind === "pause") void tv.pause().catch(failed(false));
 				if (key.kind === "seek") void tv.seek(key.to).catch(failed(true));
+				if (key.kind === "volume") void tv.setVolume(key.to).catch(failed(false));
 				if (key.kind !== "pass") return;
 			}
 

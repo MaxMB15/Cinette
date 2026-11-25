@@ -5334,6 +5334,21 @@ describe("another Cinette device", () => {
 		);
 	});
 
+	it("turns the other device's volume with the up and down keys", async () => {
+		renderPlayer(null);
+		await flush();
+		const up = linkTo();
+		act(() => fakeRemote.set(up.link));
+		await press("ArrowUp");
+		expect(up.send.mock.calls).toStrictEqual([[{ action: "volume", value: 60 }]]);
+		const down = linkTo();
+		act(() => fakeRemote.set(down.link));
+		await press("ArrowDown");
+		expect(down.send.mock.calls).toStrictEqual([[{ action: "volume", value: 50 }]]);
+		// Nothing changed here.
+		expect(fakeMpv.actions.setVolume).not.toHaveBeenCalled();
+	});
+
 	/** An episode of the series s9 on the other device. */
 	const episode = (n: number): CatalogItem => ({
 		id: `e${n}`,
