@@ -152,6 +152,13 @@ export const nextSendState = (
 	}
 };
 
+/** Whether a `remote://transfer` notice says the other device added a
+ *  provider this one sent, so its provider and channel lists changed. */
+export const sentProvidersAdded = (notice: RemoteTransferNotice): boolean =>
+	notice.step === "progress" &&
+	notice.progress.state === "providersDone" &&
+	notice.progress.data.some((result) => result.outcome === "added");
+
 /** A playlist that's a file on this device, which no other device can open. */
 export const isLocalFile = (provider: Pick<Provider, "type" | "url">): boolean =>
 	provider.type === "m3u" && provider.url.trim().startsWith("file:");
