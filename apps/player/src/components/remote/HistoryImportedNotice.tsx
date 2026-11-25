@@ -6,10 +6,12 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
+import { useRemoteControl } from "@/hooks/useRemoteControl";
 import { useTauriEvent } from "@/hooks/useRemoteTarget";
 import { useTvNoticeFocus } from "@/hooks/useTvNoticeFocus";
 import { formatTime } from "@/lib/format";
 import { playbackKey } from "@/lib/playback";
+import { controlsOthers } from "@/lib/platform";
 import { channelsQuery, historyKey } from "@/lib/queries";
 import { applyRemoteCommand, getMountedPlayer, waitForMountedPlayer } from "@/lib/remote-target";
 import { getPlaybackPosition, mpvStop, type RemoteHistoryImported } from "@/lib/tauri";
@@ -28,9 +30,25 @@ const savedPlace = async (channel: Channel): Promise<number | undefined> => {
  * favorites and pinned groups again, so they show without a restart. When
  * the other device's last item matched one here, it offers to continue it
  * at the place saved here, which the button names. Nothing plays until
- * that's chosen, and then it starts from the place saved by then.
+ * that's chosen, and then it starts from the place saved by then. While
+ * this device controls another, Continue would play here, not there, so it
+ * isn't offered.
  */
-export const HistoryImportedNotice = () => {
+export const HistoryImportedNotice = () =>
+	controlsOthers() ? <ControllerNotice /> : <ImportedNotice controlling={false} />;
+
+/** On a device that can control others: the notice, told whether it does
+ *  now. A TV controls none, so it doesn't follow links. */
+const ControllerNotice = () => {
+	const { link } = useRemoteControl();
+	return (
+		<ImportedNotice
+			controlling={link?.phase.phase === "connected" || link?.phase.phase === "reconnecting"}
+		/>
+	);
+};
+
+const ImportedNotice = ({ controlling }: { controlling: boolean }) => {
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	// The import shown, and the place its button names, read as Continue
@@ -53,7 +71,7 @@ export const HistoryImportedNotice = () => {
 	const tv = useTvNoticeFocus(shown?.imported, () => setShown(null));
 	if (!shown) return null;
 	const { imported, at } = shown;
-	const channel = imported.channel;
+	const channel = controlling ? undefined : imported.channel;
 	const resume = async (channel: Channel) => {
 		setShown(null);
 		// It may have been watched here since the button showed.

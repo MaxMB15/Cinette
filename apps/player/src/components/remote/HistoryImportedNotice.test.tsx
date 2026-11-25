@@ -16,7 +16,34 @@ const os = vi.hoisted(() => ({ platform: "macos" }));
 vi.mock("@/lib/platform", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/platform")>()),
 	getPlatform: () => os.platform,
+	controlsOthers: () => os.platform !== "tv",
 }));
+/** The device this one controls, if any, kept the way the app's store keeps it. */
+const remote = vi.hoisted(() => {
+	let link: { phase: { phase: string } } | null = null;
+	const listeners = new Set<() => void>();
+	return {
+		followed: vi.fn(),
+		get: () => link,
+		set: (next: typeof link) => {
+			link = next;
+			listeners.forEach((listener) => listener());
+		},
+		subscribe: (listener: () => void) => {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+	};
+});
+vi.mock("@/hooks/useRemoteControl", async () => {
+	const { useSyncExternalStore } = await import("react");
+	return {
+		useRemoteControl: () => {
+			remote.followed();
+			return { link: useSyncExternalStore(remote.subscribe, remote.get) };
+		},
+	};
+});
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("@/lib/tauri", () => ({
@@ -73,6 +100,8 @@ const saved = (positionSeconds: number, finished = false) => ({
 
 beforeEach(() => {
 	navigate.mockClear();
+	remote.set(null);
+	remote.followed.mockClear();
 	target.load.mockClear();
 	vi.mocked(getPlaybackPosition).mockReset().mockResolvedValue(saved(1234));
 });
@@ -88,6 +117,7 @@ describe("HistoryImportedNotice", () => {
 		show(imported());
 		const notice = screen.getByRole("status");
 		expect(notice).toHaveFocus();
+		expect(screen.getByRole("button", { name: /Continue watching Heat/ })).toBeInTheDocument();
 		// A center press meant for the player, or a second one after Allow.
 		fireEvent.keyDown(notice, { key: "Enter" });
 		fireEvent.keyUp(notice, { key: "Enter" });
@@ -98,6 +128,7 @@ describe("HistoryImportedNotice", () => {
 		fireEvent.keyDown(notice, { key: "Escape" });
 		expect(screen.queryByRole("status")).toBeNull();
 		expect(target.load, "Back plays nothing").not.toHaveBeenCalled();
+		expect(remote.followed, "a TV controls nothing").not.toHaveBeenCalled();
 	});
 
 	it("leaves the focus where it is off a TV", () => {
@@ -218,5 +249,23 @@ describe("HistoryImportedNotice", () => {
 		show(imported({ from: "", channel: undefined }));
 		expect(screen.getByRole("status")).toHaveTextContent("Added history from another device.");
 		expect(screen.queryByRole("button", { name: /Continue watching/ })).toBeNull();
+	});
+
+	it("offers nothing to continue while it controls another device, since it would play here", async () => {
+		render(<HistoryImportedNotice />, { wrapper: wrapperFor() });
+		for (const phase of ["connected", "reconnecting"]) {
+			act(() => remote.set({ phase: { phase } }));
+			show(imported());
+			await act(async () => {});
+			expect(screen.getByRole("status"), phase).toHaveTextContent(
+				/^Added history from Mac\.$/
+			);
+			expect(screen.queryByRole("button", { name: /Continue watching/ }), phase).toBeNull();
+		}
+		// While it only waits to be let in, nothing is controlled yet.
+		act(() => remote.set({ phase: { phase: "pending" } }));
+		expect(
+			await screen.findByRole("button", { name: "Continue watching Heat at 20:34" })
+		).toBeInTheDocument();
 	});
 });
