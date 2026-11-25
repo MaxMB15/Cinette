@@ -103,12 +103,24 @@ fn channels_go_out_with_no_stream_url_source_or_logo_on_the_provider_site() {
     assert_eq!(channels.len(), 3);
     let bbc = by_id(&channels, "bbc");
     assert_eq!(bbc.url, "");
-    assert!(bbc.sources.is_empty());
+    assert_eq!(bbc.sources, [""], "a placeholder for its backup");
     assert_eq!(bbc.logo_url.as_deref(), Some(LOGO));
     assert_eq!(bbc.name, "bbc S01E01", "the rest is kept");
     assert_eq!(bbc.tvg_id.as_deref(), Some("bbc.uk"));
     assert_eq!(by_id(&channels, "cnn").logo_url, None);
     assert_eq!(by_id(&channels, "show").url, SERIES_URL);
+}
+
+#[test]
+fn each_other_source_goes_out_as_one_placeholder() {
+    let with_sources = |url: &str, sources: &[&str]| Channel {
+        url: url.into(),
+        sources: sources.iter().map(|s| s.to_string()).collect(),
+        ..Channel::default()
+    };
+    let twice = with_sources("http://a/1", &["http://a/1", "http://b/1", "http://b/1", "http://c/1"]);
+    assert_eq!(source_placeholders(&twice), ["", ""], "each URL counts once");
+    assert!(source_placeholders(&with_sources("http://a/1", &[])).is_empty());
 }
 
 #[test]
@@ -142,7 +154,7 @@ fn a_series_goes_out_as_episodes_like_channels() {
     let episodes = channels_in(answer);
     assert_eq!(episodes[0].id, "show-e1");
     assert_eq!(episodes[0].url, "");
-    assert!(episodes[0].sources.is_empty());
+    assert_eq!(episodes[0].sources, [""]);
     assert_eq!(episodes[0].logo_url.as_deref(), Some(LOGO));
     assert_eq!(episodes[1].logo_url, None);
 
@@ -459,9 +471,13 @@ fn a_controller_names_each_channel_by_its_id_and_drops_what_it_cant_trust() {
         url: format!("{SERIES_URL}42"),
         ..channel("odd", "series", None)
     };
+    let two_backups = Channel {
+        sources: vec![String::new(); 2],
+        ..channel("cnn", "live", Some(LOCAL_LOGO))
+    };
     let answer = sent(&[
         channel("bbc", "live", Some(LOGO)),
-        channel("cnn", "live", Some(LOCAL_LOGO)),
+        two_backups,
         series,
         looks_like_a_series,
     ]);
@@ -482,7 +498,17 @@ fn a_controller_names_each_channel_by_its_id_and_drops_what_it_cant_trust() {
                 "cinette-remote:odd"
             ]
         );
-        assert!(channels.iter().all(|c| c.sources.is_empty()));
+        let sources: Vec<&[String]> = channels.iter().map(|c| c.sources.as_slice()).collect();
+        assert_eq!(
+            sources,
+            [
+                &["cinette-remote:bbc#1"][..],
+                &["cinette-remote:cnn#1", "cinette-remote:cnn#2"],
+                &[],
+                &["cinette-remote:odd#1"],
+            ],
+            "each other source by its place, whatever the other device put there"
+        );
         let logos: Vec<_> = channels.iter().map(|c| c.logo_url.as_deref()).collect();
         assert_eq!(logos, [Some(LOGO), None, Some(LOGO), None]);
         assert_eq!(channels[0].name, "bbc S01E01", "the rest is kept");

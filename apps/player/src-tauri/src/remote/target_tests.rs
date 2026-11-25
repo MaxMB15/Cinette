@@ -354,6 +354,7 @@ async fn a_load_right_after_another_is_refused_but_other_commands_go_on() {
     let load = |item: &str| Command::Load {
         item_id: item.into(),
         start_at: None,
+        source: None,
     };
     let (id, bytes) = phone.controller.command(load("live-1")).unwrap();
     phone.write(&bytes).await;
@@ -393,6 +394,7 @@ async fn the_players_error_reaches_the_controller() {
         .command(Command::Load {
             item_id: "gone".into(),
             start_at: None,
+            source: None,
         })
         .unwrap();
     phone.write(&bytes).await;

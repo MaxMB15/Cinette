@@ -136,6 +136,13 @@ fn commands_for_the_current_item_pass() {
         Command::Load {
             item_id: "other".into(),
             start_at: Some(30.0),
+            source: None,
+        },
+        // Only the target's player knows how many sources an item has.
+        Command::Load {
+            item_id: "other".into(),
+            start_at: None,
+            source: Some(7),
         },
         Command::Play {
             item_id: "m".into(),
@@ -176,22 +183,27 @@ fn bad_fields_are_invalid() {
         Command::Load {
             item_id: String::new(),
             start_at: None,
+            source: None,
         },
         Command::Load {
             item_id: "x".repeat(257),
             start_at: None,
+            source: None,
         },
         Command::Load {
             item_id: "m".into(),
             start_at: Some(-1.0),
+            source: None,
         },
         Command::Load {
             item_id: "m".into(),
             start_at: Some(f64::NAN),
+            source: None,
         },
         Command::Load {
             item_id: "m".into(),
             start_at: Some(f64::INFINITY),
+            source: None,
         },
         seek_to("m", -1.0),
         seek_to("m", f64::NAN),
@@ -230,7 +242,8 @@ fn bad_fields_are_invalid() {
         validate(
             &Command::Load {
                 item_id: "x".repeat(256),
-                start_at: None
+                start_at: None,
+                source: None
             },
             &state
         ),
@@ -240,7 +253,8 @@ fn bad_fields_are_invalid() {
         validate(
             &Command::Load {
                 item_id: "m".into(),
-                start_at: Some(0.0)
+                start_at: Some(0.0),
+                source: None
             },
             &state
         ),
@@ -306,6 +320,7 @@ fn what_the_player_cant_do_is_unsupported() {
         Command::Load {
             item_id: "m".into(),
             start_at: Some(5.0),
+            source: None,
         },
         Command::Pause {
             item_id: "m".into(),
@@ -331,7 +346,8 @@ fn what_the_player_cant_do_is_unsupported() {
         validate(
             &Command::Load {
                 item_id: "m".into(),
-                start_at: None
+                start_at: None,
+                source: None
             },
             &state
         ),

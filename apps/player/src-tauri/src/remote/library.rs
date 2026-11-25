@@ -20,6 +20,7 @@ use mvp_core::remote::library::LibraryCall;
 use mvp_core::remote::message::ErrorCode;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::future::Future;
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -188,8 +189,8 @@ fn shared_logo(logo: Option<String>, hosts: &[String]) -> Option<String> {
 }
 
 /// Channels as a controller gets them: no stream URL but the start of an
-/// Xtream series', no other sources, and a logo only if it's
-/// [`shareable`].
+/// Xtream series', an empty placeholder for each other source, and a logo
+/// only if it's [`shareable`].
 fn shared_channels(channels: Vec<Channel>, hosts: &[String]) -> Vec<Channel> {
     channels
         .into_iter()
@@ -199,11 +200,21 @@ fn shared_channels(channels: Vec<Channel>, hosts: &[String]) -> Vec<Channel> {
             } else {
                 String::new()
             },
-            sources: Vec::new(),
+            sources: source_placeholders(&channel),
             logo_url: shared_logo(channel.logo_url, hosts),
             ..channel
         })
         .collect()
+}
+
+/// An empty string for each of `channel`'s sources besides the first. The
+/// webview lists each URL once, so a source a controller picks by its place
+/// in that list is the same one here.
+fn source_placeholders(channel: &Channel) -> Vec<String> {
+    let distinct: HashSet<&String> = std::iter::once(&channel.url)
+        .chain(&channel.sources)
+        .collect();
+    vec![String::new(); distinct.len() - 1]
 }
 
 /// A provider as a controller gets it: its name and counts, with no server,
@@ -219,18 +230,22 @@ fn shared_provider(provider: Provider) -> Provider {
 }
 
 /// The answer to `call`, which the other device sent, made safe for this
-/// device's webview. Every channel gets a URL that names it on that device
-/// and no other sources, and an image is kept only if [`fetchable`].
+/// device's webview. Every channel gets a URL that names it on that device,
+/// each of its other sources one that adds the source's place, as in
+/// `cinette-remote:<id>#2`, and an image is kept only if [`fetchable`].
 pub fn checked(call: &LibraryCall, json: Vec<u8>) -> Result<Vec<u8>, ErrorCode> {
     match call {
         LibraryCall::Channels | LibraryCall::SeriesEpisodes { .. } => {
             recheck::<Vec<Channel>, _>(&json, |channel| {
-                channel.url = if channel.url == SERIES_URL {
-                    SERIES_URL.to_owned()
+                if channel.url == SERIES_URL {
+                    channel.sources.clear();
                 } else {
-                    format!("{REMOTE_URL}{}", channel.id)
-                };
-                channel.sources.clear();
+                    let url = format!("{REMOTE_URL}{}", channel.id);
+                    channel.sources = (1..=channel.sources.len())
+                        .map(|source| format!("{url}#{source}"))
+                        .collect();
+                    channel.url = url;
+                }
                 keep_fetchable(&mut channel.logo_url);
             })
         }

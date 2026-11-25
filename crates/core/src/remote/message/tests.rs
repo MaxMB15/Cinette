@@ -85,6 +85,7 @@ fn the_wire_format_is_camel_case_with_snake_case_reasons() {
         command: Command::Load {
             item_id: "live-1".into(),
             start_at: Some(5.0),
+            source: None,
         },
     }))
     .unwrap();
@@ -97,6 +98,22 @@ fn the_wire_format_is_camel_case_with_snake_case_reasons() {
     }))
     .unwrap();
     assert_eq!(value["reason"], "identity_mismatch");
+}
+
+#[test]
+fn a_load_names_a_source_only_where_one_was_picked() {
+    let load = |source| Command::Load {
+        item_id: "movie-1".into(),
+        start_at: None,
+        source,
+    };
+    assert_eq!(
+        serde_json::to_value(load(Some(2))).unwrap(),
+        json!({"action": "load", "itemId": "movie-1", "source": 2})
+    );
+    let older = json!({"action": "load", "itemId": "movie-1"});
+    assert_eq!(serde_json::to_value(load(None)).unwrap(), older);
+    assert_eq!(serde_json::from_value::<Command>(older).unwrap(), load(None));
 }
 
 #[test]

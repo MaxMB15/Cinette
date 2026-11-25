@@ -1857,7 +1857,10 @@ pub fn validate(command: &Command, state: &PlaybackSnapshot) -> Result<(), Error
         }
     };
     match command {
-        Command::Load { item_id, start_at } => {
+        // Only the target's player knows how many sources the item has.
+        Command::Load {
+            item_id, start_at, ..
+        } => {
             if !id_ok(item_id) {
                 return Err(ErrorCode::Invalid);
             }

@@ -1365,6 +1365,7 @@ fn a_command_for_an_item_no_longer_playing_is_stale() {
         Command::Load {
             item_id: "movie-2".into(),
             start_at: None,
+            source: None,
         },
     );
     let (conn, request, _) = net.applied[0].clone();

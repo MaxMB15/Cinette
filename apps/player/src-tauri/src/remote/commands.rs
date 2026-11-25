@@ -100,6 +100,9 @@ pub struct PlayerItem {
     /// dropped.
     #[serde(default)]
     pub stream_hosts: Vec<String>,
+    /// Which of its sources plays, counted from 0.
+    #[serde(default)]
+    pub source: Option<u32>,
 }
 
 /// A number the webview sent, or 0 if it isn't one.
@@ -134,6 +137,7 @@ impl PlayerState {
             // episode id names its series, so a controller can find the
             // episodes around it.
             item.series_id = mvp_core::iptv::xtream::series_card_for_episode(&channel.id);
+            item.source = i.source;
             if item
                 .logo
                 .as_deref()
