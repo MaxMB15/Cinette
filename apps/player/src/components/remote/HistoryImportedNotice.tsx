@@ -6,10 +6,13 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
+import { BUTTON, ICON_BUTTON } from "@/components/remote/RemoteControls";
+import { useRemoteControl } from "@/hooks/useRemoteControl";
 import { useTauriEvent } from "@/hooks/useRemoteTarget";
 import { TV_NOTICE, TV_NOTICE_BUTTON, useTvNoticeFocus } from "@/hooks/useTvNoticeFocus";
 import { formatTime } from "@/lib/format";
 import { playbackKey } from "@/lib/playback";
+import { controlsOthers } from "@/lib/platform";
 import { channelsQuery, historyKey } from "@/lib/queries";
 import { applyRemoteCommand, getMountedPlayer, waitForMountedPlayer } from "@/lib/remote-target";
 import { getPlaybackPosition, mpvStop, type RemoteHistoryImported } from "@/lib/tauri";
@@ -27,11 +30,27 @@ const savedPlace = async (channel: Channel): Promise<number | undefined> => {
 /**
  * Says history from another device was added here, and loads the history,
  * favorites and pinned groups again, so they show without a restart. When
- * the other device's last item matched one here, it offers to continue it
- * at the place saved here, which the button names. Nothing plays until
- * that's chosen, and then it starts from the place saved by then.
+ * the other device's last item matched one here, it names the item and the
+ * place saved here, and offers to continue it. Nothing plays until that's
+ * chosen, and then it starts from the place saved by then. While this
+ * device controls another, Continue would play here, not there, so the
+ * item isn't offered.
  */
-export const HistoryImportedNotice = () => {
+export const HistoryImportedNotice = () =>
+	controlsOthers() ? <ControllerNotice /> : <ImportedNotice controlling={false} />;
+
+/** On a device that can control others: the notice, told whether it does
+ *  now. A TV controls none, so it doesn't follow links. */
+const ControllerNotice = () => {
+	const { link } = useRemoteControl();
+	return (
+		<ImportedNotice
+			controlling={link?.phase.phase === "connected" || link?.phase.phase === "reconnecting"}
+		/>
+	);
+};
+
+const ImportedNotice = ({ controlling }: { controlling: boolean }) => {
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	// The import shown, and the place its button names, read as Continue
@@ -54,7 +73,8 @@ export const HistoryImportedNotice = () => {
 	const tv = useTvNoticeFocus(shown?.imported, () => setShown(null));
 	if (!shown) return null;
 	const { imported, at } = shown;
-	const channel = imported.channel;
+	const channel = controlling ? undefined : imported.channel;
+	const place = at ? ` at ${formatTime(at)}` : "";
 	const resume = async (channel: Channel) => {
 		setShown(null);
 		// It may have been watched here since the button showed.
@@ -75,34 +95,43 @@ export const HistoryImportedNotice = () => {
 			role="status"
 			{...tv}
 			className={cn(
-				"fixed left-1/2 -translate-x-1/2 bottom-4 z-10000 flex flex-wrap items-center gap-3 rounded-md border border-border bg-card px-4 py-2 text-sm shadow-xl max-w-[calc(100vw-2rem)] break-words",
+				"fixed left-1/2 -translate-x-1/2 bottom-4 z-10000 flex w-max max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 shadow-2xl break-words",
 				TV_NOTICE
 			)}
 		>
-			<span>
-				Added history from <bdi>{imported.from || "another device"}</bdi>.
-			</span>
+			<div className="min-w-0 flex-1">
+				<p className="text-sm font-semibold leading-tight">
+					History added from <bdi>{imported.from || "another device"}</bdi>
+				</p>
+				{channel && (
+					<p className="mt-0.5 text-xs text-muted-foreground">
+						<bdi>{channel.name}</bdi>
+						{place}
+					</p>
+				)}
+			</div>
 			{channel && (
 				<button
 					type="button"
+					aria-label={`Continue watching ${channel.name}${place}`}
 					className={cn(
-						"px-3 py-1 text-xs rounded-md bg-primary text-primary-foreground hover:bg-primary/90",
+						BUTTON,
+						"shrink-0 font-semibold bg-primary text-primary-foreground hover:bg-primary/90",
 						TV_NOTICE_BUTTON,
 						"tv:bg-white/10 tv:px-[1rem]"
 					)}
 					onClick={() => void resume(channel)}
 				>
-					Continue watching <bdi>{channel.name}</bdi>
-					{at ? ` at ${formatTime(at)}` : ""}
+					Continue
 				</button>
 			)}
 			<button
 				type="button"
 				aria-label="Dismiss"
 				className={cn(
-					"text-muted-foreground hover:text-foreground",
-					TV_NOTICE_BUTTON,
-					"tv:inline-flex tv:items-center tv:justify-center"
+					ICON_BUTTON,
+					"shrink-0 rounded-md text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+					TV_NOTICE_BUTTON
 				)}
 				onClick={() => setShown(null)}
 			>

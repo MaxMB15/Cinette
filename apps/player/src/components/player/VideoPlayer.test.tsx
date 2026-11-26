@@ -6664,7 +6664,7 @@ describe("Google Cast", () => {
 			expect(screen.queryByRole("alert")).toBeNull();
 		});
 
-		it("says nothing when AirPlay's play or pause from the keys fails", async () => {
+		it("says nothing when AirPlay's play, pause or volume from the keys fails", async () => {
 			await openItem(lanternKeeper());
 			const airplayTv = { ...tv(), id: "airplay:tv", kind: "airplay" as const };
 			airplayTv.pause.mockRejectedValueOnce("x");
@@ -6682,6 +6682,11 @@ describe("Google Cast", () => {
 			act(() => fakeAirPlay.set({ state: castState({ status: "paused" }) }));
 			await press(" ");
 			expect(airplayTv.play).toHaveBeenCalled();
+			expect(screen.queryByRole("alert")).toBeNull();
+			// A failed volume isn't a failed seek, should AirPlay get a volume.
+			airplayTv.setVolume.mockRejectedValueOnce("x");
+			await press("ArrowUp");
+			expect(airplayTv.setVolume).toHaveBeenCalled();
 			expect(screen.queryByRole("alert")).toBeNull();
 		});
 
@@ -6833,6 +6838,21 @@ describe("another Cinette device", () => {
 		expect(screen.getByRole("alert").textContent).toBe(
 			"Too many commands went to Den Mac at once. Try again in a moment."
 		);
+	});
+
+	it("turns the other device's volume with the up and down keys", async () => {
+		renderPlayer(null);
+		await flush();
+		const up = linkTo();
+		act(() => fakeRemote.set(up.link));
+		await press("ArrowUp");
+		expect(up.send.mock.calls).toStrictEqual([[{ action: "volume", value: 60 }]]);
+		const down = linkTo();
+		act(() => fakeRemote.set(down.link));
+		await press("ArrowDown");
+		expect(down.send.mock.calls).toStrictEqual([[{ action: "volume", value: 50 }]]);
+		// Nothing changed here.
+		expect(fakeMpv.actions.setVolume).not.toHaveBeenCalled();
 	});
 
 	/** An episode of the series s9 on the other device. */

@@ -11,6 +11,7 @@
  */
 
 import {
+	destinationControls,
 	positionNow,
 	UnsupportedError,
 	type PlaybackCapabilities,
@@ -238,10 +239,13 @@ export type AirPlayKey =
 	| { kind: "play" }
 	| { kind: "pause" }
 	| { kind: "seek"; to: number }
+	/** The TV's volume, from 0 to 100. */
+	| { kind: "volume"; to: number }
 	/** The player handles it as usual: full screen, the shortcut list, Escape. */
 	| { kind: "pass" }
-	/** Nothing: the volume is the phone's, and episodes, subtitles and the
-	 *  info sheet would start or change playback here. */
+	/** Nothing: a TV whose volume this device can't set keeps it, and
+	 *  episodes, subtitles and the info sheet would start or change playback
+	 *  here. */
 	| { kind: "ignore" };
 
 /** What `action` does while AirPlay plays `state`. Nothing starts here, so
@@ -267,6 +271,13 @@ export const airplayKey = (
 			return seekTo(positionNow(state, now) + action.seconds);
 		case "seekToPercent":
 			return seekTo((state.duration * action.percent) / 100);
+		case "volumeBy":
+			return destinationControls(state, capabilities, now).volume
+				? {
+						kind: "volume",
+						to: Math.min(100, Math.max(0, Math.round(state.volume + action.delta))),
+					}
+				: { kind: "ignore" };
 		case "toggleFullscreen":
 		case "toggleShortcuts":
 		case "escape":

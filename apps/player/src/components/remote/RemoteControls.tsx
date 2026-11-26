@@ -27,14 +27,16 @@ import { useNowPlaying } from "@/hooks/useNowPlaying";
 import { useRemoteControl } from "@/hooks/useRemoteControl";
 import { TV_NOTICE, TV_NOTICE_BUTTON, useTvNoticeFocus } from "@/hooks/useTvNoticeFocus";
 import { useRemoteSessions, useTauriEvent } from "@/hooks/useRemoteTarget";
-import { channelsQuery, providersQuery } from "@/lib/queries";
-import { providersAddedText } from "@/lib/remote-transfer";
+import { remoteSource } from "@/lib/library";
+import { channelsQuery, providersQuery, type Source } from "@/lib/queries";
+import { providersAddedText, sentProvidersAdded } from "@/lib/remote-transfer";
 import {
 	getVpnActive,
 	remoteDisconnect,
 	remoteLocalNetworkDenied,
 	remoteOpen,
 	type RemoteProvidersAdded,
+	type RemoteTransferNotice,
 } from "@/lib/tauri";
 import { VPN_HINT } from "@/lib/cast";
 import { cinetteEntries, cinetteId, LOCAL_ENTRY } from "@/lib/device-picker";
@@ -47,7 +49,8 @@ import { cn } from "@/lib/utils";
 /** At least 44 points each way on a touch screen, as iOS asks. */
 export const TOUCH = "pointer-coarse:min-h-11 pointer-coarse:min-w-11";
 
-const BUTTON = cn(
+/** A button with text, with a focus ring for the keyboard. */
+export const BUTTON = cn(
 	"px-3 py-1.5 text-xs rounded-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
 	TOUCH
 );
@@ -61,7 +64,7 @@ const TINT = "border-b border-border bg-card bg-linear-to-r from-primary/10 to-p
 const BAR = cn("flex min-h-12 items-center gap-2 px-4 py-1.5", TINT);
 
 /** A button with only an icon. */
-const ICON_BUTTON = cn("inline-flex items-center justify-center", TOUCH);
+export const ICON_BUTTON = cn("inline-flex items-center justify-center", TOUCH);
 
 /**
  * Opens the device picker. While another device is controlled, it shows in
@@ -613,15 +616,23 @@ export const TvBar = () => {
 
 /**
  * Says which providers another device sent were saved here, and loads the
- * provider and channel lists again, so they show without a restart.
+ * provider and channel lists again, so they show without a restart. Once
+ * the device this one controls adds providers this one sent, its lists
+ * load again too, though they're kept between visits.
  */
 export const ProvidersAddedNotice = () => {
 	const queryClient = useQueryClient();
 	const [added, setAdded] = useState<RemoteProvidersAdded | null>(null);
+	const reload = (source?: Source) => {
+		void queryClient.invalidateQueries({ queryKey: providersQuery(source).queryKey });
+		void queryClient.invalidateQueries({ queryKey: channelsQuery(source).queryKey });
+	};
 	useTauriEvent<RemoteProvidersAdded>("remote://providers-added", (event) => {
-		void queryClient.invalidateQueries({ queryKey: providersQuery().queryKey });
-		void queryClient.invalidateQueries({ queryKey: channelsQuery().queryKey });
+		reload();
 		setAdded(event);
+	});
+	useTauriEvent<RemoteTransferNotice>("remote://transfer", (notice) => {
+		if (sentProvidersAdded(notice)) reload(remoteSource(notice.link));
 	});
 	return added ? (
 		<Notice message={providersAddedText(added)} onDismiss={() => setAdded(null)} />

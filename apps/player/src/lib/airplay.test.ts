@@ -1176,6 +1176,21 @@ describe("airplayKey", () => {
 		for (const action of ignored)
 			expect(airplayKey(action, state, caps)).toEqual({ kind: "ignore" });
 	});
+
+	it("turns the volume up and down on a TV that can set it", () => {
+		const volume = { ...caps, volume: "absolute" as const };
+		const up = { type: "volumeBy", delta: 5 } as const;
+		const down = { type: "volumeBy", delta: -5 } as const;
+		expect(airplayKey(up, at({ volume: 40 }), volume)).toEqual({ kind: "volume", to: 45 });
+		expect(airplayKey(down, at({ volume: 40 }), volume)).toEqual({ kind: "volume", to: 35 });
+		// Whole steps, within 0 to 100.
+		expect(airplayKey(up, at({ volume: 40.4 }), volume)).toEqual({ kind: "volume", to: 45 });
+		expect(airplayKey(up, at({ volume: 98 }), volume)).toEqual({ kind: "volume", to: 100 });
+		expect(airplayKey(down, at({ volume: 3 }), volume)).toEqual({ kind: "volume", to: 0 });
+		// Not while the TV is lost, nor once playback is over.
+		expect(airplayKey(up, at({ connection: "lost" }), volume)).toEqual({ kind: "ignore" });
+		expect(airplayKey(up, at({ status: "ended" }), volume)).toEqual({ kind: "ignore" });
+	});
 });
 
 describe("airplayProgress", () => {
