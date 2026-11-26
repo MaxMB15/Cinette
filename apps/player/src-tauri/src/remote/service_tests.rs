@@ -571,6 +571,7 @@ async fn channel_with_load(running: &mut Running, phone: &mut Client, item_id: &
         .command(Command::Load {
             item_id: item_id.into(),
             start_at: None,
+            source: None,
         })
         .unwrap();
     phone.write(&bytes).await;

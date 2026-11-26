@@ -23,8 +23,9 @@ export type CatalogSource = { kind: "local" } | { kind: "remote"; deviceId: stri
 export type PlaybackItem =
 	| { kind: "local"; channel: Channel }
 	/** An item of another device's catalog, with its series for an
-	 *  episode, where that device names it. */
-	| { kind: "remote"; itemId: string; title: string; seriesId?: string };
+	 *  episode, where that device names it, and which of its sources,
+	 *  counted from 0, where it's not the first. */
+	| { kind: "remote"; itemId: string; title: string; seriesId?: string; source?: number };
 
 export type PlaybackStatus =
 	"idle" | "opening" | "playing" | "paused" | "buffering" | "ended" | "error";
@@ -51,6 +52,9 @@ export interface PlaybackState {
 		ref: string;
 		/** For an episode, its series, where the destination knows it. */
 		seriesId?: string;
+		/** Which of its sources plays, counted from 0, where the
+		 *  destination says and it's not the first. */
+		source?: number;
 	} | null;
 	/** Seconds, as of `positionAt`. */
 	position: number;
@@ -90,6 +94,15 @@ export const positionNow = (state: PlaybackState, now: number): number => {
 	const moved = state.position + Math.max(0, now - state.positionAt) / 1000;
 	return state.duration > 0 ? Math.min(moved, state.duration) : moved;
 };
+
+/** Where to start the item again on a destination, as of `now`: where it
+ *  is, or 0 where it can't start partway or the item has no length, as
+ *  live TV. */
+export const resumePoint = (
+	state: PlaybackState,
+	capabilities: PlaybackCapabilities,
+	now: number
+): number => (capabilities.resumeAt && state.duration > 0 ? positionNow(state, now) : 0);
 
 /** What the player's controls show for a destination, and which of them
  *  it has. */

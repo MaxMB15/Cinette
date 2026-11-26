@@ -11,8 +11,7 @@ import { ChannelsContext, useChannels } from "@/hooks/useChannels";
 import { NoDownloadsProvider } from "@/hooks/useDownloads";
 import { LibraryProvider, type PlayState } from "@/hooks/useLibrary";
 import { deriveCategories } from "@/lib/channels";
-import type { PlaybackItem } from "@/lib/destination";
-import { libraryOf, remoteItemId, remoteSource, type Source } from "@/lib/library";
+import { libraryOf, remotePlaybackItem, remoteSource, type Source } from "@/lib/library";
 import { REMOTE_KEEP_MS, channelsQuery, providersQuery, showFavorite } from "@/lib/queries";
 import type { Link } from "@/lib/remote-control";
 import type { Channel, Provider } from "@/lib/types";
@@ -88,12 +87,7 @@ export const RemoteLibrary = ({ link, onLeave }: { link: Link; onLeave: () => vo
 		setMessage(null);
 		const pick = {};
 		pickRef.current = pick;
-		const item: PlaybackItem = {
-			kind: "remote",
-			itemId: remoteItemId(state.channel),
-			title: state.channelName,
-		};
-		link.destination.load(item).then(
+		link.destination.load(remotePlaybackItem(state.channel, state.channelName)).then(
 			() => {
 				if (pickRef.current === pick) void navigate("/player");
 			},

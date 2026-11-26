@@ -9,7 +9,17 @@ vi.mock("./tauri", async (importOriginal) => ({
 }));
 
 import * as tauri from "./tauri";
-import { libraryOf, LOCAL, REMOTE_URL, remoteItemId, remoteSource, type Library } from "./library";
+import {
+	libraryOf,
+	LOCAL,
+	REMOTE_URL,
+	remoteItemId,
+	remotePick,
+	remotePlaybackItem,
+	remoteSource,
+	remoteSourceUrl,
+	type Library,
+} from "./library";
 import type { Channel } from "./types";
 
 const channel = (id: string, url: string) => ({ id, url }) as Channel;
@@ -140,5 +150,60 @@ describe("remoteItemId", () => {
 	it("is the channel's own id otherwise", () => {
 		expect(remoteItemId(channel("ep-9", "xtream://series/4"))).toBe("ep-9");
 		expect(remoteItemId(channel("ep-9", `ep-1${REMOTE_URL}`))).toBe("ep-9");
+	});
+
+	it("leaves out the place of a source", () => {
+		expect(remoteItemId(channel("m", `${REMOTE_URL}movie-1#2`))).toBe("movie-1");
+	});
+});
+
+describe("remotePick", () => {
+	it("names the item and which of its sources a URL picks", () => {
+		expect(remotePick(channel("m", `${REMOTE_URL}movie-1#12`))).toEqual({
+			itemId: "movie-1",
+			source: 12,
+		});
+		expect(remotePick(channel("m", `${REMOTE_URL}movie-1`))).toEqual({
+			itemId: "movie-1",
+			source: 0,
+		});
+	});
+
+	it("only reads a number at the end as a source", () => {
+		expect(remotePick(channel("m", `${REMOTE_URL}a#1b`))).toEqual({
+			itemId: "a#1b",
+			source: 0,
+		});
+		expect(remotePick(channel("m", `${REMOTE_URL}a#b`))).toEqual({ itemId: "a#b", source: 0 });
+	});
+
+	it("is the channel's own id and first source for this device's channel", () => {
+		expect(remotePick(channel("m", "http://iptv.example/m.ts#3"))).toEqual({
+			itemId: "m",
+			source: 0,
+		});
+	});
+});
+
+describe("remoteSourceUrl", () => {
+	it("adds the place of every source but the first", () => {
+		expect(remoteSourceUrl("movie-1", 0)).toBe(`${REMOTE_URL}movie-1`);
+		expect(remoteSourceUrl("movie-1", 2)).toBe(`${REMOTE_URL}movie-1#2`);
+	});
+});
+
+describe("remotePlaybackItem", () => {
+	it("plays the item and source the channel's URL names", () => {
+		expect(remotePlaybackItem(channel("m", `${REMOTE_URL}movie-1#2`), "Heat")).toStrictEqual({
+			kind: "remote",
+			itemId: "movie-1",
+			title: "Heat",
+			source: 2,
+		});
+		expect(remotePlaybackItem(channel("m", `${REMOTE_URL}movie-1`), "Heat")).toStrictEqual({
+			kind: "remote",
+			itemId: "movie-1",
+			title: "Heat",
+		});
 	});
 });

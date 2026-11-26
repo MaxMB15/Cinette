@@ -298,6 +298,11 @@ pub enum Command {
         item_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         start_at: Option<f64>,
+        /// Which of the item's sources to play, counted from 0 in the order
+        /// the target lists them. Left out, the target plays the first.
+        /// Older targets ignore it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<u32>,
     },
     Play {
         item_id: String,

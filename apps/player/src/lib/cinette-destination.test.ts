@@ -69,6 +69,31 @@ describe("remotePlaybackState", () => {
 		});
 	});
 
+	it("says which source plays, where it's not the first", () => {
+		const item = (source: number) => ({
+			id: "m",
+			name: "M",
+			contentType: "movie",
+			group: "",
+			source,
+		});
+		expect(remotePlaybackState(snapshot({ item: item(2) }), "connected", 0).item).toStrictEqual(
+			{
+				title: "M",
+				contentType: "movie",
+				ref: "m",
+				source: 2,
+			}
+		);
+		expect(remotePlaybackState(snapshot({ item: item(0) }), "connected", 0).item).toStrictEqual(
+			{
+				title: "M",
+				contentType: "movie",
+				ref: "m",
+			}
+		);
+	});
+
 	it("reads each known content type and calls anything else live", () => {
 		for (const t of ["live", "movie", "series", "recording"]) {
 			const item = { id: "x", name: "X", contentType: t, group: "" };
@@ -215,10 +240,14 @@ describe("createCinetteDestination", () => {
 		);
 		await d.load({ kind: "remote", itemId: "movie-2", title: "Film" }, { startAt: 90 });
 		await d.load({ kind: "remote", itemId: "live-1", title: "One" });
+		await d.load({ kind: "remote", itemId: "movie-2", title: "Film", source: 1 });
 		expect(sent).toStrictEqual([
 			{ action: "load", itemId: "movie-2", startAt: 90 },
 			{ action: "load", itemId: "live-1" },
+			{ action: "load", itemId: "movie-2", source: 1 },
 		]);
+		// Until the other device says more, the source picked plays.
+		expect(d.getState().item).toMatchObject({ ref: "movie-2", source: 1 });
 	});
 
 	it("names the playing item in every command about it", async () => {

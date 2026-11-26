@@ -93,8 +93,22 @@ describe("remotePlayerState", () => {
 			season: null,
 			episode: null,
 			streamHosts: ["iptv.example"],
+			source: 0,
 		});
 		expect(JSON.stringify(remote)).not.toContain("pass");
+	});
+
+	it("says which of its sources plays, by its place in the channel's list", () => {
+		const caps = localCapabilities(false, 0, 0);
+		const second = {
+			...channel,
+			url: "http://b.example/1.ts",
+			sourceList: [channel.url, "http://b.example/1.ts"],
+		};
+		expect(remotePlayerState(state(), second, caps, 0).item?.source).toBe(1);
+		// A list that somehow lost the URL says the first rather than nothing.
+		const lost = { ...second, sourceList: [channel.url] };
+		expect(remotePlayerState(state(), lost, caps, 0).item?.source).toBe(0);
 	});
 
 	it("names every host the item streams from, and skips what isn't a URL", () => {
@@ -270,6 +284,29 @@ describe("applyRemoteCommand", () => {
 			"failed"
 		);
 		expect(t.openPlayer).toHaveBeenCalledTimes(1);
+	});
+
+	it("loads the source asked for, by its place in the channel's list", async () => {
+		const player = fakePlayer();
+		const backup = "http://backup.example/7.ts";
+		const movie = { ...channel, sources: [channel.url, backup, backup] };
+		const t = { ...target(player), findChannel: () => movie };
+		const load: RemoteCommand = { action: "load", itemId: movie.id, source: 1 };
+		await expect(applyRemoteCommand(load, t)).resolves.toBe("ok");
+		expect(player.load).toHaveBeenLastCalledWith(
+			{
+				kind: "local",
+				channel: { ...movie, url: backup, sourceList: [channel.url, backup] },
+			},
+			{ startAt: undefined }
+		);
+		await applyRemoteCommand({ ...load, source: 0 }, t);
+		expect(player.load).toHaveBeenLastCalledWith(
+			{ kind: "local", channel: movie },
+			{ startAt: undefined }
+		);
+		await expect(applyRemoteCommand({ ...load, source: 2 }, t)).resolves.toBe("notFound");
+		expect(player.load).toHaveBeenCalledTimes(2);
 	});
 
 	it("says a load of something this device doesn't have isn't found", async () => {

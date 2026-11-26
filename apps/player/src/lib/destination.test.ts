@@ -9,6 +9,7 @@ import {
 	localCapabilities,
 	orderDestinations,
 	positionNow,
+	resumePoint,
 	UnsupportedError,
 	type LocalPlayerReport,
 	type DestinationSummary,
@@ -261,6 +262,20 @@ describe("positionNow", () => {
 	it("stays where it was while it doesn't play", () => {
 		for (const status of ["paused", "buffering", "opening", "idle"] as const)
 			expect(positionNow(state({ status }), 3000)).toBe(600);
+	});
+});
+
+describe("resumePoint", () => {
+	const state = (patch: Partial<PlaybackState> = {}) =>
+		playbackState({ positionAt: 1000, ...patch });
+
+	it("is where it plays now, where it can start partway", () => {
+		expect(resumePoint(state(), playbackCapabilities(), 3000)).toBe(602);
+	});
+
+	it("is the start where it can't start partway, or for what has no length", () => {
+		expect(resumePoint(state(), playbackCapabilities({ resumeAt: false }), 3000)).toBe(0);
+		expect(resumePoint(state({ duration: 0 }), playbackCapabilities(), 3000)).toBe(0);
 	});
 });
 

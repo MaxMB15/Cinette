@@ -10,9 +10,7 @@ import { ResumePrompt } from "./ResumePrompt";
 import { ShortcutsOverlay } from "./ShortcutsOverlay";
 import { VideoTapLayer } from "./VideoTapLayer";
 import { SkipSegmentPrompt } from "./SkipSegmentPrompt";
-import { MovieInfoDrawer } from "@/components/channels/MovieInfoDrawer";
-import { SeriesDetailModal } from "@/components/channels/SeriesDetailModal";
-import { LiveInfoDrawer } from "@/components/channels/LiveInfoDrawer";
+import { PlayerInfo } from "./PlayerInfo";
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useMpv } from "@/hooks/useMpv";
@@ -32,7 +30,9 @@ import { convertWarning, tvFailureMessage } from "@/lib/device-picker";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { remoteControlMessage, remoteItem, type CatalogItem } from "@/lib/cinette-destination";
-import type { ExternalSubtitle, PlaybackDestination } from "@/lib/destination";
+import { resumePoint, type ExternalSubtitle, type PlaybackDestination } from "@/lib/destination";
+import { remotePlaybackItem } from "@/lib/library";
+import { LibraryProvider } from "@/hooks/useLibrary";
 import { usePublishRemoteState } from "@/hooks/useRemoteTarget";
 import { setProgressSaver } from "@/lib/player-progress";
 import { useLatestRef } from "@/hooks/useLatestRef";
@@ -66,7 +66,7 @@ import { parseSrt } from "@/lib/subtitle-parser";
 import type { Channel, SubtitleCue, SubtitleEntry } from "@/lib/types";
 import { useFullscreen } from "@/lib/fullscreen-context";
 import { useLeaveFullscreenOnUnmount } from "@/hooks/useLeaveFullscreenOnUnmount";
-import { useDownloads } from "@/hooks/useDownloads";
+import { NoDownloadsProvider, useDownloads } from "@/hooks/useDownloads";
 import { DownloadButton } from "@/components/downloads/DownloadButton";
 import {
 	EMPTY_PROGRESS,
@@ -84,7 +84,7 @@ import {
 	episodeLabel,
 	episodeNeighbors,
 	isSameEpisode,
-	sortEpisodes,
+	playerEpisodes,
 } from "@/lib/episodes";
 import { seriesTitleOf } from "@/lib/channels";
 import {
@@ -1016,7 +1016,7 @@ export const PlayerView = () => {
 
 	const activeImdbId = mediaDetails.omdbData?.imdbId ?? null;
 	// A recording has no info drawer.
-	const hasInfo = !!activeChannel && activeChannel.contentType !== "recording";
+	const hasInfo = !!detailsChannel && detailsChannel.contentType !== "recording";
 	const canShowSubtitles = activeImdbId !== null && mediaKind !== null;
 
 	// Season/episode for subtitle search: prefer structured channel data, fall back to parsing the name
@@ -1101,29 +1101,12 @@ export const PlayerView = () => {
 
 	// --- Series episode navigation ---
 
-	// Derive episodes from passed list (Xtream) or local cache (M3U)
-	const localSeriesEpisodes = useMemo(() => {
-		if (!activeChannel || activeChannel.contentType !== "series") return [];
-		const title = seriesTitleOf(activeChannel);
-		return channels.filter((ch) => ch.contentType === "series" && seriesTitleOf(ch) === title);
-	}, [activeChannel, channels]);
-
-	// Series container id used to group download records — matches the series
-	// card id in the channel list so download state stays consistent.
-	const seriesContainerId = useMemo(() => {
-		if (!activeChannel) return "";
-		if (activeChannel.contentType !== "series") return activeChannel.id;
-		const title = seriesTitleOf(activeChannel);
-		const container = channels.find(
-			(ch) => ch.contentType === "series" && seriesTitleOf(ch) === title
-		);
-		return container?.id ?? activeChannel.id;
-	}, [activeChannel, channels]);
-
-	const sortedEpisodes = useMemo(() => {
-		const source = seriesEpisodes.length > 0 ? seriesEpisodes : localSeriesEpisodes;
-		return sortEpisodes(source);
-	}, [seriesEpisodes, localSeriesEpisodes]);
+	// Episodes from the passed list (Xtream) or the local cache (M3U), and
+	// every source of what plays.
+	const { seriesContainerId, sortedEpisodes, availableSources } = useMemo(
+		() => playerEpisodes(activeChannel, channels, seriesEpisodes),
+		[activeChannel, channels, seriesEpisodes]
+	);
 
 	// Match by id first: the URL changes when the user switches source.
 	const currentEpIdx = useMemo(() => {
@@ -1139,19 +1122,6 @@ export const PlayerView = () => {
 		() => episodeNeighbors(sortedEpisodes, currentEpIdx),
 		[sortedEpisodes, currentEpIdx]
 	);
-
-	// Every stream URL for the current item: its own sources plus, for series,
-	// duplicate entries of the same episode elsewhere in the episode list.
-	const availableSources = useMemo(() => {
-		if (!activeChannel) return [];
-		const urls = [...channelSources(activeChannel)];
-		if (activeChannel.contentType === "series") {
-			for (const ep of sortedEpisodes) {
-				if (isSameEpisode(ep, activeChannel)) urls.push(...channelSources(ep));
-			}
-		}
-		return [...new Set(urls)];
-	}, [activeChannel, sortedEpisodes]);
 
 	/** Switch the current item to another source, keeping the playback position. */
 	const switchSource = useCallback(
@@ -1387,6 +1357,21 @@ export const PlayerView = () => {
 	/** Plays `item` of the other device's catalog there. */
 	const playOn = (device: PlaybackDestination, item: CatalogItem) =>
 		void device.load(remoteItem(item)).catch(remoteFailed);
+	// The episodes and sources of what the other device plays, from its library.
+	const remoteInfo = useMemo(
+		() => playerEpisodes(remotePlaying.channel, remotePlaying.channels, remotePlaying.episodes),
+		[remotePlaying.channel, remotePlaying.channels, remotePlaying.episodes]
+	);
+	/** Plays `channel` of the other device's library on `device`, from `startAt`. */
+	const playRemote = (device: PlaybackDestination, channel: Channel, startAt?: number) =>
+		void device
+			.load(remotePlaybackItem(channel, channel.name), { startAt })
+			.catch(remoteFailed);
+	/** Plays the source `url` of `channel`, which `device` plays, from where it is. */
+	const switchRemoteSource = (device: PlaybackDestination, channel: Channel, url: string) => {
+		const at = resumePoint(device.getState(), device.capabilities, performance.now());
+		playRemote(device, { ...channel, url }, at > 0 ? at : undefined);
+	};
 	// The episodes around the one that plays, which the controls, a TV's view
 	// and the keys go to: another Cinette device's, from its catalog, or this
 	// player's.
@@ -1527,7 +1512,9 @@ export const PlayerView = () => {
 			// next or previous episode goes where the controls send it, there too.
 			const tv = tvRef.current;
 			const episode = action.type === "nextEpisode" || action.type === "prevEpisode";
-			if (tv && !episode) {
+			// Another Cinette device's item has its info here, as this device's own does.
+			const info = action.type === "toggleInfo" && tv?.kind === "cinette";
+			if (tv && !episode && !info) {
 				const key = airplayKey(action, tv.getState(), tv.capabilities, performance.now());
 				const failed = (seeking: boolean) => (error: unknown) =>
 					reportFailureRef.current(error, seeking);
@@ -1711,8 +1698,6 @@ export const PlayerView = () => {
 		if (!autoplayNext() && remote && !controlledRef.current) handleStopRef.current();
 	}, [mpv.state, loadedUrl, autoplayNext, remote, controlledRef, handleStopRef]);
 
-	// --- Info drawer episode source ---
-	const episodesForDrawer = sortedEpisodes.length > 0 ? sortedEpisodes : localSeriesEpisodes;
 	const showTitleForDrawer = activeChannel ? seriesTitleOf(activeChannel) : "";
 
 	const tvBarVisible =
@@ -1968,6 +1953,13 @@ export const PlayerView = () => {
 			label="Cinette device"
 			icon={MonitorSmartphone}
 			{...episodes}
+			onInfo={hasInfo ? () => setShowInfoDrawer(true) : undefined}
+			{...(detailsChannel && {
+				sources: remoteInfo.availableSources,
+				currentSource: detailsChannel.url,
+				onSelectSource: (url: string) =>
+					switchRemoteSource(remoteLink.destination, detailsChannel, url),
+			})}
 			// It stops there, and this page goes back to that device's catalog.
 			onStop={() =>
 				void remoteLink.destination.stop().then(() => navigate("/"), remoteFailed)
@@ -2398,7 +2390,7 @@ export const PlayerView = () => {
 				<TvPlayerInfo
 					channel={activeChannel}
 					show={{ name: showTitleForDrawer, id: seriesContainerId }}
-					episodes={episodesForDrawer}
+					episodes={sortedEpisodes}
 					omdbData={prefetchedOmdbData}
 					whatsonData={prefetchedWhatsonData}
 					onPlay={playFromInfo}
@@ -2408,36 +2400,37 @@ export const PlayerView = () => {
 
 			{!remote &&
 				showInfoDrawer &&
-				activeChannel &&
-				activeChannel.contentType === "series" && (
-					<SeriesDetailModal
-						showTitle={showTitleForDrawer}
-						episodes={episodesForDrawer}
+				detailsChannel &&
+				(remoteLink ? (
+					// The other device's library, which has no downloads here.
+					<LibraryProvider value={{ source: remotePlaying.source }}>
+						<NoDownloadsProvider>
+							<PlayerInfo
+								channel={detailsChannel}
+								episodes={remoteInfo.sortedEpisodes}
+								seriesChannelId={remoteInfo.seriesContainerId}
+								onClose={() => setShowInfoDrawer(false)}
+								onSwitchSource={(url) =>
+									switchRemoteSource(remoteLink.destination, detailsChannel, url)
+								}
+								onPlay={(channel) => playRemote(remoteLink.destination, channel)}
+								prefetchedOmdbData={prefetchedOmdbData}
+								prefetchedWhatsonData={prefetchedWhatsonData}
+							/>
+						</NoDownloadsProvider>
+					</LibraryProvider>
+				) : (
+					<PlayerInfo
+						channel={detailsChannel}
+						episodes={sortedEpisodes}
 						seriesChannelId={seriesContainerId}
 						onClose={() => setShowInfoDrawer(false)}
-						currentUrl={activeChannel.url}
-						onPlay={playFromInfo}
+						onSwitchSource={switchSource}
+						onPlay={playEpisode}
 						prefetchedOmdbData={prefetchedOmdbData}
 						prefetchedWhatsonData={prefetchedWhatsonData}
 					/>
-				)}
-
-			{!remote &&
-				showInfoDrawer &&
-				activeChannel &&
-				activeChannel.contentType === "movie" && (
-					<MovieInfoDrawer
-						movie={activeChannel}
-						onClose={() => setShowInfoDrawer(false)}
-						onPlay={playFromInfo}
-						prefetchedOmdbData={prefetchedOmdbData}
-						prefetchedWhatsonData={prefetchedWhatsonData}
-					/>
-				)}
-
-			{!remote && showInfoDrawer && activeChannel && activeChannel.contentType === "live" && (
-				<LiveInfoDrawer channel={activeChannel} onClose={() => setShowInfoDrawer(false)} />
-			)}
+				))}
 
 			{showShortcuts && (
 				<ShortcutsOverlay skip={skip} onClose={() => setShowShortcuts(false)} />

@@ -42,6 +42,10 @@ pub struct CatalogItem {
     /// episodes, and never a URL. Older targets leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub series_id: Option<String>,
+    /// Which of its sources plays, counted from 0, in a target's state.
+    /// Older targets leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<u32>,
 }
 
 impl CatalogItem {
@@ -64,6 +68,7 @@ impl CatalogItem {
             episode: channel.episode,
             now_playing: None,
             series_id: None,
+            source: None,
         }
     }
 }

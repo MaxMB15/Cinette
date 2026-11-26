@@ -232,6 +232,25 @@ describe("DestinationView", () => {
 		expect(onNextEpisode).toHaveBeenCalled();
 	});
 
+	it("opens the info of what plays there", () => {
+		const onInfo = vi.fn();
+		show(state(), capabilities(), { onInfo });
+		fireEvent.click(screen.getByRole("button", { name: "Channel info" }));
+		expect(onInfo).toHaveBeenCalledOnce();
+	});
+
+	it("plays another source of what plays there", () => {
+		const onSelectSource = vi.fn();
+		show(state(), capabilities(), {
+			sources: ["cinette-remote:m1", "cinette-remote:m1#1"],
+			currentSource: "cinette-remote:m1",
+			onSelectSource,
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Source" }));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /^Source 2/ }));
+		expect(onSelectSource).toHaveBeenCalledWith("cinette-remote:m1#1");
+	});
+
 	it("plays here from where it is, or from the start for live", () => {
 		const { on } = show();
 		fireEvent.click(screen.getByRole("button", { name: /^Play here from 10:0/ }));

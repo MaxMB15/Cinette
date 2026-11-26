@@ -116,6 +116,21 @@ describe("useRemoteItem", () => {
 		expect(result.current.channel?.id).toBe("m1");
 	});
 
+	it("gives the movie the URL of the source the device plays", () => {
+		const client = createTestQueryClient();
+		const versions = remote("m2", { sources: [`${REMOTE_URL}m2#1`] });
+		client.setQueryData(channelsQuery(remoteSource(4)).queryKey, [versions]);
+		const link = linkPlaying({ ...item("m2"), source: 1 });
+		const { result } = renderHook(() => useRemoteItem(link), { wrapper: wrapperFor(client) });
+		expect(result.current.channel).toEqual({
+			...versions,
+			url: `${REMOTE_URL}m2#1`,
+			sourceList: [`${REMOTE_URL}m2`, `${REMOTE_URL}m2#1`],
+		});
+		link.plays(item("m2"));
+		expect(result.current.channel).toBe(versions);
+	});
+
 	it("uses the library the channel screens loaded", () => {
 		const client = createTestQueryClient();
 		const loaded = [remote("m2", { name: "Loaded" })];
