@@ -79,6 +79,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::mpv_set_sub_delay,
             commands::mpv_set_media_info,
             commands::mpv_set_skip_intervals,
+            commands::mpv_set_speed,
             airplay::airplay_set_detection,
             airplay::airplay_choose,
             airplay::airplay_get_route,

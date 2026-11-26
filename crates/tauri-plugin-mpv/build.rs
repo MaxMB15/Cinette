@@ -19,6 +19,7 @@ const COMMANDS: &[&str] = &[
     "mpv_set_sub_delay",
     "mpv_set_media_info",
     "mpv_set_skip_intervals",
+    "mpv_set_speed",
     "airplay_set_detection",
     "airplay_choose",
     "airplay_get_route",

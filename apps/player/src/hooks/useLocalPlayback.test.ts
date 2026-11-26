@@ -21,6 +21,7 @@ const mpvState = (over: Partial<PolledMpvState> = {}): PolledMpvState => ({
 	waiting: false,
 	fallbackActive: false,
 	tracks: [],
+	buffered: null,
 	positionAt: 0,
 	...over,
 });

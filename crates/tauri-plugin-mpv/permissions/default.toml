@@ -18,6 +18,7 @@ permissions = [
     "allow-mpv-set-sub-delay",
     "allow-mpv-set-media-info",
     "allow-mpv-set-skip-intervals",
+    "allow-mpv-set-speed",
     "allow-airplay-set-detection",
     "allow-airplay-choose",
     "allow-airplay-get-route",
