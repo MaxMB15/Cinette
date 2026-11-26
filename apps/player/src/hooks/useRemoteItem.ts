@@ -38,6 +38,7 @@ export const useRemoteItem = (link: Pick<Link, "id" | "destination"> | null): Re
 	const source = link ? remoteSource(link.id) : LOCAL;
 	const ref = item?.ref;
 	const seriesId = item?.seriesId;
+	const place = item?.source ?? 0;
 	const { data: channels = NONE } = useQuery({
 		...channelsQuery(source),
 		enabled: ref !== undefined,
@@ -54,7 +55,6 @@ export const useRemoteItem = (link: Pick<Link, "id" | "destination"> | null): Re
 	if (source === LOCAL || ref === undefined) return NOTHING;
 	const playing = (c: Channel) => remoteItemId(c) === ref;
 	const channel = channels.find(playing) ?? (seriesId ? episodes.find(playing) : undefined);
-	const place = item?.source ?? 0;
 	return {
 		source,
 		channel:
