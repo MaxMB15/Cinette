@@ -90,6 +90,7 @@ pub(crate) fn playing(id: &str, position: f64) -> PlaybackSnapshot {
             subtitles: true,
             audio_tracks: true,
             resume_at: true,
+            external_subtitles: true,
         },
         ..PlaybackSnapshot::default()
     }

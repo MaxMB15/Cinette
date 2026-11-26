@@ -11,7 +11,7 @@ import {
 	type ComponentProps,
 	type ReactNode,
 } from "react";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
 	MemoryRouter,
 	Route,
@@ -63,7 +63,12 @@ import { makeEpisode, makeMovie, makeNewsChannel, makeOmdb } from "@/test/detail
 import { deferred } from "@/test/deferred";
 import { installPointerEvent } from "@/test/pointer-event";
 import { makeSegment } from "@/test/segments";
-import { fakeDestination, playbackCapabilities, playbackState } from "@/test/destination-fixtures";
+import {
+	fakeDestination,
+	mpvTrack,
+	playbackCapabilities,
+	playbackState,
+} from "@/test/destination-fixtures";
 import { getMountedPlayer } from "@/lib/remote-target";
 import { nowPlaying } from "@/lib/now-playing";
 import { setZapList } from "@/lib/tv-zap";
@@ -429,11 +434,27 @@ vi.mock("./SubtitlePicker", () => ({
 	SubtitlePicker: (props: ComponentProps<typeof SubtitlePicker>) => (
 		<div role="dialog" aria-label="Subtitle picker">
 			<p>
-				Looking up {props.imdbId} season {props.season ?? "none"} episode{" "}
+				Looking up {props.imdbId ?? "nothing"} season {props.season ?? "none"} episode{" "}
 				{props.episode ?? "none"}
 			</p>
+			<p>Shown {props.elsewhere ? "elsewhere" : "here"}</p>
 			<input aria-label="Search subtitles" />
 			<p>Current subtitle {props.currentSelectedEntry?.fileId ?? "none"}</p>
+			{props.embedded?.tracks.map((track) => (
+				<button
+					key={track.id}
+					type="button"
+					aria-pressed={props.embedded!.selected === track.id}
+					onClick={() => props.embedded!.onSelect(track.id)}
+				>
+					Track {track.label}
+				</button>
+			))}
+			{props.embedded && (
+				<button type="button" onClick={() => props.embedded!.onSelect(null)}>
+					No track
+				</button>
+			)}
 			<button type="button" onClick={() => pickEnglish(props)}>
 				Pick English
 			</button>
@@ -5291,6 +5312,85 @@ describe("remote control", () => {
 			preference: null,
 		});
 	});
+
+	it("shows the track another device picks as the one in use, and picks another here", async () => {
+		await openItem(lanternKeeper());
+		const tracks = [
+			mpvTrack({ id: 1, title: "English", lang: "eng" }),
+			mpvTrack({ id: 2, title: "Commentary" }),
+			// A file the app added, which isn't one of the video's own.
+			mpvTrack({ id: 3, title: "chosen.srt", external: true, selected: true }),
+		];
+		await setMpv({ state: { ...playing(MOVIE_URL, 2, 3600), tracks } });
+		expect(screen.getByRole("button", { name: "Subtitles" })).not.toHaveClass("text-blue-400");
+
+		await act(() => getMountedPlayer()!.selectSubtitle("2"));
+		await setMpv({
+			state: { tracks: tracks.map((t) => ({ ...t, selected: t.id === 2 })) },
+		});
+		const button = screen.getByRole("button", { name: "Subtitles" });
+		expect(button).toHaveClass("text-blue-400");
+		// The picker lists the video's tracks, without details to search by.
+		fireEvent.click(button);
+		const shown = screen.getByRole("dialog", { name: "Subtitle picker" });
+		expect(shown).toHaveTextContent("Looking up nothing");
+		expect(shown).toHaveTextContent("Shown here");
+		expect(within(shown).getByRole("button", { name: "Track Commentary" })).toHaveAttribute(
+			"aria-pressed",
+			"true"
+		);
+		expect(within(shown).getByRole("button", { name: "Track English" })).toHaveAttribute(
+			"aria-pressed",
+			"false"
+		);
+		expect(within(shown).queryByRole("button", { name: /Downloaded/ })).toBeNull();
+		fakeMpv.actions.selectSubtitle.mockClear();
+		fireEvent.click(within(shown).getByRole("button", { name: "Track English" }));
+		fireEvent.click(within(shown).getByRole("button", { name: "No track" }));
+		await flush();
+		expect(fakeMpv.actions.selectSubtitle.mock.calls).toEqual([[1], [null]]);
+	});
+
+	it("has no subtitles button for a video with no tracks of its own or details", async () => {
+		await openItem(lanternKeeper());
+		await setMpv({
+			state: {
+				...playing(MOVIE_URL, 2, 3600),
+				tracks: [mpvTrack({ id: 3, external: true, selected: true })],
+			},
+		});
+		expect(screen.queryByRole("button", { name: "Subtitles" })).toBeNull();
+		await press("s");
+		expect(screen.queryByRole("dialog", { name: "Subtitle picker" })).toBeNull();
+	});
+
+	it("shows the subtitles another device sends, with their delay, in place of its own", async () => {
+		tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
+		await openItem(lanternKeeper());
+		fireEvent.click(screen.getByRole("button", { name: "Subtitles" }));
+		fireEvent.click(screen.getByRole("button", { name: "Start a download" }));
+		fireEvent.click(screen.getByRole("button", { name: "Close subtitles" }));
+		// Past the cue's end, and inside it with the delay.
+		await setMpv({ state: paused(MOVIE_URL, 5, 3600) });
+		act(() =>
+			getMountedPlayer()!.setExternalSubtitle!({
+				cues: [{ start: 1, end: 4, text: "Hold the light" }],
+				delay: 1.5,
+				name: "Heat",
+				language: "en",
+			})
+		);
+		expect(screen.getByText("Hold the light")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Subtitles" })).toHaveClass("text-blue-400");
+		// mpv's own track goes, and so does a subtitle still downloading here.
+		expect(fakeMpv.actions.selectSubtitle).toHaveBeenCalledExactlyOnceWith(null);
+		expect(picker.pick?.latest()).toBe(false);
+
+		act(() => getMountedPlayer()!.setExternalSubtitle!(null));
+		expect(screen.queryByText("Hold the light")).toBeNull();
+		expect(screen.getByRole("button", { name: "Subtitles" })).not.toHaveClass("text-blue-400");
+		expect(fakeMpv.actions.selectSubtitle).toHaveBeenCalledTimes(1);
+	});
 });
 
 describe("AirPlay", () => {
@@ -5502,14 +5602,33 @@ describe("AirPlay", () => {
 		expect(destination.play).toHaveBeenCalled();
 		fireEvent.keyDown(within(panel).getByRole("slider", { name: "Seek" }), { key: "End" });
 		expect(destination.seek).toHaveBeenCalledWith(5400);
-		fireEvent.change(within(panel).getByRole("combobox", { name: "Subtitles" }), {
-			target: { value: "0" },
-		});
-		expect(destination.selectSubtitle).toHaveBeenCalledWith("0");
-		fireEvent.change(within(panel).getByRole("combobox", { name: "Audio" }), {
-			target: { value: "1" },
-		});
+		fireEvent.click(within(panel).getByRole("button", { name: "Audio" }));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: "Commentary" }));
 		expect(destination.selectAudio).toHaveBeenCalledWith("1");
+		// The TV's own tracks are picked in the subtitle picker. Nothing is
+		// searched for, since AirPlay can't show a downloaded file.
+		fireEvent.click(within(panel).getByRole("button", { name: "Subtitles" }));
+		const picker = screen.getByRole("dialog", { name: "Subtitle picker" });
+		expect(picker).toHaveTextContent("Looking up nothing");
+		expect(picker).toHaveTextContent("Shown elsewhere");
+		fireEvent.click(within(picker).getByRole("button", { name: "Track English" }));
+		expect(destination.selectSubtitle).toHaveBeenCalledWith("0");
+	});
+
+	it("doesn't count subtitles picked here, which the TV can't show", async () => {
+		tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
+		await openItem(lanternKeeper());
+		pickEnglishSubtitles();
+		fireEvent.click(screen.getByRole("button", { name: "Close subtitles" }));
+		act(() => fakeAirPlay.set({ available: true, destination: tv(), state: tvState() }));
+		const panel = screen.getByRole("region", { name: "AirPlay" });
+		const button = within(panel).getByRole("button", { name: "Subtitles" });
+		expect(button).not.toHaveClass("text-blue-400");
+		// A delay has nowhere to go either, and the key opens the TV's tracks.
+		await press("s");
+		fireEvent.click(screen.getByRole("button", { name: "Delay subtitles" }));
+		await flush();
+		expect(screen.getByRole("button", { name: "Track English" })).toBeInTheDocument();
 	});
 
 	it("plays here again from where the TV was", async () => {
@@ -6739,44 +6858,53 @@ describe("Google Cast", () => {
 	});
 });
 
+/** Changes to what another Cinette device reports, down to single capabilities. */
+type SnapshotPatch = Partial<Omit<RemoteSnapshot, "capabilities">> & {
+	capabilities?: Partial<RemoteSnapshot["capabilities"]>;
+};
+
 describe("another Cinette device", () => {
+	/** What the other device reports while it plays `item`, with `patch`. */
+	const snapshot = (
+		item: CatalogItem,
+		{ capabilities, ...patch }: SnapshotPatch = {}
+	): RemoteSnapshot => ({
+		status: "playing",
+		item,
+		position: 30,
+		duration: 0,
+		volume: 55,
+		subtitles: [],
+		subtitleId: null,
+		audio: [],
+		audioId: null,
+		capabilities: {
+			pause: true,
+			seek: false,
+			volume: true,
+			subtitles: false,
+			audioTracks: false,
+			resumeAt: false,
+			externalSubtitles: false,
+			...capabilities,
+		},
+		error: null,
+		...patch,
+	});
+
 	/** A link to the Mac called `name`, playing `item`, a live channel unless
-	 *  given another. */
+	 *  given another. `patch` changes the state it reports. */
 	const linkTo = (
 		phase: LinkPhase = { phase: "connected" },
 		name = "Den Mac",
 		item: CatalogItem = { id: "live-7", name: "News", contentType: "live", group: "UK" },
-		more: Partial<RemoteSnapshot> = {}
+		patch: SnapshotPatch = {}
 	) => {
 		const send = vi.fn<(command: RemoteCommand) => Promise<unknown>>(async () => undefined);
 		const destination = createCinetteDestination("dev1", name, send);
 		destination.setPhase(phase);
 		destination.receive(
-			{
-				epoch: "e1",
-				version: 1,
-				state: {
-					status: "playing",
-					item,
-					position: 30,
-					duration: 0,
-					volume: 55,
-					subtitles: [],
-					subtitleId: null,
-					audio: [],
-					audioId: null,
-					capabilities: {
-						pause: true,
-						seek: false,
-						volume: true,
-						subtitles: false,
-						audioTracks: false,
-						resumeAt: false,
-					},
-					error: null,
-					...more,
-				},
-			},
+			{ epoch: "e1", version: 1, state: snapshot(item, patch) },
 			performance.now()
 		);
 		const link: Link = {
@@ -7204,5 +7332,223 @@ describe("another Cinette device", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Play another movie" }));
 		await flush();
 		expect(screen.getByRole("alert").textContent).toBe("Couldn't reach Den Mac.");
+	});
+
+	describe("its subtitles", () => {
+		/** A movie the other device plays, from its library. */
+		const movie = (id: string, name: string): CatalogItem => ({
+			id,
+			name,
+			contentType: "movie",
+			group: "Films",
+		});
+
+		/** The other device's library, which has both movies. */
+		const library = () =>
+			tauri.remoteLibrary.mockImplementation(
+				async (_link, call) =>
+					(call.name === "channels"
+						? [
+								makeMovie({ id: "m1", name: "Heat" }),
+								makeMovie({ id: "m2", name: "Ronin" }),
+							]
+						: []) as never
+			);
+
+		/** Searches subtitles by these details, as for Heat. */
+		const heatDetails = () => tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
+
+		/** The player, controlling a device that plays Heat and reports `patch`. */
+		const playingHeat = async (patch: SnapshotPatch = {}) => {
+			library();
+			heatDetails();
+			renderPlayer(null);
+			await flush();
+			const linked = linkTo(undefined, undefined, movie("m1", "Heat"), patch);
+			act(() => fakeRemote.set(linked.link));
+			await flush();
+			return linked;
+		};
+
+		/** What sends `cues` with `delay` for Heat to show there. */
+		const shown = (cues: { start: number; end: number; text: string }[], delay = 0) => ({
+			action: "externalSubtitle",
+			itemId: "m1",
+			part: 0,
+			last: true,
+			cues,
+			delay,
+		});
+
+		const lantern = [{ start: 1, end: 4, text: "Mind the lantern" }];
+
+		const subtitlesButton = () => within(panel()!).getByRole("button", { name: "Subtitles" });
+
+		it("searches for what plays there and sends the pick there to show", async () => {
+			const { send } = await playingHeat({ capabilities: { externalSubtitles: true } });
+			// Where the overlay here would show the pick, if it did.
+			await setMpv({ state: paused(MOVIE_URL, 2, 3600) });
+			expect(subtitlesButton()).not.toHaveClass("text-blue-400");
+			fireEvent.click(subtitlesButton());
+			const picker = screen.getByRole("dialog", { name: "Subtitle picker" });
+			expect(picker).toHaveTextContent("Looking up tt9000001");
+			expect(picker).toHaveTextContent("Shown elsewhere");
+
+			fireEvent.click(within(picker).getByRole("button", { name: "Pick English" }));
+			await flush();
+			expect(send).toHaveBeenLastCalledWith(shown(lantern));
+			expect(screen.queryByText("Mind the lantern")).toBeNull();
+			expect(subtitlesButton()).toHaveClass("text-blue-400");
+			// Each change to the delay goes there too, once the last set is in.
+			fireEvent.click(within(picker).getByRole("button", { name: "Delay subtitles" }));
+			await waitFor(() => expect(send).toHaveBeenLastCalledWith(shown(lantern, 1.5)));
+			fireEvent.click(within(picker).getByRole("button", { name: "Pick none" }));
+			await waitFor(() => expect(send).toHaveBeenLastCalledWith(shown([])));
+			expect(subtitlesButton()).not.toHaveClass("text-blue-400");
+		});
+
+		it("leaves what shows there alone as it starts controlling, and keeps no pick here", async () => {
+			heatDetails();
+			await openItem(lanternKeeper());
+			pickEnglishSubtitles();
+			fireEvent.click(screen.getByRole("button", { name: "Close subtitles" }));
+			library();
+			const { link, send } = linkTo(undefined, undefined, movie("m1", "Heat"), {
+				capabilities: { externalSubtitles: true },
+			});
+			act(() => fakeRemote.set(link));
+			await flush();
+			expect(send).not.toHaveBeenCalled();
+			expect(subtitlesButton()).not.toHaveClass("text-blue-400");
+			// A pick for Heat isn't one for the movie that played here.
+			pickEnglishSubtitles();
+			await flush();
+			expect(send).toHaveBeenCalledWith(shown(lantern));
+			await goToPage("/");
+			expect(readSubtitleSession()).toBeNull();
+		});
+
+		it("doesn't bring back subtitles kept here for what plays there", async () => {
+			heatDetails();
+			await openItem(lanternKeeper());
+			pickEnglishSubtitles();
+			await goToPage("/");
+			expect(readSubtitleSession()).toMatchObject({ fileId: 101 });
+			library();
+			const { link, send } = linkTo(undefined, undefined, movie("m1", "Heat"), {
+				capabilities: { externalSubtitles: true },
+			});
+			act(() => fakeRemote.set(link));
+			await goToPage("/player");
+			expect(subtitlesButton()).not.toHaveClass("text-blue-400");
+			fireEvent.click(subtitlesButton());
+			expect(screen.getByText("Current subtitle none")).toBeInTheDocument();
+			expect(send).not.toHaveBeenCalled();
+		});
+
+		it("drops them, and a pick still loading, when something else plays there", async () => {
+			const { link } = await playingHeat({ capabilities: { externalSubtitles: true } });
+			pickEnglishSubtitles();
+			fireEvent.click(screen.getByRole("button", { name: "Start a download" }));
+			const forHeat = picker.pick!;
+			expect(subtitlesButton()).toHaveClass("text-blue-400");
+			act(() =>
+				link.destination.receive(
+					{
+						epoch: "e1",
+						version: 2,
+						state: snapshot(movie("m2", "Ronin"), {
+							capabilities: { externalSubtitles: true },
+						}),
+					},
+					performance.now()
+				)
+			);
+			await flush();
+			expect(subtitlesButton()).not.toHaveClass("text-blue-400");
+			expect(forHeat.latest()).toBe(false);
+			// A pick for Ronin gives way once the link ends.
+			fireEvent.click(subtitlesButton());
+			fireEvent.click(screen.getByRole("button", { name: "Start a download" }));
+			const forRonin = picker.pick!;
+			expect(forRonin.latest()).toBe(true);
+			act(() => fakeRemote.set(null));
+			await flush();
+			expect(forRonin.latest()).toBe(false);
+		});
+
+		it("lists the tracks there, with the one in use, and picks one there", async () => {
+			const { send } = await playingHeat({
+				capabilities: { subtitles: true },
+				subtitles: [
+					{ id: "0", label: "English" },
+					{ id: "1", label: "Commentary" },
+				],
+				subtitleId: "1",
+			});
+			expect(subtitlesButton()).toHaveClass("text-blue-400");
+			await press("s");
+			const picker = screen.getByRole("dialog", { name: "Subtitle picker" });
+			// It found details, but the device can't show a downloaded file.
+			expect(picker).toHaveTextContent("Looking up nothing");
+			expect(
+				within(picker).getByRole("button", { name: "Track Commentary" })
+			).toHaveAttribute("aria-pressed", "true");
+			fireEvent.click(within(picker).getByRole("button", { name: "Track English" }));
+			expect(send).toHaveBeenLastCalledWith({
+				action: "subtitle",
+				itemId: "m1",
+				trackId: "0",
+			});
+			send.mockRejectedValueOnce("link_not_connected");
+			fireEvent.click(within(picker).getByRole("button", { name: "No track" }));
+			await flush();
+			expect(screen.getByRole("alert").textContent).toBe("Couldn't reach Den Mac.");
+		});
+
+		it.each<[string, SnapshotPatch]>([
+			[
+				"tracks it can't pick",
+				{ capabilities: { subtitles: false }, subtitles: [{ id: "0", label: "English" }] },
+			],
+			["no tracks", { capabilities: { subtitles: true } }],
+		])(
+			"has no subtitles button for a device with %s and no downloads to show",
+			async (_, patch) => {
+				await playingHeat(patch);
+				expect(within(panel()!).queryByRole("button", { name: "Subtitles" })).toBeNull();
+				await press("s");
+				expect(screen.queryByRole("dialog", { name: "Subtitle picker" })).toBeNull();
+			}
+		);
+
+		it("loads no subtitles for the next episode for what plays there", async () => {
+			tauri.fetchOmdbData.mockImplementation(async (_id, title) =>
+				title === "Heat" ? lanternOmdb() : showOmdb()
+			);
+			tauri.searchSubtitles.mockResolvedValue({
+				languages: ["en"],
+				entries: [{ fileId: 101, languageCode: "en", format: "srt" }],
+			});
+			await openItem(ep1, { episodes: [ep1, ep2] });
+			pickEnglishSubtitles();
+			fireEvent.click(screen.getByRole("button", { name: "Close subtitles" }));
+			await press("n");
+			expect(tauri.searchSubtitles).toHaveBeenLastCalledWith("tt9000002", 1, 2);
+			library();
+			act(() =>
+				fakeRemote.set(
+					linkTo(undefined, undefined, movie("m1", "Heat"), {
+						capabilities: { externalSubtitles: true },
+					}).link
+				)
+			);
+			await flush();
+			// It has Heat's details, and searches nothing with them.
+			expect(tauri.fetchOmdbData).toHaveBeenLastCalledWith("m1", "Heat", "movie");
+			expect(tauri.searchSubtitles.mock.calls.map(([imdbId]) => imdbId)).toEqual([
+				"tt9000002",
+			]);
+		});
 	});
 });

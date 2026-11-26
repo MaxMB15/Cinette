@@ -10,6 +10,7 @@ import {
 	orderDestinations,
 	positionNow,
 	resumePoint,
+	streamSubtitles,
 	UnsupportedError,
 	type LocalPlayerReport,
 	type DestinationSummary,
@@ -157,6 +158,26 @@ describe("localPlaybackState", () => {
 
 		const none = localPlaybackState(report({}, { tracks: tracks.slice(0, 2) }), channel);
 		expect([none.subtitleId, none.audioId]).toEqual([null, null]);
+	});
+});
+
+describe("streamSubtitles", () => {
+	it("lists the stream's own subtitle tracks and the one in use, without added files", () => {
+		const tracks = [
+			track({ type: "audio", id: 1, lang: "en", selected: true }),
+			track({ id: 1, title: "English SDH", lang: "en" }),
+			track({ id: 2, external: true, selected: true }),
+			track({ id: 3, title: "Commentary" }),
+		];
+		expect(streamSubtitles(tracks)).toEqual({
+			tracks: [
+				{ id: "1", label: "English SDH", language: "en" },
+				{ id: "3", label: "Commentary", language: undefined },
+			],
+			selected: null,
+		});
+		tracks[3] = track({ id: 3, title: "Commentary", selected: true });
+		expect(streamSubtitles(tracks).selected).toBe("3");
 	});
 });
 

@@ -83,6 +83,11 @@ pub const RATE: f64 = 20.0;
 const MAX_ID_BYTES: usize = 256;
 /// The furthest one relative seek can move, in seconds.
 const MAX_SEEK_BY: f64 = 86_400.0;
+/// The most parts one set of subtitles comes in. A part fills at most one
+/// message, so this keeps what a target holds for them small.
+const MAX_SUBTITLE_PARTS: u32 = 64;
+/// The most subtitles can be moved, in seconds either way.
+const MAX_SUBTITLE_DELAY: f64 = 3_600.0;
 
 /// What the platform layer should do.
 #[derive(Debug, Clone, PartialEq)]
@@ -1919,6 +1924,26 @@ pub fn validate(command: &Command, state: &PlaybackSnapshot) -> Result<(), Error
             } else {
                 Err(ErrorCode::NotFound)
             }
+        }
+        Command::ExternalSubtitle {
+            item_id,
+            part,
+            cues,
+            delay,
+            ..
+        } => {
+            let times_ok = cues
+                .iter()
+                .all(|cue| cue.start.is_finite() && cue.end.is_finite());
+            if *part >= MAX_SUBTITLE_PARTS
+                || !times_ok
+                || !delay.is_finite()
+                || delay.abs() > MAX_SUBTITLE_DELAY
+            {
+                return Err(ErrorCode::Invalid);
+            }
+            current(item_id)?;
+            require(caps.external_subtitles)
         }
         Command::Stop => Ok(()),
     }

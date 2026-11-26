@@ -179,6 +179,7 @@ describe("backend commands", () => {
 			subtitles: false,
 			audioTracks: false,
 			resumeAt: false,
+			externalSubtitles: false,
 		},
 		error: null,
 	};

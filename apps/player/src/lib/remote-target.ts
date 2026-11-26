@@ -17,7 +17,7 @@ import type {
 	PlaybackState,
 } from "@/lib/destination";
 import { channelSources, withSource } from "@/lib/sources";
-import type { Channel } from "@/lib/types";
+import type { Channel, SubtitleCue } from "@/lib/types";
 
 /** A command from a controller, as `remote://command` carries it. */
 export type RemoteCommand =
@@ -28,6 +28,16 @@ export type RemoteCommand =
 	| { action: "volume"; value: number }
 	| { action: "subtitle"; itemId: string; trackId: string | null }
 	| { action: "audio"; itemId: string; trackId: string }
+	| {
+			action: "externalSubtitle";
+			itemId: string;
+			/** Part 0 starts them again, and the `last` part shows them. */
+			part: number;
+			last: boolean;
+			cues: SubtitleCue[];
+			/** In seconds. A positive delay shows each cue later. */
+			delay: number;
+	  }
 	| { action: "stop" };
 
 /** What the player answers, for `remote_finish_command`. */
@@ -65,6 +75,8 @@ export interface RemotePlayerState {
 		subtitles: boolean;
 		audioTracks: boolean;
 		resumeAt: boolean;
+		/** Shows the subtitles a controller sends. */
+		externalSubtitles: boolean;
 	};
 	error: PlaybackError["code"] | null;
 }
@@ -114,6 +126,7 @@ export const remotePlayerState = (
 			subtitles: capabilities.subtitles === "select",
 			audioTracks: capabilities.audioTracks,
 			resumeAt: capabilities.resumeAt,
+			externalSubtitles: capabilities.externalSubtitles,
 		},
 		// Only the code: the player's message can hold a stream's address.
 		error: state.error?.code ?? null,
@@ -138,6 +151,7 @@ export const IDLE_REMOTE_STATE: RemotePlayerState = {
 		subtitles: false,
 		audioTracks: false,
 		resumeAt: false,
+		externalSubtitles: false,
 	},
 	error: null,
 };
@@ -179,6 +193,28 @@ const outcomeOf = async (run: () => Promise<void>): Promise<CommandOutcome> => {
 	} catch (e) {
 		return (e as { code?: string } | null)?.code === "unsupported" ? "unsupported" : "failed";
 	}
+};
+
+/** The parts of the subtitles a controller sends, up to the last one. */
+let incoming: { next: number; cues: SubtitleCue[] } | null = null;
+
+/** Takes one part of the subtitles a controller sends, and shows them on
+ *  `player` with the last one. */
+const takeSubtitlePart = (
+	player: PlaybackDestination,
+	command: Extract<RemoteCommand, { action: "externalSubtitle" }>
+): CommandOutcome => {
+	if (!player.setExternalSubtitle) return "unsupported";
+	// A part that doesn't follow the last one means one went missing.
+	const before = command.part === 0 ? [] : incoming?.next === command.part ? incoming.cues : null;
+	if (before === null) return "failed";
+	const cues = before.concat(command.cues);
+	incoming = command.last ? null : { next: command.part + 1, cues };
+	if (command.last)
+		player.setExternalSubtitle(
+			cues.length > 0 ? { cues, delay: command.delay, name: "", language: null } : null
+		);
+	return "ok";
 };
 
 /** Carries out one command on this device's player. */
@@ -233,6 +269,8 @@ export const applyRemoteCommand = async (
 			return outcomeOf(() => player.selectSubtitle(command.trackId));
 		case "audio":
 			return outcomeOf(() => player.selectAudio(command.trackId));
+		case "externalSubtitle":
+			return takeSubtitlePart(player, command);
 	}
 };
 

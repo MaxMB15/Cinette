@@ -432,6 +432,7 @@ describe("usePublishRemoteState", () => {
 				subtitles: false,
 				audioTracks: false,
 				resumeAt: false,
+				externalSubtitles: false,
 			},
 			error: null,
 		});
@@ -498,6 +499,23 @@ describe("usePublishRemoteState", () => {
 		emit("remote://sessions", []);
 		expect(listeners.size, "stops listening when no one is connected").toBe(0);
 		vi.restoreAllMocks();
+	});
+
+	it("says it shows a controller's subtitles only where the player takes them", async () => {
+		const shown = async (destination: PlaybackDestination) => {
+			vi.mocked(remoteSetState).mockClear();
+			vi.mocked(remoteSessions).mockResolvedValueOnce([session(true)]);
+			const view = renderHook(() => usePublishRemoteState(destination, channel));
+			await waitFor(() => expect(remoteSetState).toHaveBeenCalled());
+			view.unmount();
+			return vi.mocked(remoteSetState).mock.calls[0][0].capabilities.externalSubtitles;
+		};
+		const { destination } = fakeDestination();
+		expect(await shown(destination)).toBe(false);
+		const takes = { ...destination, setExternalSubtitle: vi.fn() };
+		expect(await shown(takes)).toBe(true);
+		const capabilities = { ...destination.capabilities, externalSubtitles: false };
+		expect(await shown({ ...takes, capabilities })).toBe(false);
 	});
 
 	it("keeps going when the backend refuses a state", async () => {

@@ -117,6 +117,39 @@ fn a_load_names_a_source_only_where_one_was_picked() {
 }
 
 #[test]
+fn subtitles_from_a_controller_on_the_wire() {
+    let command = Command::ExternalSubtitle {
+        item_id: "m".into(),
+        part: 1,
+        last: false,
+        cues: vec![Cue {
+            start: 1.5,
+            end: 3.0,
+            text: "Hi".into(),
+        }],
+        delay: -0.5,
+    };
+    let value = serde_json::to_value(&command).unwrap();
+    assert_eq!(
+        value,
+        json!({"action": "externalSubtitle", "itemId": "m", "part": 1, "last": false,
+            "cues": [{"start": 1.5, "end": 3.0, "text": "Hi"}], "delay": -0.5})
+    );
+    assert_eq!(serde_json::from_value::<Command>(value).unwrap(), command);
+    // An older target says nothing about them, so it can't show them.
+    let older: Capabilities = serde_json::from_value(json!({"pause": true})).unwrap();
+    assert!(!older.external_subtitles);
+    let newer = Capabilities {
+        external_subtitles: true,
+        ..Capabilities::default()
+    };
+    assert_eq!(
+        serde_json::to_value(newer).unwrap()["externalSubtitles"],
+        true
+    );
+}
+
+#[test]
 fn unknown_fields_are_ignored() {
     let message = decode(&bytes(
         json!({"v": 1, "type": "pending", "expiresIn": 10, "later": true}),

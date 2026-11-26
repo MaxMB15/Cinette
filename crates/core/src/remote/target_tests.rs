@@ -4,7 +4,7 @@
 use super::*;
 use crate::remote::channel::FrameReader;
 use crate::remote::handshake::ControllerHandshake;
-use crate::remote::message::Capabilities;
+use crate::remote::message::{Capabilities, Cue};
 use crate::remote::tests::{hello, item, playing};
 
 fn ms(n: u64) -> Duration {
@@ -129,6 +129,24 @@ fn seek_to(id: &str, to: f64) -> Command {
     }
 }
 
+fn cue(start: f64, end: f64) -> Cue {
+    Cue {
+        start,
+        end,
+        text: "Hello".into(),
+    }
+}
+
+fn subtitle(id: &str, part: u32, cues: Vec<Cue>, delay: f64) -> Command {
+    Command::ExternalSubtitle {
+        item_id: id.into(),
+        part,
+        last: true,
+        cues,
+        delay,
+    }
+}
+
 #[test]
 fn commands_for_the_current_item_pass() {
     let state = playing("m", 10.0);
@@ -170,6 +188,9 @@ fn commands_for_the_current_item_pass() {
             item_id: "m".into(),
             track_id: "1".into(),
         },
+        subtitle("m", 0, vec![cue(0.0, 2.5), cue(3.0, 4.0)], 0.0),
+        subtitle("m", 63, Vec::new(), 3_600.0),
+        subtitle("m", 1, vec![cue(1.0, 2.0)], -3_600.0),
         Command::Stop,
     ] {
         assert_eq!(validate(&command, &state), Ok(()), "{command:?}");
@@ -231,6 +252,13 @@ fn bad_fields_are_invalid() {
         Command::Play {
             item_id: String::new(),
         },
+        subtitle("m", 64, vec![cue(1.0, 2.0)], 0.0),
+        subtitle("m", 0, vec![cue(1.0, 2.0), cue(f64::NAN, 2.0)], 0.0),
+        subtitle("m", 0, vec![cue(1.0, f64::INFINITY)], 0.0),
+        subtitle("m", 0, vec![cue(1.0, 2.0)], f64::NAN),
+        subtitle("m", 0, vec![cue(1.0, 2.0)], 3_600.5),
+        subtitle("m", 0, vec![cue(1.0, 2.0)], -3_600.5),
+        subtitle("", 0, vec![cue(1.0, 2.0)], 0.0),
     ] {
         assert_eq!(
             validate(&command, &state),
@@ -292,6 +320,7 @@ fn commands_for_another_item_are_stale() {
             item_id: "old".into(),
             track_id: "1".into(),
         },
+        subtitle("old", 0, Vec::new(), 0.0),
     ] {
         assert_eq!(
             validate(&command, &state),
@@ -335,6 +364,7 @@ fn what_the_player_cant_do_is_unsupported() {
             item_id: "m".into(),
             track_id: "1".into(),
         },
+        subtitle("m", 0, vec![cue(1.0, 2.0)], 0.0),
     ] {
         assert_eq!(
             validate(&command, &state),

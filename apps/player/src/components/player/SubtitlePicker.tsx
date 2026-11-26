@@ -44,6 +44,8 @@ export const SubtitlePicker = ({
 	onFontFamilyChange,
 	onDelayChange,
 	onSettingsModeChange,
+	elsewhere = false,
+	embedded,
 }: SubtitlePickerProps) => {
 	const {
 		loading,
@@ -54,6 +56,7 @@ export const SubtitlePicker = ({
 		error,
 		handleSelect,
 		handleNone,
+		handleTrack,
 	} = useSubtitleSearch({
 		imdbId,
 		season,
@@ -62,6 +65,8 @@ export const SubtitlePicker = ({
 		startPick,
 		onSubtitleSelected,
 		currentSelectedId,
+		elsewhere,
+		embedded,
 	});
 
 	// ── Local UI state ──────────────────────────────────────────────────────
@@ -183,6 +188,10 @@ export const SubtitlePicker = ({
 		if (e.detail === 0 || !steppedRef.current) stepDelay(direction * getDelayStep(0));
 	};
 
+	const tracks = embedded?.tracks ?? [];
+	const found = !!result?.entries.length;
+	const noneChecked = selectedFileId === null && !embedded?.selected;
+
 	const panelClass =
 		"rounded-xl bg-black/90 backdrop-blur-xs border border-white/10 shadow-2xl text-white text-sm";
 
@@ -208,52 +217,54 @@ export const SubtitlePicker = ({
 
 					<div className="px-3 py-3 space-y-4">
 						{/* Font */}
-						<div className="space-y-2">
-							<div className="text-[10px] uppercase tracking-wide text-white/40 font-medium">
-								Font
-							</div>
-							<select
-								value={subtitleFontFamily}
-								onChange={(e) => onFontFamilyChange?.(e.target.value)}
-								className="w-full bg-white/10 border border-white/10 rounded px-2 py-1 text-xs text-white focus:outline-hidden focus:border-white/30"
-							>
-								{FONT_FAMILIES.map((f) => (
-									<option key={f.value} value={f.value} className="bg-black">
-										{f.label}
-									</option>
-								))}
-							</select>
-							<div className="flex items-center justify-between">
-								<span className="text-[10px] text-white/40">Size</span>
-								<div className="flex items-center gap-2">
-									<button
-										onClick={() =>
-											onFontSizeChange?.(
-												stepSubtitleSize(subtitleFontSize, -1)
-											)
-										}
-										className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
-										aria-label="Smaller subtitles"
-									>
-										A−
-									</button>
-									<span className="text-white/60 text-xs w-10 text-center">
-										{subtitleFontSize}px
-									</span>
-									<button
-										onClick={() =>
-											onFontSizeChange?.(
-												stepSubtitleSize(subtitleFontSize, 1)
-											)
-										}
-										className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white text-sm font-bold"
-										aria-label="Larger subtitles"
-									>
-										A+
-									</button>
+						{!elsewhere && (
+							<div className="space-y-2">
+								<div className="text-[10px] uppercase tracking-wide text-white/40 font-medium">
+									Font
+								</div>
+								<select
+									value={subtitleFontFamily}
+									onChange={(e) => onFontFamilyChange?.(e.target.value)}
+									className="w-full bg-white/10 border border-white/10 rounded px-2 py-1 text-xs text-white focus:outline-hidden focus:border-white/30"
+								>
+									{FONT_FAMILIES.map((f) => (
+										<option key={f.value} value={f.value} className="bg-black">
+											{f.label}
+										</option>
+									))}
+								</select>
+								<div className="flex items-center justify-between">
+									<span className="text-[10px] text-white/40">Size</span>
+									<div className="flex items-center gap-2">
+										<button
+											onClick={() =>
+												onFontSizeChange?.(
+													stepSubtitleSize(subtitleFontSize, -1)
+												)
+											}
+											className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
+											aria-label="Smaller subtitles"
+										>
+											A−
+										</button>
+										<span className="text-white/60 text-xs w-10 text-center">
+											{subtitleFontSize}px
+										</span>
+										<button
+											onClick={() =>
+												onFontSizeChange?.(
+													stepSubtitleSize(subtitleFontSize, 1)
+												)
+											}
+											className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white text-sm font-bold"
+											aria-label="Larger subtitles"
+										>
+											A+
+										</button>
+									</div>
 								</div>
 							</div>
-						</div>
+						)}
 
 						{/* Delay */}
 						<div
@@ -297,18 +308,20 @@ export const SubtitlePicker = ({
 						</div>
 
 						{/* Position */}
-						<div className="space-y-1">
-							<div className="text-[10px] uppercase tracking-wide text-white/40 font-medium">
-								Position
+						{!elsewhere && (
+							<div className="space-y-1">
+								<div className="text-[10px] uppercase tracking-wide text-white/40 font-medium">
+									Position
+								</div>
+								<p className="text-[10px] text-white/40 leading-relaxed">
+									Drag the subtitle text on screen
+									<span className="pointer-coarse:hidden">
+										, or use ↑ ↓ ← → arrow keys to reposition
+									</span>
+									.
+								</p>
 							</div>
-							<p className="text-[10px] text-white/40 leading-relaxed">
-								Drag the subtitle text on screen
-								<span className="pointer-coarse:hidden">
-									, or use ↑ ↓ ← → arrow keys to reposition
-								</span>
-								.
-							</p>
-						</div>
+						)}
 					</div>
 				</div>
 			)}
@@ -328,16 +341,19 @@ export const SubtitlePicker = ({
 						Subtitles
 					</span>
 					<div className="flex items-center gap-1">
-						<button
-							onClick={() => setShowSettings((v) => !v)}
-							className={cn(
-								"p-1 rounded text-white/50 hover:text-white hover:bg-white/10",
-								showSettings && "text-white bg-white/10"
-							)}
-							aria-label="Subtitle settings"
-						>
-							<Settings className="h-4 w-4" />
-						</button>
+						{/* The settings are for a downloaded file. */}
+						{imdbId !== null && (
+							<button
+								onClick={() => setShowSettings((v) => !v)}
+								className={cn(
+									"p-1 rounded text-white/50 hover:text-white hover:bg-white/10",
+									showSettings && "text-white bg-white/10"
+								)}
+								aria-label="Subtitle settings"
+							>
+								<Settings className="h-4 w-4" />
+							</button>
+						)}
 						<button
 							onClick={onClose}
 							className="p-1 rounded text-white/50 hover:text-white hover:bg-white/10"
@@ -348,20 +364,8 @@ export const SubtitlePicker = ({
 					</div>
 				</div>
 
-				{/* Search loading */}
-				{loading && (
-					<div className="flex items-center gap-2 p-3 text-white/60">
-						<LoaderCircle className="h-4 w-4 animate-spin" />
-						<span>Searching…</span>
-					</div>
-				)}
-
-				{!loading && !result?.entries.length && (
-					<div className="p-3 text-white/50 text-xs">No subtitles found</div>
-				)}
-
 				{/* Subtitle list */}
-				{!loading && result && result.entries.length > 0 && (
+				{(tracks.length > 0 || found) && (
 					<div className="p-1">
 						{/* Pinned active subtitle (at very top) */}
 						{selectedFileId !== null && currentSelectedEntry && (
@@ -387,16 +391,44 @@ export const SubtitlePicker = ({
 							onClick={handleNone}
 							className={cn(
 								"w-full text-left px-3 py-1.5 rounded-lg text-xs hover:bg-white/10 flex items-center gap-1.5",
-								selectedFileId === null && "text-white font-medium"
+								noneChecked && "text-white font-medium"
 							)}
 						>
-							{selectedFileId === null ? (
+							{noneChecked ? (
 								<Check className="h-3 w-3 shrink-0" />
 							) : (
 								<span className="w-3 shrink-0" />
 							)}
 							None
 						</button>
+
+						{/* The video's own tracks */}
+						{tracks.length > 0 && (
+							<div>
+								<div className="px-3 py-1 text-[10px] uppercase tracking-wide text-white/40 font-medium mt-1">
+									In the video
+								</div>
+								{tracks.map((track) => (
+									<button
+										key={track.id}
+										onClick={() => handleTrack(track.id)}
+										className="w-full text-left px-3 py-1.5 rounded-lg text-xs hover:bg-white/10 flex items-center gap-1.5"
+									>
+										{embedded!.selected === track.id ? (
+											<Check className="h-3 w-3 shrink-0 text-blue-400" />
+										) : (
+											<span className="w-3 shrink-0" />
+										)}
+										<span className="truncate">{track.label}</span>
+										{track.language && (
+											<span className="text-white/30 shrink-0">
+												{track.language}
+											</span>
+										)}
+									</button>
+								))}
+							</div>
+						)}
 
 						{/* Language-grouped entries */}
 						{grouped.map(({ lang, entries }) => (
@@ -429,6 +461,18 @@ export const SubtitlePicker = ({
 							</div>
 						))}
 					</div>
+				)}
+
+				{/* Search loading */}
+				{loading && (
+					<div className="flex items-center gap-2 p-3 text-white/60">
+						<LoaderCircle className="h-4 w-4 animate-spin" />
+						<span>Searching…</span>
+					</div>
+				)}
+
+				{!loading && !found && tracks.length === 0 && (
+					<div className="p-3 text-white/50 text-xs">No subtitles found</div>
 				)}
 
 				{/* Error */}

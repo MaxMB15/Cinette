@@ -241,6 +241,14 @@ pub struct Track {
     pub language: Option<String>,
 }
 
+/// One line of subtitles, shown from `start` to `end` seconds into the item.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Cue {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
 /// What the target's player can do right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -251,6 +259,9 @@ pub struct Capabilities {
     pub subtitles: bool,
     pub audio_tracks: bool,
     pub resume_at: bool,
+    /// Shows the subtitles a controller sends with
+    /// [`Command::ExternalSubtitle`]. Older targets leave it out.
+    pub external_subtitles: bool,
 }
 
 /// The target's playback, as controllers see it.
@@ -330,6 +341,18 @@ pub enum Command {
     Audio {
         item_id: String,
         track_id: String,
+    },
+    /// Shows subtitles the controller downloaded over the item, in place of
+    /// its subtitle track. They come in parts that each fit a message, in
+    /// order: part 0 starts them again, and the part with `last` set shows
+    /// them. No cues at all takes them away. `delay` is in seconds, and a
+    /// positive one shows each cue later.
+    ExternalSubtitle {
+        item_id: String,
+        part: u32,
+        last: bool,
+        cues: Vec<Cue>,
+        delay: f64,
     },
     Stop,
 }

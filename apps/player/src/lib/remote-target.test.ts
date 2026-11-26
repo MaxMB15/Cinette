@@ -180,11 +180,18 @@ describe("remotePlayerState", () => {
 			subtitles: true,
 			audioTracks: true,
 			resumeAt: false,
+			externalSubtitles: true,
 		});
-		const none = { ...caps, volume: "none" as const, subtitles: "none" as const };
+		const none = {
+			...caps,
+			volume: "none" as const,
+			subtitles: "none" as const,
+			externalSubtitles: false,
+		};
 		const remote = remotePlayerState(state(), channel, none, 1_000);
 		expect(remote.capabilities.volume).toBe(false);
 		expect(remote.capabilities.subtitles).toBe(false);
+		expect(remote.capabilities.externalSubtitles).toBe(false);
 		expect(remote.volume, "no volume where it can't be set").toBeNull();
 	});
 
@@ -247,6 +254,7 @@ describe("IDLE_REMOTE_STATE", () => {
 				subtitles: false,
 				audioTracks: false,
 				resumeAt: false,
+				externalSubtitles: false,
 			},
 			error: null,
 		});
@@ -436,6 +444,71 @@ describe("applyRemoteCommand", () => {
 		const player = fakePlayer(state({ status: "playing" }));
 		await applyRemoteCommand({ action: "seek", itemId: channel.id, by: 10 }, target(player));
 		expect(player.seek).toHaveBeenCalledWith(110);
+	});
+
+	describe("subtitles from a controller", () => {
+		const cue = (start: number) => ({ start, end: start + 1, text: `At ${start}` });
+		const part = (
+			n: number,
+			last: boolean,
+			cues: ReturnType<typeof cue>[],
+			delay = 0
+		): RemoteCommand => ({
+			action: "externalSubtitle",
+			itemId: channel.id,
+			part: n,
+			last,
+			cues,
+			delay,
+		});
+		const showing = () => {
+			const player = { ...fakePlayer(), setExternalSubtitle: vi.fn() };
+			return { player, t: target(player) };
+		};
+
+		it("shows them once the last part is in", async () => {
+			const { player, t } = showing();
+			expect(await applyRemoteCommand(part(0, false, [cue(1), cue(2)], 1.5), t)).toBe("ok");
+			expect(await applyRemoteCommand(part(1, false, [cue(3)], 1.5), t)).toBe("ok");
+			expect(player.setExternalSubtitle).not.toHaveBeenCalled();
+			expect(await applyRemoteCommand(part(2, true, [cue(4)], 1.5), t)).toBe("ok");
+			expect(player.setExternalSubtitle).toHaveBeenCalledExactlyOnceWith({
+				cues: [cue(1), cue(2), cue(3), cue(4)],
+				delay: 1.5,
+				name: "",
+				language: null,
+			});
+		});
+
+		it("starts again at part 0, and takes them away with no cues", async () => {
+			const { player, t } = showing();
+			await applyRemoteCommand(part(0, false, [cue(1)]), t);
+			await applyRemoteCommand(part(0, true, [cue(5)], -1), t);
+			expect(player.setExternalSubtitle).toHaveBeenLastCalledWith(
+				expect.objectContaining({ cues: [cue(5)], delay: -1 })
+			);
+			await applyRemoteCommand(part(0, true, []), t);
+			expect(player.setExternalSubtitle).toHaveBeenLastCalledWith(null);
+		});
+
+		it("fails a part that doesn't follow the one before", async () => {
+			const { player, t } = showing();
+			await applyRemoteCommand(part(0, false, [cue(1)]), t);
+			expect(await applyRemoteCommand(part(2, true, [cue(3)]), t)).toBe("failed");
+			await applyRemoteCommand(part(0, true, [cue(1)]), t);
+			expect(
+				await applyRemoteCommand(part(1, true, [cue(2)]), t),
+				"the last part ended them"
+			).toBe("failed");
+			expect(player.setExternalSubtitle).toHaveBeenCalledTimes(1);
+		});
+
+		it("says unsupported where the player can't show them", async () => {
+			const player = fakePlayer();
+			expect(await applyRemoteCommand(part(0, true, [cue(1)]), target(player))).toBe(
+				"unsupported"
+			);
+		});
 	});
 
 	it("says unsupported when the player rejects with that code", async () => {

@@ -371,6 +371,72 @@ describe("Controls source menu", () => {
 	});
 });
 
+describe("Controls audio menu", () => {
+	const audioTracks = [
+		{ id: "a1", label: "English 5.1", language: "eng" },
+		{ id: "a2", label: "Commentary" },
+	];
+	const audioButton = () => screen.getByRole("button", { name: "Audio" });
+
+	it("offers a choice only with two or more tracks and a way to switch", () => {
+		const view = renderControls({ onSelectAudio: vi.fn() });
+		expect(screen.queryByRole("button", { name: "Audio" })).toBeNull();
+		view.rerender({ audioTracks: [audioTracks[0]] });
+		expect(screen.queryByRole("button", { name: "Audio" })).toBeNull();
+		view.rerender({ audioTracks });
+		expect(audioButton()).toBeInTheDocument();
+		view.rerender({ onSelectAudio: undefined });
+		expect(screen.queryByRole("button", { name: "Audio" })).toBeNull();
+	});
+
+	it("lists the tracks with their language and marks the one playing", () => {
+		renderControls({ audioTracks, audioId: "a2", onSelectAudio: vi.fn() });
+		fireEvent.click(audioButton());
+		expect(screen.getByRole("menu")).toHaveTextContent(/^Audio/);
+		const [first, second] = screen.getAllByRole("menuitemradio");
+		expect(first).toHaveTextContent("English 5.1eng");
+		expect(first).toHaveAttribute("aria-checked", "false");
+		expect(second).toHaveTextContent(/^Commentary$/);
+		expect(second).toHaveAttribute("aria-checked", "true");
+	});
+
+	it("switches to the chosen track, but not to the one playing", () => {
+		const onSelectAudio = vi.fn();
+		renderControls({ audioTracks, audioId: "a1", onSelectAudio });
+		fireEvent.click(audioButton());
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /^English/ }));
+		expect(onSelectAudio).not.toHaveBeenCalled();
+		expect(screen.queryByRole("menu")).toBeNull();
+		fireEvent.click(audioButton());
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /^Commentary/ }));
+		expect(onSelectAudio).toHaveBeenCalledTimes(1);
+		expect(onSelectAudio).toHaveBeenCalledWith("a2");
+		expect(screen.queryByRole("menu")).toBeNull();
+	});
+
+	it("keeps one menu open at a time and closes it as the controls hide", () => {
+		const sources = ["http://main.example.com/a.m3u8", "http://backup.example.com/a.ts"];
+		const view = renderControls({
+			sources,
+			onSelectSource: vi.fn(),
+			audioTracks,
+			onSelectAudio: vi.fn(),
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Source" }));
+		fireEvent.click(audioButton());
+		expect(screen.getAllByRole("menu")).toHaveLength(1);
+		expect(screen.getByRole("button", { name: "Source" })).toHaveAttribute(
+			"aria-expanded",
+			"false"
+		);
+		expect(audioButton()).toHaveAttribute("aria-expanded", "true");
+		view.rerender({ visible: false });
+		expect(screen.queryByRole("menu")).toBeNull();
+		view.rerender({ visible: true });
+		expect(audioButton()).toHaveAttribute("aria-expanded", "false");
+	});
+});
+
 describe("Controls seek bar", () => {
 	const renderSeekBar = (overrides: Partial<PlayerState> = {}) => {
 		const onSeek = vi.fn();

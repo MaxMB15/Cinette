@@ -164,10 +164,14 @@ const useSendRemoteState = (player: PlaybackDestination, channel: Channel | null
 	useEffect(() => {
 		if (!connected) return;
 		const send = (state: ReturnType<PlaybackDestination["getState"]>) => {
+			const { capabilities } = player;
+			// Only a player that takes them shows the subtitles a controller sends.
+			const shows =
+				capabilities.externalSubtitles && player.setExternalSubtitle !== undefined;
 			const remote = remotePlayerState(
 				state,
 				channelRef.current,
-				player.capabilities,
+				{ ...capabilities, externalSubtitles: shows },
 				performance.now()
 			);
 			remoteSetState(remote).catch(() => {});

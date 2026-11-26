@@ -241,11 +241,11 @@ export type AirPlayKey =
 	| { kind: "seek"; to: number }
 	/** The TV's volume, from 0 to 100. */
 	| { kind: "volume"; to: number }
-	/** The player handles it as usual: full screen, the shortcut list, Escape. */
+	/** The player handles it as usual: full screen, the shortcut list, Escape,
+	 *  and the subtitle picker, which picks them for the TV. */
 	| { kind: "pass" }
 	/** Nothing: a TV whose volume this device can't set keeps it, and
-	 *  episodes, subtitles and the info sheet would start or change playback
-	 *  here. */
+	 *  episodes and the info sheet would start or change playback here. */
 	| { kind: "ignore" };
 
 /** What `action` does while AirPlay plays `state`. Nothing starts here, so
@@ -280,6 +280,7 @@ export const airplayKey = (
 				: { kind: "ignore" };
 		case "toggleFullscreen":
 		case "toggleShortcuts":
+		case "toggleSubtitles":
 		case "escape":
 			return { kind: "pass" };
 		default:

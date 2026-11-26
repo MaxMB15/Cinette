@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useRef, useState, type ComponentProps } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { useSubtitleNudge } from "@/hooks/useSubtitleNudge";
@@ -384,6 +384,8 @@ describe("SubtitlePicker search and selection", () => {
 		expect(await screen.findByText("en (2)")).toBeInTheDocument();
 		expect(screen.getByText("nl (1)")).toBeInTheDocument();
 		expect(screen.queryByText("Searching…")).toBeNull();
+		// The video has no tracks of its own here.
+		expect(screen.queryByText("In the video")).toBeNull();
 		expect(entryButton("Sintel.2010.720p")).toHaveTextContent(".srt");
 		// A subtitle without a release name goes by its file id.
 		expect(entryButton("Subtitle 12")).toHaveTextContent(".vtt");
@@ -483,7 +485,12 @@ describe("SubtitlePicker search and selection", () => {
 	});
 
 	it("shows subtitles it can read even when the player can't add them", async () => {
-		tauri.mpvSubAdd.mockRejectedValue(new Error("no mpv instance"));
+		let added!: Promise<void>;
+		tauri.mpvSubAdd.mockImplementation(() => {
+			added = Promise.reject(new Error("no mpv instance"));
+			vi.spyOn(added, "catch");
+			return added;
+		});
 		const { onSubtitleSelected } = renderPicker();
 		await screen.findByText("en (2)");
 
@@ -492,6 +499,8 @@ describe("SubtitlePicker search and selection", () => {
 			expect(onSubtitleSelected).toHaveBeenCalledExactlyOnceWith(21, CUES, dutch, 0)
 		);
 		expect(screen.queryByText("Failed to load subtitle. Try another.")).not.toBeInTheDocument();
+		// The failed add is handled, so it isn't left as an unhandled rejection.
+		expect(added.catch).toHaveBeenCalledOnce();
 	});
 
 	it("shows a spinner on the subtitle loading and holds the others until it's done", async () => {
@@ -849,6 +858,186 @@ describe("SubtitlePicker search and selection", () => {
 	});
 });
 
+describe("SubtitlePicker for another device", () => {
+	const tracks = {
+		tracks: [
+			{ id: "s1", label: "English", language: "eng" },
+			{ id: "s2", label: "Commentary" },
+		],
+		selected: null,
+		onSelect: vi.fn(),
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		tauri.searchSubtitles.mockResolvedValue(found);
+		tauri.downloadSubtitle.mockImplementation(async (id) => `/subs/${id}.srt`);
+		tauri.readSubtitleFile.mockResolvedValue(SRT);
+		tauri.mpvSubAdd.mockResolvedValue();
+		tauri.mpvSubRemove.mockResolvedValue();
+	});
+
+	afterEach(() => {
+		cleanup();
+		vi.clearAllMocks();
+		tauri.searchSubtitles.mockImplementation(pendingSearch);
+	});
+
+	it("hands a picked subtitle's cues on without adding it to mpv", async () => {
+		const { onSubtitleSelected, onClose, player } = renderPicker({ elsewhere: true });
+		await screen.findByText("en (2)");
+		// Nothing plays here.
+		player.stream = null;
+
+		fireEvent.click(entryButton("Subtitle 12"));
+		await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+		expect(onSubtitleSelected).toHaveBeenCalledExactlyOnceWith(12, CUES, unnamed, 1);
+		expect(tauri.mpvSubAdd).not.toHaveBeenCalled();
+		expect(screen.queryByText(/still starting/)).toBeNull();
+	});
+
+	it("asks for another subtitle when it can't read the cues to hand on", async () => {
+		tauri.readSubtitleFile.mockResolvedValue("[Script Info]\nTitle: Sintel\n");
+		const { onSubtitleSelected, onClose } = renderPicker({ elsewhere: true });
+		await screen.findByText("en (2)");
+
+		fireEvent.click(entryButton("Sintel.NL"));
+		expect(
+			await screen.findByText("Failed to load subtitle. Try another.")
+		).toBeInTheDocument();
+		expect(onSubtitleSelected).not.toHaveBeenCalled();
+		expect(onClose).not.toHaveBeenCalled();
+		expect(tauri.mpvSubAdd).not.toHaveBeenCalled();
+		// The list is free for another pick.
+		expect(entryButton("Sintel.2010.720p")).toBeEnabled();
+	});
+
+	it("drops a subtitle that finishes loading after another pick", async () => {
+		const download = deferred<string>();
+		tauri.downloadSubtitle.mockReturnValue(download.promise);
+		tauri.readSubtitleFile.mockResolvedValue("[Script Info]\nTitle: Sintel\n");
+		const { onSubtitleSelected, onClose, player } = renderPicker({ elsewhere: true });
+		await screen.findByText("en (2)");
+
+		fireEvent.click(entryButton("Sintel.2010.720p"));
+		await act(async () => {});
+		player.startPick();
+		await act(async () => download.resolve("/subs/11.srt"));
+		expect(onSubtitleSelected).not.toHaveBeenCalled();
+		expect(onClose).not.toHaveBeenCalled();
+		expect(screen.queryByText("Failed to load subtitle. Try another.")).toBeNull();
+	});
+
+	it("turns subtitles off without asking mpv", async () => {
+		const { onSubtitleSelected } = renderPicker({
+			elsewhere: true,
+			currentSelectedId: 12,
+			currentSelectedEntry: unnamed,
+		});
+		await screen.findByText("en (2)");
+
+		fireEvent.click(entryButton("None"));
+		expect(onSubtitleSelected).toHaveBeenCalledExactlyOnceWith(null, [], null, undefined);
+		expect(tauri.mpvSubRemove).not.toHaveBeenCalled();
+	});
+
+	it("has only the delay in its settings", () => {
+		renderPicker({ elsewhere: true });
+		openSettings();
+		expect(screen.getByRole("button", { name: "Increase subtitle delay" })).toBeInTheDocument();
+		expect(screen.queryByText("Font")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Larger subtitles" })).toBeNull();
+		expect(screen.queryByText("Position")).toBeNull();
+	});
+
+	it("lists the video's own tracks above the downloaded ones, and picks one there", async () => {
+		const onSelect = vi.fn();
+		const { onSubtitleSelected, onClose } = renderPicker({
+			elsewhere: true,
+			embedded: { ...tracks, selected: "s2", onSelect },
+		});
+		await screen.findByText("en (2)");
+		const english = entryButton("English");
+		expect(within(english).getByText("eng")).toBeInTheDocument();
+		expect(
+			english.compareDocumentPosition(entryButton("Sintel.2010.720p")) &
+				Node.DOCUMENT_POSITION_FOLLOWING
+		).toBeTruthy();
+		expect(hasCheck(entryButton("Commentary"))).toBe(true);
+		expect(hasCheck(english)).toBe(false);
+		expect(hasCheck(entryButton("None"))).toBe(false);
+
+		fireEvent.click(english);
+		expect(onSelect).toHaveBeenCalledExactlyOnceWith("s1");
+		// The file picked before goes.
+		expect(onSubtitleSelected).toHaveBeenCalledExactlyOnceWith(null, [], null, undefined);
+		expect(tauri.mpvSubRemove).not.toHaveBeenCalled();
+		expect(onClose).toHaveBeenCalledOnce();
+	});
+
+	it("drops a subtitle still downloading when a track is picked", async () => {
+		const download = deferred<string>();
+		tauri.downloadSubtitle.mockReturnValue(download.promise);
+		const onSelect = vi.fn();
+		const { onSubtitleSelected } = renderPicker({
+			elsewhere: true,
+			embedded: { ...tracks, onSelect },
+		});
+		await screen.findByText("en (2)");
+
+		fireEvent.click(entryButton("Sintel.2010.720p"));
+		fireEvent.click(entryButton("Commentary"));
+		await act(async () => download.resolve("/subs/11.srt"));
+		expect(onSelect).toHaveBeenCalledExactlyOnceWith("s2");
+		expect(onSubtitleSelected).toHaveBeenCalledExactlyOnceWith(null, [], null, undefined);
+	});
+
+	it("turns the video's track off with None, and leaves it alone when none shows", async () => {
+		const onSelect = vi.fn();
+		const { onClose } = renderPicker({
+			elsewhere: true,
+			embedded: { ...tracks, selected: "s1", onSelect },
+		});
+		await screen.findByText("en (2)");
+		fireEvent.click(entryButton("None"));
+		expect(onSelect).toHaveBeenCalledExactlyOnceWith(null);
+		expect(onClose).not.toHaveBeenCalled();
+		cleanup();
+
+		renderPicker({ elsewhere: true, embedded: { ...tracks, onSelect } });
+		await screen.findByText("en (2)");
+		expect(hasCheck(entryButton("None"))).toBe(true);
+		fireEvent.click(entryButton("None"));
+		expect(onSelect).toHaveBeenCalledOnce();
+	});
+
+	it("shows the tracks while the search runs", () => {
+		tauri.searchSubtitles.mockImplementation(pendingSearch);
+		renderPicker({ elsewhere: true, embedded: tracks });
+		expect(screen.getByText("Searching…")).toBeInTheDocument();
+		expect(entryButton("English")).toBeInTheDocument();
+		expect(screen.queryByText("No subtitles found")).toBeNull();
+	});
+
+	it("lists only the tracks with nothing to search for", () => {
+		renderPicker({ imdbId: null, elsewhere: true, embedded: tracks });
+		expect(screen.getByText("In the video")).toBeInTheDocument();
+		expect(hasCheck(entryButton("None"))).toBe(true);
+		expect(screen.queryByText("Searching…")).toBeNull();
+		expect(screen.queryByText("No subtitles found")).toBeNull();
+		expect(tauri.searchSubtitles).not.toHaveBeenCalled();
+		// The settings are for a downloaded file.
+		expect(screen.queryByRole("button", { name: "Subtitle settings" })).toBeNull();
+	});
+
+	it("says nothing was found with no tracks and nothing to search for", () => {
+		renderPicker({ imdbId: null, elsewhere: true, embedded: { ...tracks, tracks: [] } });
+		expect(screen.getByText("No subtitles found")).toBeInTheDocument();
+		expect(screen.queryByText("In the video")).toBeNull();
+		expect(screen.queryByRole("button", { name: /None/ })).toBeNull();
+	});
+});
+
 describe("SubtitlePicker settings", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -868,6 +1057,8 @@ describe("SubtitlePicker settings", () => {
 		openSettings();
 		expect(screen.getByText("Subtitle Settings")).toBeInTheDocument();
 		expect(onSettingsModeChange).toHaveBeenLastCalledWith(true);
+		// The subtitles show here, so the settings say how to move them.
+		expect(screen.getByText("Position")).toBeInTheDocument();
 
 		fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
 		expect(screen.queryByText("Subtitle Settings")).toBeNull();
@@ -942,6 +1133,23 @@ describe("SubtitlePicker settings", () => {
 
 		window.removeEventListener("error", errors);
 		expect(errors).not.toHaveBeenCalled();
+	});
+
+	it("keeps working without font handlers", () => {
+		const errors = vi.fn();
+		window.addEventListener("error", errors);
+		try {
+			renderPicker();
+			openSettings();
+			fireEvent.change(screen.getByRole("combobox"), {
+				target: { value: "'Courier New', Courier, monospace" },
+			});
+			fireEvent.click(screen.getByRole("button", { name: "Smaller subtitles" }));
+			fireEvent.click(screen.getByRole("button", { name: "Larger subtitles" }));
+			expect(errors).not.toHaveBeenCalled();
+		} finally {
+			window.removeEventListener("error", errors);
+		}
 	});
 
 	it("nudges the delay with the arrow keys only while the pointer is over it", () => {

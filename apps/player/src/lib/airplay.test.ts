@@ -1158,8 +1158,13 @@ describe("airplayKey", () => {
 		).toEqual({ kind: "ignore" });
 	});
 
-	it("leaves full screen, the shortcut list and Escape to the player", () => {
-		for (const type of ["toggleFullscreen", "toggleShortcuts", "escape"] as const)
+	it("leaves full screen, the shortcut list, subtitles and Escape to the player", () => {
+		for (const type of [
+			"toggleFullscreen",
+			"toggleShortcuts",
+			"toggleSubtitles",
+			"escape",
+		] as const)
 			expect(airplayKey({ type }, state, caps)).toEqual({ kind: "pass" });
 	});
 
@@ -1169,7 +1174,6 @@ describe("airplayKey", () => {
 			{ type: "volumeBy", delta: 5 },
 			{ type: "nextEpisode" },
 			{ type: "prevEpisode" },
-			{ type: "toggleSubtitles" },
 			{ type: "toggleInfo" },
 			{ type: "skipSegment" },
 		] as const;
