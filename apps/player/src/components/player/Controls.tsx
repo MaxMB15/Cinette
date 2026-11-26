@@ -16,6 +16,8 @@ import {
 	Layers,
 	Keyboard,
 	Check,
+	AudioLines,
+	type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Menu, MenuItem } from "@/components/ui/menu";
@@ -24,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { formatTime } from "@/lib/format";
 import { leaveSliderKeysToPlayer } from "@/lib/hotkeys";
 import { describeSource } from "@/lib/sources";
+import type { Track } from "@/lib/destination";
 import type { PlayerState } from "@/lib/types";
 import type { SkipIntervals } from "@/lib/player-prefs";
 import { useState, useEffect, useRef } from "react";
@@ -61,6 +64,10 @@ interface ControlsProps {
 	sources?: string[];
 	currentSource?: string | null;
 	onSelectSource?: (url: string) => void;
+	/** The audio tracks to pick from; the picker shows when there are 2+. */
+	audioTracks?: Track[];
+	audioId?: string | null;
+	onSelectAudio?: (id: string) => void;
 	onShortcuts?: () => void;
 	/** False on phones and tablets, where the hardware buttons set the volume. */
 	showVolumeSlider?: boolean;
@@ -91,6 +98,80 @@ interface ControlsProps {
 	onHideWithFocus?: () => void;
 }
 
+interface ChoiceMenuProps {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	/** The button's name and the list's heading. */
+	label: string;
+	icon: LucideIcon;
+	choices: { key: string; title: React.ReactNode; detail?: string | null }[];
+	/** The choice in use, which is checked. */
+	current?: string | null;
+	/** Called with a choice other than the one in use. */
+	onPick: (key: string) => void;
+}
+
+/** A button on the bar that opens a list to pick one of, as the sources. */
+const ChoiceMenu = ({
+	open,
+	onOpenChange,
+	label,
+	icon: Icon,
+	choices,
+	current,
+	onPick,
+}: ChoiceMenuProps) => (
+	<Menu
+		open={open}
+		onOpenChange={onOpenChange}
+		trigger={(props) => (
+			<Button
+				{...props}
+				variant="ghost"
+				size="icon"
+				className={cn("text-white hover:bg-white/20", open && "bg-white/20")}
+				aria-label={label}
+				title={label}
+			>
+				<Icon className="h-5 w-5" />
+			</Button>
+		)}
+		className="bottom-full right-0 mb-2 w-60 max-h-72 border border-white/10 bg-black/90 backdrop-blur-xs"
+	>
+		<p className="px-2.5 pt-1.5 pb-1 text-[10px] font-medium uppercase tracking-wide text-white/40">
+			{label}
+		</p>
+		{choices.map(({ key, title, detail }) => {
+			const active = key === current;
+			return (
+				<MenuItem
+					key={key}
+					checked={active}
+					onSelect={() => {
+						if (!active) onPick(key);
+					}}
+					className={cn(
+						"text-white hover:bg-white/10 focus-visible:bg-white/10",
+						active && "bg-white/10"
+					)}
+				>
+					<span className="w-3.5 shrink-0">
+						{active && <Check className="h-3.5 w-3.5 text-blue-400" />}
+					</span>
+					<span className="min-w-0 flex-1">
+						<span className="block text-xs font-medium">{title}</span>
+						{detail && (
+							<span className="block truncate text-[10px] text-white/50">
+								{detail}
+							</span>
+						)}
+					</span>
+				</MenuItem>
+			);
+		})}
+	</Menu>
+);
+
 export const Controls = ({
 	state,
 	visible,
@@ -112,6 +193,9 @@ export const Controls = ({
 	sources,
 	currentSource,
 	onSelectSource,
+	audioTracks,
+	audioId,
+	onSelectAudio,
 	onShortcuts,
 	showVolumeSlider = true,
 	maxVolume = 150,
@@ -135,11 +219,17 @@ export const Controls = ({
 	const [dragPos, setDragPos] = useState<number | null>(null);
 	// The pointer over the seek bar, as a fraction of its width.
 	const [pointerAt, setPointerAt] = useState<number | null>(null);
-	const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
+	// The source or audio menu, whichever is open.
+	const [openMenu, setOpenMenu] = useState<"source" | "audio" | null>(null);
 	const hasSourceChoice = !!onSelectSource && (sources?.length ?? 0) > 1;
+	const hasAudioChoice = !!onSelectAudio && (audioTracks?.length ?? 0) > 1;
 
 	// Hiding the controls closes the menu with them.
-	if (!visible && sourceMenuOpen) setSourceMenuOpen(false);
+	if (!visible && openMenu) setOpenMenu(null);
+	const menuProps = (menu: "source" | "audio") => ({
+		open: openMenu === menu,
+		onOpenChange: (open: boolean) => setOpenMenu(open ? menu : null),
+	});
 
 	// Focus on the page itself is focus that went away, as it does with the
 	// source menu when the bar hides.
@@ -473,69 +563,43 @@ export const Controls = ({
 						)}
 
 					{hasSourceChoice && (
-						<Menu
-							open={sourceMenuOpen}
-							onOpenChange={setSourceMenuOpen}
-							trigger={(props) => (
-								<Button
-									{...props}
-									variant="ghost"
-									size="icon"
-									className={cn(
-										"text-white hover:bg-white/20",
-										sourceMenuOpen && "bg-white/20"
-									)}
-									aria-label="Source"
-									title="Source"
-								>
-									<Layers className="h-5 w-5" />
-								</Button>
-							)}
-							className="bottom-full right-0 mb-2 w-60 max-h-72 border border-white/10 bg-black/90 backdrop-blur-xs"
-						>
-							<p className="px-2.5 pt-1.5 pb-1 text-[10px] font-medium uppercase tracking-wide text-white/40">
-								Source
-							</p>
-							{sources!.map((url, idx) => {
-								const active = url === currentSource;
-								const detail = describeSource(url);
-								return (
-									<MenuItem
-										key={url}
-										checked={active}
-										onSelect={() => {
-											if (!active) onSelectSource!(url);
-										}}
-										className={cn(
-											"text-white hover:bg-white/10 focus-visible:bg-white/10",
-											active && "bg-white/10"
-										)}
-									>
-										<span className="w-3.5 shrink-0">
-											{active && (
-												<Check className="h-3.5 w-3.5 text-blue-400" />
-											)}
-										</span>
-										<span className="min-w-0 flex-1">
-											<span className="block text-xs font-medium">
-												Source {idx + 1}
-												{idx === 0 && (
-													<span className="text-white/40 font-normal">
-														{" "}
-														(default)
-													</span>
-												)}
+						<ChoiceMenu
+							{...menuProps("source")}
+							label="Source"
+							icon={Layers}
+							choices={sources!.map((url, idx) => ({
+								key: url,
+								title: (
+									<>
+										Source {idx + 1}
+										{idx === 0 && (
+											<span className="text-white/40 font-normal">
+												{" "}
+												(default)
 											</span>
-											{detail && (
-												<span className="block truncate text-[10px] text-white/50">
-													{detail}
-												</span>
-											)}
-										</span>
-									</MenuItem>
-								);
-							})}
-						</Menu>
+										)}
+									</>
+								),
+								detail: describeSource(url),
+							}))}
+							current={currentSource}
+							onPick={onSelectSource!}
+						/>
+					)}
+
+					{hasAudioChoice && (
+						<ChoiceMenu
+							{...menuProps("audio")}
+							label="Audio"
+							icon={AudioLines}
+							choices={audioTracks!.map((track) => ({
+								key: track.id,
+								title: track.label,
+								detail: track.language,
+							}))}
+							current={audioId}
+							onPick={onSelectAudio!}
+						/>
 					)}
 
 					{onSubtitles && (
