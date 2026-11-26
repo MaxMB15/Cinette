@@ -5,8 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { EMPTY_GUIDE_MESSAGE } from "@/components/playlist/ProviderSettingsModal";
 import { DISCLAIMER_TEXT } from "@/components/playlist/ContentDisclaimer";
-import { getEpgLastRefresh, loadProviderSettings } from "@/hooks/useChannels";
-import { detectEpgUrl, getContentCounts, refreshEpg, setEpgUrl } from "@/lib/tauri";
+import { getEpgLastRefresh, getEpgRunsOut, loadProviderSettings } from "@/hooks/useChannels";
+import {
+	detectEpgUrl,
+	getContentCounts,
+	refreshEpg,
+	setEpgUrl,
+	type EpgRefresh,
+} from "@/lib/tauri";
 import type { Provider } from "@/lib/types";
 import { makeProvider } from "@/test/app-fixtures";
 import { deferred } from "@/test/deferred";
@@ -117,7 +123,7 @@ beforeEach(() => {
 	channels.removeProvider.mockResolvedValue(undefined);
 	channels.updateProvider.mockResolvedValue(undefined);
 	vi.mocked(setEpgUrl).mockResolvedValue(undefined);
-	vi.mocked(refreshEpg).mockResolvedValue(10);
+	vi.mocked(refreshEpg).mockResolvedValue({ saved: 10, runsOut: null });
 	vi.mocked(detectEpgUrl).mockResolvedValue(null);
 	vi.mocked(getContentCounts).mockResolvedValue({ live: 1200, movies: 30, series: 4 });
 });
@@ -439,7 +445,7 @@ describe("useTvProviderSections", () => {
 
 	describe("Refresh guide now", () => {
 		it("refreshes the guide with a spinner, and says it's up to date", async () => {
-			const refreshing = deferred<number>();
+			const refreshing = deferred<EpgRefresh>();
 			vi.mocked(refreshEpg).mockReturnValue(refreshing.promise);
 			show(M3U);
 			cursorTo("Home", "Refresh guide now");
@@ -450,7 +456,7 @@ describe("useTvProviderSections", () => {
 			expect(refreshEpg).toHaveBeenCalledExactlyOnceWith("m3u");
 			expect(spinner("Home")).toBeInTheDocument();
 
-			refreshing.resolve(12);
+			refreshing.resolve({ saved: 12, runsOut: null });
 			await settle();
 
 			expect(spinner("Home")).not.toBeInTheDocument();
@@ -458,7 +464,7 @@ describe("useTvProviderSections", () => {
 		});
 
 		it("says so when the guide came back empty", async () => {
-			vi.mocked(refreshEpg).mockResolvedValue(0);
+			vi.mocked(refreshEpg).mockResolvedValue({ saved: 0, runsOut: null });
 			show(M3U);
 
 			pressOk("Home", "Refresh guide now");
@@ -467,7 +473,8 @@ describe("useTvProviderSections", () => {
 			expect(screen.getByText(EMPTY_GUIDE_MESSAGE)).toBeInTheDocument();
 		});
 
-		it("starts the wait for the automatic refresh from now", async () => {
+		it("starts the wait for the automatic refresh from now, and records when the guide runs out", async () => {
+			vi.mocked(refreshEpg).mockResolvedValue({ saved: 12, runsOut: 1_800_000_000 });
 			const before = Date.now();
 			show(makeProvider({ ...M3U, id: "timed" }));
 			expect(getEpgLastRefresh("timed")).toBe(0);
@@ -476,6 +483,7 @@ describe("useTvProviderSections", () => {
 			await settle();
 
 			expect(getEpgLastRefresh("timed")).toBeGreaterThanOrEqual(before);
+			expect(getEpgRunsOut("timed")).toBe(1_800_000_000_000);
 		});
 	});
 

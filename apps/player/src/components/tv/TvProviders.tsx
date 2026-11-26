@@ -14,8 +14,8 @@ import { DISCLAIMER_TEXT } from "@/components/playlist/ContentDisclaimer";
 import {
 	getEpgLastRefresh,
 	loadProviderSettings,
+	refreshProviderGuide,
 	saveProviderSettings,
-	setEpgLastRefresh,
 	useChannels,
 	type ProviderSettings,
 } from "@/hooks/useChannels";
@@ -25,7 +25,7 @@ import { parseDateMs, timeAgo } from "@/lib/date";
 import { displayUrl, isFileUrl } from "@/lib/file-url";
 import { formatCount } from "@/lib/format";
 import { contentCountsQuery } from "@/lib/queries";
-import { detectEpgUrl, refreshEpg, setEpgUrl } from "@/lib/tauri";
+import { detectEpgUrl, setEpgUrl } from "@/lib/tauri";
 import type { ContentCounts, Provider } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
@@ -227,10 +227,10 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 				hint: tasks.message(key("guide-refresh")),
 				onSelect: () =>
 					tasks.run(key("guide-refresh"), async () => {
-						const saved = await refreshEpg(p.id);
-						// The automatic refresh waits a full interval from now, and the
-						// channel list loads the guide again.
-						setEpgLastRefresh(p.id);
+						// This records the refresh and when the guide runs out, so the
+						// automatic refresh waits from now, and the channel list loads
+						// the guide again.
+						const saved = await refreshProviderGuide(p.id);
 						return saved === 0 ? EMPTY_GUIDE_MESSAGE : "The guide is up to date.";
 					}),
 			},
