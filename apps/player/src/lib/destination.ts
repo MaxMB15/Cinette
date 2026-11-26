@@ -273,6 +273,15 @@ const mpvTrackInUse = (tracks: MpvTrack[], type: MpvTrack["type"]): string | nul
 	return track ? String(track.id) : null;
 };
 
+/** The subtitle tracks in the stream mpv plays, without the files the app
+ *  added, and the one of them in use, or null. */
+export const streamSubtitles = (
+	tracks: MpvTrack[]
+): { tracks: Track[]; selected: string | null } => {
+	const own = tracks.filter((t) => !t.external);
+	return { tracks: mpvTracks(own, "sub"), selected: mpvTrackInUse(own, "sub") };
+};
+
 /** The local player's state in the destination's terms. */
 export const localPlaybackState = (
 	report: LocalPlayerReport,

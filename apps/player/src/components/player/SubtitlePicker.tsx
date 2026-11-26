@@ -10,6 +10,7 @@ import {
 	mpvSubAdd,
 	mpvSubRemove,
 } from "@/lib/tauri";
+import type { Track } from "@/lib/destination";
 import type { SubtitleEntry, SubtitleSearchResult, SubtitleCue } from "@/lib/types";
 import { parseSrt } from "@/lib/subtitle-parser";
 import { getDelayStep, getDelayInterval } from "@/lib/subtitle-delay";
@@ -44,8 +45,19 @@ export interface SubtitlePick {
 	keep: (url: string, entry: SubtitleEntry, rankInLanguage: number) => boolean;
 }
 
+/** The subtitle tracks the video has, as a TV lists them, picked there. */
+export interface EmbeddedSubtitles {
+	tracks: Track[];
+	/** The track that shows, or null for none. */
+	selected: string | null;
+	onSelect: (id: string | null) => void;
+}
+
+const LOAD_FAILED = "Failed to load subtitle. Try another.";
+
 interface SubtitlePickerProps {
-	imdbId: string;
+	/** What to search OpenSubtitles for, or null to list only `embedded`. */
+	imdbId: string | null;
 	season?: number;
 	episode?: number;
 	onClose: () => void;
@@ -70,6 +82,15 @@ interface SubtitlePickerProps {
 	onFontFamilyChange?: (family: string) => void;
 	onDelayChange?: (delay: number) => void;
 	onSettingsModeChange?: (active: boolean) => void;
+	/**
+	 * The subtitles show on another device, which draws the cues
+	 * `onSubtitleSelected` gets. This device's mpv gets nothing then, and the
+	 * settings only have the delay, since the font and position are this
+	 * device's own.
+	 */
+	elsewhere?: boolean;
+	/** The video's own subtitle tracks, listed above the downloaded ones. */
+	embedded?: EmbeddedSubtitles;
 }
 
 export const SubtitlePicker = ({
@@ -88,9 +109,11 @@ export const SubtitlePicker = ({
 	onFontFamilyChange,
 	onDelayChange,
 	onSettingsModeChange,
+	elsewhere = false,
+	embedded,
 }: SubtitlePickerProps) => {
 	// ── Local UI state ──────────────────────────────────────────────────────
-	const [loading, setLoading] = useState(true);
+	const [loading, setLoading] = useState(imdbId !== null);
 	const [result, setResult] = useState<SubtitleSearchResult | null>(null);
 	// Initialise selectedFileId from the prop so checkmark is correct on reopen
 	const [selectedFileId, setSelectedFileId] = useState<number | null>(currentSelectedId);
@@ -169,6 +192,7 @@ export const SubtitlePicker = ({
 
 	// ── Search on mount ─────────────────────────────────────────────────────
 	useEffect(() => {
+		if (imdbId === null) return;
 		searchSubtitles(imdbId, season, episode)
 			.then(setResult)
 			.catch((e) => setError(String(e)))
@@ -187,40 +211,51 @@ export const SubtitlePicker = ({
 		const pick = startPick();
 		setDownloadingId(entry.fileId);
 		setError(null);
+		// Its rank within its language, which picks one for the next episode.
+		const rankInLanguage = grouped
+			.find((g) => g.lang === entry.languageCode)!
+			.entries.findIndex((e) => e.fileId === entry.fileId);
 		try {
 			const localPath = await downloadSubtitle(entry.fileId);
 			// mpv also reads a file that isn't UTF-8, and draws any file the
 			// overlay can't read. A file that neither can read is an error.
 			const cues = await readSubtitleFile(localPath).then(parseSrt, () => []);
-			// The new track takes the place of the one in use, and a failed add
-			// leaves the old one. Nothing is added once the viewer has picked
-			// again, the page has closed or the player has moved on. While the
-			// player starts the item, there's no stream to add it to yet.
-			const url = pick.stream();
-			if (url === null) {
-				if (pick.latest())
-					setError("The video was still starting. Pick the subtitle again.");
-				return;
-			}
-			// Compute rank within this language group for auto-selection on next episode.
-			const langGroup = grouped.find((g) => g.lang === entry.languageCode);
-			const rankInLanguage =
-				langGroup?.entries.findIndex((e) => e.fileId === entry.fileId) ?? 0;
-			const added = mpvSubAdd(localPath, cues.length > 0, url);
-			if (cues.length > 0) added.catch(() => {});
-			else {
-				await added;
-				// mpv draws this track itself. A newer pick replaces it on its
-				// own. mpv took the old track out for it, so when the page
-				// closed during the add, the player keeps this pick for when
-				// the page opens again. When it can't, or the item changed, the
-				// track comes out again, so it doesn't show over the subtitles
-				// the player keeps.
+			if (elsewhere) {
+				// The other device draws the cues, so a file without any can't
+				// show there.
 				if (!pick.latest()) return;
-				if (pick.stream() === null) {
-					if (pick.keep(url, entry, rankInLanguage)) return;
-					await mpvSubRemove(-1, url).catch(() => {});
+				if (cues.length === 0) {
+					setError(LOAD_FAILED);
 					return;
+				}
+			} else {
+				// The new track takes the place of the one in use, and a failed
+				// add leaves the old one. Nothing is added once the viewer has
+				// picked again, the page has closed or the player has moved on.
+				// While the player starts the item, there's no stream to add it
+				// to yet.
+				const url = pick.stream();
+				if (url === null) {
+					if (pick.latest())
+						setError("The video was still starting. Pick the subtitle again.");
+					return;
+				}
+				const added = mpvSubAdd(localPath, cues.length > 0, url);
+				if (cues.length > 0) added.catch(() => {});
+				else {
+					await added;
+					// mpv draws this track itself. A newer pick replaces it on
+					// its own. mpv took the old track out for it, so when the
+					// page closed during the add, the player keeps this pick for
+					// when the page opens again. When it can't, or the item
+					// changed, the track comes out again, so it doesn't show
+					// over the subtitles the player keeps.
+					if (!pick.latest()) return;
+					if (pick.stream() === null) {
+						if (pick.keep(url, entry, rankInLanguage)) return;
+						await mpvSubRemove(-1, url).catch(() => {});
+						return;
+					}
 				}
 			}
 			setSelectedFileId(entry.fileId);
@@ -228,23 +263,37 @@ export const SubtitlePicker = ({
 			onClose();
 		} catch (e) {
 			console.error("[SubtitlePicker] subtitle load error:", e);
-			if (pick.latest()) setError("Failed to load subtitle. Try another.");
+			if (pick.latest()) setError(LOAD_FAILED);
 		} finally {
 			if (pick.latest()) setDownloadingId(null);
 		}
 	};
 
-	// None also drops a subtitle still downloading, and frees the list to
-	// pick another. An add already on its way to mpv runs first, so the
-	// remove takes its track out too. None only shows once the search found
-	// subtitles, so a message then is about an earlier pick, and goes.
-	const handleNone = () => {
+	// Dropping the file also drops one still downloading, and frees the list
+	// to pick another. An add already on its way to mpv runs first, so the
+	// remove takes its track out too. None and the tracks only show once
+	// there's something to pick, so a message then is about an earlier pick,
+	// and goes.
+	const dropFile = () => {
 		startPick();
 		setDownloadingId(null);
 		setSelectedFileId(null);
 		setError(null);
-		mpvSubRemove(-1).catch(() => {});
+		if (!elsewhere) mpvSubRemove(-1).catch(() => {});
 		onSubtitleSelected?.(null, [], null, undefined);
+	};
+
+	// None turns off the video's own track as well.
+	const handleNone = () => {
+		dropFile();
+		if (embedded?.selected) embedded.onSelect(null);
+	};
+
+	// One of the video's own tracks takes the place of the file.
+	const handleTrack = (id: string) => {
+		dropFile();
+		embedded!.onSelect(id);
+		onClose();
 	};
 
 	// ─── Hold-to-accelerate delay buttons ──────────────────────────────────
@@ -288,6 +337,10 @@ export const SubtitlePicker = ({
 		return d > 0 ? `+${d.toFixed(1)}s` : `${d.toFixed(1)}s`;
 	};
 
+	const tracks = embedded?.tracks ?? [];
+	const found = !!result?.entries.length;
+	const noneChecked = selectedFileId === null && !embedded?.selected;
+
 	const panelClass =
 		"rounded-xl bg-black/90 backdrop-blur-xs border border-white/10 shadow-2xl text-white text-sm";
 
@@ -313,48 +366,54 @@ export const SubtitlePicker = ({
 
 					<div className="px-3 py-3 space-y-4">
 						{/* Font */}
-						<div className="space-y-2">
-							<div className="text-[10px] uppercase tracking-wide text-white/40 font-medium">
-								Font
-							</div>
-							<select
-								value={subtitleFontFamily}
-								onChange={(e) => onFontFamilyChange?.(e.target.value)}
-								className="w-full bg-white/10 border border-white/10 rounded px-2 py-1 text-xs text-white focus:outline-hidden focus:border-white/30"
-							>
-								{FONT_FAMILIES.map((f) => (
-									<option key={f.value} value={f.value} className="bg-black">
-										{f.label}
-									</option>
-								))}
-							</select>
-							<div className="flex items-center justify-between">
-								<span className="text-[10px] text-white/40">Size</span>
-								<div className="flex items-center gap-2">
-									<button
-										onClick={() =>
-											onFontSizeChange?.(Math.max(12, subtitleFontSize - 2))
-										}
-										className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
-										aria-label="Smaller subtitles"
-									>
-										A−
-									</button>
-									<span className="text-white/60 text-xs w-10 text-center">
-										{subtitleFontSize}px
-									</span>
-									<button
-										onClick={() =>
-											onFontSizeChange?.(Math.min(40, subtitleFontSize + 2))
-										}
-										className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white text-sm font-bold"
-										aria-label="Larger subtitles"
-									>
-										A+
-									</button>
+						{!elsewhere && (
+							<div className="space-y-2">
+								<div className="text-[10px] uppercase tracking-wide text-white/40 font-medium">
+									Font
+								</div>
+								<select
+									value={subtitleFontFamily}
+									onChange={(e) => onFontFamilyChange?.(e.target.value)}
+									className="w-full bg-white/10 border border-white/10 rounded px-2 py-1 text-xs text-white focus:outline-hidden focus:border-white/30"
+								>
+									{FONT_FAMILIES.map((f) => (
+										<option key={f.value} value={f.value} className="bg-black">
+											{f.label}
+										</option>
+									))}
+								</select>
+								<div className="flex items-center justify-between">
+									<span className="text-[10px] text-white/40">Size</span>
+									<div className="flex items-center gap-2">
+										<button
+											onClick={() =>
+												onFontSizeChange?.(
+													Math.max(12, subtitleFontSize - 2)
+												)
+											}
+											className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
+											aria-label="Smaller subtitles"
+										>
+											A−
+										</button>
+										<span className="text-white/60 text-xs w-10 text-center">
+											{subtitleFontSize}px
+										</span>
+										<button
+											onClick={() =>
+												onFontSizeChange?.(
+													Math.min(40, subtitleFontSize + 2)
+												)
+											}
+											className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white text-sm font-bold"
+											aria-label="Larger subtitles"
+										>
+											A+
+										</button>
+									</div>
 								</div>
 							</div>
-						</div>
+						)}
 
 						{/* Delay */}
 						<div
@@ -396,15 +455,17 @@ export const SubtitlePicker = ({
 						</div>
 
 						{/* Position */}
-						<div className="space-y-1">
-							<div className="text-[10px] uppercase tracking-wide text-white/40 font-medium">
-								Position
+						{!elsewhere && (
+							<div className="space-y-1">
+								<div className="text-[10px] uppercase tracking-wide text-white/40 font-medium">
+									Position
+								</div>
+								<p className="text-[10px] text-white/40 leading-relaxed">
+									Drag the subtitle text on screen, or use ↑ ↓ ← → arrow keys to
+									reposition.
+								</p>
 							</div>
-							<p className="text-[10px] text-white/40 leading-relaxed">
-								Drag the subtitle text on screen, or use ↑ ↓ ← → arrow keys to
-								reposition.
-							</p>
-						</div>
+						)}
 					</div>
 				</div>
 			)}
@@ -417,16 +478,19 @@ export const SubtitlePicker = ({
 						Subtitles
 					</span>
 					<div className="flex items-center gap-1">
-						<button
-							onClick={() => setShowSettings((v) => !v)}
-							className={cn(
-								"p-1 rounded text-white/50 hover:text-white hover:bg-white/10",
-								showSettings && "text-white bg-white/10"
-							)}
-							aria-label="Subtitle settings"
-						>
-							<Settings className="h-4 w-4" />
-						</button>
+						{/* The settings are for a downloaded file. */}
+						{imdbId !== null && (
+							<button
+								onClick={() => setShowSettings((v) => !v)}
+								className={cn(
+									"p-1 rounded text-white/50 hover:text-white hover:bg-white/10",
+									showSettings && "text-white bg-white/10"
+								)}
+								aria-label="Subtitle settings"
+							>
+								<Settings className="h-4 w-4" />
+							</button>
+						)}
 						<button
 							onClick={onClose}
 							className="p-1 rounded text-white/50 hover:text-white hover:bg-white/10"
@@ -437,20 +501,8 @@ export const SubtitlePicker = ({
 					</div>
 				</div>
 
-				{/* Search loading */}
-				{loading && (
-					<div className="flex items-center gap-2 p-3 text-white/60">
-						<LoaderCircle className="h-4 w-4 animate-spin" />
-						<span>Searching…</span>
-					</div>
-				)}
-
-				{!loading && !result?.entries.length && (
-					<div className="p-3 text-white/50 text-xs">No subtitles found</div>
-				)}
-
 				{/* Subtitle list */}
-				{!loading && result && result.entries.length > 0 && (
+				{(tracks.length > 0 || found) && (
 					<div className="p-1">
 						{/* Pinned active subtitle (at very top) */}
 						{selectedFileId !== null && currentSelectedEntry && (
@@ -476,16 +528,44 @@ export const SubtitlePicker = ({
 							onClick={handleNone}
 							className={cn(
 								"w-full text-left px-3 py-1.5 rounded-lg text-xs hover:bg-white/10 flex items-center gap-1.5",
-								selectedFileId === null && "text-white font-medium"
+								noneChecked && "text-white font-medium"
 							)}
 						>
-							{selectedFileId === null ? (
+							{noneChecked ? (
 								<Check className="h-3 w-3 shrink-0" />
 							) : (
 								<span className="w-3 shrink-0" />
 							)}
 							None
 						</button>
+
+						{/* The video's own tracks */}
+						{tracks.length > 0 && (
+							<div>
+								<div className="px-3 py-1 text-[10px] uppercase tracking-wide text-white/40 font-medium mt-1">
+									In the video
+								</div>
+								{tracks.map((track) => (
+									<button
+										key={track.id}
+										onClick={() => handleTrack(track.id)}
+										className="w-full text-left px-3 py-1.5 rounded-lg text-xs hover:bg-white/10 flex items-center gap-1.5"
+									>
+										{embedded!.selected === track.id ? (
+											<Check className="h-3 w-3 shrink-0 text-blue-400" />
+										) : (
+											<span className="w-3 shrink-0" />
+										)}
+										<span className="truncate">{track.label}</span>
+										{track.language && (
+											<span className="text-white/30 shrink-0">
+												{track.language}
+											</span>
+										)}
+									</button>
+								))}
+							</div>
+						)}
 
 						{/* Language-grouped entries */}
 						{grouped.map(({ lang, entries }) => (
@@ -518,6 +598,18 @@ export const SubtitlePicker = ({
 							</div>
 						))}
 					</div>
+				)}
+
+				{/* Search loading */}
+				{loading && (
+					<div className="flex items-center gap-2 p-3 text-white/60">
+						<LoaderCircle className="h-4 w-4 animate-spin" />
+						<span>Searching…</span>
+					</div>
+				)}
+
+				{!loading && !found && tracks.length === 0 && (
+					<div className="p-3 text-white/50 text-xs">No subtitles found</div>
 				)}
 
 				{/* Error */}
