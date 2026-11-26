@@ -164,62 +164,62 @@ describe("DestinationView", () => {
 		expect(screen.getAllByRole("button", { name: "Mute" })).toHaveLength(1);
 	});
 
-	it("picks subtitles and audio there, and none for no subtitles", () => {
-		const tracks = state({
-			subtitles: [{ id: "s1", label: "English" }],
-			subtitleId: "s1",
-			audio: [
-				{ id: "a1", label: "English" },
-				{ id: "a2", label: "French" },
-			],
-			audioId: "a1",
-		});
-		const { destination } = show(
-			tracks,
-			capabilities({ subtitles: "select", audioTracks: true })
-		);
-		const subtitles = screen.getByRole("combobox", { name: "Subtitles" });
-		expect(subtitles).toHaveValue("s1");
-		fireEvent.change(subtitles, { target: { value: "" } });
-		expect(destination.selectSubtitle).toHaveBeenLastCalledWith(null);
-		fireEvent.change(subtitles, { target: { value: "s1" } });
-		expect(destination.selectSubtitle).toHaveBeenLastCalledWith("s1");
-		fireEvent.change(screen.getByRole("combobox", { name: "Audio" }), {
-			target: { value: "a2" },
-		});
+	const dubbed = state({
+		audio: [
+			{ id: "a1", label: "English" },
+			{ id: "a2", label: "French", language: "fre" },
+		],
+		audioId: "a1",
+	});
+
+	it("picks the audio there from the controls, as the player does", async () => {
+		const { destination, on } = show(dubbed, capabilities({ audioTracks: true }));
+		fireEvent.click(screen.getByRole("button", { name: "Audio" }));
+		const [english, french] = screen.getAllByRole("menuitemradio");
+		expect(english).toHaveAttribute("aria-checked", "true");
+		expect(french).toHaveTextContent("Frenchfre");
+		fireEvent.click(french);
 		expect(destination.selectAudio).toHaveBeenLastCalledWith("a2");
+		expect(on.onFailed).not.toHaveBeenCalled();
+		// A pick it can't make is reported.
+		const refused = new Error("refused");
+		vi.mocked(destination.selectAudio).mockRejectedValueOnce(refused);
+		fireEvent.click(screen.getByRole("button", { name: "Audio" }));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /^French/ }));
+		await waitFor(() => expect(on.onFailed).toHaveBeenCalledWith(refused, false));
 	});
 
-	it("shows the audio track that plays", () => {
-		show(
-			state({
-				audio: [
-					{ id: "a1", label: "English" },
-					{ id: "a2", label: "French" },
-				],
-				audioId: "a2",
-			}),
-			capabilities({ audioTracks: true })
-		);
-		expect(screen.getByRole("combobox", { name: "Audio" })).toHaveValue("a2");
-		expect(screen.queryByRole("combobox", { name: "Subtitles" })).toBeNull();
-	});
-
-	it("has no pickers where it has no tracks to pick", () => {
-		show();
-		expect(screen.queryByRole("group", { name: "Tracks" })).toBeNull();
-		expect(screen.queryByRole("combobox")).toBeNull();
+	it("has no audio picker where it can't switch, or once it stopped", () => {
+		show(dubbed);
+		expect(screen.queryByRole("button", { name: "Audio" })).toBeNull();
 		cleanup();
-		show(state(), capabilities({ audioTracks: true }));
-		expect(screen.getByRole("group", { name: "Tracks" })).toBeInTheDocument();
+		show({ ...dubbed, status: "ended" }, capabilities({ audioTracks: true }));
+		expect(screen.queryByRole("button", { name: "Audio" })).toBeNull();
+		expect(screen.queryByRole("group", { name: "Tracks" })).toBeNull();
 	});
 
-	it("shows no subtitle picked as none, and leaves out pickers it can't use", () => {
-		show(state(), capabilities({ subtitles: "select" }));
-		expect(screen.getByRole("combobox", { name: "Subtitles" })).toHaveValue("");
-		expect(screen.queryByRole("combobox", { name: "Audio" })).toBeNull();
-		show(state({ status: "ended" }), capabilities({ subtitles: "select", audioTracks: true }));
-		expect(screen.getAllByRole("combobox")).toHaveLength(1);
+	it("opens the player's subtitles, lit while a subtitle shows there", () => {
+		const onSubtitles = vi.fn();
+		const { set } = show(state(), capabilities(), { onSubtitles });
+		const button = screen.getByRole("button", { name: "Subtitles" });
+		fireEvent.click(button);
+		expect(onSubtitles).toHaveBeenCalledTimes(1);
+		expect(button).not.toHaveClass("text-blue-400");
+		// One of its own tracks.
+		set(state({ subtitles: [{ id: "s1", label: "English" }], subtitleId: "s1" }));
+		expect(button).toHaveClass("text-blue-400");
+		cleanup();
+		// One the player sent.
+		show(state(), capabilities(), { onSubtitles, hasSubtitles: true });
+		expect(screen.getByRole("button", { name: "Subtitles" })).toHaveClass("text-blue-400");
+	});
+
+	it("has no subtitles button when the player gives none", () => {
+		show(
+			state({ subtitles: [{ id: "s1", label: "English" }] }),
+			capabilities({ subtitles: "select" })
+		);
+		expect(screen.queryByRole("button", { name: "Subtitles" })).toBeNull();
 	});
 
 	it("goes to the episode before or after, when there's one", () => {

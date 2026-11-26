@@ -4,7 +4,7 @@
 import { Controls } from "./Controls";
 import { ConnectionStatusOverlay } from "./ConnectionStatusOverlay";
 import { OpeningIndicator } from "./OpeningIndicator";
-import { SubtitlePicker, type SubtitlePick } from "./SubtitlePicker";
+import { SubtitlePicker, type EmbeddedSubtitles, type SubtitlePick } from "./SubtitlePicker";
 import { SubtitleOverlay } from "./SubtitleOverlay";
 import { ResumePrompt } from "./ResumePrompt";
 import { ShortcutsOverlay } from "./ShortcutsOverlay";
@@ -22,6 +22,7 @@ import { useCast } from "@/hooks/useCast";
 import { useRemoteControl } from "@/hooks/useRemoteControl";
 import { useRemoteEpisodes } from "@/hooks/useRemoteEpisodes";
 import { useRemoteItem } from "@/hooks/useRemoteItem";
+import { useDestinationState } from "@/hooks/useDestinationState";
 import { nowPlaying, sentMessage } from "@/lib/now-playing";
 import { airplayConvertWarning, airplaySeekMessage, airplayKey } from "@/lib/airplay";
 import { AirPlayButton } from "@/components/player/AirPlayButton";
@@ -32,7 +33,11 @@ import { convertWarning, tvFailureMessage } from "@/lib/device-picker";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { remoteControlMessage, remoteItem, type CatalogItem } from "@/lib/cinette-destination";
-import type { ExternalSubtitle, PlaybackDestination } from "@/lib/destination";
+import {
+	streamSubtitles,
+	type ExternalSubtitle,
+	type PlaybackDestination,
+} from "@/lib/destination";
 import { usePublishRemoteState } from "@/hooks/useRemoteTarget";
 import { setProgressSaver } from "@/lib/player-progress";
 import { useLatestRef } from "@/hooks/useLatestRef";
@@ -499,7 +504,7 @@ export const PlayerView = () => {
 	// Google Cast from a computer.
 	const cast = useCast(castsFrom(platform));
 	const castRef = useLatestRef(cast);
-	/** The subtitle picked, for a cast to show. Cues always come with the
+	/** The subtitle picked, for a TV to show. Cues always come with the
 	 *  entry they were read from, and a file the overlay can't read has none. */
 	const externalSubtitle = useMemo((): ExternalSubtitle | null => {
 		if (selectedSubtitleEntry === null) return null;
@@ -512,14 +517,6 @@ export const PlayerView = () => {
 		};
 	}, [subtitleCues, subtitleDelay, selectedSubtitleEntry]);
 	const externalSubtitleRef = useLatestRef(externalSubtitle);
-	// A cast follows each change to it. The page opening isn't one, so a cast
-	// that plays on keeps what it shows.
-	const shownSubtitle = useRef(externalSubtitle);
-	useEffect(() => {
-		if (shownSubtitle.current === externalSubtitle) return;
-		shownSubtitle.current = externalSubtitle;
-		castRef.current.destination?.setExternalSubtitle(externalSubtitle);
-	}, [castRef, externalSubtitle]);
 	// AirPlay video on iOS and macOS.
 	const mac = platform === "macos";
 	const airplay = useAirPlay(airplaysFrom(platform), mac);
@@ -675,6 +672,15 @@ export const PlayerView = () => {
 		if (failure) setNotice(failure);
 	};
 	const tvRef = useLatestRef(tv);
+	const tvState = useDestinationState(tv);
+	// A TV follows each change to the subtitle picked. The page opening isn't
+	// one, so a cast that plays on keeps what it shows.
+	const shownSubtitle = useRef(externalSubtitle);
+	useEffect(() => {
+		if (shownSubtitle.current === externalSubtitle) return;
+		shownSubtitle.current = externalSubtitle;
+		tvRef.current?.setExternalSubtitle?.(externalSubtitle);
+	}, [tvRef, externalSubtitle]);
 	// The other device's episodes, where a link plays one.
 	const remoteEpisodes = useRemoteEpisodes(remoteLink);
 	// What the other device plays, from its library.
@@ -892,14 +898,21 @@ export const PlayerView = () => {
 		}
 	}, [seriesEpisodes]);
 
+	// The item the subtitles are for: the other device's while this one
+	// controls it, and this one's otherwise.
+	const subtitlesFor = remoteLink
+		? `${remoteLink.id} ${remotePlaying.channel?.id}`
+		: activeChannel?.id;
 	// A new item starts with no subtitles. Resetting them while rendering keeps
 	// the old item's from showing with it for a frame. The item that played on
 	// while the page was closed gets back the subtitles it had, as long as the
 	// player hasn't loaded anything else for it since.
-	const channelChanged = useChanged(activeChannel?.id);
+	const channelChanged = useChanged(subtitlesFor);
 	if (channelChanged) {
 		const kept =
-			keptSubtitles?.channelId === activeChannel?.id && keptSubtitles?.url === loadedUrl
+			!remoteLink &&
+			keptSubtitles?.channelId === activeChannel?.id &&
+			keptSubtitles?.url === loadedUrl
 				? keptSubtitles
 				: null;
 		setKeptSubtitles(null);
@@ -919,25 +932,36 @@ export const PlayerView = () => {
 		}
 	}
 
+	// A subtitle still downloading for what the other device played gives
+	// way once it plays something else, or the link starts or ends.
+	useEffect(() => {
+		if (remoteId === undefined) return;
+		followSubtitlePick(true);
+		return () => void followSubtitlePick(true);
+	}, [followSubtitlePick, remoteId, subtitlesFor]);
+
 	// mpv doesn't draw the subtitles the overlay draws, so keep them for when
-	// this page opens again while the item plays on.
+	// this page opens again while the item plays on. The ones picked for
+	// another device aren't this item's.
 	const subtitleSessionRef = useLatestRef<SubtitleSession | null>(
-		activeChannel && {
-			channelId: activeChannel.id,
-			url: loadedUrl,
-			fileId: selectedSubtitleId,
-			entry: selectedSubtitleEntry,
-			cues: subtitleCues,
-			delay: subtitleDelay,
-			position: subtitlePos,
-			fontSize: subtitleFontSize,
-			fontFamily: subtitleFontFamily,
-			preference: subtitlePreference,
-			autoLoad:
-				autoLoadTrigger > autoLoadFinished &&
-				subtitlePreference !== null &&
-				selectedSubtitleId === null,
-		}
+		!remoteLink && activeChannel
+			? {
+					channelId: activeChannel.id,
+					url: loadedUrl,
+					fileId: selectedSubtitleId,
+					entry: selectedSubtitleEntry,
+					cues: subtitleCues,
+					delay: subtitleDelay,
+					position: subtitlePos,
+					fontSize: subtitleFontSize,
+					fontFamily: subtitleFontFamily,
+					preference: subtitlePreference,
+					autoLoad:
+						autoLoadTrigger > autoLoadFinished &&
+						subtitlePreference !== null &&
+						selectedSubtitleId === null,
+				}
+			: null
 	);
 	// Layout effects, so the page counts as closed and has saved its
 	// subtitles once it's off the screen. A navigation runs passive cleanups
@@ -984,6 +1008,27 @@ export const PlayerView = () => {
 	// A recording has no info drawer.
 	const hasInfo = !!activeChannel && activeChannel.contentType !== "recording";
 	const canShowSubtitles = activeImdbId !== null && mediaKind !== null;
+	// Whether the subtitles downloaded here show where the item plays.
+	const showsDownloads = !tv || tv.capabilities.externalSubtitles;
+	// The IMDb id to search subtitles by, where they'd show.
+	const subtitleSearch = canShowSubtitles && showsDownloads ? activeImdbId : null;
+	// The subtitle tracks in the stream where it plays, which the picker
+	// lists too, with the one in use.
+	const here = streamSubtitles(mpv.state.tracks);
+	const embeddedSubtitles: EmbeddedSubtitles | null = !tv
+		? here.tracks.length > 0
+			? { ...here, onSelect: (id) => void playback.selectSubtitle(id).catch(() => {}) }
+			: null
+		: tv.capabilities.subtitles === "select" && tvState!.subtitles.length > 0
+			? {
+					tracks: tvState!.subtitles,
+					selected: tvState!.subtitleId,
+					onSelect: (id) =>
+						void tv.selectSubtitle(id).catch((e: unknown) => reportFailure(e, false)),
+				}
+			: null;
+	const hasSubtitleChoice = subtitleSearch !== null || embeddedSubtitles !== null;
+	const toggleSubtitles = hasSubtitleChoice ? () => setShowSubtitlePicker((v) => !v) : undefined;
 
 	// Season/episode for subtitle search: prefer structured channel data, fall back to parsing the name
 	const { season: parsedSeason, episode: parsedEpisode } = detailsChannel
@@ -1007,6 +1052,8 @@ export const PlayerView = () => {
 		if (autoLoadTrigger === 0) return; // no episode navigation yet
 		if (!activeImdbId) return; // OMDB still in-flight; re-run when it resolves
 		if (autoLoadWaits) return;
+		// The details are the other device's item while this one controls it.
+		if (remoteId !== undefined) return;
 		const pref = subtitlePreferenceRef.current;
 		if (!pref) return;
 
@@ -1059,6 +1106,7 @@ export const PlayerView = () => {
 		autoLoadTrigger,
 		activeImdbId,
 		autoLoadWaits,
+		remoteId,
 		followSubtitlePick,
 		subtitlePreferenceRef,
 		subtitleSeasonRef,
@@ -1477,7 +1525,7 @@ export const PlayerView = () => {
 					episodesRef.current.onPrevEpisode?.();
 					break;
 				case "toggleSubtitles":
-					if (canShowSubtitles) setShowSubtitlePicker((v) => !v);
+					if (hasSubtitleChoice) setShowSubtitlePicker((v) => !v);
 					break;
 				case "toggleInfo":
 					if (hasInfo) setShowInfoDrawer((v) => !v);
@@ -1524,7 +1572,7 @@ export const PlayerView = () => {
 			subtitleEditMode,
 			toggleFullscreen,
 			flashOsd,
-			canShowSubtitles,
+			hasSubtitleChoice,
 			hasInfo,
 			flushProgress,
 			skip,
@@ -1553,7 +1601,8 @@ export const PlayerView = () => {
 	// Other Cinette devices control this player and see what it plays. Their
 	// Stop is this page's, so the page closes as it does for a Stop here. mpv
 	// draws the subtitle track they pick, which replaces any subtitles picked
-	// here, as None in the subtitle picker does.
+	// here, as None in the subtitle picker does. The overlay draws the
+	// subtitles they download, in place of any track or subtitles before.
 	const remotePlayer = useMemo(
 		(): PlaybackDestination => ({
 			...playback,
@@ -1562,6 +1611,12 @@ export const PlayerView = () => {
 				followSubtitlePick(true);
 				await playback.selectSubtitle(trackId);
 				showSubtitle(null);
+			},
+			setExternalSubtitle: (subtitle) => {
+				followSubtitlePick(true);
+				showSubtitle(null, subtitle?.cues);
+				setSubtitleDelay(subtitle?.delay ?? 0);
+				if (subtitle) playback.selectSubtitle(null).catch(() => {});
 			},
 		}),
 		[playback, handleStopRef, followSubtitlePick, showSubtitle]
@@ -1671,7 +1726,13 @@ export const PlayerView = () => {
 			)
 			.catch(() => failed("Couldn't play it on this device."));
 	};
-	const shared = { touchLayout: touchDevice, skip, onFailed: reportFailure };
+	const shared = {
+		touchLayout: touchDevice,
+		skip,
+		onFailed: reportFailure,
+		hasSubtitles: showsDownloads && selectedSubtitleId !== null,
+		onSubtitles: toggleSubtitles,
+	};
 	const destinationView = airplayTv ? (
 		<DestinationView
 			{...shared}
@@ -1706,8 +1767,6 @@ export const PlayerView = () => {
 			icon={Cast}
 			failure={(message) => tvFailureMessage(castTv.name, message)}
 			{...episodes}
-			hasSubtitles={selectedSubtitleId !== null}
-			onSubtitles={canShowSubtitles ? () => setShowSubtitlePicker((v) => !v) : undefined}
 			onPlayHere={async (position) => {
 				// The receiver lets go of the stream before mpv opens it, since
 				// many accounts allow one connection at a time.
@@ -1946,10 +2005,14 @@ export const PlayerView = () => {
 					{...episodes}
 					autoplay={autoplay}
 					onAutoplayChange={setAutoplay}
-					hasSubtitles={selectedSubtitleId !== null}
-					onSubtitles={
-						canShowSubtitles ? () => setShowSubtitlePicker((v) => !v) : undefined
+					// A track in the stream, or the subtitles another device sent,
+					// show as much as a file picked here.
+					hasSubtitles={
+						selectedSubtitleId !== null ||
+						subtitleCues.length > 0 ||
+						here.selected !== null
 					}
+					onSubtitles={toggleSubtitles}
 					sources={availableSources}
 					currentSource={activeChannel?.url ?? null}
 					onSelectSource={switchSource}
@@ -1960,9 +2023,11 @@ export const PlayerView = () => {
 				/>
 			)}
 
-			{showSubtitlePicker && activeImdbId && (
+			{showSubtitlePicker && hasSubtitleChoice && (
 				<SubtitlePicker
-					imdbId={activeImdbId}
+					imdbId={subtitleSearch}
+					elsewhere={tv !== null}
+					embedded={embeddedSubtitles ?? undefined}
 					season={subtitleSeason}
 					episode={subtitleEpisode}
 					onClose={() => {
@@ -1986,8 +2051,8 @@ export const PlayerView = () => {
 				/>
 			)}
 
-			{/* mpv's own window shows the subtitles itself. */}
-			{!mpv.fallbackActive && (subtitleCues.length > 0 || subtitleEditMode) && (
+			{/* mpv's own window shows the subtitles itself, and a TV shows its own. */}
+			{!tv && !mpv.fallbackActive && (subtitleCues.length > 0 || subtitleEditMode) && (
 				<SubtitleOverlay
 					cues={subtitleCues}
 					position={mpv.state.position}
