@@ -10,9 +10,7 @@ import { ResumePrompt } from "./ResumePrompt";
 import { ShortcutsOverlay } from "./ShortcutsOverlay";
 import { VideoTapLayer } from "./VideoTapLayer";
 import { SkipSegmentPrompt } from "./SkipSegmentPrompt";
-import { MovieInfoDrawer } from "@/components/channels/MovieInfoDrawer";
-import { SeriesDetailModal } from "@/components/channels/SeriesDetailModal";
-import { LiveInfoDrawer } from "@/components/channels/LiveInfoDrawer";
+import { PlayerInfo } from "./PlayerInfo";
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useMpv } from "@/hooks/useMpv";
@@ -78,7 +76,7 @@ import {
 } from "@/lib/playback";
 import { channelSources, withSource } from "@/lib/sources";
 import { downloadIconState } from "@/lib/download-status";
-import { episodeNeighbors, isSameEpisode, sortEpisodes } from "@/lib/episodes";
+import { episodeNeighbors, playerEpisodes } from "@/lib/episodes";
 import { seriesTitleOf } from "@/lib/channels";
 import {
 	resolvePlayerHotkey,
@@ -1067,29 +1065,12 @@ export const PlayerView = () => {
 
 	// --- Series episode navigation ---
 
-	// Derive episodes from passed list (Xtream) or local cache (M3U)
-	const localSeriesEpisodes = useMemo(() => {
-		if (!activeChannel || activeChannel.contentType !== "series") return [];
-		const title = seriesTitleOf(activeChannel);
-		return channels.filter((ch) => ch.contentType === "series" && seriesTitleOf(ch) === title);
-	}, [activeChannel, channels]);
-
-	// Series container id used to group download records — matches the series
-	// card id in the channel list so download state stays consistent.
-	const seriesContainerId = useMemo(() => {
-		if (!activeChannel) return "";
-		if (activeChannel.contentType !== "series") return activeChannel.id;
-		const title = seriesTitleOf(activeChannel);
-		const container = channels.find(
-			(ch) => ch.contentType === "series" && seriesTitleOf(ch) === title
-		);
-		return container?.id ?? activeChannel.id;
-	}, [activeChannel, channels]);
-
-	const sortedEpisodes = useMemo(() => {
-		const source = seriesEpisodes.length > 0 ? seriesEpisodes : localSeriesEpisodes;
-		return sortEpisodes(source);
-	}, [seriesEpisodes, localSeriesEpisodes]);
+	// Episodes from the passed list (Xtream) or the local cache (M3U), and
+	// every source of what plays.
+	const { seriesContainerId, sortedEpisodes, availableSources } = useMemo(
+		() => playerEpisodes(activeChannel, channels, seriesEpisodes),
+		[activeChannel, channels, seriesEpisodes]
+	);
 
 	// Match by id first: the URL changes when the user switches source.
 	const currentEpIdx = useMemo(() => {
@@ -1105,19 +1086,6 @@ export const PlayerView = () => {
 		() => episodeNeighbors(sortedEpisodes, currentEpIdx),
 		[sortedEpisodes, currentEpIdx]
 	);
-
-	// Every stream URL for the current item: its own sources plus, for series,
-	// duplicate entries of the same episode elsewhere in the episode list.
-	const availableSources = useMemo(() => {
-		if (!activeChannel) return [];
-		const urls = [...channelSources(activeChannel)];
-		if (activeChannel.contentType === "series") {
-			for (const ep of sortedEpisodes) {
-				if (isSameEpisode(ep, activeChannel)) urls.push(...channelSources(ep));
-			}
-		}
-		return [...new Set(urls)];
-	}, [activeChannel, sortedEpisodes]);
 
 	/** Switch the current item to another source, keeping the playback position. */
 	const switchSource = useCallback(
@@ -1568,8 +1536,6 @@ export const PlayerView = () => {
 	);
 	usePublishRemoteState(remotePlayer, activeChannel);
 
-	// --- Info drawer episode source ---
-	const episodesForDrawer = sortedEpisodes.length > 0 ? sortedEpisodes : localSeriesEpisodes;
 	const showTitleForDrawer = activeChannel ? seriesTitleOf(activeChannel) : "";
 
 	// --- Player download control (movies + series episodes only) ---
@@ -2004,47 +1970,17 @@ export const PlayerView = () => {
 			)}
 
 			{/* Info drawers */}
-			{showInfoDrawer && activeChannel && activeChannel.contentType === "series" && (
-				<SeriesDetailModal
-					showTitle={showTitleForDrawer}
-					episodes={episodesForDrawer}
+			{showInfoDrawer && activeChannel && (
+				<PlayerInfo
+					channel={activeChannel}
+					episodes={sortedEpisodes}
 					seriesChannelId={seriesContainerId}
 					onClose={() => setShowInfoDrawer(false)}
-					currentUrl={activeChannel.url}
-					onPlay={(ch) => {
-						// Same episode, different source → switch in place and keep the position.
-						if (isSameEpisode(ch, activeChannel)) {
-							setShowInfoDrawer(false);
-							switchSource(ch.url);
-						} else {
-							playEpisode(ch);
-						}
-					}}
+					onSwitchSource={switchSource}
+					onPlay={playEpisode}
 					prefetchedOmdbData={prefetchedOmdbData}
 					prefetchedWhatsonData={prefetchedWhatsonData}
 				/>
-			)}
-
-			{showInfoDrawer && activeChannel && activeChannel.contentType === "movie" && (
-				<MovieInfoDrawer
-					movie={activeChannel}
-					onClose={() => setShowInfoDrawer(false)}
-					onPlay={(ch) => {
-						setShowInfoDrawer(false);
-						// Same movie, different source → switch in place and keep the position.
-						if (ch.id === activeChannel.id) {
-							switchSource(ch.url);
-						} else {
-							startPlayback(ch, "player");
-						}
-					}}
-					prefetchedOmdbData={prefetchedOmdbData}
-					prefetchedWhatsonData={prefetchedWhatsonData}
-				/>
-			)}
-
-			{showInfoDrawer && activeChannel && activeChannel.contentType === "live" && (
-				<LiveInfoDrawer channel={activeChannel} onClose={() => setShowInfoDrawer(false)} />
 			)}
 
 			{showShortcuts && (

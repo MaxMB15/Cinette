@@ -7,6 +7,7 @@ import {
 	episodeNeighbors,
 	findEpisode,
 	isSameEpisode,
+	playerEpisodes,
 	sortEpisodes,
 } from "./episodes";
 import type { Channel } from "./types";
@@ -153,5 +154,56 @@ describe("episodeNeighbors", () => {
 		]);
 		expect(episodeNeighbors(items, 1)).toEqual({ prev: items[0], next: items[2] });
 		expect(items.map((i) => i.id)).toEqual(["e1", "e2", "e3"]);
+	});
+});
+
+describe("playerEpisodes", () => {
+	const card: Channel = {
+		...ep("card", 0, 0),
+		id: "show-card",
+		season: undefined,
+		episode: undefined,
+	};
+	const movie: Channel = {
+		...ep("heat", 1, 1),
+		contentType: "movie",
+		sources: ["http://b/heat"],
+	};
+
+	it("has nothing while nothing plays", () => {
+		expect(playerEpisodes(null, [ep("a", 1, 1)], [])).toEqual({
+			seriesContainerId: "",
+			sortedEpisodes: [],
+			availableSources: [],
+		});
+	});
+
+	it("gives a movie its own id and sources, and no episodes", () => {
+		// A movie named like an episode of a show in the list isn't one.
+		expect(playerEpisodes(movie, [movie, ep("a", 1, 1)], [])).toEqual({
+			seriesContainerId: "heat",
+			sortedEpisodes: [],
+			availableSources: [movie.url, "http://b/heat"],
+		});
+	});
+
+	it("finds an episode's show in the list, under the show's card", () => {
+		const b = ep("b", 1, 2);
+		const a = ep("a", 1, 1);
+		const other = { ...ep("x", 1, 1), seriesTitle: "Other" };
+		const result = playerEpisodes(b, [card, other, b, a], []);
+		expect(result.seriesContainerId).toBe("show-card");
+		expect(result.sortedEpisodes.map((e) => e.id)).toEqual(["show-card", "a", "b"]);
+		expect(result.availableSources).toEqual([b.url]);
+	});
+
+	it("takes the show's own episodes over the list's, and their copies' sources", () => {
+		const b = { ...ep("b", 1, 2), sources: ["http://m/b"] };
+		const copy = { ...ep("b2", 1, 2), sources: ["http://m/b", "http://n/b"] };
+		const result = playerEpisodes(b, [movie, ep("a", 1, 1)], [ep("c", 1, 3), copy, b]);
+		expect(result.sortedEpisodes.map((e) => e.id)).toEqual(["b2", "b", "c"]);
+		// The first of its show in the list groups its downloads.
+		expect(result.seriesContainerId).toBe("a");
+		expect(result.availableSources).toEqual([b.url, "http://m/b", copy.url, "http://n/b"]);
 	});
 });

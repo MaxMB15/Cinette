@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import type { Channel } from "./types";
-import { withSource } from "./sources";
+import { seriesTitleOf } from "./channels";
+import { channelSources, withSource } from "./sources";
 
 /** What an episode is told apart by, in this device's list or another's. */
 interface Numbered {
@@ -81,4 +82,45 @@ export const findEpisode = (episodes: Channel[], id: string, name: string): Chan
 	);
 	if (!merged) return exact ?? null;
 	return exact ? withSource(merged, exact.url) : merged;
+};
+
+/** The episodes of `channel`'s show that `channels` lists, as an M3U
+ *  playlist does. None for anything but an episode. */
+const showEpisodes = (channel: Channel, channels: Channel[]): Channel[] => {
+	if (channel.contentType !== "series") return [];
+	const title = seriesTitleOf(channel);
+	return channels.filter((ch) => ch.contentType === "series" && seriesTitleOf(ch) === title);
+};
+
+/** What the player shows about the episodes and sources of what plays. */
+export interface PlayerEpisodes {
+	/** The id download records group a show's episodes under: the show's
+	 *  card in the channel list. The item's own id for anything else. */
+	seriesContainerId: string;
+	/** The episodes of its show, in order: `seriesEpisodes` where there are
+	 *  some, as for an Xtream series, otherwise the ones `channels` lists. */
+	sortedEpisodes: Channel[];
+	/** Every stream URL for it: its own sources, and for an episode those of
+	 *  its duplicates in the episode list. */
+	availableSources: string[];
+}
+
+/** The episodes and sources of `channel`, which plays from a library of
+ *  `channels`. */
+export const playerEpisodes = (
+	channel: Channel | null,
+	channels: Channel[],
+	seriesEpisodes: Channel[]
+): PlayerEpisodes => {
+	const libraryEpisodes = channel ? showEpisodes(channel, channels) : [];
+	const sortedEpisodes = sortEpisodes(
+		seriesEpisodes.length > 0 ? seriesEpisodes : libraryEpisodes
+	);
+	if (!channel) return { seriesContainerId: "", sortedEpisodes, availableSources: [] };
+	const duplicates = sortedEpisodes.filter((ep) => isSameEpisode(ep, channel));
+	return {
+		seriesContainerId: libraryEpisodes[0]?.id ?? channel.id,
+		sortedEpisodes,
+		availableSources: [...new Set([channel, ...duplicates].flatMap(channelSources))],
+	};
 };
