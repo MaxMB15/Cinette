@@ -413,15 +413,26 @@ pub struct EpgProgramDto {
     pub category: Option<String>,
 }
 
+/// What a guide refresh saved.
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpgRefresh {
+    /// How many programs it saved.
+    pub saved: usize,
+    /// When the saved guide runs out, in seconds since the epoch, as
+    /// `CacheStore::epg_runs_out` works it out. None when it has no programs.
+    pub runs_out: Option<i64>,
+}
+
 /// Fetch and store EPG programs for a provider from its configured EPG URL,
-/// and return how many were saved.
+/// and return how many were saved and when the saved guide runs out.
 ///
 /// A guide that comes back without any programs leaves the saved guide alone
-/// and returns 0. It still counts as a refresh, because many Xtream servers
+/// and saves 0. It still counts as a refresh, because many Xtream servers
 /// have no guide and asking again soon wouldn't help. A refresh by hand tells
 /// the user.
 #[command]
-pub async fn refresh_epg<R: Runtime>(app: AppHandle<R>, provider_id: String) -> Result<usize, String> {
+pub async fn refresh_epg<R: Runtime>(app: AppHandle<R>, provider_id: String) -> Result<EpgRefresh, String> {
     use mvp_core::iptv::epg::{epg_data_to_stored, fetch_and_parse_epg, EpgError};
 
     let epg_url = {
@@ -440,25 +451,34 @@ pub async fn refresh_epg<R: Runtime>(app: AppHandle<R>, provider_id: String) -> 
 
     tracing::info!("[EPG] fetching EPG from {}", mvp_core::http::origin_for_log(&url));
     let epg_data = match fetch_and_parse_epg(&url).await {
-        Ok(data) => data,
+        Ok(data) => {
+            tracing::info!("[EPG] parsed {} programs", data.programs.len());
+            Some(data)
+        }
         Err(EpgError::Empty) => {
             tracing::warn!("[EPG] the guide for {provider_id} has no programs, keeping the saved one");
-            return Ok(0);
+            None
         }
         Err(e) => return Err(format!("Failed to fetch EPG: {e}")),
     };
-    tracing::info!("[EPG] parsed {} programs", epg_data.programs.len());
 
     // A large guide takes seconds to convert and save, so it runs off the
     // async workers.
     tokio::task::spawn_blocking(move || {
-        let stored = epg_data_to_stored(&epg_data, &provider_id);
+        let stored = epg_data.map(|data| epg_data_to_stored(&data, &provider_id));
         let state = app.state::<AppState>();
         let cache = state.cache.lock().map_err(|e| e.to_string())?;
-        cache
-            .save_epg_programmes(&provider_id, &stored)
-            .map(|()| stored.len())
-            .map_err(|e| e.to_string())
+        if let Some(stored) = &stored {
+            cache
+                .save_epg_programmes(&provider_id, stored)
+                .map_err(|e| e.to_string())?;
+        }
+        // Kept or new, the saved guide is the one that runs out.
+        let runs_out = cache.epg_runs_out(&provider_id).map_err(|e| e.to_string())?;
+        Ok(EpgRefresh {
+            saved: stored.map_or(0, |s| s.len()),
+            runs_out,
+        })
     })
     .await
     .map_err(|e| e.to_string())?

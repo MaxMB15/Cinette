@@ -12,11 +12,16 @@ const NOON: i64 = 1_772_625_600;
 const HOUR: i64 = 3600;
 
 /// Two programs on `news.test` and one on `film.test`, from noon to 15:00.
+/// It runs out at [`GUIDE_RUNS_OUT`].
 const GUIDE: &str = r#"<tv>
 <programme start="20260304120000 +0000" stop="20260304130000 +0000" channel="news.test"><title>Noon News</title><desc>The day so far</desc><category>News</category></programme>
 <programme start="20260304130000 +0000" stop="20260304140000 +0000" channel="news.test"><title>Weather</title></programme>
 <programme start="20260304140000 +0000" stop="20260304150000 +0000" channel="film.test"><title>Evening News Film</title></programme>
 </tv>"#;
+
+/// When [`GUIDE`] runs out: 14:00, when `news.test`'s last program ends,
+/// so that half of its two channels have no programs left.
+const GUIDE_RUNS_OUT: i64 = NOON + 2 * HOUR;
 
 /// What many Xtream panels send when they have no guide.
 const GUIDE_WITHOUT_PROGRAMS: &str =
@@ -168,7 +173,13 @@ async fn add_provider_with_guide(app: &TestApp) {
         ..provider("p", ProviderType::M3u, "http://example.test/list.m3u")
     };
     add_provider(app, &with_guide, &[news]);
-    assert_eq!(refresh_epg(app.handle(), "p".into()).await, Ok(3));
+    assert_eq!(
+        refresh_epg(app.handle(), "p".into()).await,
+        Ok(EpgRefresh {
+            saved: 3,
+            runs_out: Some(GUIDE_RUNS_OUT),
+        })
+    );
 }
 
 /// Checks that `provider` was last updated at a time from `since` to now. The
@@ -818,14 +829,45 @@ async fn a_guide_without_programs_keeps_the_saved_one() {
         ..provider("p", ProviderType::M3u, "http://example.test/list.m3u")
     };
     add_provider(&app, &with_guide, &[]);
-    assert_eq!(refresh_epg(app.handle(), "p".into()).await, Ok(3));
+    assert_eq!(
+        refresh_epg(app.handle(), "p".into()).await,
+        Ok(EpgRefresh {
+            saved: 3,
+            runs_out: Some(GUIDE_RUNS_OUT),
+        })
+    );
 
-    assert_eq!(refresh_epg(app.handle(), "p".into()).await, Ok(0));
+    // The kept guide still runs out when it did.
+    assert_eq!(
+        refresh_epg(app.handle(), "p".into()).await,
+        Ok(EpgRefresh {
+            saved: 0,
+            runs_out: Some(GUIDE_RUNS_OUT),
+        })
+    );
 
     let kept = get_epg_for_live_channels(app.state(), NOON, NOON + 3 * HOUR, None)
         .await
         .unwrap();
     assert_eq!(kept.len(), 3);
+}
+
+#[tokio::test]
+async fn a_provider_without_a_guide_has_none_to_run_out() {
+    let app = TestApp::new();
+    let without_programs = Provider {
+        epg_url: Some(test_server::serve_once("200 OK", GUIDE_WITHOUT_PROGRAMS)),
+        ..provider("p", ProviderType::M3u, "http://example.test/list.m3u")
+    };
+    add_provider(&app, &without_programs, &[]);
+
+    assert_eq!(
+        refresh_epg(app.handle(), "p".into()).await,
+        Ok(EpgRefresh {
+            saved: 0,
+            runs_out: None,
+        })
+    );
 }
 
 #[tokio::test]

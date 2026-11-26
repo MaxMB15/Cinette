@@ -15,13 +15,15 @@ export interface RefreshSettings {
 }
 
 /**
- * Where the schedule reads each provider's settings and last EPG refresh.
- * The caller passes them in, since they live in hooks/useChannels, which
- * imports this module.
+ * Where the schedule reads each provider's settings, last EPG refresh and
+ * when its guide runs out. The caller passes them in, since they live in
+ * hooks/useChannels, which imports this module.
  */
 export interface RefreshLookups {
 	settingsFor: (providerId: string) => RefreshSettings;
 	epgLastRefreshFor: (providerId: string) => number;
+	/** In epoch milliseconds, or null when nothing says. */
+	epgRunsOutFor: (providerId: string) => number | null;
 }
 
 export interface DueRefreshes {
@@ -32,6 +34,29 @@ export interface DueRefreshes {
 /** A refresh is due once a full interval has passed since the last one. */
 export const isRefreshDue = (lastMs: number, intervalHours: number, now: number): boolean =>
 	now - lastMs >= intervalHours * HOUR_MS;
+
+/** How long before a guide runs out it's downloaded again. */
+const RUNS_OUT_LEAD_MS = HOUR_MS;
+/** The fewest hours between downloads of a guide that's running out. */
+const RUNS_OUT_MIN_GAP_HOURS = 3;
+
+/**
+ * A guide is due once its interval has passed, and also an hour before it
+ * runs out. Many providers send only the next few hours. The second way
+ * still waits 3 hours after the last refresh, so a source whose guide never
+ * reaches further isn't downloaded every poll. `runsOutMs` is null when
+ * nothing says when the guide runs out, and then only the interval counts.
+ */
+export const isGuideDue = (
+	lastMs: number,
+	runsOutMs: number | null,
+	intervalHours: number,
+	now: number
+): boolean =>
+	isRefreshDue(lastMs, intervalHours, now) ||
+	(runsOutMs !== null &&
+		now >= runsOutMs - RUNS_OUT_LEAD_MS &&
+		isRefreshDue(lastMs, RUNS_OUT_MIN_GAP_HOURS, now));
 
 /** Which providers have auto refresh on and are due a playlist or EPG refresh. */
 export const findDueRefreshes = (
@@ -52,7 +77,12 @@ export const findDueRefreshes = (
 		if (
 			settings.epgAutoRefresh &&
 			p.epgUrl &&
-			isRefreshDue(lookups.epgLastRefreshFor(p.id), settings.epgRefreshIntervalHours, now)
+			isGuideDue(
+				lookups.epgLastRefreshFor(p.id),
+				lookups.epgRunsOutFor(p.id),
+				settings.epgRefreshIntervalHours,
+				now
+			)
 		) {
 			epgIds.push(p.id);
 		}
