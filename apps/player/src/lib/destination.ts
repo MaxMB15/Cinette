@@ -95,6 +95,15 @@ export const positionNow = (state: PlaybackState, now: number): number => {
 	return state.duration > 0 ? Math.min(moved, state.duration) : moved;
 };
 
+/** Where to start the item again on a destination, as of `now`: where it
+ *  is, or 0 where it can't start partway or the item has no length, as
+ *  live TV. */
+export const resumePoint = (
+	state: PlaybackState,
+	capabilities: PlaybackCapabilities,
+	now: number
+): number => (capabilities.resumeAt && state.duration > 0 ? positionNow(state, now) : 0);
+
 /** What the player's controls show for a destination, and which of them
  *  it has. */
 export interface DestinationControls {

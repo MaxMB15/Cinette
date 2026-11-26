@@ -29,7 +29,10 @@ import {
 	createCinetteDestination,
 	type CatalogItem,
 	type LinkPhase,
+	type RemoteSnapshot,
 } from "@/lib/cinette-destination";
+import { useLibrarySource } from "@/hooks/useLibrary";
+import { channelSources } from "@/lib/sources";
 import type { RemoteCommand } from "@/lib/remote-target";
 import type { CastDestination } from "@/lib/cast-destination";
 import type { PlaybackDestination, PlaybackState } from "@/lib/destination";
@@ -122,6 +125,10 @@ const tauri = vi.hoisted(() => ({
 	// No device controls this one in these tests.
 	remoteSessions: vi.fn<typeof Bridge.remoteSessions>(async () => []),
 	remoteSetState: vi.fn<typeof Bridge.remoteSetState>(async () => {}),
+	// The library of the device this one controls, which only some tests have.
+	remoteLibrary: vi.fn<typeof Bridge.remoteLibrary>(async () => {
+		throw new Error("No library");
+	}),
 }));
 
 /**
@@ -480,7 +487,12 @@ vi.mock("@/components/channels/MovieInfoDrawer", () => ({
 				Details {props.prefetchedOmdbData?.imdbId ?? "none"}, guide{" "}
 				{props.prefetchedWhatsonData ? "found" : "none"}
 			</p>
-			<button type="button" onClick={() => props.onPlay({ ...props.movie, url: MIRROR_URL })}>
+			<button
+				type="button"
+				onClick={() =>
+					props.onPlay({ ...props.movie, url: channelSources(props.movie)[1] })
+				}
+			>
 				Play the second source
 			</button>
 			<button type="button" onClick={() => props.onPlay(harborLights())}>
@@ -512,6 +524,7 @@ vi.mock("@/components/channels/SeriesDetailModal", () => ({
 vi.mock("@/components/channels/LiveInfoDrawer", () => ({
 	LiveInfoDrawer: (props: ComponentProps<typeof LiveInfoDrawer>) => (
 		<div role="dialog" aria-label={`About ${props.channel.name}`}>
+			<p>Guide from {useLibrarySource()}</p>
 			<button type="button" onClick={props.onClose}>
 				Close details
 			</button>
@@ -5226,7 +5239,8 @@ describe("another Cinette device", () => {
 	const linkTo = (
 		phase: LinkPhase = { phase: "connected" },
 		name = "Den Mac",
-		item: CatalogItem = { id: "live-7", name: "News", contentType: "live", group: "UK" }
+		item: CatalogItem = { id: "live-7", name: "News", contentType: "live", group: "UK" },
+		more: Partial<RemoteSnapshot> = {}
 	) => {
 		const send = vi.fn<(command: RemoteCommand) => Promise<unknown>>(async () => undefined);
 		const destination = createCinetteDestination("dev1", name, send);
@@ -5254,6 +5268,7 @@ describe("another Cinette device", () => {
 						resumeAt: false,
 					},
 					error: null,
+					...more,
 				},
 			},
 			performance.now()
@@ -5496,5 +5511,177 @@ describe("another Cinette device", () => {
 		await flush();
 		expect(screen.getByRole("alert").textContent).toBe("Couldn't reach Den Mac.");
 		expect(screen.queryByText("Channel list")).toBeNull();
+	});
+
+	/** The other device's library: `channels`, and `episodes` for any series. */
+	const libraryHas = (channels: Channel[], episodes: Channel[] = []) =>
+		vi
+			.mocked(tauri.remoteLibrary)
+			.mockImplementation(
+				async (_link, call) =>
+					(call.name === "seriesEpisodes" ? episodes : channels) as never
+			);
+
+	/** A movie of the other device's library, with a second source. */
+	const heat = makeMovie({
+		id: "m1",
+		name: "Heat",
+		url: "cinette-remote:m1",
+		sources: ["cinette-remote:m1#1"],
+	});
+
+	/** The player, controlling a device that has paused `heat` 10 minutes in. */
+	const controllingHeat = async () => {
+		libraryHas([heat]);
+		renderPlayer(null);
+		await flush();
+		const linked = linkTo(
+			undefined,
+			undefined,
+			{ id: "m1", name: "Heat", contentType: "movie", group: "Films" },
+			{
+				status: "paused",
+				position: 600,
+				duration: 5400,
+				capabilities: {
+					pause: true,
+					seek: true,
+					volume: true,
+					subtitles: false,
+					audioTracks: false,
+					resumeAt: true,
+				},
+			}
+		);
+		act(() => fakeRemote.set(linked.link));
+		await flush();
+		linked.send.mockClear();
+		return linked;
+	};
+
+	it("shows the info of the movie there, by key or button", async () => {
+		await controllingHeat();
+		await press("i");
+		expect(screen.getByRole("dialog", { name: "About Heat" })).toBeTruthy();
+		await press("i");
+		expect(screen.queryByRole("dialog", { name: "About Heat" })).toBeNull();
+		fireEvent.click(within(panel()!).getByRole("button", { name: "Channel info" }));
+		expect(screen.getByRole("dialog", { name: "About Heat" })).toBeTruthy();
+	});
+
+	it("plays another source of the movie there from where it is, from its info", async () => {
+		const { send } = await controllingHeat();
+		await press("i");
+		fireEvent.click(screen.getByRole("button", { name: "Play the second source" }));
+		await flush();
+		expect(send.mock.calls).toStrictEqual([
+			[{ action: "load", itemId: "m1", startAt: 600, source: 1 }],
+		]);
+		expect(screen.queryByRole("dialog", { name: "About Heat" })).toBeNull();
+	});
+
+	it("plays another movie there from the movie's info", async () => {
+		const { send } = await controllingHeat();
+		await press("i");
+		fireEvent.click(screen.getByRole("button", { name: "Play another movie" }));
+		await flush();
+		expect(send.mock.calls).toStrictEqual([[{ action: "load", itemId: harborLights().id }]]);
+	});
+
+	it("switches the source there from the controls, and not to the one that plays", async () => {
+		const { send } = await controllingHeat();
+		pickSource(1);
+		await flush();
+		expect(send).not.toHaveBeenCalled();
+		pickSource(2);
+		await flush();
+		expect(send.mock.calls).toStrictEqual([
+			[{ action: "load", itemId: "m1", startAt: 600, source: 1 }],
+		]);
+	});
+
+	it("shows the guide there for a live channel, and its other source from the start", async () => {
+		libraryHas([
+			makeChannel({
+				id: "live-7",
+				name: "News",
+				url: "cinette-remote:live-7",
+				sources: ["cinette-remote:live-7#1"],
+			}),
+		]);
+		renderPlayer(null);
+		await flush();
+		const { link, send } = linkTo();
+		act(() => fakeRemote.set(link));
+		await flush();
+		fireEvent.click(within(panel()!).getByRole("button", { name: "Channel info" }));
+		expect(screen.getByRole("dialog", { name: "About News" })).toHaveTextContent(
+			"Guide from remote:1"
+		);
+		pickSource(2);
+		await flush();
+		expect(send.mock.calls).toStrictEqual([[{ action: "load", itemId: "live-7", source: 1 }]]);
+	});
+
+	it("has no info or sources there until its library has what plays", async () => {
+		renderPlayer(null);
+		await flush();
+		act(() => fakeRemote.set(linkTo().link));
+		await flush();
+		await press("i");
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(within(panel()!).queryByRole("button", { name: "Channel info" })).toBeNull();
+		expect(within(panel()!).queryByRole("button", { name: "Source" })).toBeNull();
+	});
+
+	/** The player, controlling a device that plays episode 2 of a show
+	 *  whose list there has it twice, with the show's episodes open. */
+	const episodesOfEpisodeTwo = async () => {
+		/** Episode `n` of the show in the other device's library. */
+		const libraryEpisode = (n: number, id = `e${n}`) =>
+			makeEpisode(1, n, `Part ${n}`, { id, url: `cinette-remote:${id}` });
+		libraryHas(
+			[],
+			[libraryEpisode(3), libraryEpisode(1), libraryEpisode(2), libraryEpisode(2, "e2b")]
+		);
+		const linked = await playingEpisodeTwo();
+		linked.send.mockClear();
+		fireEvent.click(within(panel()!).getByRole("button", { name: "Channel info" }));
+		return linked;
+	};
+
+	it("lists the show's episodes there, and plays another copy of this one", async () => {
+		const { send } = await episodesOfEpisodeTwo();
+		const episodes = screen.getByRole("dialog", { name: "Episodes of Show" });
+		expect(
+			within(episodes)
+				.getAllByRole("button", { name: /^Play / })
+				.map((button) => button.textContent)
+		).toStrictEqual(["Play e1", "Play e2", "Play e2b", "Play e3"]);
+		// The one that plays keeps playing.
+		fireEvent.click(screen.getByRole("button", { name: "Play e2" }));
+		await flush();
+		expect(send).not.toHaveBeenCalled();
+		await press("i");
+		fireEvent.click(screen.getByRole("button", { name: "Play e2b" }));
+		await flush();
+		expect(send.mock.calls).toStrictEqual([[{ action: "load", itemId: "e2b" }]]);
+	});
+
+	it("plays another episode there from the show's episodes", async () => {
+		const { send } = await episodesOfEpisodeTwo();
+		fireEvent.click(screen.getByRole("button", { name: "Play e3" }));
+		await flush();
+		expect(send.mock.calls).toStrictEqual([[{ action: "load", itemId: "e3" }]]);
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("says when what was picked in the info couldn't go to the other device", async () => {
+		const { send } = await controllingHeat();
+		send.mockRejectedValue("link_not_connected");
+		await press("i");
+		fireEvent.click(screen.getByRole("button", { name: "Play another movie" }));
+		await flush();
+		expect(screen.getByRole("alert").textContent).toBe("Couldn't reach Den Mac.");
 	});
 });

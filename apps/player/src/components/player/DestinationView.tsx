@@ -8,6 +8,7 @@ import {
 	destinationControls,
 	destinationStatus,
 	positionNow,
+	resumePoint,
 	type PlaybackDestination,
 } from "@/lib/destination";
 import { formatTime } from "@/lib/format";
@@ -40,6 +41,14 @@ interface DestinationViewProps {
 	onSubtitles?: () => void;
 	/** Whether a subtitle is picked, which the subtitles button shows. */
 	hasSubtitles?: boolean;
+	/** Opens the info drawer for what plays there. */
+	onInfo?: () => void;
+	/** The sources of what plays there, to pick from. */
+	sources?: string[];
+	/** The one of `sources` that plays. */
+	currentSource?: string | null;
+	/** Plays another of `sources` there. */
+	onSelectSource?: (url: string) => void;
 }
 
 /**
@@ -63,6 +72,10 @@ export const DestinationView = ({
 	failure,
 	onSubtitles,
 	hasSubtitles,
+	onInfo,
+	sources,
+	currentSource,
+	onSelectSource,
 }: DestinationViewProps) => {
 	const state = useSyncExternalStore(destination.subscribe, destination.getState);
 	const caps = destination.capabilities;
@@ -79,7 +92,7 @@ export const DestinationView = ({
 	}, [state.volume]);
 	const controls = destinationControls(state, caps, now);
 	const line = destinationStatus(state, name, failure);
-	const resumeAt = caps.resumeAt && state.duration > 0 ? controls.player.position : 0;
+	const resumeAt = resumePoint(state, caps, now);
 	const run = (command: () => Promise<void>, seeking = false) =>
 		void command().catch((error: unknown) => onFailed(error, seeking));
 	const seekTo = (to: number) =>
@@ -204,6 +217,10 @@ export const DestinationView = ({
 						onNextEpisode={onNextEpisode}
 						onSubtitles={caps.externalSubtitles ? onSubtitles : undefined}
 						hasSubtitles={hasSubtitles}
+						onInfo={onInfo}
+						sources={sources}
+						currentSource={currentSource}
+						onSelectSource={onSelectSource}
 					/>
 				</div>
 			)}
