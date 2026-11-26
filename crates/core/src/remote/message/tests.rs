@@ -282,6 +282,9 @@ fn known_types_match_the_message_enum() {
         Message::Renamed {
             name: String::new(),
         },
+        Message::LibraryChanged {
+            change: crate::remote::library::LibraryChange::History,
+        },
     ];
     let types: Vec<String> = samples
         .iter()

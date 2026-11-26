@@ -19,15 +19,6 @@ vi.mock("@/lib/platform", () => ({
 	controlsOthers: () => platform.controller,
 	getPlatform: () => "macos",
 }));
-const navigate = vi.hoisted(() => vi.fn());
-vi.mock("react-router", () => ({ useNavigate: () => navigate }));
-vi.mock("@/components/remote/RemoteCatalog", () => ({
-	RemoteCatalog: ({ link, onPlayed }: { link: Link; onPlayed: () => void }) => (
-		<button type="button" onClick={onPlayed}>
-			{link.name}'s catalog
-		</button>
-	),
-}));
 vi.mock("@/components/remote/RemoteLibrary", () => ({
 	RemoteLibrary: ({ link, onLeave }: { link: Link; onLeave: () => void }) => (
 		<button type="button" onClick={onLeave}>
@@ -39,6 +30,9 @@ vi.mock("@/components/remote/RemoteLibrary", () => ({
 import { ChannelsPage } from "./ChannelsPage";
 import { LEAVE_FAILED } from "./RemoteControls";
 
+/** The note for a device too old to send its library, which names it in its own element. */
+const UPDATE = /to control it from here/;
+
 const link = (phase: Link["phase"], features: string[] = []) =>
 	({ id: 3, deviceId: "tv1", name: "Living Room", phase, features }) as unknown as Link;
 
@@ -49,23 +43,34 @@ describe("ChannelsPage", () => {
 		expect(screen.getByText("This device's channels")).toBeInTheDocument();
 	});
 
-	it("shows the other device's catalog while it's connected or reconnecting", () => {
+	it("asks for an update to a device too old to send its library, while it's connected or reconnecting", () => {
 		for (const phase of [
 			{ phase: "connected" },
 			{ phase: "reconnecting", attempt: 1 },
 		] as Link["phase"][]) {
 			control.link = link(phase);
 			const { unmount } = render(<ChannelsPage />);
-			expect(screen.getByText("Living Room's catalog")).toBeInTheDocument();
+			expect(screen.getByText(UPDATE)).toHaveTextContent(
+				"Update Cinette on Living Room to control it from here."
+			);
+			expect(screen.queryByText("This device's channels")).not.toBeInTheDocument();
 			unmount();
 		}
+	});
+
+	it("disconnects from a device too old to send its library", () => {
+		control.leave.mockResolvedValueOnce();
+		control.link = link({ phase: "connected" });
+		render(<ChannelsPage />);
+		fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+		expect(control.leave).toHaveBeenCalledOnce();
 	});
 
 	it("shows the other device's library in the channel screens when it sends one", () => {
 		control.link = link({ phase: "connected" }, ["library"]);
 		render(<ChannelsPage />);
 		expect(screen.getByText("Living Room's library")).toBeInTheDocument();
-		expect(screen.queryByText("Living Room's catalog")).not.toBeInTheDocument();
+		expect(screen.queryByText(UPDATE)).not.toBeInTheDocument();
 	});
 
 	it("shows a TV's own screens, since a TV can't control others", () => {
@@ -74,15 +79,6 @@ describe("ChannelsPage", () => {
 		render(<ChannelsPage />);
 		expect(screen.getByText("The TV's screens")).toBeInTheDocument();
 		platform.controller = true;
-	});
-
-	it("opens the player page once the other device takes an item", () => {
-		navigate.mockClear();
-		control.link = link({ phase: "connected" });
-		render(<ChannelsPage />);
-		expect(navigate).not.toHaveBeenCalled();
-		fireEvent.click(screen.getByText("Living Room's catalog"));
-		expect(navigate).toHaveBeenCalledWith("/player");
 	});
 
 	it("says when disconnecting from the library didn't work, after the library is gone", async () => {

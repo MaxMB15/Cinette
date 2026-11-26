@@ -181,6 +181,16 @@ describe("App", () => {
 		);
 	});
 
+	it("follows changes to the library of the device it controls", async () => {
+		renderApp();
+		await waitFor(() =>
+			expect(listen).toHaveBeenCalledWith(
+				"remote://link-library-changed",
+				expect.any(Function)
+			)
+		);
+	});
+
 	it("skips the start screen for the rest of the session", async () => {
 		sessionStorage.setItem("splash-shown", "true");
 		localStorage.setItem("donation-last-shown", String(Date.now()));

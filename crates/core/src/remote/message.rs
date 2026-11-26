@@ -9,7 +9,7 @@
 //! [`ErrorCode::Unsupported`] rather than ending the connection.
 
 use super::catalog::{CatalogItem, CatalogQuery};
-use super::library::LibraryCall;
+use super::library::{LibraryCall, LibraryChange};
 use super::identity::DeviceId;
 use super::transfer::chunks::Chunk;
 use super::transfer::flow::{Direction, ProviderName, ProviderResult, ProviderSettings};
@@ -488,6 +488,11 @@ pub enum Message {
     Renamed {
         name: String,
     },
+    /// The target's library changed, so a controller showing it reloads
+    /// that part. An older controller skips a type it doesn't know.
+    LibraryChanged {
+        change: LibraryChange,
+    },
 }
 
 impl Message {
@@ -535,6 +540,7 @@ pub(crate) const KNOWN_TYPES: &[&str] = &[
     "providersSend",
     "providersAdded",
     "renamed",
+    "libraryChanged",
 ];
 
 /// Why a message couldn't be read.

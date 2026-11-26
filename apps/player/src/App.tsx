@@ -21,6 +21,7 @@ import { useUpdateChecker } from "./hooks/useUpdateChecker";
 import { useSplashScreen } from "./hooks/useSplashScreen";
 import { useDonationPrompt } from "./hooks/useDonationPrompt";
 import { useLockScreenSkip } from "./hooks/useLockScreenSkip";
+import { useRemoteLibraryChanges } from "./hooks/useRemoteLibraryChanges";
 import { useRemoteTarget } from "./hooks/useRemoteTarget";
 import { FullscreenProvider } from "./lib/fullscreen-context";
 import { DownloadsProvider } from "@/hooks/useDownloads";
@@ -76,6 +77,8 @@ const AppRoutes = ({ updateState }: AppRoutesProps) => {
 	useLockScreenSkip();
 	// Other Cinette devices' commands for this one.
 	useRemoteTarget();
+	// Changes to the library of the device this one controls.
+	useRemoteLibraryChanges();
 
 	// No donation prompt on mobile, where App Store rules don't allow one.
 	const donation = useDonationPrompt({ enabled: splash.dismissed && !isMobilePlatform() });

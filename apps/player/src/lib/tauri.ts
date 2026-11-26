@@ -1099,12 +1099,8 @@ export const remoteLeave = (link: number): Promise<void> => invoke("remote_leave
 export const remoteCommand = (link: number, command: RemoteCommand): Promise<number> =>
 	invoke("remote_command", { command, link });
 
-/** A query for the controlled device's catalog. */
-export type CatalogQuery =
-	| { kind: "groups"; contentType: string; cursor?: string; limit: number }
-	| { kind: "items"; contentType: string; group: string; cursor?: string; limit: number }
-	| { kind: "search"; query: string; contentType?: string; limit: number }
-	| { kind: "episodes"; seriesId: string; cursor?: string; limit: number };
+/** A query for the controlled device's catalog: the episodes of one series. */
+export type CatalogQuery = { kind: "episodes"; seriesId: string; cursor?: string; limit: number };
 
 /** A page of the catalog of the device link `link` goes to. */
 export const remoteCatalog = (

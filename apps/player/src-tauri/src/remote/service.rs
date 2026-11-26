@@ -19,7 +19,7 @@ use mvp_core::remote::catalog::CatalogQuery;
 use mvp_core::remote::consent::RequestId;
 use mvp_core::remote::controller::AskError;
 use mvp_core::remote::identity::{DeviceId, DeviceKey};
-use mvp_core::remote::library::LibraryCall;
+use mvp_core::remote::library::{LibraryCall, LibraryChange};
 use mvp_core::remote::message::ErrorCode;
 use mvp_core::remote::message::{
     Command, DeviceType, Feature, Hello, VersionedState, PROTOCOL_VERSION,
@@ -944,6 +944,15 @@ impl<R: Runtime> TargetHost for TauriHost<R> {
             .await;
             done(imported.clone().map(|i| i.report));
             if let Ok(imported) = imported {
+                // As this device's own screens do, the controllers load
+                // what an import can add.
+                for change in [
+                    LibraryChange::History,
+                    LibraryChange::Channels,
+                    LibraryChange::PinnedGroups,
+                ] {
+                    super::library_changed(&emit, change);
+                }
                 let _ = emit.emit(
                     "remote://history-imported",
                     HistoryImported { from, imported },
@@ -1203,6 +1212,15 @@ impl<R: Runtime> LinkHost for TauriLinkHost<R> {
                 name,
             },
         );
+    }
+
+    fn library_changed(&self, link: u64, change: LibraryChange) {
+        if self.current(link) {
+            let _ = self.app.emit(
+                "remote://link-library-changed",
+                serde_json::json!({ "link": link, "change": change }),
+            );
+        }
     }
 
     fn library_progress(&self, link: u64, _: &DeviceId, received: u64, total: Option<u64>) {

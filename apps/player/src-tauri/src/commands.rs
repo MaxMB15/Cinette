@@ -20,6 +20,7 @@ use mvp_core::iptv::whatson::WhatsonData;
 use mvp_core::iptv::xtream::{fetch_xtream_channels, fetch_xtream_series_episodes, get_xtream_epg_url};
 use mvp_core::models::channel::Channel;
 use mvp_core::models::playlist::{ContentCounts, Provider, ProviderType};
+use mvp_core::remote::library::LibraryChange;
 use std::sync::Mutex;
 use serde::Serialize;
 use tauri::{command, AppHandle, Manager, Runtime, State};
@@ -241,15 +242,24 @@ pub async fn get_all_channels(state: State<'_, AppState>) -> Result<Vec<Channel>
 }
 
 #[command]
-pub async fn toggle_favorite(
+pub async fn toggle_favorite<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     channel_id: String,
 ) -> Result<bool, String> {
     tracing::info!("[IPTV] toggle_favorite channel_id={}", channel_id);
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    cache
+    let favorite = cache
         .toggle_favorite(&channel_id)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(
+        &app,
+        LibraryChange::Favorite {
+            id: channel_id,
+            favorite,
+        },
+    );
+    Ok(favorite)
 }
 
 #[command]
@@ -1154,7 +1164,8 @@ impl From<WatchHistoryEntry> for WatchHistoryEntryDto {
 }
 
 #[command]
-pub async fn record_play_start(
+pub async fn record_play_start<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     channel_id: String,
     channel_name: String,
@@ -1164,11 +1175,14 @@ pub async fn record_play_start(
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .record_play_start(&channel_id, &channel_name, channel_logo.as_deref(), &content_type)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 #[command]
-pub async fn record_play_end(
+pub async fn record_play_end<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     channel_id: String,
     duration_seconds: i64,
@@ -1176,7 +1190,9 @@ pub async fn record_play_end(
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .record_play_end(&channel_id, duration_seconds)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 /// The newest `limit` history entries, of one content type when `content_type` is given.
@@ -1200,45 +1216,58 @@ pub async fn get_watch_history(
 }
 
 #[command]
-pub async fn delete_history_entry(
+pub async fn delete_history_entry<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     channel_id: String,
 ) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .delete_history_entry(&channel_id)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 /// Delete the history of every episode of one show.
 #[command]
-pub async fn delete_history_series(
+pub async fn delete_history_series<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     series_title: String,
 ) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .delete_history_series(&series_title)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 #[command]
-pub async fn clear_watch_history(state: State<'_, AppState>) -> Result<(), String> {
+pub async fn clear_watch_history<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    cache.clear_watch_history().map_err(|e| e.to_string())
+    cache.clear_watch_history().map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 /// Delete the history of one content type, leaving the others and resume positions.
 #[command]
-pub async fn clear_watch_history_of_type(
+pub async fn clear_watch_history_of_type<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     content_type: String,
 ) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .clear_watch_history_of_type(&content_type)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 #[command]
@@ -1377,7 +1406,8 @@ pub async fn delete_group_hierarchy(
 }
 
 #[command]
-pub async fn pin_group(
+pub async fn pin_group<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     provider_id: String,
     content_type: String,
@@ -1385,18 +1415,23 @@ pub async fn pin_group(
     sort_order: i64,
 ) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    cache.pin_group(&provider_id, &content_type, &group_name, sort_order).map_err(|e| e.to_string())
+    cache.pin_group(&provider_id, &content_type, &group_name, sort_order).map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::PinnedGroups);
+    Ok(())
 }
 
 #[command]
-pub async fn unpin_group(
+pub async fn unpin_group<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     provider_id: String,
     content_type: String,
     group_name: String,
 ) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    cache.unpin_group(&provider_id, &content_type, &group_name).map_err(|e| e.to_string())
+    cache.unpin_group(&provider_id, &content_type, &group_name).map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::PinnedGroups);
+    Ok(())
 }
 
 #[command]

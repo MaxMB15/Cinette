@@ -34,7 +34,7 @@
 //!   so where the user picks it.
 
 use super::catalog::{CatalogItem, CatalogQuery};
-use super::library::{LibraryCall, TargetLibrary};
+use super::library::{LibraryCall, LibraryChange, TargetLibrary};
 use super::channel::Channel;
 use super::consent::{Answer, ConsentQueue, Outcome, RequestId, Resolved};
 use super::handshake::{Established, Next, Peer, TargetHandshake, VerificationCode};
@@ -1116,10 +1116,20 @@ impl Target {
         self.version += 1;
         self.last_sent = Some((now, self.state.position));
         let message = Message::State(self.versioned());
+        self.send_to_sessions(&message)
+    }
+
+    /// Tells every controller in a session that `change` happened to this
+    /// device's library, so the screens it shows for this device show it.
+    pub fn library_changed(&mut self, change: LibraryChange) -> Vec<Action> {
+        self.send_to_sessions(&Message::LibraryChanged { change })
+    }
+
+    fn send_to_sessions(&mut self, message: &Message) -> Vec<Action> {
         let mut actions = Vec::new();
         for (&conn, c) in self.conns.iter_mut() {
             if let Stage::InSession(auth) = &mut c.stage {
-                send(auth, conn, &message, &mut actions);
+                send(auth, conn, message, &mut actions);
             }
         }
         actions

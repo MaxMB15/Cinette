@@ -851,9 +851,9 @@ describe("backend commands", () => {
 		],
 		[
 			"remoteCatalog",
-			() => tauri.remoteCatalog(5, { kind: "search", query: "news", limit: 20 }),
+			() => tauri.remoteCatalog(5, { kind: "episodes", seriesId: "s1", limit: 20 }),
 			"remote_catalog",
-			{ catalogQuery: { kind: "search", query: "news", limit: 20 }, link: 5 },
+			{ catalogQuery: { kind: "episodes", seriesId: "s1", limit: 20 }, link: 5 },
 		],
 		[
 			"remoteSendProviders",

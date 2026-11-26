@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::remote::channel::Channel;
+use crate::remote::consent::Answer;
 use crate::remote::controller::{AskError, Controller, Event};
 use crate::remote::identity::DeviceKey;
 use crate::remote::message::{self, DeviceType, Feature, MAX_MESSAGE};
@@ -282,6 +283,66 @@ fn a_call_goes_over_the_wire_by_name_in_camel_case() {
             data: String::new(),
         }
     );
+}
+
+#[test]
+fn a_change_goes_over_the_wire_by_part_in_camel_case() {
+    let changed = Message::LibraryChanged {
+        change: LibraryChange::Favorite {
+            id: "p1-live-1".into(),
+            favorite: true,
+        },
+    };
+    let json: serde_json::Value = serde_json::from_slice(&message::encode(&changed)).unwrap();
+    assert_eq!(json["type"], "libraryChanged");
+    assert_eq!(
+        json["change"],
+        serde_json::json!({ "part": "favorite", "id": "p1-live-1", "favorite": true })
+    );
+    for (change, json) in [
+        (LibraryChange::History, r#"{"part":"history"}"#),
+        (LibraryChange::PinnedGroups, r#"{"part":"pinnedGroups"}"#),
+        (LibraryChange::Channels, r#"{"part":"channels"}"#),
+    ] {
+        assert_eq!(serde_json::to_string(&change).unwrap(), json);
+        assert_eq!(serde_json::from_str::<LibraryChange>(json).unwrap(), change);
+    }
+    // A part a newer Cinette names, with fields of its own, still reads.
+    assert_eq!(
+        message::decode(
+            br#"{"v":1,"type":"libraryChanged","change":{"part":"recordings","id":"r"}}"#
+        ),
+        Ok(Message::LibraryChanged {
+            change: LibraryChange::Unknown
+        })
+    );
+}
+
+fn changes(net: &Net, client: usize) -> Vec<&LibraryChange> {
+    net.clients[client]
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            Event::LibraryChanged(change) => Some(change),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_change_reaches_only_the_controllers_in_a_session() {
+    let mut net = Net::with_mode(ControlMode::Ask);
+    let phone = net.connect("Phone");
+    net.answer(Answer::Allow);
+    let tablet = net.connect("Tablet");
+    assert!(
+        net.prompt().is_some(),
+        "the tablet still waits for the user"
+    );
+    let actions = net.target.library_changed(LibraryChange::History);
+    net.handle(actions);
+    assert_eq!(changes(&net, phone), [&LibraryChange::History]);
+    assert_eq!(changes(&net, tablet), Vec::<&LibraryChange>::new());
 }
 
 #[test]

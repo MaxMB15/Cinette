@@ -18,7 +18,7 @@ use super::channel::Channel;
 use super::consent::CONSENT_TIMEOUT;
 use super::handshake::{ControllerHandshake, Next, Peer, VerificationCode};
 use super::identity::{DeviceId, DeviceKey};
-use super::library::{Incoming, LibraryCall, Piece};
+use super::library::{Incoming, LibraryCall, LibraryChange, Piece};
 use super::message::{
     self, CloseReason, Command, DecodeError, ErrorCode, Feature, Hello, Message, VersionedState,
 };
@@ -85,6 +85,8 @@ pub enum Event {
     Transfer(ControllerEvent),
     /// The target's name changed. [`Controller::peer`] has it too.
     Renamed(String),
+    /// The target's library changed: see [`Message::LibraryChanged`].
+    LibraryChanged(LibraryChange),
     /// The connection ended. Close the socket. [`CloseReason::Timeout`]
     /// means the controller gave up on the target itself.
     Closed(CloseReason),
@@ -320,6 +322,9 @@ impl Controller {
                         return closed(out, reason);
                     }
                     Some(Message::Renamed { name }) => take_rename(&mut peer, &name, &mut out),
+                    Some(Message::LibraryChanged { change }) => {
+                        out.events.push(Event::LibraryChanged(change))
+                    }
                     Some(Message::LibraryData {
                         re,
                         seq,
