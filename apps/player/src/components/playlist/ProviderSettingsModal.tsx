@@ -15,9 +15,9 @@ import {
 	type ProviderSettings,
 	loadProviderSettings,
 	saveProviderSettings,
-	setEpgLastRefresh,
+	refreshProviderGuide,
 } from "@/hooks/useChannels";
-import { refreshEpg, setEpgUrl, detectEpgUrl } from "@/lib/tauri";
+import { setEpgUrl, detectEpgUrl } from "@/lib/tauri";
 import { XtreamFields } from "./XtreamFields";
 
 interface ProviderSettingsModalProps {
@@ -161,10 +161,10 @@ export const ProviderSettingsModal = ({
 	const handleEpgRefreshNow = () => {
 		setEpgRefreshEmpty(false);
 		return epgRefresh.run(async () => {
-			const saved = await refreshEpg(provider.id);
-			// The automatic refresh waits a full interval from now, and the
-			// channel list loads the guide again.
-			setEpgLastRefresh(provider.id);
+			// This records the refresh and when the guide runs out, so the
+			// automatic refresh waits from now, and the channel list loads the
+			// guide again.
+			const saved = await refreshProviderGuide(provider.id);
 			setEpgRefreshEmpty(saved === 0);
 		});
 	};

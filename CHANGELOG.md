@@ -33,6 +33,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - The subtitle settings now work by touch on a phone or tablet. Dragging the subtitle text moves it, and holding a delay button keeps stepping, as it does with a mouse. On a phone held upright, the settings take the place of the subtitle list, so they fit on the screen. With a mouse, dragging the text no longer closes the subtitle picker.
 - A subtitle file you picked while a stream was still opening, or while it reconnected, could fail to show, even though the player kept it as picked. The player now adds it as soon as the stream has opened (#340).
 - A channel, movie or episode whose name in an M3U playlist had a comma, such as "Movie, The (1999)", showed only the part after the last comma. Two movies whose names ended the same way, like "MP4, HEVC" and "MKV, HEVC", also became one movie with two sources. Names now keep their commas.
+- The guide now downloads again an hour before it runs out, rather than only once its refresh interval has passed, so channels from a provider whose guide covers only the next few hours no longer go without one for part of the day.
 
 ## [0.8.0] - 2026-10-17
 

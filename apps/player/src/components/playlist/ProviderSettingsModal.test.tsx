@@ -156,24 +156,25 @@ describe("ProviderSettingsModal guide refresh", () => {
 	});
 
 	it("says nothing after a refresh that saved programs", async () => {
-		mockRefreshEpg.mockResolvedValue(120);
+		mockRefreshEpg.mockResolvedValue({ saved: 120, runsOut: 1_800_000_000 });
 		renderModal();
 		await refreshGuide();
 		expect(mockRefreshEpg).toHaveBeenCalledExactlyOnceWith("p1");
 		expect(screen.queryByText(/no programs/)).toBeNull();
-		// The poll then waits a full interval, and the channel list loads the guide again.
+		// The poll then waits from now, and the channel list loads the guide again.
 		expect(Number(localStorage.getItem("epg-last-refresh-p1"))).toBeGreaterThan(0);
+		expect(localStorage.getItem("epg-runs-out-p1")).toBe("1800000000000");
 	});
 
 	it("says when the guide came back empty, as a note rather than an error", async () => {
-		mockRefreshEpg.mockResolvedValueOnce(0);
+		mockRefreshEpg.mockResolvedValueOnce({ saved: 0, runsOut: null });
 		renderModal();
 		await refreshGuide();
 		const note = screen.getByText("The guide came back with no programs, so nothing changed.");
 		expect(note).toHaveClass("text-muted-foreground");
 		expect(note).not.toHaveClass("text-destructive");
 
-		mockRefreshEpg.mockResolvedValueOnce(120);
+		mockRefreshEpg.mockResolvedValueOnce({ saved: 120, runsOut: null });
 		await refreshGuide();
 		expect(screen.queryByText(/no programs/)).toBeNull();
 	});
@@ -185,7 +186,7 @@ describe("ProviderSettingsModal guide refresh", () => {
 		expect(screen.getByText("Failed to fetch EPG: timed out")).toBeInTheDocument();
 		expect(localStorage.getItem("epg-last-refresh-p1")).toBeNull();
 
-		mockRefreshEpg.mockResolvedValueOnce(120);
+		mockRefreshEpg.mockResolvedValueOnce({ saved: 120, runsOut: null });
 		await refreshGuide();
 		expect(screen.queryByText("Failed to fetch EPG: timed out")).toBeNull();
 	});

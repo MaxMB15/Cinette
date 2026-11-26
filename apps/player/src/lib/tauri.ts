@@ -231,12 +231,16 @@ export const updateProvider = (
 export const getXtreamSeriesEpisodes = (channelId: string): Promise<Channel[]> =>
 	invoke("get_xtream_series_episodes", { channelId });
 
-/**
- * Downloads a provider's guide and saves it. Resolves to the number of
- * programs saved, which is 0 when the guide came back empty and the saved one
- * was kept.
- */
-export const refreshEpg = (providerId: string): Promise<number> =>
+/** What a guide refresh saved. */
+export interface EpgRefresh {
+	/** How many programs it saved, 0 when the guide came back empty and the saved one was kept. */
+	saved: number;
+	/** When the saved guide runs out, in seconds since the epoch, or null when it has no programs. */
+	runsOut: number | null;
+}
+
+/** Downloads a provider's guide and saves it. */
+export const refreshEpg = (providerId: string): Promise<EpgRefresh> =>
 	invoke("refresh_epg", { providerId });
 
 export const getEpgProgrammes = (

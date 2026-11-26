@@ -1263,6 +1263,26 @@ impl CacheStore {
         Ok(())
     }
 
+    /// When the provider's saved guide runs out, in seconds since the epoch:
+    /// the time by which half of its guide channels have no programs left.
+    /// None when it has no programs.
+    ///
+    /// Many providers send only the next few hours, so the app downloads the
+    /// guide again before this time rather than waiting a full interval.
+    pub fn epg_runs_out(&self, provider_id: &str) -> Result<Option<i64>, CacheError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT MAX(end_time) AS last_end FROM epg_programmes
+             WHERE provider_id = ?1
+             GROUP BY channel_id
+             ORDER BY last_end",
+        )?;
+        let ends = stmt
+            .query_map(params![provider_id], |row| row.get::<_, i64>(0))?
+            .collect::<SqlResult<Vec<_>>>()?;
+        // The lower middle, so with an even count exactly half have run out.
+        Ok(ends.get(ends.len().saturating_sub(1) / 2).copied())
+    }
+
     pub fn get_epg_programmes(
         &self,
         channel_id: &str,
@@ -5105,6 +5125,47 @@ mod tests {
     }
 
     #[test]
+    fn a_guide_runs_out_when_half_of_its_channels_have_no_programs_left() {
+        let store = CacheStore::open_in_memory().unwrap();
+        assert_eq!(store.epg_runs_out("p1").unwrap(), None);
+
+        // Each channel counts once, at the end of its last program.
+        store
+            .save_epg_programmes(
+                "p1",
+                &[
+                    timed("sky.uk", "Film", 400, 900),
+                    timed("bbc.uk", "Evening", 100, 200),
+                    timed("cnn.us", "Early", 0, 300),
+                    timed("bbc.uk", "Later", 200, 500),
+                ],
+            )
+            .unwrap();
+        assert_eq!(store.epg_runs_out("p1").unwrap(), Some(500));
+
+        // With an even count, it's when exactly half have run out.
+        store
+            .save_epg_programmes(
+                "p1",
+                &[
+                    timed("itv.uk", "Quiz", 0, 400),
+                    timed("bbc.uk", "News", 0, 100),
+                    timed("sky.uk", "Film", 0, 300),
+                    timed("cnn.us", "Early", 0, 200),
+                ],
+            )
+            .unwrap();
+        assert_eq!(store.epg_runs_out("p1").unwrap(), Some(200));
+
+        // Another provider's guide doesn't count.
+        let mut other = timed("bbc.uk", "Elsewhere", 0, 50);
+        other.provider_id = "p2".into();
+        store.save_epg_programmes("p2", &[other]).unwrap();
+        assert_eq!(store.epg_runs_out("p1").unwrap(), Some(200));
+        assert_eq!(store.epg_runs_out("p2").unwrap(), Some(50));
+    }
+
+    #[test]
     fn guide_search_finds_the_next_match_on_each_channel() {
         let store = CacheStore::open_in_memory().unwrap();
         store.upsert_provider(&make_provider("p1", "P")).unwrap();
@@ -5512,6 +5573,7 @@ mod tests {
             store.get_epg_programmes("bbc.uk", 0, 100),
             store.get_epg_all_channels(0, 100),
             store.get_epg_for_channels(&["bbc.uk".to_string()], 0, 100),
+            store.epg_runs_out("p1"),
             store.search_epg_programmes("news", 0),
             store.get_omdb_cache("p1-ch-1", 3600),
             store.get_watch_history(10),
