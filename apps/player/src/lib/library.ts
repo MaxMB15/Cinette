@@ -4,6 +4,7 @@
 // The library the channel screens show: this device's, or that of the device
 // it controls, with the same calls for both, so the screens are the same.
 
+import type { PlaybackItem } from "./destination";
 import * as tauri from "./tauri";
 import type { Channel } from "./types";
 
@@ -81,9 +82,35 @@ export const libraryOf = (source: Source): Library =>
 /** What a controller puts in place of the URL of an item on the other device. */
 export const REMOTE_URL = "cinette-remote:";
 
+/** The place of one of an item's other sources, after its id in a URL. */
+const SOURCE_PLACE = /#(\d+)$/;
+
 /**
- * The id, on the device it's from, of what `channel` plays. A source picked
+ * What `channel` plays on the device it's from: the item's id there, and
+ * which of its sources, counted from 0. A URL such as
+ * `cinette-remote:<id>#2` names the item and the source. A source picked
  * from an episode's list names another item there, by its URL.
  */
-export const remoteItemId = (channel: Channel): string =>
-	channel.url.startsWith(REMOTE_URL) ? channel.url.slice(REMOTE_URL.length) : channel.id;
+export const remotePick = (channel: Channel): { itemId: string; source: number } => {
+	if (!channel.url.startsWith(REMOTE_URL)) return { itemId: channel.id, source: 0 };
+	const named = channel.url.slice(REMOTE_URL.length);
+	const place = SOURCE_PLACE.exec(named);
+	return place
+		? { itemId: named.slice(0, place.index), source: Number(place[1]) }
+		: { itemId: named, source: 0 };
+};
+
+/** The id, on the device it's from, of what `channel` plays. */
+export const remoteItemId = (channel: Channel): string => remotePick(channel).itemId;
+
+/** The URL a controller gives source `source` of the other device's item `itemId`. */
+export const remoteSourceUrl = (itemId: string, source: number): string =>
+	source > 0 ? `${REMOTE_URL}${itemId}#${source}` : `${REMOTE_URL}${itemId}`;
+
+/** `channel` of the other device's library, to play there, called `title`. */
+export const remotePlaybackItem = (channel: Channel, title: string): PlaybackItem => {
+	const { itemId, source } = remotePick(channel);
+	return source > 0
+		? { kind: "remote", itemId, title, source }
+		: { kind: "remote", itemId, title };
+};

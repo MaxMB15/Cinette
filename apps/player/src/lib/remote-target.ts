@@ -16,11 +16,12 @@ import type {
 	PlaybackError,
 	PlaybackState,
 } from "@/lib/destination";
+import { channelSources, withSource } from "@/lib/sources";
 import type { Channel } from "@/lib/types";
 
 /** A command from a controller, as `remote://command` carries it. */
 export type RemoteCommand =
-	| { action: "load"; itemId: string; startAt?: number }
+	| { action: "load"; itemId: string; startAt?: number; source?: number }
 	| { action: "play"; itemId: string }
 	| { action: "pause"; itemId: string }
 	| { action: "seek"; itemId: string; to?: number; by?: number }
@@ -47,6 +48,8 @@ export interface RemotePlayerState {
 		/** The hosts it streams from. Rust only uses them to drop a logo on
 		 *  the same site; they never go to a controller. */
 		streamHosts: string[];
+		/** Which of its sources plays, counted from 0. */
+		source: number;
 	} | null;
 	position: number;
 	duration: number;
@@ -94,6 +97,7 @@ export const remotePlayerState = (
 						season: channel.season ?? null,
 						episode: channel.episode ?? null,
 						streamHosts: hostsOf([channel.url, ...channel.sources]),
+						source: Math.max(0, channelSources(channel).indexOf(channel.url)),
 					}
 				: null,
 		position,
@@ -185,8 +189,10 @@ export const applyRemoteCommand = async (
 	// With no player open, mpv may still play what the last one had.
 	const player = target.player ?? target.playingOn;
 	if (command.action === "load") {
-		const channel = target.findChannel(command.itemId);
-		if (!channel) return "notFound";
+		const found = target.findChannel(command.itemId);
+		const url = found && channelSources(found)[command.source ?? 0];
+		if (!found || !url) return "notFound";
+		const channel = url === found.url ? found : withSource(found, url);
 		// The open page plays it, so it goes in this device's history and
 		// starts where the controller asked.
 		let destination: Pick<PlaybackDestination, "load"> | null = target.player;

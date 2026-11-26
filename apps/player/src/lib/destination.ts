@@ -23,8 +23,9 @@ export type CatalogSource = { kind: "local" } | { kind: "remote"; deviceId: stri
 export type PlaybackItem =
 	| { kind: "local"; channel: Channel }
 	/** An item of another device's catalog, with its series for an
-	 *  episode, where that device names it. */
-	| { kind: "remote"; itemId: string; title: string; seriesId?: string };
+	 *  episode, where that device names it, and which of its sources,
+	 *  counted from 0, where it's not the first. */
+	| { kind: "remote"; itemId: string; title: string; seriesId?: string; source?: number };
 
 export type PlaybackStatus =
 	"idle" | "opening" | "playing" | "paused" | "buffering" | "ended" | "error";
@@ -51,6 +52,9 @@ export interface PlaybackState {
 		ref: string;
 		/** For an episode, its series, where the destination knows it. */
 		seriesId?: string;
+		/** Which of its sources plays, counted from 0, where the
+		 *  destination says and it's not the first. */
+		source?: number;
 	} | null;
 	/** Seconds, as of `positionAt`. */
 	position: number;

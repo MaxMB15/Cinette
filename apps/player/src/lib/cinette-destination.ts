@@ -38,6 +38,9 @@ export interface CatalogItem {
 	/** For an episode, its series' id, as `catalog.episodes` takes it. Older
 	 *  targets leave it out. */
 	seriesId?: string;
+	/** In a state, which of its sources plays, counted from 0. Older
+	 *  targets leave it out. */
+	source?: number;
 }
 
 /** `item`, to play on the device whose catalog it's from. */
@@ -119,6 +122,7 @@ export const remotePlaybackState = (
 					contentType: contentTypeOf(snapshot.item.contentType),
 					ref: snapshot.item.id,
 					...(snapshot.item.seriesId ? { seriesId: snapshot.item.seriesId } : {}),
+					...(snapshot.item.source ? { source: snapshot.item.source } : {}),
 				}
 			: null,
 		position: snapshot.position,
@@ -310,11 +314,12 @@ export const createCinetteDestination = (
 			if (item.kind !== "remote")
 				throw new UnsupportedError("Playing this device's channel on another device");
 			const startAt = opts?.startAt;
-			const version = await sent(
-				startAt === undefined
-					? { action: "load", itemId: item.itemId }
-					: { action: "load", itemId: item.itemId, startAt }
-			);
+			const version = await sent({
+				action: "load",
+				itemId: item.itemId,
+				...(startAt === undefined ? {} : { startAt }),
+				...(item.source === undefined ? {} : { source: item.source }),
+			});
 			// The other device's state can come before its answer does. Once
 			// one as new as the answer is here, it says more than this would.
 			// An answer without a version is NaN here, which is never older.
@@ -333,6 +338,7 @@ export const createCinetteDestination = (
 					// Stryker disable next-line StringLiteral: the group shows nowhere.
 					group: "",
 					seriesId: item.seriesId,
+					source: item.source,
 				},
 				position: startAt ?? 0,
 				duration: 0,

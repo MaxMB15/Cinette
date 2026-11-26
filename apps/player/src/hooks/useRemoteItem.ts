@@ -3,15 +3,17 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useDestinationState } from "@/hooks/useDestinationState";
-import { LOCAL, remoteItemId, remoteSource, type Source } from "@/lib/library";
+import { LOCAL, remoteItemId, remoteSource, remoteSourceUrl, type Source } from "@/lib/library";
 import { REMOTE_KEEP_MS, channelsQuery, seriesEpisodesQuery } from "@/lib/queries";
 import type { Link } from "@/lib/remote-control";
+import { withSource } from "@/lib/sources";
 import type { Channel } from "@/lib/types";
 
 export interface RemoteItem {
 	/** Where the other device's library comes from. */
 	source: Source;
-	/** What it plays, from its library, or `null` until that has it. */
+	/** What it plays, from its library, or `null` until that has it. Its
+	 *  URL is that of the source that plays, as for this device's player. */
 	channel: Channel | null;
 	/** Its whole library, which has a playlist's episodes. */
 	channels: Channel[];
@@ -51,9 +53,14 @@ export const useRemoteItem = (link: Pick<Link, "id" | "destination"> | null): Re
 	});
 	if (source === LOCAL || ref === undefined) return NOTHING;
 	const playing = (c: Channel) => remoteItemId(c) === ref;
+	const channel = channels.find(playing) ?? (seriesId ? episodes.find(playing) : undefined);
+	const place = item?.source ?? 0;
 	return {
 		source,
-		channel: channels.find(playing) ?? (seriesId ? episodes.find(playing) : undefined) ?? null,
+		channel:
+			channel && place > 0
+				? withSource(channel, remoteSourceUrl(ref, place))
+				: (channel ?? null),
 		channels,
 		episodes: seriesId ? episodes : NONE,
 	};
