@@ -28,15 +28,27 @@ describe("GroupList pin buttons", () => {
 
 	it("names each pin button and reports whether it is pinned", () => {
 		renderList(["Sports"]);
-		const pin = screen.getByRole("button", { name: "Pin News" });
-		const pinned = screen.getByRole("button", { name: "Pin Sports" });
+		const pin = screen.getByRole("button", { name: "Pin News to top" });
+		const pinned = screen.getByRole("button", { name: "Pin Sports to top" });
 		expect(pin).toHaveAttribute("aria-pressed", "false");
 		expect(pinned).toHaveAttribute("aria-pressed", "true");
 	});
 
+	it("says what a pin does when pointed at", () => {
+		renderList(["Sports"]);
+		expect(screen.getByRole("button", { name: "Pin News to top" })).toHaveAttribute(
+			"title",
+			"Pin to top"
+		);
+		expect(screen.getByRole("button", { name: "Pin Sports to top" })).toHaveAttribute(
+			"title",
+			"Unpin from top"
+		);
+	});
+
 	it("toggles the pin without opening the group", () => {
 		const { onSelectGroup, onTogglePin } = renderList([]);
-		const pin = screen.getByRole("button", { name: "Pin News" });
+		const pin = screen.getByRole("button", { name: "Pin News to top" });
 
 		fireEvent.click(pin);
 		expect(onTogglePin).toHaveBeenCalledExactlyOnceWith("News");
@@ -48,7 +60,7 @@ describe("GroupList pin buttons", () => {
 		const onDocumentClick = vi.fn();
 		document.addEventListener("click", onDocumentClick);
 		try {
-			fireEvent.click(screen.getByRole("button", { name: "Pin News" }));
+			fireEvent.click(screen.getByRole("button", { name: "Pin News to top" }));
 		} finally {
 			document.removeEventListener("click", onDocumentClick);
 		}
@@ -68,6 +80,6 @@ describe("GroupList pin buttons", () => {
 		renderList([]);
 		const open = screen.getByRole("button", { name: /^News/ });
 		expect(open.tagName).toBe("BUTTON");
-		expect(open.contains(screen.getByRole("button", { name: "Pin News" }))).toBe(false);
+		expect(open.contains(screen.getByRole("button", { name: "Pin News to top" }))).toBe(false);
 	});
 });

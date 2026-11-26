@@ -1256,19 +1256,19 @@ describe("ChannelList category hierarchy", () => {
 		fireEvent.click(screen.getByText("Sports"));
 
 		tauri.getPinnedGroups.mockResolvedValue([pinned("Football")]);
-		fireEvent.click(screen.getByRole("button", { name: "Pin Football" }));
+		fireEvent.click(screen.getByRole("button", { name: "Pin Football to top" }));
 		await flush();
 		expect(tauri.pinGroup).toHaveBeenCalledWith("p1", "live", "Football", 0);
-		expect(screen.getByRole("button", { name: "Pin Football" })).toHaveAttribute(
+		expect(screen.getByRole("button", { name: "Pin Football to top" })).toHaveAttribute(
 			"aria-pressed",
 			"true"
 		);
 
 		tauri.getPinnedGroups.mockResolvedValue([]);
-		fireEvent.click(screen.getByRole("button", { name: "Pin Football" }));
+		fireEvent.click(screen.getByRole("button", { name: "Pin Football to top" }));
 		await flush();
 		expect(tauri.unpinGroup).toHaveBeenCalledWith("p1", "live", "Football");
-		expect(screen.getByRole("button", { name: "Pin Football" })).toHaveAttribute(
+		expect(screen.getByRole("button", { name: "Pin Football to top" })).toHaveAttribute(
 			"aria-pressed",
 			"false"
 		);
