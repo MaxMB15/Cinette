@@ -116,6 +116,45 @@ describe("useTvRemote", () => {
 		expect(event.defaultPrevented).toBe(false);
 	});
 
+	describe("in an open modal", () => {
+		const renderModal = () => {
+			render(
+				<MemoryRouter>
+					<Remote />
+					<ModalOver />
+				</MemoryRouter>
+			);
+			const button = screen.getByText("in the modal");
+			place(button, 0);
+			const modal = button.parentElement!;
+			Object.defineProperty(modal, "clientHeight", { value: 300 });
+			modal.scrollBy = vi.fn();
+			button.focus();
+			return { button, modal };
+		};
+
+		it("keeps the focus in it when nothing in it is that way", () => {
+			const { button, modal } = renderModal();
+
+			expect(pressAt(button, "ArrowLeft").defaultPrevented).toBe(true);
+			expect(pressAt(button, "ArrowRight").defaultPrevented).toBe(true);
+
+			expect(document.activeElement).toBe(button);
+			expect(modal.scrollBy).not.toHaveBeenCalled();
+		});
+
+		it("scrolls it up and down by half its height instead", () => {
+			const { button, modal } = renderModal();
+
+			expect(pressAt(button, "ArrowUp").defaultPrevented).toBe(true);
+			expect(vi.mocked(modal.scrollBy).mock.calls).toEqual([[{ top: -150 }]]);
+			expect(pressAt(button, "ArrowDown").defaultPrevented).toBe(true);
+			expect(vi.mocked(modal.scrollBy).mock.calls).toEqual([[{ top: -150 }], [{ top: 150 }]]);
+
+			expect(document.activeElement).toBe(button);
+		});
+	});
+
 	it("leaves arrows that something else used, or with a modifier, or that a field keeps", () => {
 		renderAt("/");
 		const first = screen.getByText("first");
