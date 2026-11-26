@@ -5163,7 +5163,7 @@ describe("Google Cast", () => {
 			expect(screen.queryByRole("alert")).toBeNull();
 		});
 
-		it("says nothing when AirPlay's play or pause from the keys fails", async () => {
+		it("says nothing when AirPlay's play, pause or volume from the keys fails", async () => {
 			await openItem(lanternKeeper());
 			const airplayTv = { ...tv(), id: "airplay:tv", kind: "airplay" as const };
 			airplayTv.pause.mockRejectedValueOnce("x");
@@ -5181,6 +5181,11 @@ describe("Google Cast", () => {
 			act(() => fakeAirPlay.set({ state: castState({ status: "paused" }) }));
 			await press(" ");
 			expect(airplayTv.play).toHaveBeenCalled();
+			expect(screen.queryByRole("alert")).toBeNull();
+			// A failed volume isn't a failed seek, should AirPlay get a volume.
+			airplayTv.setVolume.mockRejectedValueOnce("x");
+			await press("ArrowUp");
+			expect(airplayTv.setVolume).toHaveBeenCalled();
 			expect(screen.queryByRole("alert")).toBeNull();
 		});
 
