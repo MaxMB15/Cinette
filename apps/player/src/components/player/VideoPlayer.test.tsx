@@ -5762,6 +5762,7 @@ describe("AirPlay", () => {
 		// Volume, info and the rest do nothing.
 		await press("ArrowUp");
 		await press("i");
+		expect(screen.queryByRole("dialog", { name: "About The Lantern Keeper" })).toBeNull();
 		expect(fakeMpv.actions.setVolume).not.toHaveBeenCalled();
 		expect(fakeMpv.actions.load).not.toHaveBeenCalled();
 		expect(fakeMpv.actions.play).not.toHaveBeenCalled();

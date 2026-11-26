@@ -68,8 +68,7 @@ export const PlayerInfo = ({
 			);
 		case "live":
 			return <LiveInfoDrawer channel={channel} onClose={onClose} />;
-		default:
-			// A recording has no info.
-			return null;
 	}
+	// A recording has no info.
+	return null;
 };
