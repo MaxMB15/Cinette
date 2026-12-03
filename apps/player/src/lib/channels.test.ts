@@ -8,7 +8,9 @@ import {
 	channelCountFor,
 	dedupeByTitle,
 	deriveCategories,
+	isXtreamSeries,
 	seriesTitleOf,
+	titleKey,
 } from "./channels";
 
 const makeChannel = (overrides: Partial<Channel> = {}): Channel => {
@@ -288,6 +290,19 @@ describe("categoriesByCount", () => {
 
 	it("returns an empty list for no channels", () => {
 		expect(categoriesByCount([])).toEqual([]);
+	});
+});
+
+describe("titleKey", () => {
+	it("ignores case and the spaces around and between words", () => {
+		expect(titleKey("  The  Wire\tShow ")).toBe("the wire show");
+	});
+});
+
+describe("isXtreamSeries", () => {
+	it("is true only for an Xtream series' own entry", () => {
+		expect(isXtreamSeries({ url: "xtream://series/42" })).toBe(true);
+		expect(isXtreamSeries({ url: "http://example.com/series/42.mp4" })).toBe(false);
 	});
 });
 

@@ -53,7 +53,14 @@ import { guideSearchQuery } from "@/lib/queries";
 import { useLibrarySource, usePlay } from "@/hooks/useLibrary";
 import { consumeBrowseState, saveBrowseSearch, saveBrowseTab } from "@/lib/browse-state";
 import { findEpisode, sortEpisodes } from "@/lib/episodes";
-import { categoriesByCount, channelCountFor, dedupeByTitle, seriesTitleOf } from "@/lib/channels";
+import {
+	categoriesByCount,
+	channelCountFor,
+	dedupeByTitle,
+	isXtreamSeries,
+	seriesTitleOf,
+	titleKey,
+} from "@/lib/channels";
 import { recordingChannel } from "@/lib/recordings";
 import { formatCount } from "@/lib/format";
 import type {
@@ -65,9 +72,6 @@ import type {
 } from "@/lib/types";
 
 type Tab = "live" | "movie" | "series" | "favorites" | "downloads" | "history";
-
-/** Grouping key for series titles — tolerant of case and spacing differences. */
-const seriesKey = (title: string): string => title.trim().toLowerCase().replace(/\s+/g, " ");
 
 const ALL_TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
 	{ id: "live", label: "Live", icon: TvMinimal },
@@ -243,7 +247,7 @@ export const ChannelList = () => {
 		const seen = new Map<string, Channel>();
 		for (const ch of byType.series) {
 			const title = seriesTitleOf(ch);
-			const key = seriesKey(title);
+			const key = titleKey(title);
 			if (!seen.has(key)) seen.set(key, { ...ch, name: title, sources: [] });
 		}
 		return Array.from(seen.values());
@@ -255,8 +259,8 @@ export const ChannelList = () => {
 	const xtreamSeriesByTitle = useMemo(() => {
 		const map = new Map<string, Channel[]>();
 		for (const ch of byType.series) {
-			if (!ch.url.startsWith("xtream://series/")) continue;
-			const key = seriesKey(seriesTitleOf(ch));
+			if (!isXtreamSeries(ch)) continue;
+			const key = titleKey(seriesTitleOf(ch));
 			const list = map.get(key);
 			if (list) list.push(ch);
 			else map.set(key, [ch]);
@@ -267,7 +271,8 @@ export const ChannelList = () => {
 	/** Episodes of every Xtream series entry sharing this show's title. */
 	const fetchXtreamShowEpisodes = useCallback(
 		async (showName: string, container: Channel): Promise<Channel[]> => {
-			const containers = xtreamSeriesByTitle.get(seriesKey(showName)) ?? [container];
+			// Stryker disable next-line ArrayDeclaration: the clicked entry goes first and is left out of this list, so an empty list loads the same entries.
+			const containers = xtreamSeriesByTitle.get(titleKey(showName)) ?? [container];
 			// The clicked entry first so its episodes stay the default source.
 			const ordered = [container, ...containers.filter((c) => c.id !== container.id)];
 			const results = await Promise.allSettled(
@@ -412,7 +417,7 @@ export const ChannelList = () => {
 			setSeriesLoading(true);
 			const open = async () => {
 				let eps: Channel[];
-				if (channel.url.startsWith("xtream://series/")) {
+				if (isXtreamSeries(channel)) {
 					eps = await fetchXtreamShowEpisodes(showName, channel).catch((e) => {
 						if (!cacheFallback) throw e;
 						console.warn("[ChannelList] live episode fetch failed, using cache:", e);
@@ -500,7 +505,7 @@ export const ChannelList = () => {
 						});
 					}
 				};
-				if (seriesContainer && seriesContainer.url.startsWith("xtream://series/")) {
+				if (seriesContainer && isXtreamSeries(seriesContainer)) {
 					setSeriesLoading(true);
 					fetchXtreamShowEpisodes(seriesName, seriesContainer)
 						.then(playOrPick)
