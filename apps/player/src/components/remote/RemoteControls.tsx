@@ -9,9 +9,11 @@ import {
 	Airplay,
 	Cast,
 	Ellipsis,
+	ListPlus,
 	MonitorSmartphone,
 	Pause,
 	Play,
+	Smartphone,
 	Square,
 	Tv,
 	X,
@@ -22,10 +24,10 @@ import { Menu, MenuItem } from "@/components/ui/menu";
 import { DevicePicker } from "@/components/remote/DevicePicker";
 import { SendProvidersDialog } from "@/components/remote/SendProvidersDialog";
 import { TransferHistoryDialog } from "@/components/remote/TransferHistoryDialog";
+import { NoticePanel } from "@/components/remote/NoticePanel";
 import { useDestinationState } from "@/hooks/useDestinationState";
 import { useNowPlaying } from "@/hooks/useNowPlaying";
 import { useRemoteControl } from "@/hooks/useRemoteControl";
-import { TV_NOTICE, TV_NOTICE_BUTTON, useTvNoticeFocus } from "@/hooks/useTvNoticeFocus";
 import { useRemoteSessions, useTauriEvent } from "@/hooks/useRemoteTarget";
 import { remoteSource } from "@/lib/library";
 import { channelsQuery, providersQuery, type Source } from "@/lib/queries";
@@ -36,6 +38,7 @@ import {
 	remoteLocalNetworkDenied,
 	remoteOpen,
 	type RemoteProvidersAdded,
+	type RemoteSession,
 	type RemoteTransferNotice,
 } from "@/lib/tauri";
 import { VPN_HINT } from "@/lib/cast";
@@ -193,45 +196,42 @@ export const useLeave = () => {
 };
 
 /** A note at the bottom of the screen. A `raised` one sits above the
- *  others, so two don't cover each other. On a TV it takes the focus, so
- *  the remote can reach its Dismiss, and Back closes it. */
+ *  others, so two don't cover each other. On a TV it joins the notices at
+ *  the top right and goes by itself, so it has no Dismiss there. */
 export const Notice = ({
 	message,
 	onDismiss,
 	raised = false,
+	icon,
 }: {
 	message: string;
 	onDismiss: () => void;
 	raised?: boolean;
-}) => {
-	const tv = useTvNoticeFocus(message, onDismiss);
-	return createPortal(
-		<div
-			role="status"
-			{...tv}
-			className={cn(
-				"fixed left-1/2 -translate-x-1/2 z-10000 flex items-center gap-3 rounded-md border border-border bg-card px-4 py-2 text-sm shadow-xl max-w-[calc(100vw-2rem)] break-words",
-				raised ? "bottom-20" : "bottom-4",
-				TV_NOTICE
-			)}
-		>
-			<span>{message}</span>
+	/** Beside it on a TV. */
+	icon?: LucideIcon;
+}) => (
+	<NoticePanel
+		shown={message}
+		onDismiss={onDismiss}
+		icon={icon}
+		className={cn(
+			"fixed left-1/2 -translate-x-1/2 z-10000 flex items-center gap-3 rounded-md border border-border bg-card px-4 py-2 text-sm shadow-xl max-w-[calc(100vw-2rem)] break-words",
+			raised ? "bottom-20" : "bottom-4"
+		)}
+	>
+		<span>{message}</span>
+		{getPlatform() !== "tv" && (
 			<button
 				type="button"
 				aria-label="Dismiss"
-				className={cn(
-					ICON_BUTTON,
-					"text-muted-foreground hover:text-foreground",
-					TV_NOTICE_BUTTON
-				)}
+				className={cn(ICON_BUTTON, "text-muted-foreground hover:text-foreground")}
 				onClick={onDismiss}
 			>
 				<X className="h-4 w-4" aria-hidden />
 			</button>
-		</div>,
-		document.body
-	);
-};
+		)}
+	</NoticePanel>
+);
 
 /**
  * While this device waits for another to let it in: the code to compare
@@ -635,6 +635,29 @@ export const ProvidersAddedNotice = () => {
 		if (sentProvidersAdded(notice)) reload(remoteSource(notice.link));
 	});
 	return added ? (
-		<Notice message={providersAddedText(added)} onDismiss={() => setAdded(null)} />
+		<Notice
+			message={providersAddedText(added)}
+			icon={ListPlus}
+			onDismiss={() => setAdded(null)}
+		/>
+	) : null;
+};
+
+/**
+ * Says when a device starts or stops controlling this one. The TV shows it,
+ * since the corner of its screen is all that says so otherwise.
+ */
+export const ControllersNotice = ({ sessions }: { sessions: RemoteSession[] }) => {
+	const [seen, setSeen] = useState(sessions);
+	const [message, setMessage] = useState<string | null>(null);
+	if (sessions !== seen) {
+		setSeen(sessions);
+		const added = sessions.find((s) => !seen.some((o) => o.sessionId === s.sessionId));
+		const gone = seen.find((o) => !sessions.some((s) => s.sessionId === o.sessionId));
+		if (added) setMessage(`${added.name} connected`);
+		else if (gone) setMessage(`${gone.name} disconnected`);
+	}
+	return message ? (
+		<Notice message={message} icon={Smartphone} onDismiss={() => setMessage(null)} />
 	) : null;
 };

@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, act, waitFor, within } from "@testing-library/react";
 import type { RemoteControlState, Link } from "@/lib/remote-control";
 import { createCinetteDestination, type RemoteSnapshot } from "@/lib/cinette-destination";
-import type { RemoteDevice } from "@/lib/tauri";
+import type { RemoteDevice, RemoteSession } from "@/lib/tauri";
 import { MemoryRouter, Route, Routes } from "react-router";
 
 const control = vi.hoisted(() => ({
@@ -63,9 +63,11 @@ vi.mock("@/lib/tauri", () => ({
 import { getVpnActive, remoteDisconnect, remoteLocalNetworkDenied, remoteOpen } from "@/lib/tauri";
 import { LOCAL_NETWORK_DENIED, LOCAL_NETWORK_DENIED_IOS } from "@/lib/remote-devices";
 import { VPN_HINT } from "@/lib/cast";
+import { NOTICE_FADE, NOTICE_LIFE } from "@/components/remote/NoticePanel";
 import {
 	ConnectStatusDialog,
 	ControllersBar,
+	ControllersNotice,
 	DevicesButton,
 	LEAVE_FAILED,
 	LOOKING,
@@ -149,6 +151,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	os.platform = "macos";
 });
 
@@ -980,14 +983,90 @@ describe("ControllersBar", () => {
 	});
 });
 
-describe("ProvidersAddedNotice", () => {
-	it("brings a TV remote to the notice, and Back closes it", () => {
+describe("ControllersNotice", () => {
+	const session = (id: string, name: string, connected = true): RemoteSession => ({
+		sessionId: id,
+		deviceId: `d-${id}`,
+		name,
+		deviceType: "iphone",
+		connected,
+	});
+	const PHONE = session("s1", "Phone");
+	const LAPTOP = session("s2", "Laptop");
+
+	it("says nothing about the devices already there", () => {
+		render(<ControllersNotice sessions={[PHONE]} />);
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("says when a device connects, and when one leaves", () => {
+		const { rerender } = render(<ControllersNotice sessions={[PHONE]} />);
+		rerender(<ControllersNotice sessions={[PHONE, LAPTOP]} />);
+		expect(screen.getByRole("status")).toHaveTextContent("Laptop connected");
+		rerender(<ControllersNotice sessions={[LAPTOP]} />);
+		expect(screen.getByRole("status")).toHaveTextContent("Phone disconnected");
+		rerender(<ControllersNotice sessions={[]} />);
+		expect(screen.getByRole("status")).toHaveTextContent("Laptop disconnected");
+	});
+
+	it("names the one that came, when another went at the same time", () => {
+		const { rerender } = render(<ControllersNotice sessions={[PHONE]} />);
+		rerender(<ControllersNotice sessions={[LAPTOP]} />);
+		expect(screen.getByRole("status")).toHaveTextContent("Laptop connected");
+	});
+
+	it("says nothing while a device only drops and comes back", () => {
+		const { rerender } = render(<ControllersNotice sessions={[PHONE]} />);
+		rerender(<ControllersNotice sessions={[session("s1", "Phone", false)]} />);
+		rerender(<ControllersNotice sessions={[PHONE]} />);
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("keeps what it said when the list comes again unchanged", () => {
+		const { rerender } = render(<ControllersNotice sessions={[]} />);
+		rerender(<ControllersNotice sessions={[PHONE]} />);
+		rerender(<ControllersNotice sessions={[PHONE]} />);
+		expect(screen.getByRole("status")).toHaveTextContent("Phone connected");
+	});
+
+	it("goes by itself on a TV, with a phone beside it", () => {
+		vi.useFakeTimers();
 		os.platform = "tv";
-		render(<ProvidersAddedNotice />, { wrapper: wrapperFor() });
+		const { rerender } = render(<ControllersNotice sessions={[]} />);
+		rerender(<ControllersNotice sessions={[PHONE]} />);
+		expect(screen.getByRole("status").querySelector(".lucide-smartphone")).not.toBeNull();
+		act(() => vi.advanceTimersByTime(NOTICE_LIFE + NOTICE_FADE));
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("closes with its X off a TV", () => {
+		const { rerender } = render(<ControllersNotice sessions={[]} />);
+		rerender(<ControllersNotice sessions={[PHONE]} />);
+		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+});
+
+describe("ProvidersAddedNotice", () => {
+	it("shows a TV the notice without taking the focus or an X, and it goes by itself", () => {
+		vi.useFakeTimers();
+		os.platform = "tv";
+		render(
+			<>
+				<button type="button">Page</button>
+				<ProvidersAddedNotice />
+			</>,
+			{ wrapper: wrapperFor() }
+		);
+		const page = screen.getByRole("button", { name: "Page" });
+		page.focus();
 		act(() => tauriEvents.get("remote://providers-added")!({ from: "Mac", names: ["Home"] }));
 		const notice = screen.getByRole("status");
-		expect(notice).toHaveFocus();
-		fireEvent.keyDown(notice, { key: "Escape" });
+		expect(notice).toHaveTextContent("Added “Home” from Mac.");
+		expect(notice.querySelector(".lucide-list-plus")).not.toBeNull();
+		expect(page).toHaveFocus();
+		expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+		act(() => vi.advanceTimersByTime(NOTICE_LIFE + NOTICE_FADE));
 		expect(screen.queryByRole("status")).toBeNull();
 	});
 

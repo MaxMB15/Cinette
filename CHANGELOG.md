@@ -30,7 +30,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 ### Fixed
 
 - Some Xtream providers send no series, movies or channels when asked for all of them, but do for each category. Cinette now asks for each category then, so their series show, and a refresh no longer removes the series it saved before. A series in more than one category shows once, in the first one the provider lists.
-- On a TV, the arrows couldn't reach the buttons inside a notice, such as Dismiss on the notice that another device sent providers. They can now.
+- On a TV, the arrows couldn't reach the buttons inside a notice, such as Continue on the notice that history came from another device. They can now.
 - The subtitle settings now work by touch on a phone or tablet. Dragging the subtitle text moves it, and holding a delay button keeps stepping, as it does with a mouse. On a phone held upright, the settings take the place of the subtitle list, so they fit on the screen. With a mouse, dragging the text no longer closes the subtitle picker.
 - A subtitle file you picked while a stream was still opening, or while it reconnected, could fail to show, even though the player kept it as picked. The player now adds it as soon as the stream has opened (#340).
 - A channel, movie or episode whose name in an M3U playlist had a comma, such as "Movie, The (1999)", showed only the part after the last comma. Two movies whose names ended the same way, like "MP4, HEVC" and "MKV, HEVC", also became one movie with two sources. Names now keep their commas.

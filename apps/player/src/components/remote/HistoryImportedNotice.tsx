@@ -2,17 +2,16 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useState } from "react";
-import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { X } from "lucide-react";
+import { HistoryIcon, X } from "lucide-react";
+import { NoticePanel, TV_NOTICE_BUTTON } from "@/components/remote/NoticePanel";
 import { BUTTON, ICON_BUTTON } from "@/components/remote/RemoteControls";
 import { useRemoteControl } from "@/hooks/useRemoteControl";
 import { useTauriEvent } from "@/hooks/useRemoteTarget";
-import { TV_NOTICE, TV_NOTICE_BUTTON, useTvNoticeFocus } from "@/hooks/useTvNoticeFocus";
 import { formatTime } from "@/lib/format";
 import { playbackKey } from "@/lib/playback";
-import { controlsOthers } from "@/lib/platform";
+import { controlsOthers, getPlatform } from "@/lib/platform";
 import { channelsQuery, historyKey } from "@/lib/queries";
 import { applyRemoteCommand, getMountedPlayer, waitForMountedPlayer } from "@/lib/remote-target";
 import { getPlaybackPosition, mpvStop, type RemoteHistoryImported } from "@/lib/tauri";
@@ -69,8 +68,6 @@ const ImportedNotice = ({ controlling }: { controlling: boolean }) => {
 			setShown((current) => (current?.imported === event ? { imported: event, at } : current))
 		);
 	});
-	// On a TV the focus goes to the notice, and the D-pad on to its buttons.
-	const tv = useTvNoticeFocus(shown?.imported, () => setShown(null));
 	if (!shown) return null;
 	const { imported, at } = shown;
 	const channel = controlling ? undefined : imported.channel;
@@ -90,14 +87,14 @@ const ImportedNotice = ({ controlling }: { controlling: boolean }) => {
 			}
 		).catch(() => {});
 	};
-	return createPortal(
-		<div
-			role="status"
-			{...tv}
-			className={cn(
-				"fixed left-1/2 -translate-x-1/2 bottom-4 z-10000 flex w-max max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 shadow-2xl break-words",
-				TV_NOTICE
-			)}
+	// With Continue, it takes the focus on a TV, so the D-pad can reach it.
+	return (
+		<NoticePanel
+			shown={imported}
+			onDismiss={() => setShown(null)}
+			action={!!channel}
+			icon={HistoryIcon}
+			className="fixed left-1/2 -translate-x-1/2 bottom-4 z-10000 flex w-max max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 shadow-2xl break-words"
 		>
 			<div className="min-w-0 flex-1">
 				<p className="text-sm font-semibold leading-tight">
@@ -125,19 +122,20 @@ const ImportedNotice = ({ controlling }: { controlling: boolean }) => {
 					Continue
 				</button>
 			)}
-			<button
-				type="button"
-				aria-label="Dismiss"
-				className={cn(
-					ICON_BUTTON,
-					"shrink-0 rounded-md text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-					TV_NOTICE_BUTTON
-				)}
-				onClick={() => setShown(null)}
-			>
-				<X className="h-4 w-4" aria-hidden />
-			</button>
-		</div>,
-		document.body
+			{/* On a TV it goes by itself, or with Back while it has the focus. */}
+			{getPlatform() !== "tv" && (
+				<button
+					type="button"
+					aria-label="Dismiss"
+					className={cn(
+						ICON_BUTTON,
+						"shrink-0 rounded-md text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+					)}
+					onClick={() => setShown(null)}
+				>
+					<X className="h-4 w-4" aria-hidden />
+				</button>
+			)}
+		</NoticePanel>
 	);
 };

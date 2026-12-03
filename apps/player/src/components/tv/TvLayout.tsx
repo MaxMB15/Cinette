@@ -11,13 +11,16 @@ import {
 } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { HistoryImportedNotice } from "@/components/remote/HistoryImportedNotice";
-import { ControllersBar, ProvidersAddedNotice } from "@/components/remote/RemoteControls";
+import { ControllersNotice, ProvidersAddedNotice } from "@/components/remote/RemoteControls";
 import { hasOpenFocusTrap, onFocusLostOnClose } from "@/hooks/useFocusTrap";
+import { useRemoteSessions } from "@/hooks/useRemoteTarget";
 import { useTvRemote } from "@/hooks/useTvRemote";
 import { mpvSetVisible } from "@/lib/tauri";
 import { focusTvFirstColumn, focusTvStart, moveFocus } from "@/lib/tv-focus";
-import { TvNavContext, type TvNav, type TvSection } from "./tv-nav";
+import { TvNavContext, TvSessionsContext, type TvNav, type TvSection } from "./tv-nav";
+import { TvControlledLine, TvCorner } from "./TvCorner";
 import { TvRail, currentRailItem } from "./TvRail";
+import { HEADER_HEIGHT } from "./ui";
 
 /**
  * Moves the focus into the page's first column, if a section just opened and
@@ -33,14 +36,16 @@ const refocus = (page: HTMLElement | null, rail: HTMLElement | null) => {
 };
 
 /**
- * The TV's frame: a rail of sections beside the page. The player has the
- * whole screen with nothing around it. Each screen keeps its place in `memory`,
- * which outlives the player, so it comes back as it was.
+ * The TV's frame: a rail of sections beside the page, with the time and the
+ * devices controlling the TV in the top right corner. The player has the
+ * whole screen, and its controls show the corner. Each screen keeps its place
+ * in `memory`, which outlives the player, so it comes back as it was.
  */
 export const TvLayout = () => {
 	const { pathname } = useLocation();
 	const navigate = useNavigate();
 	const isPlayer = pathname === "/player";
+	const sessions = useRemoteSessions();
 	useTvRemote();
 
 	useEffect(() => {
@@ -122,31 +127,39 @@ export const TvLayout = () => {
 
 	return (
 		<TvNavContext.Provider value={nav}>
-			{isPlayer ? (
-				<div className="fixed inset-0 overflow-clip text-foreground">
-					<Outlet />
-				</div>
-			) : (
-				<div
-					className="relative h-screen overflow-clip bg-background text-foreground"
-					onKeyDown={onKeyDown}
-				>
-					<TvRail ref={railRef} current={currentRailItem(pathname, section)} />
-					<main
-						ref={pageRef}
-						className="absolute inset-y-0 right-[0.5rem] left-[4rem] overflow-clip peer-focus-within/rail:opacity-35"
-					>
+			<TvSessionsContext.Provider value={sessions}>
+				{isPlayer ? (
+					<div className="fixed inset-0 overflow-clip text-foreground">
 						<Outlet />
-						{/* After the page, so the first control of a page with no marked row is its own. */}
-						<div className="absolute top-[0.75rem] right-[1.5rem] z-30 flex w-[24rem] flex-col gap-[0.5rem] empty:hidden">
-							<ControllersBar />
-						</div>
-					</main>
-				</div>
-			)}
-			{/* They float over the page, the player included, and take the focus. */}
-			<ProvidersAddedNotice />
-			<HistoryImportedNotice />
+					</div>
+				) : (
+					<div
+						className="relative h-screen overflow-clip bg-background text-foreground"
+						onKeyDown={onKeyDown}
+					>
+						<TvRail ref={railRef} current={currentRailItem(pathname, section)} />
+						<main
+							ref={pageRef}
+							className="absolute inset-y-0 right-[0.5rem] left-[4rem] overflow-clip peer-focus-within/rail:opacity-35"
+						>
+							<Outlet />
+							{/* After the page, so the first control of a page with no marked
+							    row is its own. Up from the page's top row comes here. */}
+							<div
+								className="absolute top-0 right-[1.5rem] z-30 flex items-center"
+								style={{ height: `${HEADER_HEIGHT}rem` }}
+							>
+								<TvCorner />
+							</div>
+						</main>
+						<TvControlledLine />
+					</div>
+				)}
+				{/* They float over the page, the player included. */}
+				<ProvidersAddedNotice />
+				<HistoryImportedNotice />
+				<ControllersNotice sessions={sessions} />
+			</TvSessionsContext.Provider>
 		</TvNavContext.Provider>
 	);
 };

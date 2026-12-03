@@ -26,14 +26,10 @@ export const TvClock = () => {
 	);
 };
 
-/** A screen's title and the time. */
+/** A screen's title. The layout puts the time in the corner beside it. */
 export const TvHeader = ({ title }: { title: string }) => (
-	<header
-		className="flex items-center justify-between px-[1.5rem]"
-		style={{ height: `${HEADER_HEIGHT}rem` }}
-	>
+	<header className="flex items-center px-[1.5rem]" style={{ height: `${HEADER_HEIGHT}rem` }}>
 		<h1 className="text-[1.5rem] leading-[2rem] font-semibold">{title}</h1>
-		<TvClock />
 	</header>
 );
 

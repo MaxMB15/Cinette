@@ -21,8 +21,8 @@ import {
 	type TvTile,
 	type TvTileOptions,
 } from "./tv-buttons";
+import { TvControlledLine, TvCorner } from "./TvCorner";
 import { LiveChip } from "./TvNowPlaying";
-import { TvClock } from "./ui";
 
 /** A movie or episode's place in it. */
 export interface TvVideoBar {
@@ -86,6 +86,8 @@ interface TvControlsProps {
 	onLeave: () => void;
 	/** The row has gone, and focus mustn't stay on a button nobody can see. */
 	onHide: () => void;
+	/** A panel such as the channels, subtitles or info is open over the video. */
+	panel?: boolean;
 }
 
 /**
@@ -104,6 +106,7 @@ export const TvControls = ({
 	onViewChange,
 	onLeave,
 	onHide,
+	panel = false,
 }: TvControlsProps) => {
 	const buttons = tvRow(row);
 	const rowRef = useRef<HTMLDivElement>(null);
@@ -168,63 +171,72 @@ export const TvControls = ({
 	const scrim = !open ? SCRIMS.strip : view === "details" ? SCRIMS[bar.kind] : SCRIMS[view];
 
 	return (
-		<div
-			data-testid="tv-controls"
-			className={cn(
-				"group/controls absolute inset-0 z-30 flex flex-col justify-end px-[2.8rem] pb-[1.4rem] text-white",
-				!open && !strip && "invisible"
+		<>
+			{/* Who controls the TV shows with the controls and over a panel, never
+			    over the video alone. The clock comes with the controls only. */}
+			{(open || panel) && (
+				<>
+					<TvControlledLine />
+					<div className="absolute top-[1.4rem] right-[2.8rem] z-60 text-white">
+						<TvCorner focusable={false} clock={open} />
+					</div>
+				</>
 			)}
-			style={{ background: scrim }}
-		>
-			{open && (
-				<div className="absolute top-[1.4rem] right-[2.8rem] text-[1.1rem]">
-					<TvClock />
-				</div>
-			)}
-			{view === "details" && <div className="mb-[1.75rem]">{details}</div>}
-			{bar.kind === "live" ? (
-				<LiveBar bar={bar} open={open} />
-			) : (
-				<VideoBar bar={bar} open={open} />
-			)}
-			{open ? (
-				<div
-					ref={rowRef}
-					role="toolbar"
-					aria-label="Player"
-					className="mt-[0.9rem] grid h-[3.6rem] grid-cols-3 items-center"
-					onKeyDown={onRowKey}
-				>
-					<RowGroup buttons={buttons.start} className="justify-start" />
-					<RowGroup buttons={buttons.center} className="justify-center" />
-					<RowGroup buttons={buttons.end} className="justify-end" end />
-				</div>
-			) : (
-				hint && (
-					<p className="mt-[0.9rem] text-[0.8rem] leading-[1rem] opacity-60">{hint}</p>
-				)
-			)}
-			{view === "tray" ? (
-				<div
-					ref={trayRef}
-					role="toolbar"
-					aria-label="More"
-					className="-mx-[0.8rem] mt-[2rem] flex gap-[0.6rem] rounded-[1.2rem] border border-white/12 bg-white/7 p-[0.8rem] shadow-[0_0.9rem_2.5rem_rgb(0_0_0/.45)]"
-					onKeyDown={onTrayKey}
-				>
-					{tvTiles(tiles).map((tile) => (
-						<Tile key={tile.id} tile={tile} />
-					))}
-				</div>
-			) : (
-				open && (
-					<p className="mt-[0.4rem] flex items-center justify-end gap-[0.3rem] text-[0.8rem] leading-[1rem] opacity-60 group-has-[[data-end]:focus]/controls:invisible">
-						<ChevronDown aria-hidden className="size-[0.9rem]" />
-						More
-					</p>
-				)
-			)}
-		</div>
+			<div
+				data-testid="tv-controls"
+				className={cn(
+					"group/controls absolute inset-0 z-30 flex flex-col justify-end px-[2.8rem] pb-[1.4rem] text-white",
+					!open && !strip && "invisible"
+				)}
+				style={{ background: scrim }}
+			>
+				{view === "details" && <div className="mb-[1.75rem]">{details}</div>}
+				{bar.kind === "live" ? (
+					<LiveBar bar={bar} open={open} />
+				) : (
+					<VideoBar bar={bar} open={open} />
+				)}
+				{open ? (
+					<div
+						ref={rowRef}
+						role="toolbar"
+						aria-label="Player"
+						className="mt-[0.9rem] grid h-[3.6rem] grid-cols-3 items-center"
+						onKeyDown={onRowKey}
+					>
+						<RowGroup buttons={buttons.start} className="justify-start" />
+						<RowGroup buttons={buttons.center} className="justify-center" />
+						<RowGroup buttons={buttons.end} className="justify-end" end />
+					</div>
+				) : (
+					hint && (
+						<p className="mt-[0.9rem] text-[0.8rem] leading-[1rem] opacity-60">
+							{hint}
+						</p>
+					)
+				)}
+				{view === "tray" ? (
+					<div
+						ref={trayRef}
+						role="toolbar"
+						aria-label="More"
+						className="-mx-[0.8rem] mt-[2rem] flex gap-[0.6rem] rounded-[1.2rem] border border-white/12 bg-white/7 p-[0.8rem] shadow-[0_0.9rem_2.5rem_rgb(0_0_0/.45)]"
+						onKeyDown={onTrayKey}
+					>
+						{tvTiles(tiles).map((tile) => (
+							<Tile key={tile.id} tile={tile} />
+						))}
+					</div>
+				) : (
+					open && (
+						<p className="mt-[0.4rem] flex items-center justify-end gap-[0.3rem] text-[0.8rem] leading-[1rem] opacity-60 group-has-[[data-end]:focus]/controls:invisible">
+							<ChevronDown aria-hidden className="size-[0.9rem]" />
+							More
+						</p>
+					)
+				)}
+			</div>
+		</>
 	);
 };
 

@@ -6,12 +6,15 @@ import { render, screen, cleanup, fireEvent, within } from "@testing-library/rea
 import { useEffect } from "react";
 import { MemoryRouter, Routes, Route } from "react-router";
 import type { LayoutMode, Platform } from "@/lib/types";
+import type { RemoteSession } from "@/lib/tauri";
 
 const platform = vi.hoisted(() => ({
 	os: "ios" as Platform,
 	layoutMode: "desktop" as LayoutMode,
 	controller: true,
 }));
+
+const remote = vi.hoisted(() => ({ sessions: [] as RemoteSession[] }));
 
 vi.mock("@/lib/platform", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/platform")>()),
@@ -26,12 +29,17 @@ vi.mock("@/lib/tauri", () => ({
 	mpvSetVisible: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("@/hooks/useRemoteTarget", () => ({
+	useRemoteSessions: () => remote.sessions,
+}));
+
 // Remote control has tests of its own. These show where the layout puts it.
 vi.mock("@/components/remote/RemoteControls", () => ({
 	DevicesButton: () => <button type="button">Devices</button>,
 	RemoteBar: () => <p>Remote bar</p>,
 	TvBar: () => <p>TV bar</p>,
 	ControllersBar: () => <p>Controllers bar</p>,
+	ControllersNotice: () => <p>Controllers notice</p>,
 	ProvidersAddedNotice: () => <p>Providers added</p>,
 }));
 vi.mock("@/components/remote/HistoryImportedNotice", () => ({
@@ -167,6 +175,7 @@ describe("AppLayout", () => {
 
 	describe("remote control", () => {
 		afterEach(() => {
+			remote.sessions = [];
 			platform.os = "ios";
 			platform.controller = true;
 			platform.layoutMode = "desktop";
@@ -260,15 +269,28 @@ describe("AppLayout", () => {
 			expect(screen.getByText("Controllers bar")).toBeInTheDocument();
 		});
 
-		it("shows a TV's controllers above every page but the player", () => {
+		it("names a TV's controllers in the corner of every page but the player, not in a bar", () => {
 			platform.layoutMode = "tv";
 			platform.controller = false;
+			remote.sessions = [
+				{
+					sessionId: "s1",
+					deviceId: "d1",
+					name: "Max's iPhone",
+					deviceType: "phone",
+					connected: true,
+				},
+			];
 			const { unmount } = render(tree("/settings"));
-			expect(screen.getByText("Controllers bar")).toBeInTheDocument();
+			expect(
+				screen.getByRole("button", { name: "Disconnect Max's iPhone" })
+			).toBeInTheDocument();
+			expect(screen.queryByText("Controllers bar")).toBeNull();
 			expect(screen.getByText("page")).toBeInTheDocument();
 			expect(screen.queryByRole("button", { name: "Devices" })).toBeNull();
 			unmount();
 			render(tree("/player"));
+			expect(screen.queryByRole("button", { name: /Disconnect/ })).toBeNull();
 			expect(screen.queryByText("Controllers bar")).toBeNull();
 			expect(screen.getByText("page")).toBeInTheDocument();
 		});
