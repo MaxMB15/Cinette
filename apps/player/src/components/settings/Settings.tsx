@@ -41,6 +41,7 @@ import {
 } from "@/lib/tauri";
 import { historyKey, reloadClearedCaches } from "@/lib/queries";
 import { ConfirmDialog } from "@/components/downloads/ConfirmDialog";
+import { OnOffRow } from "@/components/settings/OnOffRow";
 import { RemoteControlSettings } from "@/components/settings/RemoteControlSettings";
 import { useDownloads } from "@/hooks/useDownloads";
 import { RETENTION_OPTIONS } from "@/lib/retention";
@@ -156,8 +157,7 @@ export const Settings = ({ updateState }: SettingsProps) => {
 	const [hwAccel, setHwAccel] = useState(readHwdecEnabled);
 	const [defaultVolume, setDefaultVolume] = useState(readDefaultVolume);
 
-	const handleHwAccelToggle = () => {
-		const next = !hwAccel;
+	const handleHwAccelToggle = (next: boolean) => {
 		setHwAccel(next);
 		writeHwdecEnabled(next);
 	};
@@ -374,24 +374,16 @@ export const Settings = ({ updateState }: SettingsProps) => {
 						<CardTitle className="text-base">Playback</CardTitle>
 					</CardHeader>
 					<CardContent className="space-y-4">
-						<div className="flex items-center justify-between">
-							<div>
-								<p className="text-sm font-medium">Hardware decoding</p>
-								<p className="text-xs text-muted-foreground">
-									Decode video on the GPU when possible. Turn off if video shows
-									artifacts or green frames. Applies to the next video you play.
-								</p>
-							</div>
-							<Button
-								variant={hwAccel ? "default" : "secondary"}
-								size="sm"
-								aria-label="Hardware decoding"
-								aria-pressed={hwAccel}
-								onClick={handleHwAccelToggle}
-							>
-								{hwAccel ? "On" : "Off"}
-							</Button>
-						</div>
+						<OnOffRow
+							title="Hardware decoding"
+							on={hwAccel}
+							onChange={handleHwAccelToggle}
+						>
+							<p className="text-xs text-muted-foreground">
+								Decode video on the GPU when possible. Turn off if video shows
+								artifacts or green frames. Applies to the next video you play.
+							</p>
+						</OnOffRow>
 
 						<div>
 							<div className="flex items-center justify-between mb-2">
@@ -513,31 +505,19 @@ export const Settings = ({ updateState }: SettingsProps) => {
 							<CardTitle className="text-base">Google Cast</CardTitle>
 						</CardHeader>
 						<CardContent>
-							<div className="flex items-center justify-between gap-4">
-								<div>
-									<p className="text-sm font-medium">
-										Stream through this computer
-									</p>
-									<p className="text-xs text-muted-foreground">
-										Send what you cast through this computer, even when the TV
-										could fetch it itself. The stream then uses this computer's
-										connection and its VPN, and your provider sees this
-										computer, not the TV. This computer has to stay on while you
-										cast, and uses a little more power and network.
-									</p>
-								</div>
-								<Button
-									// Stryker disable next-line StringLiteral: The button gives an empty variant its default one, which "default" names.
-									variant={streamThrough ? "default" : "secondary"}
-									size="sm"
-									className="shrink-0"
-									aria-label="Stream through this computer"
-									aria-pressed={streamThrough}
-									onClick={() => writeStreamThrough(!streamThrough)}
-								>
-									{streamThrough ? "On" : "Off"}
-								</Button>
-							</div>
+							<OnOffRow
+								title="Stream through this computer"
+								on={streamThrough}
+								onChange={writeStreamThrough}
+							>
+								<p className="text-xs text-muted-foreground">
+									Send what you cast through this computer, even when the TV could
+									fetch it itself. The stream then uses this computer's connection
+									and its VPN, and your provider sees this computer, not the TV.
+									This computer has to stay on while you cast, and uses a little
+									more power and network.
+								</p>
+							</OnOffRow>
 						</CardContent>
 					</Card>
 				)}
