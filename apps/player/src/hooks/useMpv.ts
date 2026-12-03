@@ -510,6 +510,9 @@ export const useMpv = () => {
 			await mpvStop();
 			requestedUrlRef.current = null;
 			setState(DEFAULT_STATE);
+			// Nothing draws under the page now, so it goes black again, as
+			// when the player stops for another device it controls.
+			setFirstFrameReady(false);
 		} catch (e) {
 			console.error("[useMpv] mpvStop failed:", e);
 		}
