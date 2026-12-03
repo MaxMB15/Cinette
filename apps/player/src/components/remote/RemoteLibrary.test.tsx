@@ -174,12 +174,12 @@ describe("RemoteLibrary", () => {
 		const again = deferred<Channel[]>();
 		const channels = vi
 			.fn()
-			.mockRejectedValueOnce(new Error("gone"))
+			.mockRejectedValueOnce("link_timed_out")
 			.mockReturnValue(again.promise);
 		answer({ channels, providers: async () => [] });
 		show();
 		expect(
-			await screen.findByText("Couldn't load the channels on Living Room.")
+			await screen.findByText("Couldn't load the channels. Living Room didn't respond.")
 		).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 		expect(await screen.findByRole("button", { name: "Loading 9" })).toBeInTheDocument();
@@ -247,10 +247,38 @@ describe("RemoteLibrary", () => {
 			[10]
 		);
 		show(client, linkTo(10));
-		await waitFor(() => expect(channelCalls(10)).toBe(1));
-		await act(async () => {});
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Couldn't update the channels. Living Room couldn't do that."
+		);
 		expect(screen.getByRole("button", { name: "Sport" })).toBeInTheDocument();
 		expect(screen.queryByText(/Couldn't load/)).not.toBeInTheDocument();
+	});
+
+	it("says when the channels didn't update, and tries again", async () => {
+		const client = createTestQueryClient();
+		const again = deferred<Channel[]>();
+		const channels = vi
+			.fn<() => Promise<Channel[]>>()
+			.mockResolvedValueOnce([news, sport])
+			.mockRejectedValueOnce("link_not_connected")
+			.mockReturnValue(again.promise);
+		answer({ channels, providers: async () => [] });
+		show(client);
+		await screen.findByRole("button", { name: "Sport" });
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		// A change on the other device loads them again.
+		await act(() =>
+			client.invalidateQueries({ queryKey: channelsQuery(remoteSource(9)).queryKey })
+		);
+		expect(screen.getByRole("alert")).toHaveTextContent(
+			"Couldn't update the channels. Couldn't reach Living Room."
+		);
+		expect(screen.getByRole("button", { name: "Sport" })).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+		await act(async () => again.resolve([news]));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Sport" })).not.toBeInTheDocument();
+		expect(channels).toHaveBeenCalledTimes(3);
 	});
 
 	it("shows nothing another device loaded", async () => {
