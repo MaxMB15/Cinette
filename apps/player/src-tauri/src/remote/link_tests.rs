@@ -1317,14 +1317,14 @@ async fn only_so_many_wait_for_answers() {
     assert_eq!(first.await.unwrap(), Err(LinkError::NotConnected));
 }
 
-/// A link to a target whose requests time out after `request`.
-async fn link_waiting(t: &Target, request: Duration) -> Link {
+/// A connected link to a target, with `limits`.
+async fn link_waiting(t: &Target, limits: Limits) -> Link {
     let port = t.port;
     let mut link = link_timed(
         t,
         Arc::new(move || vec![SocketAddr::from(([127, 0, 0, 1], port))]),
         GRACE,
-        Limits { request, ..QUICK },
+        limits,
     );
     link.until_phase(Phase::Connected).await;
     link
@@ -1354,7 +1354,11 @@ async fn a_library_call_gets_its_answer_in_pieces_or_its_failure() {
 async fn a_library_call_with_no_answer_times_out() {
     let t = target(ControlMode::Always).await;
     t.slow.store(1_000, Ordering::SeqCst);
-    let link = link_waiting(&t, Duration::from_millis(300)).await;
+    let limits = Limits {
+        library: Duration::from_millis(300),
+        ..QUICK
+    };
+    let link = link_waiting(&t, limits).await;
     assert_eq!(
         link.handle.library(LibraryCall::Channels).await,
         Err(LinkError::TimedOut)
@@ -1362,6 +1366,7 @@ async fn a_library_call_with_no_answer_times_out() {
     // The link goes on, and the late answer goes to nobody.
     t.slow.store(0, Ordering::SeqCst);
     tokio::time::sleep(Duration::from_millis(1_000)).await;
+    assert!(link.recorder.seen.lock().unwrap().progress.is_empty());
     let packed = link.handle.library(LibraryCall::Channels).await.unwrap();
     assert_eq!(unpack(&packed, MAX_UNPACKED).unwrap(), library_answer());
     assert_eq!(link.phases().last(), Some(&Phase::Connected));
@@ -1370,17 +1375,65 @@ async fn a_library_call_with_no_answer_times_out() {
 #[tokio::test]
 async fn a_library_call_waits_while_the_one_before_it_is_answered() {
     let t = target(ControlMode::Always).await;
-    // Each takes most of the wait, so the second, which the target starts
-    // after the first, only gets its answer because the first's restarted
-    // the wait.
+    // Each takes most of the wait for a first piece, so the second, which
+    // the target starts after the first, only gets its answer because the
+    // first's restarted that wait, and not just the short one for the next
+    // piece.
     t.slow.store(1_400, Ordering::SeqCst);
-    let link = link_waiting(&t, Duration::from_secs(2)).await;
+    let limits = Limits {
+        request: Duration::from_millis(300),
+        library: Duration::from_secs(2),
+        ..QUICK
+    };
+    let link = link_waiting(&t, limits).await;
     let (first, second) = tokio::join!(
         link.handle.library(LibraryCall::Channels),
         link.handle.library(LibraryCall::Channels),
     );
     assert!(first.is_ok(), "{first:?}");
     assert!(second.is_ok(), "{second:?}");
+}
+
+#[tokio::test]
+async fn a_library_call_waits_longer_than_a_command_for_its_first_piece() {
+    let t = target(ControlMode::Always).await;
+    t.slow.store(1_000, Ordering::SeqCst);
+    let limits = Limits {
+        request: Duration::from_millis(300),
+        library: Duration::from_secs(3),
+        ..QUICK
+    };
+    let link = link_waiting(&t, limits).await;
+    let packed = link.handle.library(LibraryCall::Channels).await.unwrap();
+    assert_eq!(unpack(&packed, MAX_UNPACKED).unwrap(), library_answer());
+}
+
+#[tokio::test]
+async fn a_call_after_one_that_timed_out_waits_while_the_target_sends_that_one() {
+    let t = target(ControlMode::Always).await;
+    // The first takes longer than the wait. The second, asked as soon as
+    // the first times out, takes half of it, but the target only starts it
+    // once it sent the first. It gets its answer because the first's
+    // pieces, which nobody waits for, restarted its wait.
+    t.slow.store(3_400, Ordering::SeqCst);
+    let limits = Limits {
+        library: Duration::from_secs(2),
+        ..QUICK
+    };
+    let link = link_waiting(&t, limits).await;
+    assert_eq!(
+        link.handle.library(LibraryCall::Channels).await,
+        Err(LinkError::TimedOut)
+    );
+    t.slow.store(1_000, Ordering::SeqCst);
+    let packed = link.handle.library(LibraryCall::Channels).await.unwrap();
+    assert_eq!(unpack(&packed, MAX_UNPACKED).unwrap(), library_answer());
+    // Only the answer waited for showed its progress.
+    let progress = link.recorder.seen.lock().unwrap().progress.clone();
+    assert_eq!(
+        progress.first(),
+        Some(&(PIECE_BYTES as u64, Some(packed.len() as u64)))
+    );
 }
 
 #[tokio::test]
