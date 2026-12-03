@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ChannelList } from "@/components/channels/ChannelList";
 import { RemoteLoading } from "@/components/remote/RemoteLoading";
+import { commandError, remoteControlMessage } from "@/lib/cinette-destination";
 import { ChannelsContext, useChannels } from "@/hooks/useChannels";
 import { NoDownloadsProvider } from "@/hooks/useDownloads";
 import { LibraryProvider, type PlayState } from "@/hooks/useLibrary";
@@ -106,6 +107,9 @@ export const RemoteLibrary = ({ link, onLeave }: { link: Link; onLeave: () => vo
 		}
 	};
 
+	/** Why the channels didn't load, as the other device's commands say it. */
+	const why = () => remoteControlMessage(link.name, commandError(channels.error));
+
 	if (channels.data === undefined && !channels.isError) {
 		return <RemoteLoading link={link} onLeave={onLeave} />;
 	}
@@ -114,7 +118,7 @@ export const RemoteLibrary = ({ link, onLeave }: { link: Link; onLeave: () => vo
 		return (
 			<div className="flex flex-col items-center justify-center h-full gap-3 p-8 text-center">
 				<p className="text-sm text-muted-foreground">
-					Couldn&apos;t load the channels on {link.name}.
+					Couldn&apos;t load the channels. {why()}
 				</p>
 				<Button size="sm" onClick={() => void channels.refetch()}>
 					Try again
@@ -150,6 +154,21 @@ export const RemoteLibrary = ({ link, onLeave }: { link: Link; onLeave: () => vo
 			>
 				<NoDownloadsProvider>
 					<div className="h-full flex flex-col">
+						{channels.isRefetchError && (
+							<div
+								role="alert"
+								className="flex items-center gap-2 px-4 py-2 text-sm text-red-500"
+							>
+								<span>Couldn&apos;t update the channels. {why()}</span>
+								<Button
+									size="sm"
+									variant="outline"
+									onClick={() => void channels.refetch()}
+								>
+									Try again
+								</Button>
+							</div>
+						)}
 						{message && (
 							<p role="alert" className="px-4 py-2 text-sm text-red-500">
 								{message}

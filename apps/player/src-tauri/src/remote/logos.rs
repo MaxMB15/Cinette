@@ -6,14 +6,25 @@
 #[cfg(remote)]
 use mvp_core::remote::catalog::CatalogItem;
 use mvp_core::remote::catalog::provider_host;
+use std::collections::HashSet;
 
 /// Whether `logo` is on the same site as one of `hosts`, or has no host.
 pub fn on_a_provider_site(logo: &str, hosts: &[String]) -> bool {
+    on_a_site(logo, &sites(hosts))
+}
+
+/// The sites of `hosts`, for [`on_a_site`]. An answer with many logos
+/// works them out once.
+pub fn sites(hosts: &[String]) -> HashSet<&str> {
+    hosts.iter().map(|h| site(h)).collect()
+}
+
+/// Whether `logo` is on one of `sites`, or has no host.
+pub fn on_a_site(logo: &str, sites: &HashSet<&str>) -> bool {
     let Some(host) = provider_host(logo) else {
         return true;
     };
-    let logo_site = site(&host);
-    hosts.iter().any(|h| site(h) == logo_site)
+    sites.contains(site(&host))
 }
 
 /// The part of a host name its sibling hosts share: the last two labels,

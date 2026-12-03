@@ -37,12 +37,15 @@ fn prefix_channel_ids(provider_id: &str, channels: &mut [Channel]) {
 }
 
 #[command]
-pub async fn load_m3u_playlist(
+pub async fn load_m3u_playlist<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     name: String,
     url: String,
 ) -> Result<Vec<Channel>, String> {
-    add_m3u_url(&state.cache, name, url).await
+    let channels = add_m3u_url(&state.cache, name, url).await?;
+    crate::remote::providers_changed(&app);
+    Ok(channels)
 }
 
 /// Loads an M3U playlist from `url` and saves it as a new provider with its
@@ -100,7 +103,8 @@ pub(crate) async fn add_m3u_url(
 
 /// Load an M3U file from a local filesystem path (streaming, low memory).
 #[command]
-pub async fn load_m3u_file(
+pub async fn load_m3u_file<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     name: String,
     path: String,
@@ -142,19 +146,24 @@ pub async fn load_m3u_file(
         e.to_string()
     })?;
     tracing::info!("[IPTV] saved file provider={} with {} channels", provider_id, channels.len());
+    drop(cache);
+    crate::remote::providers_changed(&app);
 
     Ok(channels)
 }
 
 #[command]
-pub async fn load_xtream_provider(
+pub async fn load_xtream_provider<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     name: String,
     url: String,
     username: String,
     password: String,
 ) -> Result<Vec<Channel>, String> {
-    add_xtream(&state.cache, name, url, username, password).await
+    let channels = add_xtream(&state.cache, name, url, username, password).await?;
+    crate::remote::providers_changed(&app);
+    Ok(channels)
 }
 
 /// Loads an Xtream account's lists and saves it as a new provider with its
@@ -227,10 +236,17 @@ pub async fn get_content_counts(
 }
 
 #[command]
-pub async fn remove_provider(state: State<'_, AppState>, id: String) -> Result<(), String> {
+pub async fn remove_provider<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
     tracing::info!("[IPTV] removing provider id={}", id);
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    cache.remove_provider(&id).map_err(|e| e.to_string())
+    cache.remove_provider(&id).map_err(|e| e.to_string())?;
+    drop(cache);
+    crate::remote::providers_changed(&app);
+    Ok(())
 }
 
 #[command]
@@ -263,7 +279,8 @@ pub async fn toggle_favorite<R: Runtime>(
 }
 
 #[command]
-pub async fn refresh_provider(
+pub async fn refresh_provider<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
@@ -331,12 +348,15 @@ pub async fn refresh_provider(
         id,
         channel_count
     );
+    drop(cache);
+    crate::remote::providers_changed(&app);
 
     Ok(())
 }
 
 #[command]
-pub async fn update_provider(
+pub async fn update_provider<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     id: String,
     name: String,
@@ -348,7 +368,11 @@ pub async fn update_provider(
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .update_provider_credentials(&id, &name, &url, username.as_deref(), password.as_deref())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    drop(cache);
+    // Only the provider's own fields change, not its channels.
+    crate::remote::library_changed(&app, LibraryChange::Providers);
+    Ok(())
 }
 
 /// Lazy-fetch episodes for an Xtream series when the user opens its drawer.

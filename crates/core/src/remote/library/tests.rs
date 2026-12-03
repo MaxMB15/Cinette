@@ -303,6 +303,7 @@ fn a_change_goes_over_the_wire_by_part_in_camel_case() {
         (LibraryChange::History, r#"{"part":"history"}"#),
         (LibraryChange::PinnedGroups, r#"{"part":"pinnedGroups"}"#),
         (LibraryChange::Channels, r#"{"part":"channels"}"#),
+        (LibraryChange::Providers, r#"{"part":"providers"}"#),
     ] {
         assert_eq!(serde_json::to_string(&change).unwrap(), json);
         assert_eq!(serde_json::from_str::<LibraryChange>(json).unwrap(), change);
@@ -797,6 +798,15 @@ fn piece_to(
     (out.events, out.send.len())
 }
 
+/// What a piece of an answer the controller no longer waits for does.
+fn busy(request: u64) -> Event {
+    Event::LibraryPiece {
+        request,
+        received: 0,
+        total: None,
+    }
+}
+
 fn piece(re: u64, seq: u32, last: bool, bytes: &[u8]) -> Message {
     Message::LibraryData {
         re,
@@ -833,10 +843,11 @@ fn a_controller_acknowledges_every_piece_even_of_a_broken_answer() {
             1
         )
     );
-    // The answer is gone, so a late piece is only acknowledged.
+    // The answer is gone, so a late piece is acknowledged and only says
+    // the target is busy.
     assert_eq!(
         piece_to(&mut controller, &mut target, &piece(id, 1, true, &[2])),
-        (vec![], 1)
+        (vec![busy(id)], 1)
     );
 }
 
@@ -863,7 +874,7 @@ fn the_last_piece_hands_over_the_answer_once() {
         ]
     );
     let (events, _) = piece_to(&mut controller, &mut target, &piece(id, 0, true, &[1]));
-    assert!(events.is_empty());
+    assert_eq!(events, [busy(id)]);
 }
 
 #[test]
@@ -888,7 +899,7 @@ fn an_error_or_forgetting_ends_the_wait_for_an_answer() {
     controller.forget_library(forgotten);
     for re in [failed, forgotten] {
         let (events, back) = piece_to(&mut controller, &mut target, &piece(re, 0, true, &[1]));
-        assert!(events.is_empty());
+        assert_eq!(events, [busy(re)]);
         assert_eq!(back, 1);
     }
     let (events, _) = piece_to(&mut controller, &mut target, &piece(kept, 0, true, &[1]));

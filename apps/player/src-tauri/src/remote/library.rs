@@ -9,7 +9,7 @@
 //! site. As a controller, [`checked`] goes over an answer before the
 //! webview sees it, since the other device is trusted with nothing.
 
-use super::catalog::{hosts, read, shareable};
+use super::catalog::{hosts, read, Hosts};
 use super::logos::fetchable;
 use crate::commands::{self, AppState, EpgSearchResultDto, WatchHistoryEntryDto};
 use mvp_core::iptv::omdb::OmdbData;
@@ -46,7 +46,7 @@ pub fn answer<R: Runtime>(
             let (channels, providers) =
                 read(&state().cache, |c| Ok((c.get_all_channels()?, c.get_providers()?)))?;
             let hosts = hosts(&providers, &channels);
-            json(&shared_channels(channels, &hosts))
+            json(&shared_channels(channels, &Hosts::new(&hosts)))
         }
         LibraryCall::Providers => {
             let providers = run(commands::get_providers(state()))?;
@@ -80,6 +80,7 @@ pub fn answer<R: Runtime>(
         LibraryCall::GuideSearch { query, from } => {
             let mut results = run(commands::search_epg_programmes(state(), query, from))?;
             let hosts = all_hosts(app)?;
+            let hosts = Hosts::new(&hosts);
             for result in &mut results {
                 result.channel_logo_url = shared_logo(result.channel_logo_url.take(), &hosts);
             }
@@ -95,6 +96,7 @@ pub fn answer<R: Runtime>(
                 content_type,
             ))?;
             let hosts = all_hosts(app)?;
+            let hosts = Hosts::new(&hosts);
             for entry in &mut entries {
                 entry.channel_logo = shared_logo(entry.channel_logo.take(), &hosts);
             }
@@ -104,7 +106,7 @@ pub fn answer<R: Runtime>(
             let episodes = episodes(&series_id)?;
             let providers = read(&state().cache, |c| c.get_providers())?;
             let hosts = hosts(&providers, &episodes);
-            json(&shared_channels(episodes, &hosts))
+            json(&shared_channels(episodes, &Hosts::new(&hosts)))
         }
         LibraryCall::Omdb { id, title, kind } => json(&run(commands::fetch_omdb_data(
             app.clone(),
@@ -187,14 +189,14 @@ fn all_hosts<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<String>, ErrorCode> {
     Ok(hosts(&providers, &channels))
 }
 
-fn shared_logo(logo: Option<String>, hosts: &[String]) -> Option<String> {
-    logo.filter(|logo| shareable(logo, hosts))
+fn shared_logo(logo: Option<String>, hosts: &Hosts) -> Option<String> {
+    logo.filter(|logo| hosts.shareable(logo))
 }
 
 /// Channels as a controller gets them: no stream URL but the start of an
 /// Xtream series', an empty placeholder for each other source, and a logo
-/// only if it's [`shareable`].
-fn shared_channels(channels: Vec<Channel>, hosts: &[String]) -> Vec<Channel> {
+/// only if it's [`Hosts::shareable`].
+fn shared_channels(channels: Vec<Channel>, hosts: &Hosts) -> Vec<Channel> {
     channels
         .into_iter()
         .map(|channel| Channel {

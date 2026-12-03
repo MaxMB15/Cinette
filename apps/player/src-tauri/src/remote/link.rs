@@ -59,9 +59,14 @@ pub struct Limits {
     pub handshake: Duration,
     /// How long the link stays quiet before it pings.
     pub ping: Duration,
-    /// How long a command or catalog query waits for its answer. The
+    /// How long a command or catalog query waits for its answer, and a
+    /// library call for each piece of its answer after the first. The
     /// target gives its player 10 s for a command.
     pub request: Duration,
+    /// How long a library call waits for the first piece of its answer.
+    /// The target builds the whole answer before it sends any of it, which
+    /// for a big library on a slow device takes much longer than a command.
+    pub library: Duration,
     /// The most commands and queries waiting for answers at once.
     pub waiting: usize,
     /// The longest the task sleeps without looking at the clock.
@@ -77,6 +82,7 @@ impl Limits {
         handshake: Duration::from_secs(10),
         ping: PING_INTERVAL,
         request: Duration::from_secs(15),
+        library: Duration::from_secs(120),
         waiting: 32,
         nap: MAX_NAP,
         backoff,
@@ -148,8 +154,9 @@ pub trait LinkHost: Send + Sync + 'static {
     fn renamed(&self, _link: u64, _device: &DeviceId, _name: &str) {}
     /// Part of the other device's library changed.
     fn library_changed(&self, _link: u64, _change: LibraryChange) {}
-    /// A piece of a library answer that comes in pieces came: `received`
-    /// deflated bytes of `total`, when the other device said.
+    /// A piece came of the answer to a library call still waiting, one
+    /// that comes in pieces: `received` deflated bytes of `total`, when the
+    /// other device said.
     fn library_progress(
         &self,
         _link: u64,
@@ -616,7 +623,8 @@ impl Waiting {
 }
 
 /// The target answers library calls one at a time, so while it sends
-/// pieces of one, every call waiting gets until `until`.
+/// pieces of one, even of one this link stopped waiting for, every call
+/// waiting gets until `until`.
 fn wait_for_library(waiting: &mut HashMap<u64, (Waiting, Instant)>, until: Instant) {
     for (w, deadline) in waiting.values_mut() {
         if matches!(w, Waiting::Library(_)) {
@@ -777,13 +785,20 @@ async fn connection(
                             if let Some((Waiting::Library(reply), _)) = waiting.remove(&request) {
                                 let _ = reply.send(Ok(packed));
                             }
-                            wait_for_library(&mut waiting, last_heard + config.limits.request);
+                            wait_for_library(&mut waiting, last_heard + config.limits.library);
                         }
                         Event::LibraryPiece {
-                            received, total, ..
+                            request,
+                            received,
+                            total,
                         } => {
-                            wait_for_library(&mut waiting, last_heard + config.limits.request);
-                            host.library_progress(link, device, received, total);
+                            // The others wait for the target to finish this
+                            // answer and then build theirs.
+                            wait_for_library(&mut waiting, last_heard + config.limits.library);
+                            if let Some((_, until)) = waiting.get_mut(&request) {
+                                *until = last_heard + config.limits.request;
+                                host.library_progress(link, device, received, total);
+                            }
                         }
                         Event::Page { request, items, next } => {
                             if let Some((Waiting::Catalog(reply), _)) = waiting.remove(&request) {
@@ -842,7 +857,7 @@ async fn connection(
                     Ok((id, bytes)) => {
                         let _ = writer.send(bytes);
                         last_sent = (config.clock)();
-                        let until = last_sent + config.limits.request;
+                        let until = last_sent + config.limits.library;
                         waiting.insert(id, (Waiting::Library(reply), until));
                     }
                     Err(AskError::Unsupported) => {

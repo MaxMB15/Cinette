@@ -74,6 +74,10 @@ pub enum Event {
     /// piece. `received` deflated bytes of it came, of `total` when the
     /// target said. On the last piece they're the same, and
     /// [`Event::Library`] follows.
+    ///
+    /// A piece of an answer this controller no longer waits for, such as
+    /// one it forgot, comes as one with nothing received and no total. It
+    /// only says the target is still busy with library calls.
     LibraryPiece {
         request: u64,
         received: u64,
@@ -342,7 +346,11 @@ impl Controller {
                             .get_mut(&re)
                             .map(|i| i.add(seq, last, size, &data));
                         match piece {
-                            None => {}
+                            None => out.events.push(Event::LibraryPiece {
+                                request: re,
+                                received: 0,
+                                total: None,
+                            }),
                             Some(Piece::More { received, size }) => {
                                 out.events.push(Event::LibraryPiece {
                                     request: re,
@@ -504,7 +512,7 @@ impl Controller {
     }
 
     /// Stops waiting for the answer to a library call. Its pieces are still
-    /// acknowledged, and then dropped.
+    /// acknowledged, and each comes as an empty [`Event::LibraryPiece`].
     pub fn forget_library(&mut self, request: u64) {
         self.library.remove(&request);
     }

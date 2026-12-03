@@ -762,6 +762,64 @@ async fn edits_on_this_device_and_by_a_controller_reach_every_controller() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn provider_changes_on_this_device_reach_every_controller() {
+    let running = Running::start(|_| {}).await;
+    let mut phone = connected(&running).await;
+    let list = running.app.app_dir().join("list.m3u");
+    std::fs::write(&list, "#EXTM3U\n#EXTINF:-1,News\nhttp://127.0.0.1:9/1.ts\n").unwrap();
+    running
+        .invoke(
+            "load_m3u_file",
+            json!({ "name": "Home", "path": list.to_str().unwrap() }),
+        )
+        .unwrap();
+    let id = {
+        let state = running.app.state();
+        let providers = state.cache.lock().unwrap().get_providers().unwrap();
+        providers[0].id.clone()
+    };
+    running
+        .invoke("refresh_provider", json!({ "id": id }))
+        .unwrap();
+    running
+        .invoke(
+            "update_provider",
+            json!({ "id": id, "name": "Den", "url": "http://example.test/list.m3u",
+                    "username": null, "password": null }),
+        )
+        .unwrap();
+    running
+        .invoke("remove_provider", json!({ "id": id }))
+        .unwrap();
+
+    let mut changes = Vec::new();
+    phone
+        .wait_for(|e| {
+            if let Event::LibraryChanged(change) = e {
+                changes.push(change.clone());
+            }
+            (changes.len() == 10).then_some(())
+        })
+        .await;
+    let with_lists = [
+        LibraryChange::Providers,
+        LibraryChange::Channels,
+        LibraryChange::History,
+    ];
+    let expected = [
+        // Added, then refreshed.
+        &with_lists[..],
+        &with_lists[..],
+        // A new name or login leaves the channels as they were.
+        &[LibraryChange::Providers],
+        // Removed.
+        &with_lists[..],
+    ]
+    .concat();
+    assert_eq!(changes, expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn loads_find_the_episodes_of_the_last_four_series_asked_for() {
     let series = |n: u32| format!("p1-series-{n}");
     let episode = |n: u32| format!("p1-ep-{n}");
@@ -1961,6 +2019,54 @@ async fn transfer_step(mac: &mut Running, step: &str) -> Value {
             return event;
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_controller_loads_the_providers_a_controller_sends() {
+    let (mut mac, mut tv, _) = mac_controls_tv_with_a_provider().await;
+    let mut phone = tv.phone().await;
+    phone.connected().await;
+    let send = {
+        let handle = mac.app.handle();
+        tokio::task::spawn_blocking(move || {
+            crate::test_support::invoke_on(
+                &handle,
+                "remote_send_providers",
+                json!({ "link": 1, "providerIds": ["m3u-home"] }),
+            )
+        })
+    };
+    let consent = tv.event("remote://consent").await;
+    send.await.unwrap().unwrap();
+    tv.invoke(
+        "remote_answer_consent",
+        json!({ "request": consent["request"], "answer": "allow" }),
+    )
+    .unwrap();
+
+    let mut changes = Vec::new();
+    phone
+        .wait_for(|e| {
+            if let Event::LibraryChanged(change) = e {
+                changes.push(change.clone());
+            }
+            (changes.len() == 3).then_some(())
+        })
+        .await;
+    assert_eq!(
+        changes,
+        [
+            LibraryChange::Providers,
+            LibraryChange::Channels,
+            LibraryChange::History,
+        ]
+    );
+    // The Mac that sent it shows the TV's library too.
+    let changed = mac.event("remote://link-library-changed").await;
+    assert_eq!(
+        changed,
+        json!({ "link": 1, "change": { "part": "providers" } })
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
