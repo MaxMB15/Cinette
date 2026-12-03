@@ -49,7 +49,7 @@ export type LocalPlayer = Pick<
 export const useLocalPlayback = (
 	player: LocalPlayer,
 	channel: Channel | null,
-	loadChannel: (channel: Channel, startAt?: number) => Promise<void>
+	loadChannel: (channel: Channel, startAt?: number, episodes?: Channel[]) => Promise<void>
 ): PlaybackDestination => {
 	const {
 		state: mpvState,
@@ -104,7 +104,7 @@ export const useLocalPlayback = (
 			load: async (item, opts) => {
 				if (item.kind !== "local")
 					throw new UnsupportedError("Playing another device's item");
-				await loadRef.current(item.channel, opts?.startAt);
+				await loadRef.current(item.channel, opts?.startAt, item.episodes);
 			},
 			play,
 			pause,

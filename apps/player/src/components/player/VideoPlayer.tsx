@@ -37,7 +37,7 @@ import {
 	type ExternalSubtitle,
 	type PlaybackDestination,
 } from "@/lib/destination";
-import { remotePlaybackItem } from "@/lib/library";
+import { remotePlaybackItem, remoteSourceUrl } from "@/lib/library";
 import { LibraryProvider } from "@/hooks/useLibrary";
 import { usePublishRemoteState } from "@/hooks/useRemoteTarget";
 import { setProgressSaver } from "@/lib/player-progress";
@@ -680,13 +680,18 @@ export const PlayerView = () => {
 	 * position, so no resume prompt shows. As a press in the player does, it
 	 * saves the last item's progress first, and a start that's still looking
 	 * up its resume point, or a resume prompt on screen, gives way to it.
+	 * An episode another device asked for comes with its series' episodes.
 	 * The destination keeps the newest one in a ref, so it needs no memo.
 	 */
-	const loadFromDestination = (ch: Channel, startAt?: number): Promise<void> => {
+	const loadFromDestination = (
+		ch: Channel,
+		startAt?: number,
+		episodes?: Channel[]
+	): Promise<void> => {
 		++startRequestRef.current;
 		setPendingResume(null);
 		flushProgress();
-		return commitPlayback(ch, startAt);
+		return commitPlayback(ch, startAt, episodes && (() => setSeriesEpisodes(episodes)));
 	};
 	// The player's controls go through the active destination, which is
 	// always this device for now. It starts an item the way the player does.
@@ -1416,10 +1421,16 @@ export const PlayerView = () => {
 		void device
 			.load(remotePlaybackItem(channel, channel.name), { startAt })
 			.catch(remoteFailed);
-	/** Plays the source `url` of `channel`, which `device` plays, from where it is. */
+	/** Plays the source `url` of `channel`, which `device` plays, from where
+	 *  it is. The other device counts sources in the same list. */
 	const switchRemoteSource = (device: PlaybackDestination, channel: Channel, url: string) => {
 		const at = resumePoint(device.getState(), device.capabilities, performance.now());
-		playRemote(device, { ...channel, url }, at > 0 ? at : undefined);
+		const place = remoteInfo.availableSources.indexOf(url);
+		playRemote(
+			device,
+			{ ...channel, url: remoteSourceUrl(channel.id, place) },
+			at > 0 ? at : undefined
+		);
 	};
 	// The episodes around the one that plays, which the controls, a TV's view
 	// and the keys go to: another Cinette device's, from its catalog, or this

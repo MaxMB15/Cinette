@@ -1457,8 +1457,8 @@ const destination = () => {
 };
 
 /** Plays `channel` through the player's destination and lets it settle. */
-const loadThrough = async (channel: Channel, startAt?: number) => {
-	await act(() => destination().load({ kind: "local", channel }, { startAt }));
+const loadThrough = async (channel: Channel, startAt?: number, episodes?: Channel[]) => {
+	await act(() => destination().load({ kind: "local", channel, episodes }, { startAt }));
 	await flush();
 };
 
@@ -1509,6 +1509,16 @@ describe("loading through the destination", () => {
 		await flush();
 		expect(resumePrompt()).not.toBeInTheDocument();
 		expect(loadedUrls()).toEqual([harborLights().url, NEWS_URL, harborLights().url]);
+	});
+
+	it("lists the episodes of the series that came with an episode", async () => {
+		await openItem(harborLights());
+		await loadThrough(ep2);
+		expect(screen.queryByRole("button", { name: "Previous episode" })).not.toBeInTheDocument();
+		await loadThrough(ep2, undefined, [ep1, ep2, ep3]);
+		expect(screen.getByRole("button", { name: "Previous episode" })).toBeInTheDocument();
+		await press("n");
+		expect(loadedUrls()).toEqual([harborLights().url, ep2.url, ep2.url, ep3.url]);
 	});
 
 	it("waits for mpv to open the item, and passes on a failure", async () => {
@@ -7315,7 +7325,8 @@ describe("another Cinette device", () => {
 		await press("i");
 		fireEvent.click(screen.getByRole("button", { name: "Play e2b" }));
 		await flush();
-		expect(send.mock.calls).toStrictEqual([[{ action: "load", itemId: "e2b" }]]);
+		// As a source of the one that plays, where the other device lists it.
+		expect(send.mock.calls).toStrictEqual([[{ action: "load", itemId: "e2", source: 1 }]]);
 	});
 
 	it("plays another episode there from the show's episodes", async () => {

@@ -618,6 +618,9 @@ pub struct CommandEvent<'a> {
     /// no episodes to find it in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel: Option<&'a Channel>,
+    /// The episode's whole series, for the player's episode list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub episodes: Option<&'a [Channel]>,
 }
 
 /// How many series' episodes the target keeps for loads, newest last.
@@ -840,18 +843,18 @@ impl<R: Runtime> TargetHost for TauriHost<R> {
 
     fn apply(&self, token: u64, command: &Command) {
         let remembered = lock(&self.episodes);
-        let channel = match command {
-            Command::Load { item_id, .. } => remembered
-                .iter()
-                .rev()
-                .flat_map(|r| &r.episodes)
-                .find(|episode| episode.id == *item_id),
+        let found = match command {
+            Command::Load { item_id, .. } => remembered.iter().rev().find_map(|r| {
+                let episode = r.episodes.iter().find(|e| e.id == *item_id)?;
+                Some((episode, r.episodes.as_slice()))
+            }),
             _ => None,
         };
         let event = CommandEvent {
             token,
             command,
-            channel,
+            channel: found.map(|(episode, _)| episode),
+            episodes: found.map(|(_, all)| all),
         };
         let _ = self.app.emit("remote://command", event);
     }

@@ -132,6 +132,20 @@ describe("useRemoteItem", () => {
 		expect(result.current.channel).toBe(versions);
 	});
 
+	it("counts a movie's copies of the same name among its sources", () => {
+		const client = createTestQueryClient();
+		const own = remote("heat-a", { name: "Heat" });
+		const copy = remote("heat-b", { name: "Heat" });
+		client.setQueryData(channelsQuery(remoteSource(4)).queryKey, [own, remote("m1"), copy]);
+		const link = linkPlaying({ ...item("heat-a"), source: 1 });
+		const { result } = renderHook(() => useRemoteItem(link), { wrapper: wrapperFor(client) });
+		expect(result.current.channel).toEqual({
+			...own,
+			url: copy.url,
+			sourceList: [own.url, copy.url],
+		});
+	});
+
 	it("uses the library the channel screens loaded", () => {
 		const client = createTestQueryClient();
 		const loaded = [remote("m2", { name: "Loaded" })];

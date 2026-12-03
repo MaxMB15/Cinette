@@ -10,6 +10,7 @@ import { useLatestRef } from "@/hooks/useLatestRef";
 import { useLocalPlayback } from "@/hooks/useLocalPlayback";
 import { useMpv } from "@/hooks/useMpv";
 import { UnsupportedError, type PlaybackDestination } from "@/lib/destination";
+import { playerEpisodes } from "@/lib/episodes";
 import { historyKey, LOCAL, pinnedGroupsQuery, showFavorite } from "@/lib/queries";
 import {
 	applyRemoteCommand,
@@ -71,6 +72,15 @@ export const useTauriEvent = <T>(event: string, handler: (payload: T) => void): 
 	);
 };
 
+/** What `remote://command` carries. An episode comes with the command, and
+ *  its series, since the channel list has none. */
+interface CommandEvent {
+	token: number;
+	command: RemoteCommand;
+	channel?: Channel;
+	episodes?: Channel[];
+}
+
 /**
  * Carries out the commands other Cinette devices send this one. Mounted
  * once, in `App`. A load with no player open opens the player page and
@@ -82,23 +92,23 @@ export const useRemoteTarget = (): void => {
 	const channelsRef = useLatestRef(channels);
 	const navigateRef = useLatestRef(navigate);
 	const queryClient = useQueryClient();
-	useTauriEvent<{ token: number; command: RemoteCommand; channel?: Channel }>(
-		"remote://command",
-		({ token, command, channel }) => {
-			void applyRemoteCommand(command, {
-				player: getMountedPlayer(),
-				playingOn,
-				// An episode comes with the command, since the channel list has none.
-				findChannel: (id) =>
-					channel?.id === id ? channel : channelsRef.current.find((c) => c.id === id),
-				openPlayer: () => navigateRef.current("/player"),
-				waitForPlayer: waitForMountedPlayer,
-				stopWithoutPlayer: mpvStop,
-			})
-				.then((outcome) => remoteFinishCommand(token, outcome))
-				.catch(() => {});
-		}
-	);
+	useTauriEvent<CommandEvent>("remote://command", ({ token, command, channel, episodes }) => {
+		void applyRemoteCommand(command, {
+			player: getMountedPlayer(),
+			playingOn,
+			findChannel: (id) =>
+				channel?.id === id ? channel : channelsRef.current.find((c) => c.id === id),
+			// The controller counts sources in the list its player shows.
+			sourcesOf: (found) =>
+				playerEpisodes(found, channelsRef.current, episodes ?? []).availableSources,
+			episodes,
+			openPlayer: () => navigateRef.current("/player"),
+			waitForPlayer: waitForMountedPlayer,
+			stopWithoutPlayer: mpvStop,
+		})
+			.then((outcome) => remoteFinishCommand(token, outcome))
+			.catch(() => {});
+	});
 	// A controller is copying this device's history: the player saves where
 	// it is first, and says what it has open.
 	useTauriEvent<null>("remote://save-progress", () => {

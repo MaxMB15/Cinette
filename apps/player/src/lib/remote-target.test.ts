@@ -317,6 +317,25 @@ describe("applyRemoteCommand", () => {
 		expect(player.load).toHaveBeenCalledTimes(2);
 	});
 
+	it("counts the source in the list the player shows, and brings the series", async () => {
+		const player = fakePlayer();
+		const copy = "http://copy.example/7.ts";
+		const listed = [channel.url, copy];
+		const sourcesOf = vi.fn(() => listed);
+		const t = { ...target(player), sourcesOf, episodes: [episode] };
+		const load: RemoteCommand = { action: "load", itemId: channel.id, source: 1 };
+		await expect(applyRemoteCommand(load, t)).resolves.toBe("ok");
+		expect(sourcesOf).toHaveBeenCalledWith(channel);
+		expect(player.load).toHaveBeenCalledWith(
+			{
+				kind: "local",
+				channel: { ...channel, url: copy, sourceList: listed },
+				episodes: [episode],
+			},
+			{ startAt: undefined }
+		);
+	});
+
 	it("says a load of something this device doesn't have isn't found", async () => {
 		const player = fakePlayer();
 		const t = target(player);
