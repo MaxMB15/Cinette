@@ -7,7 +7,7 @@
 //! Every item goes through [`item`], which has no field for a URL and drops
 //! logos that could point at a provider.
 
-use super::logos::on_a_provider_site;
+use super::logos::{on_a_site, sites};
 use super::target::CatalogPage;
 use mvp_core::cache::store::{CacheError, CacheStore};
 use mvp_core::models::channel::Channel;
@@ -16,6 +16,7 @@ use mvp_core::remote::catalog::{
     group_page, provider_host, shareable_logo, CatalogItem, CatalogQuery, MAX_PAGE,
 };
 use mvp_core::remote::message::ErrorCode;
+use std::collections::HashSet;
 use std::sync::Mutex;
 
 /// Answers `query` from the cache: what this device can play right now.
@@ -63,7 +64,8 @@ pub fn episode_page(
     cursor: Option<String>,
     limit: u32,
 ) -> CatalogPage {
-    let hosts = hosts(providers, episodes);
+    let list = hosts(providers, episodes);
+    let hosts = Hosts::new(&list);
     let start = match cursor {
         None => 0,
         Some(id) => episodes
@@ -157,18 +159,35 @@ pub(crate) fn hosts(providers: &[Provider], channels: &[Channel]) -> Vec<String>
     hosts
 }
 
-/// `channel` as a controller sees it, with its logo only if [`shareable`].
-pub(crate) fn item(channel: &Channel, hosts: &[String]) -> CatalogItem {
-    let mut item = CatalogItem::from_channel(channel, hosts);
-    item.logo = item.logo.filter(|logo| shareable(logo, hosts));
-    item
+/// The [`hosts`] no logo may be on, with their sites, which are worked out
+/// once for a whole answer rather than for each logo.
+pub(crate) struct Hosts<'a> {
+    list: &'a [String],
+    sites: HashSet<&'a str>,
 }
 
-/// Whether a logo may go to a controller. The core refuses one on one of
-/// `hosts`; this also refuses one elsewhere on the same site, such as
-/// `logos.panel.example` next to `panel.example`.
-pub(crate) fn shareable(logo: &str, hosts: &[String]) -> bool {
-    shareable_logo(logo, hosts) && !on_a_provider_site(logo, hosts)
+impl<'a> Hosts<'a> {
+    pub(crate) fn new(list: &'a [String]) -> Self {
+        Self {
+            list,
+            sites: sites(list),
+        }
+    }
+
+    /// Whether a logo may go to a controller. The core refuses one on one
+    /// of the hosts; this also refuses one elsewhere on the same site, such
+    /// as `logos.panel.example` next to `panel.example`.
+    pub(crate) fn shareable(&self, logo: &str) -> bool {
+        shareable_logo(logo, self.list) && !on_a_site(logo, &self.sites)
+    }
+}
+
+/// `channel` as a controller sees it, with its logo only if
+/// [`Hosts::shareable`].
+pub(crate) fn item(channel: &Channel, hosts: &Hosts) -> CatalogItem {
+    let mut item = CatalogItem::from_channel(channel, hosts.list);
+    item.logo = item.logo.filter(|logo| hosts.shareable(logo));
+    item
 }
 
 /// The answer from a list of channels, in the order the cache gives them.
@@ -177,6 +196,7 @@ pub(crate) fn answer_from(
     hosts: &[String],
     query: CatalogQuery,
 ) -> CatalogPage {
+    let hosts = Hosts::new(hosts);
     let limit = page_size;
     match query {
         CatalogQuery::Groups {
@@ -215,7 +235,7 @@ pub(crate) fn answer_from(
             let end = (start + limit(wanted)).min(in_group.len());
             let page = in_group[start..end]
                 .iter()
-                .map(|c| item(c, hosts))
+                .map(|c| item(c, &hosts))
                 .collect();
             let next = in_group.get(end).map(|c| c.id.clone());
             Ok((page, next))
@@ -232,7 +252,7 @@ pub(crate) fn answer_from(
                 .filter(|c| content_type.as_ref().is_none_or(|t| c.content_type == *t))
                 .filter(|c| c.name.to_lowercase().contains(&query))
                 .take(limit(wanted))
-                .map(|c| item(c, hosts))
+                .map(|c| item(c, &hosts))
                 .collect();
             Ok((page, None))
         }

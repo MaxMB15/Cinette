@@ -40,6 +40,17 @@ fn a_logo_without_a_host_counts_as_on_one() {
 }
 
 #[test]
+fn hosts_on_one_site_share_it() {
+    let provider = hosts(&["panel.example.tv", "cdn.example.tv.", "10.0.0.5"]);
+    let sites = sites(&provider);
+    assert_eq!(sites, HashSet::from(["example.tv", "10.0.0.5"]));
+    assert!(on_a_site("http://logos.example.tv/a.png", &sites));
+    assert!(on_a_site("http://10.0.0.5/a.png", &sites));
+    assert!(!on_a_site("http://logos.other.tv/a.png", &sites));
+    assert!(on_a_site("not a url", &HashSet::new()));
+}
+
+#[test]
 fn a_one_label_host_is_its_own_site() {
     let provider = hosts(&["localhost"]);
     assert!(on_a_provider_site("http://localhost/a.png", &provider));
