@@ -33,8 +33,33 @@ struct Player {
     silent: Arc<std::sync::atomic::AtomicBool>,
     /// Saves of providers it never finishes, while silent.
     held: Mutex<Vec<target::SavedProviders>>,
-    /// How long it takes over each library call, in milliseconds.
-    slow: Arc<AtomicU64>,
+    gate: Arc<Gate>,
+}
+
+/// Holds the player's library calls until the test lets them through.
+struct Gate {
+    /// How many library calls the player may answer.
+    allowed: AtomicU64,
+    /// How many library calls the player was asked.
+    asked: AtomicU64,
+}
+
+impl Gate {
+    /// Lets the player answer its first `calls` library calls.
+    fn let_through(&self, calls: u64) {
+        self.allowed.store(calls, Ordering::SeqCst);
+    }
+
+    /// Waits until the player was asked `calls` library calls.
+    async fn until_asked(&self, calls: u64) {
+        timeout(WAIT, async {
+            while self.asked.load(Ordering::SeqCst) < calls {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
 }
 
 impl TargetHost for Player {
@@ -71,7 +96,10 @@ impl TargetHost for Player {
         ))
     }
     fn library(&self, call: LibraryCall) -> Result<Vec<u8>, ErrorCode> {
-        std::thread::sleep(Duration::from_millis(self.slow.load(Ordering::SeqCst)));
+        let number = self.gate.asked.fetch_add(1, Ordering::SeqCst);
+        while number >= self.gate.allowed.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         match call {
             LibraryCall::Channels => Ok(library_answer()),
             _ => Err(ErrorCode::Failed),
@@ -101,8 +129,15 @@ struct Target {
     hidden: mpsc::UnboundedReceiver<RequestId>,
     /// While set, the player never finishes a command.
     silent: Arc<std::sync::atomic::AtomicBool>,
-    /// How long the player takes over each library call, in milliseconds.
-    slow: Arc<AtomicU64>,
+    gate: Arc<Gate>,
+}
+
+impl Drop for Target {
+    // The runtime waits for the library calls it runs before it stops, so
+    // a test that fails while it holds one still ends.
+    fn drop(&mut self) {
+        self.gate.let_through(u64::MAX);
+    }
 }
 
 async fn target(mode: ControlMode) -> Target {
@@ -116,14 +151,17 @@ async fn target_keyed(mode: ControlMode, key: DeviceKey) -> Target {
     let (tx, prompts) = mpsc::unbounded_channel();
     let (hide, hidden) = mpsc::unbounded_channel();
     let silent = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let slow = Arc::new(AtomicU64::new(0));
+    let gate = Arc::new(Gate {
+        allowed: AtomicU64::new(u64::MAX),
+        asked: AtomicU64::new(0),
+    });
     let player = Arc::new(Player {
         target: Mutex::new(None),
         prompts: tx,
         hidden: hide,
         silent: silent.clone(),
         held: Mutex::new(Vec::new()),
-        slow: slow.clone(),
+        gate: gate.clone(),
     });
     let settings = RemoteSettings {
         remote_control: mode,
@@ -150,7 +188,7 @@ async fn target_keyed(mode: ControlMode, key: DeviceKey) -> Target {
         prompts,
         hidden,
         silent,
-        slow,
+        gate,
     }
 }
 
@@ -1317,17 +1355,45 @@ async fn only_so_many_wait_for_answers() {
     assert_eq!(first.await.unwrap(), Err(LinkError::NotConnected));
 }
 
-/// A connected link to a target, with `limits`.
-async fn link_waiting(t: &Target, limits: Limits) -> Link {
+/// Limits for tests that hold library calls: the wait for a first piece
+/// five times a command's, and both under the time a quiet link drops after.
+const HELD: Limits = Limits {
+    request: Duration::from_secs(2),
+    library: Duration::from_secs(10),
+    ..QUICK
+};
+
+/// A connected link to `t`, with [`HELD`] limits and a clock that stands
+/// still until the test moves its hand on. Real time doesn't run out any
+/// wait, however long a busy machine takes.
+async fn link_waiting(t: &Target) -> (Link, Arc<Mutex<Duration>>) {
+    let start = crate::remote::clock::now();
+    let hand = Arc::new(Mutex::new(Duration::ZERO));
+    let moved = hand.clone();
     let port = t.port;
-    let mut link = link_timed(
+    let mut link = link_clocked(
         t,
         Arc::new(move || vec![SocketAddr::from(([127, 0, 0, 1], port))]),
         GRACE,
-        limits,
+        HELD,
+        Arc::new(move || start + *moved.lock().unwrap()),
     );
     link.until_phase(Phase::Connected).await;
-    link
+    (link, hand)
+}
+
+/// Waits for an answer from the target. By then the link has handled all
+/// the target sent before it, and looked at its clock since this started.
+async fn round_trip(link: &Link) {
+    let page = link
+        .handle
+        .catalog(CatalogQuery::Search {
+            query: "news".into(),
+            content_type: None,
+            limit: 10,
+        })
+        .await;
+    assert!(page.is_ok(), "{page:?}");
 }
 
 #[tokio::test]
@@ -1353,42 +1419,54 @@ async fn a_library_call_gets_its_answer_in_pieces_or_its_failure() {
 #[tokio::test]
 async fn a_library_call_with_no_answer_times_out() {
     let t = target(ControlMode::Always).await;
-    t.slow.store(1_000, Ordering::SeqCst);
-    let limits = Limits {
-        library: Duration::from_millis(300),
-        ..QUICK
-    };
-    let link = link_waiting(&t, limits).await;
-    assert_eq!(
-        link.handle.library(LibraryCall::Channels).await,
-        Err(LinkError::TimedOut)
-    );
-    // The link goes on, and the late answer goes to nobody.
-    t.slow.store(0, Ordering::SeqCst);
-    tokio::time::sleep(Duration::from_millis(1_000)).await;
-    assert!(link.recorder.seen.lock().unwrap().progress.is_empty());
+    let (link, hand) = link_waiting(&t).await;
+    t.gate.let_through(0);
+    let (first, ()) = tokio::join!(link.handle.library(LibraryCall::Channels), async {
+        round_trip(&link).await;
+        *hand.lock().unwrap() += HELD.library;
+    });
+    assert_eq!(first, Err(LinkError::TimedOut));
+    // The link goes on. The late answer comes before the next one, and goes
+    // to nobody.
+    t.gate.let_through(u64::MAX);
     let packed = link.handle.library(LibraryCall::Channels).await.unwrap();
     assert_eq!(unpack(&packed, MAX_UNPACKED).unwrap(), library_answer());
+    assert_one_answer_shown(&link, packed.len());
     assert_eq!(link.phases().last(), Some(&Phase::Connected));
+}
+
+/// Checks the host saw the progress of one answer of `size` bytes, and
+/// nothing of any other.
+fn assert_one_answer_shown(link: &Link, size: usize) {
+    let progress = link.recorder.seen.lock().unwrap().progress.clone();
+    let size = size as u64;
+    assert_eq!(progress.first(), Some(&(PIECE_BYTES as u64, Some(size))));
+    assert_eq!(progress.last(), Some(&(size, Some(size))));
+    assert!(progress.windows(2).all(|w| w[0].0 < w[1].0), "{progress:?}");
 }
 
 #[tokio::test]
 async fn a_library_call_waits_while_the_one_before_it_is_answered() {
     let t = target(ControlMode::Always).await;
-    // Each takes most of the wait for a first piece, so the second, which
-    // the target starts after the first, only gets its answer because the
-    // first's restarted that wait, and not just the short one for the next
-    // piece.
-    t.slow.store(1_400, Ordering::SeqCst);
-    let limits = Limits {
-        request: Duration::from_millis(300),
-        library: Duration::from_secs(2),
-        ..QUICK
-    };
-    let link = link_waiting(&t, limits).await;
-    let (first, second) = tokio::join!(
+    let (link, hand) = link_waiting(&t).await;
+    t.gate.let_through(0);
+    let (first, second, ()) = tokio::join!(
         link.handle.library(LibraryCall::Channels),
         link.handle.library(LibraryCall::Channels),
+        async {
+            round_trip(&link).await;
+            *hand.lock().unwrap() += HELD.library / 2;
+            // The target starts the second once it sent the first's answer.
+            t.gate.let_through(1);
+            t.gate.until_asked(2).await;
+            round_trip(&link).await;
+            // Past the second's wait for a first piece, and the wait for
+            // the next piece after the first's. The first's answer
+            // restarted the second's wait for a first piece.
+            *hand.lock().unwrap() += HELD.library / 2;
+            round_trip(&link).await;
+            t.gate.let_through(2);
+        },
     );
     assert!(first.is_ok(), "{first:?}");
     assert!(second.is_ok(), "{second:?}");
@@ -1397,43 +1475,50 @@ async fn a_library_call_waits_while_the_one_before_it_is_answered() {
 #[tokio::test]
 async fn a_library_call_waits_longer_than_a_command_for_its_first_piece() {
     let t = target(ControlMode::Always).await;
-    t.slow.store(1_000, Ordering::SeqCst);
-    let limits = Limits {
-        request: Duration::from_millis(300),
-        library: Duration::from_secs(3),
-        ..QUICK
-    };
-    let link = link_waiting(&t, limits).await;
-    let packed = link.handle.library(LibraryCall::Channels).await.unwrap();
-    assert_eq!(unpack(&packed, MAX_UNPACKED).unwrap(), library_answer());
+    let (link, hand) = link_waiting(&t).await;
+    t.gate.let_through(0);
+    let (packed, ()) = tokio::join!(link.handle.library(LibraryCall::Channels), async {
+        round_trip(&link).await;
+        // Past the wait for a command's answer, but not for a library
+        // call's first piece.
+        *hand.lock().unwrap() += HELD.request * 2;
+        round_trip(&link).await;
+        t.gate.let_through(1);
+    });
+    assert_eq!(
+        unpack(&packed.unwrap(), MAX_UNPACKED).unwrap(),
+        library_answer()
+    );
 }
 
 #[tokio::test]
 async fn a_call_after_one_that_timed_out_waits_while_the_target_sends_that_one() {
     let t = target(ControlMode::Always).await;
-    // The first takes longer than the wait. The second, asked as soon as
-    // the first times out, takes half of it, but the target only starts it
-    // once it sent the first. It gets its answer because the first's
-    // pieces, which nobody waits for, restarted its wait.
-    t.slow.store(3_400, Ordering::SeqCst);
-    let limits = Limits {
-        library: Duration::from_secs(2),
-        ..QUICK
-    };
-    let link = link_waiting(&t, limits).await;
-    assert_eq!(
-        link.handle.library(LibraryCall::Channels).await,
-        Err(LinkError::TimedOut)
-    );
-    t.slow.store(1_000, Ordering::SeqCst);
-    let packed = link.handle.library(LibraryCall::Channels).await.unwrap();
+    let (link, hand) = link_waiting(&t).await;
+    t.gate.let_through(0);
+    let (first, ()) = tokio::join!(link.handle.library(LibraryCall::Channels), async {
+        round_trip(&link).await;
+        *hand.lock().unwrap() += HELD.library;
+    });
+    assert_eq!(first, Err(LinkError::TimedOut));
+    let (second, ()) = tokio::join!(link.handle.library(LibraryCall::Channels), async {
+        round_trip(&link).await;
+        *hand.lock().unwrap() += HELD.library / 2;
+        // The target starts the second once it sent the first's answer,
+        // which nobody waits for.
+        t.gate.let_through(1);
+        t.gate.until_asked(2).await;
+        round_trip(&link).await;
+        // Past the second's wait for a first piece. The first's pieces
+        // restarted it.
+        *hand.lock().unwrap() += HELD.library / 2;
+        round_trip(&link).await;
+        t.gate.let_through(2);
+    });
+    let packed = second.unwrap();
     assert_eq!(unpack(&packed, MAX_UNPACKED).unwrap(), library_answer());
     // Only the answer waited for showed its progress.
-    let progress = link.recorder.seen.lock().unwrap().progress.clone();
-    assert_eq!(
-        progress.first(),
-        Some(&(PIECE_BYTES as u64, Some(packed.len() as u64)))
-    );
+    assert_one_answer_shown(&link, packed.len());
 }
 
 #[tokio::test]
