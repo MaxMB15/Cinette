@@ -2244,6 +2244,108 @@ describe("showing and hiding the controls", () => {
 		expect(document.activeElement).toBe(stop);
 	});
 
+	describe("while the seek bar is pressed", () => {
+		// jsdom has no pointer capture, which the seek bar takes on a press.
+		const captured = new Set<number>();
+		const saved = {
+			setPointerCapture: Element.prototype.setPointerCapture,
+			hasPointerCapture: Element.prototype.hasPointerCapture,
+			releasePointerCapture: Element.prototype.releasePointerCapture,
+		};
+		beforeEach(() => {
+			Element.prototype.setPointerCapture = (id: number) => void captured.add(id);
+			Element.prototype.hasPointerCapture = (id: number) => captured.has(id);
+			Element.prototype.releasePointerCapture = (id: number) => void captured.delete(id);
+		});
+		afterEach(() => {
+			captured.clear();
+			Object.assign(Element.prototype, saved);
+		});
+
+		/** The seek bar's track, 1000px wide, so clientX 500 is the middle. */
+		const seekTrack = () => {
+			const root = screen.getByRole("slider", { name: "Seek" }).parentElement!.parentElement!;
+			vi.spyOn(root, "getBoundingClientRect").mockReturnValue(box(1000, 16));
+			return root.firstElementChild!;
+		};
+
+		it("keeps them up through a long drag and hides them a few seconds after release", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			const track = seekTrack();
+			act(() => vi.advanceTimersByTime(3000));
+			fireEvent.pointerDown(track, { button: 0, clientX: 500 });
+			fireEvent.pointerMove(track, { clientX: 600 });
+			act(() => vi.advanceTimersByTime(3000));
+			fireEvent.pointerMove(track, { clientX: 750 });
+			// Held still before letting go.
+			act(() => vi.advanceTimersByTime(10_000));
+			expect(controlBar()).toHaveClass("opacity-100");
+			expect(screen.getByText("The Lantern Keeper")).toBeInTheDocument();
+
+			fireEvent.pointerUp(track, { clientX: 750 });
+			expect(fakeMpv.actions.seek).toHaveBeenCalledWith(2700);
+			act(() => vi.advanceTimersByTime(3999));
+			expect(controlBar()).toHaveClass("opacity-100");
+			act(() => vi.advanceTimersByTime(1));
+			expect(controlBar()).toHaveClass("opacity-0");
+		});
+
+		it("keeps them up while a finger holds the bar on a touch screen", async () => {
+			setUpTouchScreen();
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			const track = seekTrack();
+			const finger = { pointerType: "touch" };
+			fireEvent.pointerDown(track, { ...finger, button: 0, clientX: 500 });
+			act(() => vi.advanceTimersByTime(3000));
+			fireEvent.pointerMove(track, { ...finger, clientX: 250 });
+			act(() => vi.advanceTimersByTime(3000));
+			expect(screen.getByText("The Lantern Keeper")).toBeInTheDocument();
+
+			fireEvent.pointerUp(track, { ...finger, clientX: 250 });
+			expect(fakeMpv.actions.seek).toHaveBeenCalledWith(900);
+			act(() => vi.advanceTimersByTime(3999));
+			expect(screen.getByText("The Lantern Keeper")).toBeInTheDocument();
+			act(() => vi.advanceTimersByTime(1));
+			expect(screen.queryByText("The Lantern Keeper")).not.toBeInTheDocument();
+		});
+
+		it("hides them a few seconds after the bar goes away under the press", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			fireEvent.pointerDown(seekTrack(), { button: 0, clientX: 500 });
+			act(() => vi.advanceTimersByTime(5000));
+			// A stream that loses its duration takes the bar away, so no release comes.
+			await setMpv({ state: playing(MOVIE_URL, 0, 0) });
+			act(() => vi.advanceTimersByTime(3999));
+			expect(controlBar()).toHaveClass("opacity-100");
+			act(() => vi.advanceTimersByTime(1));
+			expect(controlBar()).toHaveClass("opacity-0");
+		});
+	});
+
+	it("keeps them up while an arrow is held on a seek bar reached with Tab", async () => {
+		await openItem(lanternKeeper());
+		await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+		const thumb = screen.getByRole("slider", { name: "Seek" });
+		act(() => {
+			fireEvent.keyDown(document.activeElement ?? document.body, { key: "Tab" });
+			thumb.focus();
+			fireEvent.keyUp(thumb, { key: "Tab" });
+		});
+		for (let held = 0; held < 6000; held += 50) {
+			fireEvent.keyDown(thumb, { key: "ArrowRight", repeat: held > 0 });
+			act(() => vi.advanceTimersByTime(50));
+		}
+		expect(fakeMpv.actions.seek).toHaveBeenLastCalledWith(101);
+		// The last key went 50ms ago.
+		act(() => vi.advanceTimersByTime(3949));
+		expect(controlBar()).toHaveClass("opacity-100");
+		act(() => vi.advanceTimersByTime(1));
+		expect(controlBar()).toHaveClass("opacity-0");
+	});
+
 	describe("on a touch screen", () => {
 		beforeEach(() => setUpTouchScreen());
 
