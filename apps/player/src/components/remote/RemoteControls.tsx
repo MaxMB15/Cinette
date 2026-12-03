@@ -195,7 +195,7 @@ export const useLeave = () => {
 /** A note at the bottom of the screen. A `raised` one sits above the
  *  others, so two don't cover each other. On a TV it takes the focus, so
  *  the remote can reach its Dismiss, and Back closes it. */
-const Notice = ({
+export const Notice = ({
 	message,
 	onDismiss,
 	raised = false,

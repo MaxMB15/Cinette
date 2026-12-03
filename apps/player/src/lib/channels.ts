@@ -64,3 +64,11 @@ export const dedupeByTitle = (channels: Channel[]): Channel[] => {
  */
 export const seriesTitleOf = (ch: Pick<Channel, "name" | "seriesTitle">): string =>
 	ch.seriesTitle ?? ch.name.replace(/\s+S\d{1,3}E\d{1,3}.*/i, "").trim();
+
+/** A title to compare by, as two that differ only in case and spacing
+ *  name the same show or channel. */
+export const titleKey = (title: string): string => title.trim().toLowerCase().replace(/\s+/g, " ");
+
+/** Whether `ch` is an Xtream series, whose provider lists its episodes apart. */
+export const isXtreamSeries = (ch: Pick<Channel, "url">): boolean =>
+	ch.url.startsWith("xtream://series/");

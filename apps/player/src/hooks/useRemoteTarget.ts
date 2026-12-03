@@ -41,6 +41,8 @@ import { saveProgressNow } from "@/lib/player-progress";
 
 /** The channel the player page has open, or had when it closed. */
 let pageChannel: Channel | null = null;
+/** Gives `pageChannel` to code outside this module. */
+export const lastPageChannel = (): Channel | null => pageChannel;
 /** mpv while it plays on with the player page closed and a controller
  *  follows it. */
 let playingOn: PlaybackDestination | null = null;

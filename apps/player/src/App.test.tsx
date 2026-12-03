@@ -42,6 +42,7 @@ vi.mock("./components/remote/RemoteControls", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./components/remote/RemoteControls")>()),
 	ConnectStatusDialog: () => <p>Connect dialog</p>,
 }));
+vi.mock("./components/remote/HandOff", () => ({ HandOff: () => <p>Hand-off</p> }));
 
 let providers: Provider[] = [];
 
@@ -143,6 +144,7 @@ describe("App", () => {
 			expect(listen).toHaveBeenCalledWith("remote://controller", expect.any(Function))
 		);
 		expect(screen.getByText("Connect dialog")).toBeInTheDocument();
+		expect(screen.getByText("Hand-off")).toBeInTheDocument();
 	});
 
 	it("listens for both on an Android phone or tablet, which can be either side", async () => {
@@ -152,6 +154,7 @@ describe("App", () => {
 			expect(listen).toHaveBeenCalledWith("remote://consent", expect.any(Function))
 		);
 		expect(screen.getByText("Connect dialog")).toBeInTheDocument();
+		expect(screen.getByText("Hand-off")).toBeInTheDocument();
 	});
 
 	it("asks for consent on a TV, which is only controlled, but makes no links", async () => {
@@ -163,6 +166,7 @@ describe("App", () => {
 		);
 		expect(listen).not.toHaveBeenCalledWith("remote://controller", expect.any(Function));
 		expect(screen.queryByText("Connect dialog")).toBeNull();
+		expect(screen.queryByText("Hand-off")).toBeNull();
 	});
 
 	it("listens for both on iOS", async () => {
@@ -172,6 +176,7 @@ describe("App", () => {
 			expect(listen).toHaveBeenCalledWith("remote://consent", expect.any(Function))
 		);
 		expect(screen.getByText("Connect dialog")).toBeInTheDocument();
+		expect(screen.getByText("Hand-off")).toBeInTheDocument();
 	});
 
 	it("takes commands from other Cinette devices", async () => {

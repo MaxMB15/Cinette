@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ConfirmDialog } from "@/components/downloads/ConfirmDialog";
 import { TOUCH } from "@/components/remote/RemoteControls";
+import { OnOffRow } from "@/components/settings/OnOffRow";
+import { usePlayerPref } from "@/hooks/usePlayerPref";
 import {
 	ALWAYS_WARNING,
 	MODE_TEXT,
@@ -15,7 +17,8 @@ import {
 	useRemoteControlSettings,
 	type RemoteDeviceRow,
 } from "@/hooks/useRemoteControlSettings";
-import { getPlatform } from "@/lib/platform";
+import { controlsOthers, getPlatform } from "@/lib/platform";
+import { HAND_OFF_EVENT, readHandOff, writeHandOff } from "@/lib/player-prefs";
 import { cn } from "@/lib/utils";
 import { localNetworkDenied } from "@/lib/remote-devices";
 
@@ -53,6 +56,7 @@ export const RemoteControlSettings = () => {
 		blockedRows,
 		limit,
 	} = useRemoteControlSettings();
+	const handOff = usePlayerPref(readHandOff, HAND_OFF_EVENT);
 
 	if (loadError) {
 		return (
@@ -77,31 +81,23 @@ export const RemoteControlSettings = () => {
 				<CardTitle className="text-base">Remote control</CardTitle>
 			</CardHeader>
 			<CardContent className="space-y-5">
-				<div className="flex items-center justify-between gap-4">
-					<div>
-						<p className="text-sm font-medium">Discoverable on this network</p>
-						<p className="text-xs text-muted-foreground">
-							Lets other Cinette devices on this network find this one. Turning this
-							off stops new connections. Devices already connected stay connected
-							until you disconnect them.
-							{limit && ` ${limit}`}
+				<OnOffRow
+					title="Discoverable on this network"
+					on={settings.discoverable}
+					onChange={(discoverable) => save({ discoverable })}
+				>
+					<p className="text-xs text-muted-foreground">
+						Lets other Cinette devices on this network find this one. Turning this off
+						stops new connections. Devices already connected stay connected until you
+						disconnect them.
+						{limit && ` ${limit}`}
+					</p>
+					{denied && (
+						<p role="status" className="text-xs text-amber-500 mt-1">
+							{localNetworkDenied(getPlatform())}
 						</p>
-						{denied && (
-							<p role="status" className="text-xs text-amber-500 mt-1">
-								{localNetworkDenied(getPlatform())}
-							</p>
-						)}
-					</div>
-					<Button
-						variant={settings.discoverable ? undefined : "secondary"}
-						size="sm"
-						aria-label="Discoverable on this network"
-						aria-pressed={settings.discoverable}
-						onClick={() => save({ discoverable: !settings.discoverable })}
-					>
-						{settings.discoverable ? "On" : "Off"}
-					</Button>
-				</div>
+					)}
+				</OnOffRow>
 
 				<div>
 					<p className="text-sm font-medium mb-2">Remote control</p>
@@ -120,6 +116,19 @@ export const RemoteControlSettings = () => {
 						))}
 					</dl>
 				</div>
+
+				{controlsOthers() && (
+					<OnOffRow
+						title="Keep playing on the device you control"
+						on={handOff}
+						onChange={writeHandOff}
+					>
+						<p className="text-xs text-muted-foreground">
+							When you start controlling another device, what plays here goes on there
+							from the same point. Either way, it stops here.
+						</p>
+					</OnOffRow>
+				)}
 
 				<div>
 					<label htmlFor="remote-device-name" className="text-sm font-medium">

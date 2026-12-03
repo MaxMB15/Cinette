@@ -213,6 +213,25 @@ export const writeLiveRewind = (minutes: number): void => liveRewind.write("minu
  */
 export const readBackBufferMib = (): number => readLiveRewind().minutes * 40;
 
+/** A Settings switch kept under `key` as "on" or "off". It reads as
+ *  `fallback` until saved. */
+const readOnOff = (key: string, fallback: boolean): boolean => {
+	try {
+		const saved = localStorage.getItem(key);
+		return saved === null ? fallback : saved === "on";
+	} catch {
+		return fallback;
+	}
+};
+
+/** Saves a Settings switch and fires `event`, which `usePlayerPref` listens for. */
+const writeOnOff = (key: string, event: string, on: boolean): void => {
+	try {
+		localStorage.setItem(key, on ? "on" : "off");
+		window.dispatchEvent(new Event(event));
+	} catch {}
+};
+
 const STREAM_THROUGH_KEY = "mvp_cast_stream_through";
 
 /** Window event fired after "Stream through this computer" changes. */
@@ -224,17 +243,20 @@ export const STREAM_THROUGH_EVENT = "mvp-cast-stream-through";
  * computer's connection and the receiver never gets the provider's link.
  * Off unless turned on in Settings.
  */
-export const readStreamThrough = (): boolean => {
-	try {
-		return localStorage.getItem(STREAM_THROUGH_KEY) === "on";
-	} catch {
-		return false;
-	}
-};
+export const readStreamThrough = (): boolean => readOnOff(STREAM_THROUGH_KEY, false);
 
-export const writeStreamThrough = (on: boolean): void => {
-	try {
-		localStorage.setItem(STREAM_THROUGH_KEY, on ? "on" : "off");
-		window.dispatchEvent(new Event(STREAM_THROUGH_EVENT));
-	} catch {}
-};
+export const writeStreamThrough = (on: boolean): void =>
+	writeOnOff(STREAM_THROUGH_KEY, STREAM_THROUGH_EVENT, on);
+
+const HAND_OFF_KEY = "mvp_remote_hand_off";
+
+/** Window event fired after "Keep playing on the device you control" changes. */
+export const HAND_OFF_EVENT = "mvp-remote-hand-off";
+
+/**
+ * Whether what plays here goes on playing on a Cinette device this one
+ * starts to control, from the same point. On unless turned off in Settings.
+ */
+export const readHandOff = (): boolean => readOnOff(HAND_OFF_KEY, true);
+
+export const writeHandOff = (on: boolean): void => writeOnOff(HAND_OFF_KEY, HAND_OFF_EVENT, on);

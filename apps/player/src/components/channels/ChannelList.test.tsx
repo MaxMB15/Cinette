@@ -1423,6 +1423,26 @@ describe("ChannelList series", () => {
 		).toEqual(["Episode Harbor Lights S01E01", "Episode Harbor Lights S01E01"]);
 	});
 
+	it("loads only a show's Xtream entries, not a playlist episode of the same show", async () => {
+		const listed = makeChannel({
+			id: "hl-m3u",
+			name: "Harbor Lights S01E05",
+			url: "http://vod.example.test/hl-5.mkv",
+			contentType: "series",
+			seriesTitle: "Harbor Lights",
+			season: 1,
+			episode: 5,
+		});
+		state.channels = [xtreamShow, listed];
+		tauri.getXtreamSeriesEpisodes.mockImplementation(async (id: string) => [episodeOf(id, 1)]);
+		saveBrowseTab("series");
+		await renderList();
+
+		fireEvent.click(screen.getByText("Harbor Lights"));
+		await screen.findByRole("dialog", { name: "Episodes of Harbor Lights" });
+		expect(tauri.getXtreamSeriesEpisodes.mock.calls).toEqual([["xs-1"]]);
+	});
+
 	it("loads every Xtream entry of a show that came after the list opened", async () => {
 		state.loading = true;
 		state.channels = [];
