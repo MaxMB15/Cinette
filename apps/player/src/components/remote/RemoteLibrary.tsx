@@ -11,8 +11,8 @@ import { ChannelsContext, useChannels } from "@/hooks/useChannels";
 import { NoDownloadsProvider } from "@/hooks/useDownloads";
 import { LibraryProvider, type PlayState } from "@/hooks/useLibrary";
 import { deriveCategories } from "@/lib/channels";
-import { libraryOf, remotePlaybackItem, remoteSource, type Source } from "@/lib/library";
-import { REMOTE_KEEP_MS, channelsQuery, providersQuery, showFavorite } from "@/lib/queries";
+import { remotePlaybackItem, remoteSource, type Source } from "@/lib/library";
+import { REMOTE_KEEP_MS, channelsQuery, providersQuery, toggleFavoriteIn } from "@/lib/queries";
 import type { Link } from "@/lib/remote-control";
 import type { Channel, Provider } from "@/lib/types";
 
@@ -100,11 +100,7 @@ export const RemoteLibrary = ({ link, onLeave }: { link: Link; onLeave: () => vo
 
 	const toggleFavorite = async (id: string) => {
 		try {
-			showFavorite(queryClient, source, id, await libraryOf(source).toggleFavorite(id));
-			// A copy that was loading may have been read before the change.
-			const { queryKey } = channelsQuery(source);
-			if (queryClient.isFetching({ queryKey }) > 0)
-				void queryClient.refetchQueries({ queryKey });
+			await toggleFavoriteIn(queryClient, source, id);
 		} catch {
 			setMessage(`Couldn't change the favorites on ${link.name}.`);
 		}

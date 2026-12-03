@@ -73,6 +73,17 @@ export const showFavorite = (
 	);
 
 /**
+ * Stars or unstars a channel in `source`'s library and shows the new mark in
+ * its channel list. Every heart changes a favorite this way.
+ */
+export const toggleFavoriteIn = async (client: QueryClient, source: Source, channelId: string) => {
+	showFavorite(client, source, channelId, await libraryOf(source).toggleFavorite(channelId));
+	// A copy that was loading may have been read before the change.
+	const { queryKey } = channelsQuery(source);
+	if (client.isFetching({ queryKey }) > 0) void client.refetchQueries({ queryKey });
+};
+
+/**
  * How a provider's groups of one content type sort into categories. Empty
  * until the user or Gemini sorts them.
  */

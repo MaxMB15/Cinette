@@ -33,6 +33,7 @@ import { useSheetDrag } from "@/hooks/useSheetDrag";
 import { DownloadButton } from "@/components/downloads/DownloadButton";
 import { RetentionNote } from "@/components/downloads/RetentionNote";
 import { ConfirmDialog } from "@/components/downloads/ConfirmDialog";
+import { InfoFavoriteButton } from "./InfoFavoriteButton";
 import { OmdbKeyHint } from "./OmdbKeyHint";
 
 interface SeriesDetailDrawerProps {
@@ -277,13 +278,16 @@ export const SeriesDetailModal = ({
 							<RetentionNote records={series.records} compact />
 						</div>
 					)}
-					<button
-						onClick={handleClose}
-						aria-label="Close"
-						className="shrink-0 text-muted-foreground hover:text-foreground transition-colors ml-3"
-					>
-						<X className="h-4 w-4" />
-					</button>
+					<div className="flex items-center gap-2 shrink-0 ml-3">
+						<InfoFavoriteButton channelId={seriesChannelId} />
+						<button
+							onClick={handleClose}
+							aria-label="Close"
+							className="text-muted-foreground hover:text-foreground transition-colors"
+						>
+							<X className="h-4 w-4" />
+						</button>
+					</div>
 				</div>
 
 				{/* Info card — seasons step only */}
