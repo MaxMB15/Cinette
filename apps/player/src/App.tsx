@@ -15,6 +15,7 @@ import { DonationPopup } from "./components/DonationPopup";
 import { ConsentDialog } from "./components/remote/ConsentDialog";
 import { PlayingOnTarget } from "./components/remote/PlayingOnTarget";
 import { ConnectStatusDialog } from "./components/remote/RemoteControls";
+import { HandOff } from "./components/remote/HandOff";
 import { ChannelsContext, useChannels, useChannelsProvider } from "./hooks/useChannels";
 import { useUpdateChecker } from "./hooks/useUpdateChecker";
 import { useSplashScreen } from "./hooks/useSplashScreen";
@@ -95,7 +96,12 @@ const AppRoutes = ({ updateState }: AppRoutesProps) => {
 			<UpdateBanner state={updateState} hidden={!splash.dismissed} />
 			<ConsentDialog />
 			<PlayingOnTarget />
-			{controlsOthers() && <ConnectStatusDialog />}
+			{controlsOthers() && (
+				<>
+					<ConnectStatusDialog />
+					<HandOff />
+				</>
+			)}
 			{donation.shouldShow && !updateState.update && (
 				<DonationPopup onDismiss={donation.dismiss} />
 			)}

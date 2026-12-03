@@ -53,6 +53,7 @@ import { channelsQuery, LOCAL, pinnedGroupsQuery, watchHistoryQuery } from "@/li
 import { remoteSource } from "@/lib/library";
 import { createTestQueryClient, wrapperFor } from "@/test/query";
 import {
+	lastPageChannel,
 	usePlayingOnTarget,
 	usePublishRemoteState,
 	useRemoteBlocked,
@@ -429,6 +430,14 @@ describe("useRemoteBlocked", () => {
 });
 
 describe("usePublishRemoteState", () => {
+	it("leaves the page's channel for a hand-off, even once the page closes", () => {
+		const { destination } = fakeDestination();
+		const view = renderHook(() => usePublishRemoteState(destination, channel));
+		expect(lastPageChannel()).toBe(channel);
+		view.unmount();
+		expect(lastPageChannel()).toBe(channel);
+	});
+
 	it("registers the player while mounted", () => {
 		const { destination } = fakeDestination();
 		const view = renderHook(() => usePublishRemoteState(destination, channel));
