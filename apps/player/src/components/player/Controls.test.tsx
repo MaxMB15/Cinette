@@ -438,7 +438,10 @@ describe("Controls audio menu", () => {
 });
 
 describe("Controls seek bar", () => {
-	const renderSeekBar = (overrides: Partial<PlayerState> = {}) => {
+	const renderSeekBar = (
+		overrides: Partial<PlayerState> = {},
+		onSeekPress?: (pressed: boolean) => void
+	) => {
 		const onSeek = vi.fn();
 		const onVolumeChange = vi.fn();
 		const controls = (state: PlayerState) => (
@@ -449,6 +452,7 @@ describe("Controls seek bar", () => {
 				onPause={noop}
 				onStop={noop}
 				onSeek={onSeek}
+				onSeekPress={onSeekPress}
 				onVolumeChange={onVolumeChange}
 			/>
 		);
@@ -474,6 +478,7 @@ describe("Controls seek bar", () => {
 			fillRight: () => (track().firstElementChild as HTMLElement).style.right,
 			rerender: (next: Partial<PlayerState>) =>
 				view.rerender(controls({ ...playing, ...overrides, ...next })),
+			unmount: view.unmount,
 		};
 	};
 
@@ -936,6 +941,37 @@ describe("Controls seek bar", () => {
 			tabTo(bar.thumb());
 			fireEvent.keyDown(bar.thumb(), { key: "ArrowRight" });
 			expect(bar.onSeek).toHaveBeenCalledWith(201);
+		});
+
+		it("says when a press starts and when it's let go or cancelled", () => {
+			const onSeekPress = vi.fn();
+			const bar = renderSeekBar({}, onSeekPress);
+			withWidth(bar.root());
+			press(bar.track(), { clientX: 500 });
+			expect(onSeekPress.mock.calls).toEqual([[true]]);
+			fireEvent.pointerMove(bar.track(), { pointerId: 1, clientX: 750 });
+			release(bar.track(), { clientX: 750 });
+			expect(onSeekPress.mock.calls).toEqual([[true], [false]]);
+
+			press(bar.track(), { pointerType: "touch", clientX: 500 });
+			fireEvent.pointerCancel(bar.track(), { pointerId: 1, pointerType: "touch" });
+			expect(onSeekPress.mock.calls).toEqual([[true], [false], [true], [false]]);
+		});
+
+		it("ends a press when the bar goes away under it", () => {
+			const onSeekPress = vi.fn();
+			const bar = renderSeekBar({}, onSeekPress);
+			press(bar.track(), { clientX: 500 });
+			bar.rerender({ duration: 0 });
+			expect(onSeekPress.mock.calls).toEqual([[true], [false]]);
+			// Nothing pressed the bar that comes back, so nothing ends.
+			bar.rerender({ duration: 1800 });
+			expect(onSeekPress).toHaveBeenCalledTimes(2);
+
+			// The whole bar goes away when the player stops showing it.
+			press(bar.track(), { clientX: 500 });
+			bar.unmount();
+			expect(onSeekPress.mock.calls).toEqual([[true], [false], [true], [false]]);
 		});
 	});
 

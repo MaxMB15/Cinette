@@ -1251,14 +1251,17 @@ export const PlayerView = () => {
 	// Bumped by each click or tap so pressing a button, such as skip a few
 	// times in a row, keeps the controls up.
 	const [controlsActivity, setControlsActivity] = useState(0);
+	// The seek bar sends no mouse moves or clicks while it's dragged, so the
+	// controls stay up while it's pressed, and the wait starts again on release.
+	const [seekPressed, setSeekPressed] = useState(false);
 	useEffect(() => {
-		if (!showControls) return;
+		if (!showControls || seekPressed) return;
 		const timer = setTimeout(
 			() => setShowControls(false),
 			remote ? TV_CONTROLS_HIDE_MS : CONTROLS_HIDE_MS
 		);
 		return () => clearTimeout(timer);
-	}, [showControls, controlsActivity, remote]);
+	}, [showControls, controlsActivity, seekPressed, remote]);
 
 	const revealControls = useCallback(() => {
 		setShowControls(true);
@@ -1661,7 +1664,9 @@ export const PlayerView = () => {
 					}
 					break;
 			}
-			setShowControls(true);
+			// A shortcut held or pressed in a row, such as an arrow that skips,
+			// keeps the controls up.
+			revealControls();
 		},
 		[
 			mpv,
@@ -2373,7 +2378,13 @@ export const PlayerView = () => {
 					onPlay={playback.play}
 					onPause={playback.pause}
 					onStop={handleStop}
-					onSeek={seekTo}
+					// The bar's own keys seek without reaching the player's key
+					// handler, so a seek from the bar keeps the controls up here.
+					onSeek={(position) => {
+						revealControls();
+						seekTo(position);
+					}}
+					onSeekPress={setSeekPressed}
 					skip={seekable ? skip : undefined}
 					onSkip={(seconds) => flashOsd(formatSkip(skipBy(seconds)))}
 					touchLayout={touchDevice}

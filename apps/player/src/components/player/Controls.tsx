@@ -32,6 +32,7 @@ import type { SkipIntervals } from "@/lib/player-prefs";
 import { useState, useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { useChanged } from "@/hooks/useChanged";
+import { useLatestRef } from "@/hooks/useLatestRef";
 import { CenterControls } from "./CenterControls";
 import { SkipIcon } from "./SkipIcon";
 
@@ -45,6 +46,9 @@ interface ControlsProps {
 	onPause?: () => void;
 	onStop: () => void;
 	onSeek: (position: number) => void;
+	/** Called with true when a pointer presses the seek bar, and with false
+	 *  when that press ends, even if the bar goes away first. */
+	onSeekPress?: (pressed: boolean) => void;
 	/** Leave out, with `onToggleMute`, where the volume can't be set: there's
 	 *  no volume control then. */
 	onVolumeChange?: (volume: number) => void;
@@ -172,6 +176,7 @@ export const Controls = ({
 	onPause,
 	onStop,
 	onSeek,
+	onSeekPress,
 	onVolumeChange,
 	onToggleMute,
 	onFullscreen,
@@ -237,16 +242,27 @@ export const Controls = ({
 		const press = pressRef.current;
 		if (press) pressRef.current = hasDuration ? { ...press, to: null, dropped: true } : null;
 	}, [state.currentUrl, hasDuration]);
+	// A press gets no release when its bar goes away, alone or with the rest
+	// of the controls, so it ends here.
+	const onSeekPressRef = useLatestRef(onSeekPress);
+	useEffect(
+		() => () => {
+			if (pressRef.current) onSeekPressRef.current?.(false);
+		},
+		[hasDuration, onSeekPressRef]
+	);
 
 	// The slider only passes on a press it follows.
 	const startPress = (e: React.PointerEvent) => {
 		pressRef.current = { pointerId: e.pointerId, to: null, dropped: false };
+		onSeekPress?.(true);
 	};
 	const endPress = (e: React.PointerEvent, seek: boolean) => {
 		const press = pressRef.current;
 		if (press?.pointerId !== e.pointerId) return;
 		pressRef.current = null;
 		setDragPos(null);
+		onSeekPress?.(false);
 		if (seek && press && !press.dropped && press.to !== null) onSeek(press.to);
 	};
 	// The arrow keys move the bar too, and those seek straight away.
