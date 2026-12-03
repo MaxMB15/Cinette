@@ -237,6 +237,23 @@ describe("useMpv", () => {
 		expect(result.current.state.isPaused).toBe(true);
 	});
 
+	it("stop clears firstFrameReady, since no video shows under the page", async () => {
+		mockMpvGetState.mockResolvedValue({
+			isPlaying: true,
+			isPaused: false,
+			currentUrl: "http://stream.url",
+		} as never);
+
+		const { result } = renderHook(() => useMpv());
+		await waitFor(() => expect(result.current.firstFrameReady).toBe(true));
+
+		await act(async () => {
+			await result.current.stop();
+		});
+
+		expect(result.current.firstFrameReady).toBe(false);
+	});
+
 	it("stop resets all state to defaults", async () => {
 		mockMpvGetState.mockResolvedValue({
 			isPlaying: true,
