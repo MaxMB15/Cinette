@@ -52,6 +52,7 @@ describe("InfoFavoriteButton", () => {
 	it("shows whether the item is a favorite in the list", () => {
 		show(cacheWith([news, sport]), "sport");
 		expect(heart()).toHaveAccessibleName("Remove from favorites");
+		expect(screen.queryByRole("alert")).toBeNull();
 		show(cacheWith([news, sport]), "news");
 		expect(screen.getByRole("button", { name: "Add to favorites" })).toBeInTheDocument();
 	});
