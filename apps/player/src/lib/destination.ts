@@ -21,7 +21,9 @@ export type CatalogSource = { kind: "local" } | { kind: "remote"; deviceId: stri
  * here only by its id, never by a URL.
  */
 export type PlaybackItem =
-	| { kind: "local"; channel: Channel }
+	/** A channel of this device, with its series' episodes where another
+	 *  device asked for an episode, for the player's episode list. */
+	| { kind: "local"; channel: Channel; episodes?: Channel[] }
 	/** An item of another device's catalog, with its series for an
 	 *  episode, where that device names it, and which of its sources,
 	 *  counted from 0, where it's not the first. */

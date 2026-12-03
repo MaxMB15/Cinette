@@ -53,7 +53,9 @@ const channel: Channel = {
 	sources: [],
 };
 
-const loadChannel = vi.fn<(channel: Channel, startAt?: number) => Promise<void>>(async () => {});
+const loadChannel = vi.fn<
+	(channel: Channel, startAt?: number, episodes?: Channel[]) => Promise<void>
+>(async () => {});
 
 beforeEach(() => {
 	loadChannel.mockReset();
@@ -86,9 +88,11 @@ describe("useLocalPlayback", () => {
 	it("loads a channel through the player's own flow, at the start position", async () => {
 		const { result } = renderHook(() => useLocalPlayback(player(), null, loadChannel));
 		await result.current.load({ kind: "local", channel }, { startAt: 90 });
-		expect(loadChannel).toHaveBeenCalledWith(channel, 90);
+		expect(loadChannel).toHaveBeenCalledWith(channel, 90, undefined);
 		await result.current.load({ kind: "local", channel });
-		expect(loadChannel).toHaveBeenLastCalledWith(channel, undefined);
+		expect(loadChannel).toHaveBeenLastCalledWith(channel, undefined, undefined);
+		await result.current.load({ kind: "local", channel, episodes: [channel] });
+		expect(loadChannel).toHaveBeenLastCalledWith(channel, undefined, [channel]);
 	});
 
 	it("waits for the player to open the item, and passes on a failure", async () => {
@@ -123,7 +127,7 @@ describe("useLocalPlayback", () => {
 		expect(result.current).toBe(destination);
 		await destination.load({ kind: "local", channel }, { startAt: 7 });
 		expect(first).not.toHaveBeenCalled();
-		expect(second).toHaveBeenCalledWith(channel, 7);
+		expect(second).toHaveBeenCalledWith(channel, 7, undefined);
 	});
 
 	it("can't play another device's items", async () => {

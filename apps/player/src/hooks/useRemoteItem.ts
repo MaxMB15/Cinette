@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useDestinationState } from "@/hooks/useDestinationState";
-import { LOCAL, remoteItemId, remoteSource, remoteSourceUrl, type Source } from "@/lib/library";
+import { playerEpisodes } from "@/lib/episodes";
+import { LOCAL, remoteItemId, remoteSource, type Source } from "@/lib/library";
 import { REMOTE_KEEP_MS, channelsQuery, seriesEpisodesQuery } from "@/lib/queries";
 import type { Link } from "@/lib/remote-control";
-import { withSource } from "@/lib/sources";
 import type { Channel } from "@/lib/types";
 
 export interface RemoteItem {
 	/** Where the other device's library comes from. */
 	source: Source;
-	/** What it plays, from its library, or `null` until that has it. Its
-	 *  URL is that of the source that plays, as for this device's player. */
+	/** What it plays, from its library, or `null` until that has it. It
+	 *  lists every source the other device's player does, in the same
+	 *  order, and its URL is the one that plays. */
 	channel: Channel | null;
 	/** Its whole library, which has a playlist's episodes. */
 	channels: Channel[];
@@ -52,16 +54,16 @@ export const useRemoteItem = (link: Pick<Link, "id" | "destination"> | null): Re
 		staleTime: Infinity,
 		gcTime: REMOTE_KEEP_MS,
 	});
+	const series = seriesId ? episodes : NONE;
+	const channel = useMemo(() => {
+		const playing = (c: Channel) => remoteItemId(c) === ref;
+		const found = channels.find(playing) ?? series.find(playing);
+		if (!found) return null;
+		// The other device counts the source that plays in this list.
+		const sources = playerEpisodes(found, channels, series).availableSources;
+		const url = sources[place] ?? found.url;
+		return url === found.url ? found : { ...found, url, sourceList: sources };
+	}, [channels, series, ref, place]);
 	if (source === LOCAL || ref === undefined) return NOTHING;
-	const playing = (c: Channel) => remoteItemId(c) === ref;
-	const channel = channels.find(playing) ?? (seriesId ? episodes.find(playing) : undefined);
-	return {
-		source,
-		channel:
-			channel && place > 0
-				? withSource(channel, remoteSourceUrl(ref, place))
-				: (channel ?? null),
-		channels,
-		episodes: seriesId ? episodes : NONE,
-	};
+	return { source, channel, channels, episodes: series };
 };

@@ -16,7 +16,7 @@ import type {
 	PlaybackError,
 	PlaybackState,
 } from "@/lib/destination";
-import { channelSources, withSource } from "@/lib/sources";
+import { channelSources } from "@/lib/sources";
 import type { Channel } from "@/lib/types";
 
 /** A command from a controller, as `remote://command` carries it. */
@@ -162,6 +162,11 @@ export interface CommandTarget {
 	playingOn?: PlaybackDestination | null;
 	/** This device's channel with this id, if it has one. */
 	findChannel: (id: string) => Channel | undefined;
+	/** Every source of `channel`, as the player lists them, which a load
+	 *  counts its source in. Only the channel's own where it's not given. */
+	sourcesOf?: (channel: Channel) => string[];
+	/** The series of the episode a load brought, for the player's list. */
+	episodes?: Channel[];
 	/** Opens the player page when none is open. */
 	openPlayer: () => void;
 	/** The player's destination once the page has opened, or one whose
@@ -190,9 +195,10 @@ export const applyRemoteCommand = async (
 	const player = target.player ?? target.playingOn;
 	if (command.action === "load") {
 		const found = target.findChannel(command.itemId);
-		const url = found && channelSources(found)[command.source ?? 0];
+		const sources = found && (target.sourcesOf ?? channelSources)(found);
+		const url = sources?.[command.source ?? 0];
 		if (!found || !url) return "notFound";
-		const channel = url === found.url ? found : withSource(found, url);
+		const channel = url === found.url ? found : { ...found, url, sourceList: sources };
 		// The open page plays it, so it goes in this device's history and
 		// starts where the controller asked.
 		let destination: Pick<PlaybackDestination, "load"> | null = target.player;
@@ -202,7 +208,8 @@ export const applyRemoteCommand = async (
 		}
 		const opened = destination;
 		const startAt = command.startAt;
-		return outcomeOf(() => opened.load({ kind: "local", channel }, { startAt }));
+		const episodes = target.episodes;
+		return outcomeOf(() => opened.load({ kind: "local", channel, episodes }, { startAt }));
 	}
 	if (command.action === "stop") {
 		// mpv can play on after its page closed, so stop it either way.

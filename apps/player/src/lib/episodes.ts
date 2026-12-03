@@ -97,11 +97,12 @@ export interface PlayerEpisodes {
 	/** The id download records group a show's episodes under: the show's
 	 *  card in the channel list. The item's own id for anything else. */
 	seriesContainerId: string;
-	/** The episodes of its show, in order: `seriesEpisodes` where there are
-	 *  some, as for an Xtream series, otherwise the ones `channels` lists. */
+	/** The episodes of its show, in order: `seriesEpisodes` where they
+	 *  have it, as for an Xtream series, otherwise the ones `channels` lists. */
 	sortedEpisodes: Channel[];
-	/** Every stream URL for it: its own sources, and for an episode those of
-	 *  its duplicates in the episode list. */
+	/** Every stream URL for it: its own sources first, then for an episode
+	 *  those of its duplicates in the episode list, and for a movie those of
+	 *  the movies of the same name, which the channel list shows as one. */
 	availableSources: string[];
 }
 
@@ -112,15 +113,21 @@ export const playerEpisodes = (
 	channels: Channel[],
 	seriesEpisodes: Channel[]
 ): PlayerEpisodes => {
-	const libraryEpisodes = channel ? showEpisodes(channel, channels) : [];
+	if (!channel) return { seriesContainerId: "", sortedEpisodes: [], availableSources: [] };
+	const libraryEpisodes = showEpisodes(channel, channels);
+	// The episodes the player was given can be another show's, as after a
+	// movie, or a play from another device.
+	const title = seriesTitleOf(channel);
 	const sortedEpisodes = sortEpisodes(
-		seriesEpisodes.length > 0 ? seriesEpisodes : libraryEpisodes
+		seriesEpisodes.some((ep) => seriesTitleOf(ep) === title) ? seriesEpisodes : libraryEpisodes
 	);
-	if (!channel) return { seriesContainerId: "", sortedEpisodes, availableSources: [] };
-	const duplicates = sortedEpisodes.filter((ep) => isSameEpisode(ep, channel));
+	const copies =
+		channel.contentType === "movie"
+			? channels.filter((ch) => ch.contentType === "movie" && ch.name === channel.name)
+			: sortedEpisodes.filter((ep) => isSameEpisode(ep, channel));
 	return {
 		seriesContainerId: libraryEpisodes[0]?.id ?? channel.id,
 		sortedEpisodes,
-		availableSources: [...new Set([channel, ...duplicates].flatMap(channelSources))],
+		availableSources: [...new Set([channel, ...copies].flatMap(channelSources))],
 	};
 };

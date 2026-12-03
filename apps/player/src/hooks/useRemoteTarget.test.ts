@@ -219,6 +219,45 @@ describe("useRemoteTarget", () => {
 		);
 	});
 
+	it("gives the player the series of an episode that comes with one", async () => {
+		const episode = { ...channel, id: "ep-1", name: "Pilot", url: "http://x.test/ep1.mkv" };
+		const page = pageOpens();
+		renderTarget();
+		await waitFor(() => expect(handlers.has("remote://command")).toBe(true));
+		emit("remote://command", {
+			token: 10,
+			command: { action: "load", itemId: "ep-1" },
+			channel: episode,
+			episodes: [episode],
+		});
+		await waitFor(() => expect(remoteFinishCommand).toHaveBeenCalledWith(10, "ok"));
+		expect(page.load).toHaveBeenCalledWith(
+			{ kind: "local", channel: episode, episodes: [episode] },
+			{ startAt: undefined }
+		);
+	});
+
+	it("counts a movie's source among the movies of its name, as the player lists them", async () => {
+		const movie = { ...channel, contentType: "movie" as const, name: "Heat" };
+		const copy = { ...movie, id: "heat-2", url: "http://y.test/heat.mkv" };
+		channels.list = [movie, copy];
+		const page = pageOpens();
+		renderTarget();
+		await waitFor(() => expect(handlers.has("remote://command")).toBe(true));
+		emit("remote://command", {
+			token: 13,
+			command: { action: "load", itemId: movie.id, source: 1 },
+		});
+		await waitFor(() => expect(remoteFinishCommand).toHaveBeenCalledWith(13, "ok"));
+		expect(page.load).toHaveBeenCalledWith(
+			{
+				kind: "local",
+				channel: { ...movie, url: copy.url, sourceList: [movie.url, copy.url] },
+			},
+			{ startAt: undefined }
+		);
+	});
+
 	it("looks in the channel list when the episode is another one", async () => {
 		const page = pageOpens();
 		renderTarget();

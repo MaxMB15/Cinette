@@ -563,9 +563,9 @@ async fn ask_for_episodes(phone: &mut Client, series_id: &str) -> Vec<CatalogIte
         .unwrap()
 }
 
-/// The channel the webview gets with a load of `item_id`, if any. The load
-/// is finished, so the next can come.
-async fn channel_with_load(running: &mut Running, phone: &mut Client, item_id: &str) -> Value {
+/// The `remote://command` the webview gets with a load of `item_id`. The
+/// load is finished, so the next can come.
+async fn load_event(running: &mut Running, phone: &mut Client, item_id: &str) -> Value {
     let (id, bytes) = phone
         .controller
         .command(Command::Load {
@@ -586,6 +586,12 @@ async fn channel_with_load(running: &mut Running, phone: &mut Client, item_id: &
         .wait_for(|e| matches!(e, Event::Reply { request, .. } if *request == id).then_some(()))
         .await
         .unwrap();
+    event
+}
+
+/// The channel the webview gets with a load of `item_id`, if any.
+async fn channel_with_load(running: &mut Running, phone: &mut Client, item_id: &str) -> Value {
+    let event = load_event(running, phone, item_id).await;
     event.get("channel").cloned().unwrap_or(Value::Null)
 }
 
@@ -645,12 +651,23 @@ async fn episodes_are_loaded_from_the_provider_and_a_load_carries_the_episode() 
         .count();
     assert_eq!(asked, 1, "the provider is asked once");
 
-    let channel = channel_with_load(&mut running, &mut phone, "p1-xt-ep-7-s1-0").await;
+    let event = load_event(&mut running, &mut phone, "p1-xt-ep-7-s1-0").await;
+    let channel = &event["channel"];
     assert_eq!(channel["id"], "p1-xt-ep-7-s1-0");
     assert_eq!(channel["name"], "The Show S01E01 First");
     assert!(channel["url"].as_str().unwrap().starts_with(&url));
-    let other = channel_with_load(&mut running, &mut phone, "p1-live-1").await;
-    assert_eq!(other, Value::Null, "only episodes come with a channel");
+    assert_eq!(
+        event["episodes"],
+        json!([channel]),
+        "the series comes along"
+    );
+    let other = load_event(&mut running, &mut phone, "p1-live-1").await;
+    assert_eq!(
+        other.get("channel"),
+        None,
+        "only episodes come with a channel"
+    );
+    assert_eq!(other.get("episodes"), None);
 }
 
 /// The JSON answer to `call`, as the phone gets it.
@@ -726,8 +743,15 @@ async fn loads_find_the_episodes_of_the_last_four_series_asked_for() {
         ask_for_episodes(&mut phone, &series(n)).await;
     }
     for n in [2, 3, 4, 1] {
-        let channel = channel_with_load(&mut running, &mut phone, &episode(n)).await;
-        assert_eq!(channel["id"], episode(n), "series {n} is kept");
+        let event = load_event(&mut running, &mut phone, &episode(n)).await;
+        assert_eq!(event["channel"]["id"], episode(n), "series {n} is kept");
+        let ids: Vec<&Value> = event["episodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| &e["id"])
+            .collect();
+        assert_eq!(ids, [&json!(episode(n))], "with its own series");
     }
     ask_for_episodes(&mut phone, &series(5)).await;
     let oldest = channel_with_load(&mut running, &mut phone, &episode(2)).await;
