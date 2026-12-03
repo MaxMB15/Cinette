@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { createContext, useCallback, useContext, useState } from "react";
+import type { RemoteSession } from "@/lib/tauri";
 
 /** The sections of the channels page. */
 export type TvSection = "search" | "live" | "movie" | "series" | "favorites" | "history";
@@ -23,6 +24,9 @@ const NO_NAV: TvNav = {
 export const TvNavContext = createContext<TvNav>(NO_NAV);
 
 export const useTvNav = (): TvNav => useContext(TvNavContext);
+
+/** The devices controlling this TV. The layout reads them once for all its screens. */
+export const TvSessionsContext = createContext<RemoteSession[]>([]);
 
 /**
  * Like useState, for a TV screen's place: what's stored comes back when the

@@ -31,6 +31,12 @@ vi.mock("@/lib/remote-target", async (importOriginal) => ({
 }));
 
 import { getPlaybackPosition } from "@/lib/tauri";
+import {
+	NOTICE_AWAY,
+	NOTICE_ENTER_GUARD,
+	NOTICE_FADE,
+	NOTICE_LIFE,
+} from "@/components/remote/NoticePanel";
 import { createTestQueryClient, wrapperFor } from "@/test/query";
 import { HistoryImportedNotice } from "./HistoryImportedNotice";
 
@@ -78,6 +84,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	os.platform = "macos";
 });
 
@@ -95,9 +102,55 @@ describe("HistoryImportedNotice", () => {
 		expect(target.load, "nothing plays").not.toHaveBeenCalled();
 		expect(navigate).not.toHaveBeenCalled();
 		expect(screen.getByRole("status")).toBeInTheDocument();
+		// No X: Back closes it.
+		expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+		expect(notice.querySelector(".lucide-history")).not.toBeNull();
 		fireEvent.keyDown(notice, { key: "Escape" });
 		expect(screen.queryByRole("status")).toBeNull();
 		expect(target.load, "Back plays nothing").not.toHaveBeenCalled();
+	});
+
+	it("ignores OK on Continue watching for half a second on a TV", async () => {
+		vi.useFakeTimers();
+		os.platform = "tv";
+		render(<HistoryImportedNotice />, { wrapper: wrapperFor() });
+		show(imported());
+		await act(async () => {});
+		const play = screen.getByRole("button", { name: /Continue watching/ });
+		act(() => play.focus());
+		act(() => vi.advanceTimersByTime(NOTICE_ENTER_GUARD - 1));
+		// fireEvent returns false when the press was cancelled, so no click follows.
+		expect(fireEvent.keyDown(play, { key: "Enter" })).toBe(false);
+		act(() => vi.advanceTimersByTime(1));
+		expect(fireEvent.keyDown(play, { key: "Enter" })).toBe(true);
+	});
+
+	it("fades on a TV 4 s after the focus moves off it", () => {
+		vi.useFakeTimers();
+		os.platform = "tv";
+		render(
+			<>
+				<button type="button">Page</button>
+				<HistoryImportedNotice />
+			</>,
+			{ wrapper: wrapperFor() }
+		);
+		show(imported());
+		act(() => screen.getByRole("button", { name: "Page" }).focus());
+		act(() => vi.advanceTimersByTime(NOTICE_AWAY + NOTICE_FADE - 1));
+		expect(screen.getByRole("status")).toBeInTheDocument();
+		act(() => vi.advanceTimersByTime(1));
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("leaves the focus alone on a TV with nothing to continue, and goes by itself", () => {
+		vi.useFakeTimers();
+		os.platform = "tv";
+		render(<HistoryImportedNotice />, { wrapper: wrapperFor() });
+		show(imported({ channel: undefined }));
+		expect(screen.getByRole("status")).not.toHaveFocus();
+		act(() => vi.advanceTimersByTime(NOTICE_LIFE + NOTICE_FADE));
+		expect(screen.queryByRole("status")).toBeNull();
 	});
 
 	it("leaves the focus where it is off a TV", () => {

@@ -233,3 +233,22 @@ html.tv [class*="backdrop-blur"] {
 	animation-timing-function: linear;
 	animation-fill-mode: forwards;
 }
+
+/* The line along the foot of a notice on a TV, which runs down with the time
+   it has left. The notice sets where it starts (--life, the share of its full
+   time still left) and the duration, and starts it again when the time
+   changes. */
+@keyframes notice-life {
+	from {
+		transform: scaleX(var(--life));
+	}
+	to {
+		transform: scaleX(0);
+	}
+}
+.notice-life {
+	transform-origin: left;
+	animation-name: notice-life;
+	animation-timing-function: linear;
+	animation-fill-mode: forwards;
+}

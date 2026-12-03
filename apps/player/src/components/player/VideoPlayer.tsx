@@ -1671,12 +1671,11 @@ export const PlayerView = () => {
 	const episodesForDrawer = sortedEpisodes.length > 0 ? sortedEpisodes : localSeriesEpisodes;
 	const showTitleForDrawer = activeChannel ? seriesTitleOf(activeChannel) : "";
 
+	const tvPanelOpen = !!tvPanel || showInfoDrawer || showSubtitlePicker;
 	const tvBarVisible =
 		remote &&
 		(showControls || mpv.state.isPaused || streamFailed) &&
-		!tvPanel &&
-		!showInfoDrawer &&
-		!showSubtitlePicker &&
+		!tvPanelOpen &&
 		!pendingResume;
 	// The bar comes back on the video's own view after it hides.
 	const tvBarChanged = useChanged(tvBarVisible);
@@ -2215,6 +2214,7 @@ export const PlayerView = () => {
 				<TvControls
 					view={tvView}
 					strip={tvBarVisible}
+					panel={tvPanelOpen}
 					hint={tvHint}
 					bar={tvBar}
 					row={{

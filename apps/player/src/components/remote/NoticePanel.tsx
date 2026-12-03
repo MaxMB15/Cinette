@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
+
+import {
+	useEffect,
+	useRef,
+	useState,
+	type CSSProperties,
+	type FocusEvent,
+	type KeyboardEvent,
+	type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
+import { Info, type LucideIcon } from "lucide-react";
+import { useChanged } from "@/hooks/useChanged";
+import { useLatestRef } from "@/hooks/useLatestRef";
+import { getPlatform } from "@/lib/platform";
+import { cn } from "@/lib/utils";
+
+/** How long a notice without a button stays on a TV. */
+export const NOTICE_LIFE = 30_000;
+/** The most it stays after the next key press, which shows someone is there. */
+export const NOTICE_LIFE_AFTER_KEY = 5_000;
+/** How long a notice with a button stays once the focus leaves it. */
+export const NOTICE_AWAY = 4_000;
+/** How long OK does nothing after a notice with a button takes the focus. */
+export const NOTICE_ENTER_GUARD = 500;
+/** How long a notice takes to fade out, as `duration-300` draws it. */
+export const NOTICE_FADE = 300;
+
+/** A notice's buttons on a TV, with the same cursor as the rest of the screens. */
+export const TV_NOTICE_BUTTON = cn(
+	"tv-cursor tv:min-h-[2.25rem] tv:min-w-[2.25rem] tv:rounded-[0.375rem] tv:bg-transparent tv:text-base tv:text-foreground tv:[&_svg]:size-[1.25rem]"
+);
+
+/** A notice on a TV, in the stack at the top right. */
+const TV_CARD =
+	"relative flex items-center gap-[0.875rem] overflow-hidden rounded-[0.875rem] border border-white/8 bg-card/90 px-[1rem] py-[0.875rem] text-[0.9375rem] font-semibold break-words shadow-[0_0.75rem_2rem_rgb(0_0_0/0.45)] backdrop-blur-md transition-opacity duration-300";
+
+/** The id of the column the notices stack in on a TV. */
+export const TV_STACK_ID = "tv-notices";
+
+/**
+ * The column at the top right of a TV that the notices stack in. Each one
+ * joins it at the end, and it runs upward, so the newest is on top.
+ */
+const tvStack = (): HTMLElement => {
+	const found = document.getElementById(TV_STACK_ID);
+	if (found) return found;
+	const stack = document.createElement("div");
+	stack.id = TV_STACK_ID;
+	stack.className =
+		"fixed top-[1.5rem] right-[1.75rem] z-10000 flex w-[23.75rem] flex-col-reverse gap-[0.625rem]";
+	document.body.append(stack);
+	return stack;
+};
+
+/** How long a notice has left. Each new one counts `n` up, which starts its line again. */
+interface Countdown {
+	ms: number;
+	n: number;
+}
+
+/** A state update that starts a countdown of `ms`. */
+const countdownOf =
+	(ms: number) =>
+	// Stryker disable next-line ArithmeticOperator: counting down also gives each countdown a key of its own, so the line starts over either way.
+	(last: Countdown | null): Countdown => ({ ms, n: (last?.n ?? 0) + 1 });
+
+/**
+ * A notice. Off a TV it shows where `className` puts it. On a TV it joins the
+ * stack at the top right, with `icon` beside it.
+ *
+ * On a TV, one without a button (`action` false) never takes the focus. It
+ * stays 30 s, and 5 s at most after the next key press, while a line along
+ * its foot runs down. Then it fades out and goes.
+ *
+ * One with a button takes the focus when it shows, or shows something new
+ * (`shown` changes), since nothing else would bring the D-pad to it. The
+ * panel takes it, not a button, so a center press meant for the player
+ * behind does nothing, and OK does nothing at all for half a second. It fades
+ * out 4 s after the focus leaves it, unless the focus comes back. If it goes
+ * while it has the focus, the focus goes back to where it was.
+ *
+ * Escape, which is the TV's Back, dismisses it, and stops there.
+ */
+export const NoticePanel = ({
+	shown,
+	onDismiss,
+	action = false,
+	icon: Icon = Info,
+	className,
+	children,
+}: {
+	/** What it says. Something new starts it over. */
+	shown: unknown;
+	onDismiss: () => void;
+	/** It has a button for the remote to reach. */
+	action?: boolean;
+	/** Beside it on a TV. */
+	icon?: LucideIcon;
+	/** Where and how it shows off a TV. */
+	className: string;
+	children: ReactNode;
+}) => {
+	const tv = getPlatform() === "tv";
+	const info = tv && !action;
+	const away = tv && action;
+	const panel = useRef<HTMLDivElement>(null);
+	const dismiss = useLatestRef(onDismiss);
+	// When the countdown runs out.
+	const ends = useRef(0);
+	// OK does nothing before this.
+	const enterFrom = useRef(0);
+	const [countdown, setCountdown] = useState<Countdown | null>(
+		info ? { ms: NOTICE_LIFE, n: 0 } : null
+	);
+	const [fading, setFading] = useState(false);
+	if (useChanged(shown)) {
+		setCountdown(info ? countdownOf(NOTICE_LIFE) : null);
+		setFading(false);
+	}
+
+	useEffect(() => {
+		if (!countdown) return;
+		ends.current = Date.now() + countdown.ms;
+		const fade = setTimeout(() => setFading(true), countdown.ms);
+		const gone = setTimeout(() => dismiss.current(), countdown.ms + NOTICE_FADE);
+		return () => {
+			clearTimeout(fade);
+			clearTimeout(gone);
+		};
+	}, [countdown, dismiss]);
+
+	// A key press says someone has seen it, so it needn't stay long.
+	useEffect(() => {
+		if (!info) return;
+		const cut = () =>
+			setCountdown(countdownOf(Math.min(ends.current - Date.now(), NOTICE_LIFE_AFTER_KEY)));
+		window.addEventListener("keydown", cut, { capture: true, once: true });
+		return () => window.removeEventListener("keydown", cut, { capture: true });
+	}, [info, shown]);
+
+	useEffect(() => {
+		if (!away) return;
+		const node = panel.current!;
+		const before = document.activeElement;
+		node.focus();
+		enterFrom.current = Date.now() + NOTICE_ENTER_GUARD;
+		return () => {
+			const now = document.activeElement;
+			// The focus moved on from it, and stays where it went.
+			if (now !== document.body && !node.contains(now)) return;
+			// The page's element may have gone meanwhile, and focusing one
+			// that's off the page does nothing.
+			// Stryker disable next-line ConditionalExpression: document.activeElement is always the body or a focused element here, which these are, so no test can make it anything else.
+			if (before instanceof HTMLElement || before instanceof SVGElement) before.focus();
+		};
+	}, [away, shown]);
+
+	const onKeyDown = (e: KeyboardEvent) => {
+		// A press meant for what was there before it showed.
+		if (e.key === "Enter" && Date.now() < enterFrom.current) e.preventDefault();
+		if (e.key !== "Escape") return;
+		e.preventDefault();
+		e.stopPropagation();
+		onDismiss();
+	};
+	const onBlur = (e: FocusEvent) => {
+		if (away && !panel.current!.contains(e.relatedTarget)) {
+			setCountdown(countdownOf(NOTICE_AWAY));
+		}
+	};
+	const onFocus = () => {
+		setCountdown(null);
+		setFading(false);
+	};
+
+	return createPortal(
+		<div
+			ref={panel}
+			role="status"
+			tabIndex={away ? 0 : undefined}
+			onKeyDown={onKeyDown}
+			onFocus={onFocus}
+			onBlur={onBlur}
+			className={tv ? cn(TV_CARD, fading && "opacity-0") : className}
+		>
+			{tv ? (
+				<>
+					<span className="flex size-[2.375rem] shrink-0 items-center justify-center rounded-[0.625rem] bg-primary/16 text-primary">
+						<Icon aria-hidden className="size-[1.125rem]" />
+					</span>
+					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-[0.5rem]">
+						{children}
+					</div>
+					{countdown && !action && (
+						<span
+							key={countdown.n}
+							aria-hidden
+							data-testid="notice-life"
+							className="notice-life absolute inset-x-0 bottom-0 h-[2px] bg-primary"
+							style={
+								{
+									"--life": countdown.ms / NOTICE_LIFE,
+									animationDuration: `${countdown.ms}ms`,
+								} as CSSProperties
+							}
+						/>
+					)}
+				</>
+			) : (
+				children
+			)}
+		</div>,
+		tv ? tvStack() : document.body
+	);
+};

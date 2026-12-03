@@ -99,10 +99,10 @@ describe("TV screen parts", () => {
 		});
 	});
 
-	it("gives a screen a heading, the time, and the header's height", () => {
+	it("gives a screen a heading and the header's height, and leaves the time to the layout", () => {
 		render(<TvHeader title="Movies" />);
 		expect(screen.getByRole("heading", { level: 1, name: "Movies" })).toBeInTheDocument();
-		expect(screen.getByText(formatHHMM(NOW))).toBeInTheDocument();
+		expect(screen.queryByText(formatHHMM(NOW))).not.toBeInTheDocument();
 		expect(screen.getByRole("banner").style.height).toBe("3.5rem");
 	});
 
