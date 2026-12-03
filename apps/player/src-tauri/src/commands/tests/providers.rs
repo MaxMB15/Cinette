@@ -145,6 +145,7 @@ async fn favorite_ids(app: &TestApp) -> Vec<String> {
 /// `password`.
 async fn load_panel(app: &TestApp, url: &str, password: &str) -> Result<Vec<Channel>, String> {
     load_xtream_provider(
+        app.handle(),
         app.state(),
         "Panel".into(),
         url.into(),
@@ -187,7 +188,7 @@ async fn a_playlist_from_a_url_is_saved_with_its_guide_address() {
     let url = test_server::serve_once("200 OK", body);
     let before = chrono::Utc::now();
 
-    let channels = load_m3u_playlist(app.state(), "Home".into(), url.clone())
+    let channels = load_m3u_playlist(app.handle(), app.state(), "Home".into(), url.clone())
         .await
         .unwrap();
 
@@ -214,7 +215,7 @@ async fn a_playlist_that_fails_to_download_saves_nothing() {
     let app = TestApp::new();
     let url = test_server::serve_once("404 Not Found", "");
 
-    let err = load_m3u_playlist(app.state(), "Home".into(), url)
+    let err = load_m3u_playlist(app.handle(), app.state(), "Home".into(), url)
         .await
         .unwrap_err();
 
@@ -231,7 +232,7 @@ async fn a_playlist_file_is_saved_with_a_file_address_and_no_guide() {
     std::fs::write(&path, body).unwrap();
     let path = path.to_string_lossy().into_owned();
 
-    let channels = load_m3u_file(app.state(), "Local".into(), path.clone())
+    let channels = load_m3u_file(app.handle(), app.state(), "Local".into(), path.clone())
         .await
         .unwrap();
 
@@ -259,7 +260,9 @@ async fn each_playlist_loaded_is_saved_as_a_provider_of_its_own() {
         let path = dir.path().join(file);
         std::fs::write(&path, playlist(None, names)).unwrap();
         let path = path.to_string_lossy().into_owned();
-        load_m3u_file(app.state(), file.into(), path).await.unwrap();
+        load_m3u_file(app.handle(), app.state(), file.into(), path)
+            .await
+            .unwrap();
     }
 
     let providers = get_providers(app.state()).await.unwrap();
@@ -276,6 +279,7 @@ async fn a_file_that_is_not_a_playlist_is_rejected() {
     std::fs::write(&path, "just some notes\n").unwrap();
 
     let err = load_m3u_file(
+        app.handle(),
         app.state(),
         "Local".into(),
         path.to_string_lossy().into_owned(),
@@ -297,8 +301,9 @@ async fn a_playlist_that_cannot_be_saved_is_an_error() {
     let file = file.to_string_lossy().into_owned();
     let load_both = || async {
         let url = test_server::serve_once("200 OK", playlist(None, &["Alpha"]));
-        let from_url = load_m3u_playlist(app.state(), "Home".into(), url).await;
-        let from_file = load_m3u_file(app.state(), "Local".into(), file.clone()).await;
+        let from_url = load_m3u_playlist(app.handle(), app.state(), "Home".into(), url).await;
+        let from_file =
+            load_m3u_file(app.handle(), app.state(), "Local".into(), file.clone()).await;
         (from_url.map(|_| ()), from_file.map(|_| ()))
     };
     let refused = || Err(SAVE_REFUSED.to_string());
@@ -399,7 +404,7 @@ async fn loading_a_provider_logs_where_it_is_without_its_login() {
     let list_login = format!("list-{}", std::process::id());
 
     let link = format!("{list}/get.php?username=user&password={list_login}");
-    load_m3u_playlist(app.state(), "Home".into(), link)
+    load_m3u_playlist(app.handle(), app.state(), "Home".into(), link)
         .await
         .unwrap();
     let channels = load_panel(&app, &panel, &password).await.unwrap();
@@ -463,7 +468,7 @@ async fn refreshing_a_file_provider_reads_the_file_again() {
     let path = dir.path().join("list.m3u");
     std::fs::write(&path, playlist(None, &["Alpha"])).unwrap();
     let path_text = path.to_string_lossy().into_owned();
-    load_m3u_file(app.state(), "Local".into(), path_text)
+    load_m3u_file(app.handle(), app.state(), "Local".into(), path_text)
         .await
         .unwrap();
     let id = only_provider(&app).await.id;
@@ -472,7 +477,9 @@ async fn refreshing_a_file_provider_reads_the_file_again() {
     let logged = Logged::default();
     let _logging = logged.start();
 
-    refresh_provider(app.state(), id.clone()).await.unwrap();
+    refresh_provider(app.handle(), app.state(), id.clone())
+        .await
+        .unwrap();
 
     let refreshed = only_provider(&app).await;
     assert_eq!(refreshed.channel_count, 3);
@@ -494,12 +501,14 @@ async fn refreshing_a_url_provider_keeps_its_guide_address_unless_the_playlist_h
     let third = playlist(None, &["Alpha", "Beta", "Gamma"]);
     let (url, _requests) =
         test_server::serve_in_order(&[("200 OK", &first), ("200 OK", &second), ("200 OK", &third)]);
-    load_m3u_playlist(app.state(), "Home".into(), url)
+    load_m3u_playlist(app.handle(), app.state(), "Home".into(), url)
         .await
         .unwrap();
     let id = only_provider(&app).await.id;
 
-    refresh_provider(app.state(), id.clone()).await.unwrap();
+    refresh_provider(app.handle(), app.state(), id.clone())
+        .await
+        .unwrap();
     let saved = only_provider(&app).await;
     assert_eq!(
         saved.epg_url.as_deref(),
@@ -507,7 +516,9 @@ async fn refreshing_a_url_provider_keeps_its_guide_address_unless_the_playlist_h
     );
     assert_eq!(saved.channel_count, 2);
 
-    refresh_provider(app.state(), id).await.unwrap();
+    refresh_provider(app.handle(), app.state(), id)
+        .await
+        .unwrap();
     let saved = only_provider(&app).await;
     assert_eq!(
         saved.epg_url.as_deref(),
@@ -530,7 +541,7 @@ async fn refreshing_an_xtream_provider_restores_its_guide_address() {
         .unwrap();
     assert_eq!(only_provider(&app).await.epg_url, None);
 
-    refresh_provider(app.state(), saved.id.clone())
+    refresh_provider(app.handle(), app.state(), saved.id.clone())
         .await
         .unwrap();
 
@@ -560,7 +571,9 @@ async fn refreshing_an_xtream_provider_keeps_the_movies_its_panel_failed_to_list
     let logged = Logged::default();
     let _logging = logged.start();
 
-    refresh_provider(app.state(), id.clone()).await.unwrap();
+    refresh_provider(app.handle(), app.state(), id.clone())
+        .await
+        .unwrap();
 
     let log = logged.text();
     let kept = format!("provider={id} keeps its saved movie channels");
@@ -574,7 +587,7 @@ async fn refreshing_an_xtream_provider_keeps_the_movies_its_panel_failed_to_list
 async fn refreshing_a_missing_provider_is_an_error() {
     let app = TestApp::new();
     assert_eq!(
-        refresh_provider(app.state(), "gone".into()).await,
+        refresh_provider(app.handle(), app.state(), "gone".into()).await,
         Err("Provider not found: gone".into())
     );
 }
@@ -611,7 +624,7 @@ async fn a_failed_refresh_keeps_the_saved_channels() {
         );
         add_provider(&app, &source, &[kept]);
 
-        let err = refresh_provider(app.state(), source.id.clone())
+        let err = refresh_provider(app.handle(), app.state(), source.id.clone())
             .await
             .unwrap_err();
 
@@ -627,6 +640,7 @@ async fn updating_a_provider_changes_its_name_address_and_login() {
     add_provider(&app, &xtream_provider("xt", "http://example.test/old"), &[]);
 
     update_provider(
+        app.handle(),
         app.state(),
         "xt".into(),
         "Renamed".into(),
@@ -660,7 +674,9 @@ async fn removing_a_provider_removes_its_channels() {
         &[channel("two-ch-0", "Beta", "http://example.test/b")],
     );
 
-    remove_provider(app.state(), "one".into()).await.unwrap();
+    remove_provider(app.handle(), app.state(), "one".into())
+        .await
+        .unwrap();
 
     assert_eq!(only_provider(&app).await.id, "two");
     assert_eq!(channel_names(&app).await, ["Beta"]);
@@ -1227,7 +1243,7 @@ async fn a_playlist_whose_channels_cant_be_saved_leaves_no_provider() {
     let db = cache_on_disk(&app);
     refuse_saves(&db, "channels");
     let url = test_server::serve_once("200 OK", playlist(None, &["Alpha"]));
-    let err = load_m3u_playlist(app.state(), "Home".into(), url)
+    let err = load_m3u_playlist(app.handle(), app.state(), "Home".into(), url)
         .await
         .unwrap_err();
     assert_eq!(err, SAVE_REFUSED);

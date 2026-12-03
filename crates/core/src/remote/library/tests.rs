@@ -303,6 +303,7 @@ fn a_change_goes_over_the_wire_by_part_in_camel_case() {
         (LibraryChange::History, r#"{"part":"history"}"#),
         (LibraryChange::PinnedGroups, r#"{"part":"pinnedGroups"}"#),
         (LibraryChange::Channels, r#"{"part":"channels"}"#),
+        (LibraryChange::Providers, r#"{"part":"providers"}"#),
     ] {
         assert_eq!(serde_json::to_string(&change).unwrap(), json);
         assert_eq!(serde_json::from_str::<LibraryChange>(json).unwrap(), change);

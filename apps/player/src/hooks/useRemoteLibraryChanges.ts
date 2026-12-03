@@ -12,7 +12,7 @@ import { showFavorite } from "@/lib/queries";
  */
 export type LibraryChange =
 	| { part: "favorite"; id: string; favorite: boolean }
-	| { part: "history" | "pinnedGroups" | "channels" };
+	| { part: "history" | "pinnedGroups" | "channels" | "providers" };
 
 /**
  * Keeps this device's copy of the library of the device it controls up to

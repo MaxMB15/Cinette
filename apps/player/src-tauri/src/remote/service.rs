@@ -898,6 +898,9 @@ impl<R: Runtime> TargetHost for TauriHost<R> {
                 .map(|r| r.saved_as.as_deref().unwrap_or(&r.name))
                 .collect();
             if !added.is_empty() {
+                // Every controller, the one that sent them too, loads the
+                // providers and what they add.
+                super::providers_changed(&app);
                 let _ = app.emit(
                     "remote://providers-added",
                     serde_json::json!({ "from": from, "names": added }),

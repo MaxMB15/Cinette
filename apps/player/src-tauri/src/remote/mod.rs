@@ -72,6 +72,19 @@ pub fn library_changed<R: tauri::Runtime>(
     let _ = (app, change);
 }
 
+/// Tells the controlling devices that a provider was added, refreshed or
+/// removed, which also changes the channels and the watch history.
+pub fn providers_changed<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use mvp_core::remote::library::LibraryChange;
+    for change in [
+        LibraryChange::Providers,
+        LibraryChange::Channels,
+        LibraryChange::History,
+    ] {
+        library_changed(app, change);
+    }
+}
+
 /// Where remote-control settings are kept, beside the app's other settings.
 #[cfg(remote)]
 pub const SETTINGS_STORE_FILE: &str = "settings.json";

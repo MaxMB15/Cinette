@@ -74,7 +74,7 @@ const changed = (change: LibraryChange, link = LINK) =>
 beforeEach(() => handlers.clear());
 
 describe("useRemoteLibraryChanges", () => {
-	it.each(["history", "pinnedGroups", "channels"] as const)(
+	it.each(["history", "pinnedGroups", "channels", "providers"] as const)(
 		"loads %s again for that link only",
 		async (part) => {
 			const client = loaded();

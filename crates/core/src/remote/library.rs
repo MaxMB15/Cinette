@@ -219,6 +219,8 @@ pub enum LibraryChange {
     Channels,
     /// One item became a favorite, or stopped being one.
     Favorite { id: String, favorite: bool },
+    /// The providers: one was added, refreshed, removed or changed.
+    Providers,
     /// A part a newer Cinette names.
     #[serde(other)]
     Unknown,
