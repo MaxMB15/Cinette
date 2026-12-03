@@ -316,7 +316,7 @@ describe("NoticePanel", () => {
 		expect(two.parentElement).toBe(stack);
 		// The column runs upward, so the one that joined last shows on top.
 		expect(one.nextElementSibling).toBe(two);
-		expect(stack).toHaveClass("fixed", "top-[1.5rem]", "right-[1.75rem]", "flex-col-reverse");
+		expect(stack).toHaveClass("fixed", "top-[3.5rem]", "right-[2rem]", "flex-col-reverse");
 		expect(stack.parentElement).toBe(document.body);
 		expect(one).not.toHaveClass("off-tv");
 		expect(one).toHaveClass("rounded-[0.875rem]", "bg-card/90", "backdrop-blur-md");

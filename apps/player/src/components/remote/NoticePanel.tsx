@@ -42,7 +42,8 @@ export const TV_STACK_ID = "tv-notices";
 
 /**
  * The column at the top right of a TV that the notices stack in. Each one
- * joins it at the end, and it runs upward, so the newest is on top.
+ * joins it at the end, and it runs upward, so the newest is on top. It starts
+ * below the corner, so the time and the devices controlling the TV still show.
  */
 const tvStack = (): HTMLElement => {
 	const found = document.getElementById(TV_STACK_ID);
@@ -50,7 +51,7 @@ const tvStack = (): HTMLElement => {
 	const stack = document.createElement("div");
 	stack.id = TV_STACK_ID;
 	stack.className =
-		"fixed top-[1.5rem] right-[1.75rem] z-10000 flex w-[23.75rem] flex-col-reverse gap-[0.625rem]";
+		"fixed top-[3.5rem] right-[2rem] z-10000 flex w-[23.75rem] flex-col-reverse gap-[0.625rem]";
 	document.body.append(stack);
 	return stack;
 };
