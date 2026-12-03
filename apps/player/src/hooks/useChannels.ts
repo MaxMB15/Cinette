@@ -21,7 +21,7 @@ import {
 import { deriveCategories } from "@/lib/channels";
 import { readStorage, writeStorage } from "@/lib/storage";
 import { useLatestRef } from "@/hooks/useLatestRef";
-import { LOCAL, channelsQuery, historyKey, providersQuery, showFavorite } from "@/lib/queries";
+import { LOCAL, channelsQuery, historyKey, providersQuery, toggleFavoriteIn } from "@/lib/queries";
 import {
 	loadM3uPlaylist,
 	loadM3uFile as loadM3uFileApi,
@@ -30,7 +30,6 @@ import {
 	refreshProvider as refreshProviderApi,
 	refreshEpg as refreshEpgApi,
 	updateProvider as updateProviderApi,
-	toggleFavorite as toggleFavoriteApi,
 } from "@/lib/tauri";
 
 // --- Provider settings (stored in localStorage) ---
@@ -310,7 +309,7 @@ export const useChannelsProvider = (): ChannelsContextValue => {
 	const toggleFavorite = useCallback(
 		async (channelId: string) => {
 			try {
-				showFavorite(queryClient, LOCAL, channelId, await toggleFavoriteApi(channelId));
+				await toggleFavoriteIn(queryClient, LOCAL, channelId);
 			} catch (e) {
 				setActionError(String(e));
 			}

@@ -14,6 +14,7 @@ vi.mock("./tauri", () => ({
 	fetchOmdbData: vi.fn(async () => ({ title: "Sintel" })),
 	fetchWhatsonData: vi.fn(async () => ({ certification: "12A" })),
 	remoteLibrary: vi.fn(async () => [{ id: "remote" }]),
+	toggleFavorite: vi.fn(async () => true),
 }));
 
 import {
@@ -27,6 +28,7 @@ import {
 	getProviders,
 	remoteLibrary,
 	searchEpgProgrammes,
+	toggleFavorite,
 } from "./tauri";
 import { remoteSource } from "./library";
 import {
@@ -45,11 +47,13 @@ import {
 	SCHEDULE_STEP,
 	scheduleQuery,
 	showFavorite,
+	toggleFavoriteIn,
 	watchHistoryQuery,
 	whatsonQuery,
 } from "./queries";
 import type { Channel, EpgProgram } from "./types";
 import { answerFrom } from "@/test/guide-answers";
+import { deferred } from "@/test/deferred";
 import { createTestQueryClient } from "@/test/query";
 
 const program = (channelId: string, title: string): EpgProgram => ({
@@ -167,6 +171,74 @@ describe("showFavorite", () => {
 		const client = createTestQueryClient();
 		showFavorite(client, LOCAL, "a", true);
 		expect(client.getQueryData(channelsQuery().queryKey)).toBeUndefined();
+	});
+});
+
+describe("toggleFavoriteIn", () => {
+	const ch = (id: string, isFavorite = false) => ({ id, isFavorite }) as Channel;
+	const local = channelsQuery().queryKey;
+
+	it("stars a channel on this device and shows it in this device's list", async () => {
+		const client = createTestQueryClient();
+		client.setQueryData(local, [ch("a"), ch("b")]);
+		await toggleFavoriteIn(client, LOCAL, "a");
+		expect(toggleFavorite).toHaveBeenCalledExactlyOnceWith("a");
+		expect(remoteLibrary).not.toHaveBeenCalled();
+		expect(client.getQueryData(local)).toEqual([ch("a", true), ch("b")]);
+	});
+
+	it("changes the favorite on the device this one controls, not here", async () => {
+		const client = createTestQueryClient();
+		const tv = channelsQuery(remoteSource(3)).queryKey;
+		client.setQueryData(local, [ch("a", true)]);
+		client.setQueryData(tv, [ch("a", true)]);
+		vi.mocked(remoteLibrary).mockResolvedValueOnce(false);
+		await toggleFavoriteIn(client, remoteSource(3), "a");
+		expect(vi.mocked(remoteLibrary).mock.calls).toEqual([
+			[3, { name: "toggleFavorite", id: "a" }],
+		]);
+		expect(toggleFavorite).not.toHaveBeenCalled();
+		expect(client.getQueryData(tv)).toEqual([ch("a", false)]);
+		expect(client.getQueryData(local)).toEqual([ch("a", true)]);
+	});
+
+	it("loads the list again when a copy read before the change was loading", async () => {
+		const client = createTestQueryClient();
+		await client.fetchQuery(providersQuery());
+		vi.mocked(getAllChannels).mockResolvedValueOnce([ch("a")]);
+		await client.fetchQuery(channelsQuery());
+		const stale = deferred<Channel[]>();
+		vi.mocked(getAllChannels)
+			.mockReturnValueOnce(stale.promise)
+			.mockResolvedValueOnce([ch("a", true)]);
+		void client.refetchQueries({ queryKey: local });
+		await toggleFavoriteIn(client, LOCAL, "a");
+		await vi.waitFor(() => expect(getAllChannels).toHaveBeenCalledTimes(3));
+		// The copy read before the star is dropped.
+		stale.resolve([ch("a")]);
+		await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+		expect(client.getQueryData(local)).toEqual([ch("a", true)]);
+		// Only the channels load again.
+		expect(getProviders).toHaveBeenCalledOnce();
+	});
+
+	it("leaves a list alone that wasn't loading, even while others load", async () => {
+		const client = createTestQueryClient();
+		vi.mocked(getAllChannels).mockResolvedValueOnce([ch("a")]);
+		await client.fetchQuery(channelsQuery());
+		vi.mocked(getProviders).mockReturnValueOnce(new Promise(() => {}));
+		void client.fetchQuery(providersQuery());
+		await toggleFavoriteIn(client, LOCAL, "a");
+		expect(client.getQueryData(local)).toEqual([ch("a", true)]);
+		expect(getAllChannels).toHaveBeenCalledOnce();
+	});
+
+	it("fails and leaves the list as it was when the change fails", async () => {
+		const client = createTestQueryClient();
+		client.setQueryData(local, [ch("a")]);
+		vi.mocked(toggleFavorite).mockRejectedValueOnce(new Error("gone"));
+		await expect(toggleFavoriteIn(client, LOCAL, "a")).rejects.toThrow("gone");
+		expect(client.getQueryData(local)).toEqual([ch("a")]);
 	});
 });
 
