@@ -19,10 +19,9 @@ import {
 	providerResultText,
 	refusalText,
 	type SendState,
-	sentProvidersAdded,
 	stayOpenNote,
 } from "./remote-transfer";
-import type { ProviderResult, RemoteAsked, RemoteTransferNotice, TransferReport } from "./tauri";
+import type { RemoteAsked, RemoteTransferNotice, TransferReport } from "./tauri";
 
 const ALL = { history: true, favorites: true, pins: true };
 
@@ -232,38 +231,6 @@ describe("nextSendState", () => {
 		] as SendState[]) {
 			expect(nextSendState(state, pending, "TV", 0)).toBe(state);
 		}
-	});
-});
-
-describe("sentProvidersAdded", () => {
-	const done = (...outcomes: ProviderResult["outcome"][]) =>
-		({
-			deviceId: "d",
-			link: 1,
-			step: "progress",
-			transfer: "t",
-			progress: {
-				state: "providersDone",
-				data: outcomes.map((outcome) => ({ name: "Home", outcome })),
-			},
-		}) as RemoteTransferNotice;
-
-	it("is a send that added at least one provider there", () => {
-		expect(sentProvidersAdded(done("exists", "added"))).toBe(true);
-		expect(sentProvidersAdded(done("added"))).toBe(true);
-	});
-
-	it("isn't one that added none, or any other notice", () => {
-		expect(sentProvidersAdded(done("exists", "failed", "unknown"))).toBe(false);
-		expect(sentProvidersAdded(done())).toBe(false);
-		const notice = (rest: object) =>
-			({ deviceId: "d", link: 1, ...rest }) as RemoteTransferNotice;
-		expect(
-			sentProvidersAdded(
-				notice({ step: "progress", transfer: "t", progress: { state: "saving" } })
-			)
-		).toBe(false);
-		expect(sentProvidersAdded(notice({ step: "pending", expiresInMs: 1 }))).toBe(false);
 	});
 });
 

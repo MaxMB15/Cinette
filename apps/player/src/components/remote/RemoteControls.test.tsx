@@ -1082,29 +1082,4 @@ describe("ProvidersAddedNotice", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
 		expect(screen.queryByRole("status")).toBeNull();
 	});
-
-	it("loads the controlled device's lists again once it adds providers sent from here", () => {
-		const client = createTestQueryClient();
-		const invalidate = vi.spyOn(client, "invalidateQueries");
-		render(<ProvidersAddedNotice />, { wrapper: wrapperFor(client) });
-		const done = (outcome: string) =>
-			act(() =>
-				tauriEvents.get("remote://transfer")!({
-					deviceId: "tv1",
-					link: 3,
-					step: "progress",
-					transfer: "t",
-					progress: { state: "providersDone", data: [{ name: "Home", outcome }] },
-				})
-			);
-		done("exists");
-		expect(invalidate).not.toHaveBeenCalled();
-		done("added");
-		expect(invalidate.mock.calls).toStrictEqual([
-			[{ queryKey: ["remote:3", "providers"] }],
-			[{ queryKey: ["remote:3", "channels"] }],
-		]);
-		// Nothing to say here: the send's own dialog says it.
-		expect(screen.queryByRole("status")).toBeNull();
-	});
 });

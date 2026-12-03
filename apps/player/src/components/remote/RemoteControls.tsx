@@ -29,9 +29,8 @@ import { useDestinationState } from "@/hooks/useDestinationState";
 import { useNowPlaying } from "@/hooks/useNowPlaying";
 import { useRemoteControl } from "@/hooks/useRemoteControl";
 import { useRemoteSessions, useTauriEvent } from "@/hooks/useRemoteTarget";
-import { remoteSource } from "@/lib/library";
-import { channelsQuery, providersQuery, type Source } from "@/lib/queries";
-import { providersAddedText, sentProvidersAdded } from "@/lib/remote-transfer";
+import { channelsQuery, providersQuery } from "@/lib/queries";
+import { providersAddedText } from "@/lib/remote-transfer";
 import {
 	getVpnActive,
 	remoteDisconnect,
@@ -39,7 +38,6 @@ import {
 	remoteOpen,
 	type RemoteProvidersAdded,
 	type RemoteSession,
-	type RemoteTransferNotice,
 } from "@/lib/tauri";
 import { VPN_HINT } from "@/lib/cast";
 import { cinetteEntries, cinetteId, LOCAL_ENTRY } from "@/lib/device-picker";
@@ -616,23 +614,15 @@ export const TvBar = () => {
 
 /**
  * Says which providers another device sent were saved here, and loads the
- * provider and channel lists again, so they show without a restart. Once
- * the device this one controls adds providers this one sent, its lists
- * load again too, though they're kept between visits.
+ * provider and channel lists again, so they show without a restart.
  */
 export const ProvidersAddedNotice = () => {
 	const queryClient = useQueryClient();
 	const [added, setAdded] = useState<RemoteProvidersAdded | null>(null);
-	const reload = (source?: Source) => {
-		void queryClient.invalidateQueries({ queryKey: providersQuery(source).queryKey });
-		void queryClient.invalidateQueries({ queryKey: channelsQuery(source).queryKey });
-	};
 	useTauriEvent<RemoteProvidersAdded>("remote://providers-added", (event) => {
-		reload();
+		void queryClient.invalidateQueries({ queryKey: providersQuery().queryKey });
+		void queryClient.invalidateQueries({ queryKey: channelsQuery().queryKey });
 		setAdded(event);
-	});
-	useTauriEvent<RemoteTransferNotice>("remote://transfer", (notice) => {
-		if (sentProvidersAdded(notice)) reload(remoteSource(notice.link));
 	});
 	return added ? (
 		<Notice
