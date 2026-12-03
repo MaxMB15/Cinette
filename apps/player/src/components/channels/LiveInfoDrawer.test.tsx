@@ -11,7 +11,7 @@ import {
 	within,
 } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { wrapperFor } from "@/test/query";
+import { createTestQueryClient, wrapperFor } from "@/test/query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DownloadRecord, EpgProgram } from "@/lib/types";
 import { formatHHMM } from "@/lib/epg-window";
@@ -27,7 +27,7 @@ const tauri = vi.hoisted(() => ({
 	getEpgProgrammes: vi.fn<(id: string, start: number, end: number) => Promise<EpgProgram[]>>(),
 	scheduleRecording: vi.fn(() => Promise.resolve({})),
 	stopRecording: vi.fn<(id: string) => Promise<void>>(() => Promise.resolve()),
-	remoteLibrary: vi.fn<(link: number, call: unknown) => Promise<EpgProgram[]>>(),
+	remoteLibrary: vi.fn<(link: number, call: unknown) => Promise<unknown>>(),
 }));
 const state = vi.hoisted(() => ({ downloads: [] as DownloadRecord[] }));
 
@@ -47,6 +47,7 @@ vi.mock("@/hooks/useChannels", () => ({
 import { LiveInfoDrawer } from "./LiveInfoDrawer";
 import { LibraryProvider } from "@/hooks/useLibrary";
 import { remoteSource } from "@/lib/library";
+import { channelsQuery } from "@/lib/queries";
 
 /** Each drawer gets a new cache, as each app does. */
 const render = (ui: ReactElement) => renderUi(ui, { wrapper: wrapperFor() });
@@ -148,6 +149,29 @@ describe("LiveInfoDrawer", () => {
 		} finally {
 			guide.version = 0;
 		}
+	});
+
+	it("stars the channel in the library of the device this one controls", async () => {
+		const tv = remoteSource(2);
+		const client = createTestQueryClient();
+		client.setQueryData(channelsQuery(tv).queryKey, [channel]);
+		tauri.remoteLibrary.mockImplementation(async (_link, call) =>
+			(call as { name: string }).name === "toggleFavorite" ? true : schedule
+		);
+		renderUi(
+			<LibraryProvider value={{ source: tv }}>
+				<LiveInfoDrawer channel={channel} onClose={vi.fn()} />
+			</LibraryProvider>,
+			{ wrapper: wrapperFor(client) }
+		);
+		await flush();
+		fireEvent.click(screen.getByRole("button", { name: "Add to favorites" }));
+		await flush();
+		expect(screen.getByRole("button", { name: "Remove from favorites" })).toBeInTheDocument();
+		expect(tauri.remoteLibrary).toHaveBeenCalledWith(2, {
+			name: "toggleFavorite",
+			id: channel.id,
+		});
 	});
 
 	it("keeps the schedule on screen while a refreshed guide's loads, but not for another channel", async () => {

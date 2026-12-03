@@ -16,6 +16,7 @@ import { useNow } from "@/hooks/useNow";
 import { useSheetDrag } from "@/hooks/useSheetDrag";
 import { RecordDialog, type RecordRequest } from "@/components/downloads/RecordDialog";
 import { EpgTimelineBar, WINDOW_PAST, WINDOW_FUTURE } from "./EpgTimelineBar";
+import { InfoFavoriteButton } from "./InfoFavoriteButton";
 
 // Recording runs ffmpeg on the computer, so phones and tablets don't offer it.
 const RECORDING_SUPPORTED = !isMobilePlatform();
@@ -181,6 +182,8 @@ export const LiveInfoDrawer = ({ channel, onClose }: LiveInfoDrawerProps) => {
 							<CalendarClock className="h-4 w-4" />
 						</button>
 					)}
+
+					<InfoFavoriteButton channelId={channel.id} />
 
 					<button
 						onClick={handleClose}

@@ -2,12 +2,12 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { wrapperFor } from "@/test/query";
+import { createTestQueryClient, wrapperFor } from "@/test/query";
 import type { ComponentProps } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Channel, DownloadRecord, OmdbData, WhatsonData } from "@/lib/types";
-import { makeDownload } from "@/test/channel-fixtures";
+import { makeChannel, makeDownload } from "@/test/channel-fixtures";
 import { makeEpisode, makeOmdb } from "@/test/detail-fixtures";
 
 const tauri = vi.hoisted(() => ({
@@ -24,6 +24,7 @@ const tauri = vi.hoisted(() => ({
 	removeDownloads: vi.fn<(ids: string[]) => Promise<void>>(),
 	cacheSeriesEpisodes: vi.fn<(seriesId: string, eps: Channel[]) => Promise<void>>(),
 	setDownloadKeep: vi.fn<(id: string, keep: boolean) => Promise<void>>(),
+	toggleFavorite: vi.fn<(id: string) => Promise<boolean>>(),
 }));
 
 vi.mock("@/lib/tauri", () => tauri);
@@ -41,6 +42,7 @@ vi.mock("@/hooks/useDownloads", async (importOriginal) => ({
 
 import { SeriesDetailModal } from "./SeriesDetailModal";
 import { rememberHasOmdbKey } from "@/hooks/useHasOmdbKey";
+import { channelsQuery } from "@/lib/queries";
 
 const SERIES = "series-1";
 const MIRROR = "https://mirror.example.test/show/s1e1.mp4";
@@ -71,7 +73,7 @@ const showOmdb = makeOmdb({
 
 type Props = ComponentProps<typeof SeriesDetailModal>;
 
-const renderModal = (props: Partial<Props> = {}) => {
+const renderModal = (props: Partial<Props> = {}, client = createTestQueryClient()) => {
 	const all: Props = {
 		showTitle: "Show",
 		episodes,
@@ -85,7 +87,7 @@ const renderModal = (props: Partial<Props> = {}) => {
 			<SeriesDetailModal {...p} />
 		</MemoryRouter>
 	);
-	const result = render(ui(all), { wrapper: wrapperFor() });
+	const result = render(ui(all), { wrapper: wrapperFor(client) });
 	return {
 		...result,
 		...all,
@@ -116,8 +118,12 @@ const withDownloads = (...records: DownloadRecord[]) => {
 	downloads.bySeries = new Map([[SERIES, records]]);
 };
 
-/** The header row, which holds the whole series' download button. */
-const header = () => screen.getByRole("button", { name: "Close" }).parentElement as HTMLElement;
+/**
+ * The header row, which holds the whole series' download button. The close
+ * button sits there in a group with the heart.
+ */
+const header = () =>
+	screen.getByRole("button", { name: "Close" }).parentElement!.parentElement as HTMLElement;
 
 /** The row around a season or episode button, which also holds its download button. */
 const rowOf = (text: string) =>
@@ -388,6 +394,28 @@ describe("SeriesDetailModal", () => {
 
 			rerenderWith({ episodes: [second, pilot] });
 			expect(screen.getByText("No episodes")).toBeInTheDocument();
+		});
+	});
+
+	describe("favorites", () => {
+		it("unstars the series card the list shows, from any step", async () => {
+			tauri.toggleFavorite.mockResolvedValue(false);
+			const client = createTestQueryClient();
+			const card = makeChannel({ id: SERIES, contentType: "series", isFavorite: true });
+			client.setQueryData(channelsQuery().queryKey, [card, ...episodes]);
+			renderModal({}, client);
+			await loaded();
+			expect(
+				within(header()).getByRole("button", { name: "Remove from favorites" })
+			).toBeInTheDocument();
+			open("Season 1");
+			fireEvent.click(
+				within(header()).getByRole("button", { name: "Remove from favorites" })
+			);
+			expect(
+				await within(header()).findByRole("button", { name: "Add to favorites" })
+			).toBeInTheDocument();
+			expect(tauri.toggleFavorite).toHaveBeenCalledExactlyOnceWith(SERIES);
 		});
 	});
 

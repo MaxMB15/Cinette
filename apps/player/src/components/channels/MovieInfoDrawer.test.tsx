@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { wrapperFor } from "@/test/query";
+import { createTestQueryClient, wrapperFor } from "@/test/query";
 import type { ComponentProps } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ const tauri = vi.hoisted(() => ({
 	stopDownload: vi.fn<(id: string) => Promise<void>>(),
 	removeDownload: vi.fn<(id: string) => Promise<void>>(),
 	setDownloadKeep: vi.fn<(id: string, keep: boolean) => Promise<void>>(),
+	toggleFavorite: vi.fn<(id: string) => Promise<boolean>>(),
 }));
 
 vi.mock("@/lib/tauri", () => tauri);
@@ -33,19 +34,20 @@ vi.mock("@/hooks/useDownloads", async (importOriginal) => ({
 }));
 
 import { MovieInfoDrawer } from "./MovieInfoDrawer";
+import { channelsQuery } from "@/lib/queries";
 import { rememberHasOmdbKey } from "@/hooks/useHasOmdbKey";
 
 const MIRROR = "https://mirror.example.test/sintel.mp4";
 
 type Props = ComponentProps<typeof MovieInfoDrawer>;
 
-const renderDrawer = (props: Partial<Props> = {}) => {
+const renderDrawer = (props: Partial<Props> = {}, client = createTestQueryClient()) => {
 	const all: Props = { movie: makeMovie(), onClose: vi.fn(), onPlay: vi.fn(), ...props };
 	const result = render(
 		<MemoryRouter>
 			<MovieInfoDrawer {...all} />
 		</MemoryRouter>,
-		{ wrapper: wrapperFor() }
+		{ wrapper: wrapperFor(client) }
 	);
 	return { ...result, ...all };
 };
@@ -213,6 +215,21 @@ describe("MovieInfoDrawer", () => {
 			);
 			expect(screen.getByText("12A")).toBeInTheDocument();
 			expect(screen.queryByText("PG-13")).toBeNull();
+		});
+	});
+
+	describe("favorites", () => {
+		it("stars the movie from the drawer", async () => {
+			tauri.toggleFavorite.mockResolvedValue(true);
+			const client = createTestQueryClient();
+			client.setQueryData(channelsQuery().queryKey, [makeMovie()]);
+			renderDrawer({}, client);
+			await loaded();
+			fireEvent.click(screen.getByRole("button", { name: "Add to favorites" }));
+			expect(
+				await screen.findByRole("button", { name: "Remove from favorites" })
+			).toBeInTheDocument();
+			expect(tauri.toggleFavorite).toHaveBeenCalledExactlyOnceWith("mv1");
 		});
 	});
 

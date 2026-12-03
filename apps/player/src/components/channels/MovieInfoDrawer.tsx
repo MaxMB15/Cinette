@@ -14,6 +14,7 @@ import { useSheetDetails } from "@/hooks/useMediaDetails";
 import { useSheetDrag } from "@/hooks/useSheetDrag";
 import { DownloadButton } from "@/components/downloads/DownloadButton";
 import { RetentionNote } from "@/components/downloads/RetentionNote";
+import { InfoFavoriteButton } from "./InfoFavoriteButton";
 import { OmdbKeyHint } from "./OmdbKeyHint";
 
 interface MovieInfoDrawerProps {
@@ -123,8 +124,12 @@ export const MovieInfoDrawer = ({
 					<div className="w-9 h-1 rounded-full bg-border" />
 				</div>
 
-				{/* Close button */}
-				<div {...handleProps} className="flex justify-end px-5 pt-1 shrink-0 select-none">
+				{/* Favorite and close buttons */}
+				<div
+					{...handleProps}
+					className="flex justify-end items-center gap-2 px-5 pt-1 shrink-0 select-none"
+				>
+					<InfoFavoriteButton channelId={movie.id} />
 					<button
 						onClick={handleClose}
 						aria-label="Close"
