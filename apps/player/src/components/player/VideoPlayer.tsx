@@ -1481,7 +1481,9 @@ export const PlayerView = () => {
 					}
 					break;
 			}
-			setShowControls(true);
+			// A shortcut held or pressed in a row, such as an arrow that skips,
+			// keeps the controls up.
+			revealControls();
 		},
 		[
 			mpv,

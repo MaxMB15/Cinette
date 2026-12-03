@@ -2325,6 +2325,20 @@ describe("showing and hiding the controls", () => {
 		});
 	});
 
+	it("keeps them up while the arrows skip, and hides them a few seconds after the last", async () => {
+		await openItem(lanternKeeper());
+		await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+		for (let i = 0; i < 3; i++) {
+			act(() => vi.advanceTimersByTime(3000));
+			await press("ArrowRight");
+		}
+		expect(fakeMpv.actions.seek).toHaveBeenCalledTimes(3);
+		act(() => vi.advanceTimersByTime(3999));
+		expect(controlBar()).toHaveClass("opacity-100");
+		act(() => vi.advanceTimersByTime(1));
+		expect(controlBar()).toHaveClass("opacity-0");
+	});
+
 	it("keeps them up while an arrow is held on a seek bar reached with Tab", async () => {
 		await openItem(lanternKeeper());
 		await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
