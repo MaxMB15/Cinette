@@ -354,7 +354,10 @@ export const Controls = ({
 					</div>
 				)}
 
-				<div className="flex items-center gap-2">
+				{/* The controls keep their size. When they don't fit, as on a phone
+				    in portrait, the rest go on to another line, which ends at the
+				    right like the first. */}
+				<div className="flex flex-wrap items-center justify-end gap-2">
 					{/* Info button — leftmost */}
 					{onInfo && (
 						<Button
@@ -595,8 +598,10 @@ export const Controls = ({
 					)}
 
 					{castSlot}
+					{/* The download button renders nothing where there are no
+					    downloads, as on iOS, and then the box takes no room. */}
 					{downloadSlot && (
-						<div className="flex items-center justify-center h-9 w-9 text-white">
+						<div className="flex items-center justify-center h-9 w-9 text-white empty:hidden">
 							{downloadSlot}
 						</div>
 					)}

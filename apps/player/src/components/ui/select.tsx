@@ -61,8 +61,11 @@ export const Select = <T extends string | number>({
 				/>
 			</button>
 
+			{/* The list is as wide as its longest option and never narrower than
+			    the button. It lines up with the button's right edge, grows to the
+			    left and is never wider than the screen. */}
 			{open && (
-				<div className="absolute z-50 mt-1 w-full overflow-hidden rounded-xl border border-border bg-popover shadow-lg animate-in fade-in-0 zoom-in-95">
+				<div className="absolute right-0 z-50 mt-1 w-max min-w-full max-w-[calc(100vw-2.5rem)] overflow-hidden rounded-xl border border-border bg-popover shadow-lg animate-in fade-in-0 zoom-in-95">
 					<ul
 						role="listbox"
 						aria-label={ariaLabel}

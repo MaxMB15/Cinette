@@ -127,8 +127,10 @@ export const MovieInfoDrawer = ({
 					</button>
 				</div>
 
-				{/* Side-by-side: movie info (left ~65%) + controls (right ~35%) */}
-				<div className="flex gap-4 px-5 pb-4 shrink-0">
+				{/* Side-by-side: movie info (left ~65%) + controls (right ~35%). On a
+				    phone the controls get a full-width row under the details, so the
+				    source names have room. */}
+				<div className="flex flex-wrap gap-4 px-5 pb-4 shrink-0">
 					{/* Poster */}
 					<div className="w-20 h-28 rounded-xl bg-secondary overflow-hidden shrink-0 flex items-center justify-center">
 						{posterSrc ? (
@@ -203,7 +205,7 @@ export const MovieInfoDrawer = ({
 					</div>
 
 					{/* Controls */}
-					<div className="flex flex-col justify-center gap-2.5 flex-1 min-w-0 shrink-0">
+					<div className="flex flex-col justify-center gap-2.5 flex-1 min-w-0 shrink-0 max-sm:basis-full">
 						{hasSources && (
 							<Select
 								value={selectedSourceIdx}
