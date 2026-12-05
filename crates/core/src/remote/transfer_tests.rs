@@ -377,7 +377,7 @@ fn an_unanswered_transfer_expires_and_grants_nothing() {
 }
 
 #[test]
-fn cancelling_while_asking_takes_the_dialog_down() {
+fn canceling_while_asking_takes_the_dialog_down() {
     let (mut net, phone) = connected();
     ask(&mut net, phone, Direction::Send);
     assert!(net.prompt().is_some());
@@ -427,7 +427,7 @@ fn a_transfer_cut_off_writes_nothing() {
 }
 
 #[test]
-fn a_cancelled_transfer_writes_nothing() {
+fn a_canceled_transfer_writes_nothing() {
     let (mut net, phone) = connected();
     let transfer = granted_send(&mut net, phone);
     let out = net.clients[phone]
@@ -442,11 +442,11 @@ fn a_cancelled_transfer_writes_nothing() {
     assert!(imports(&mut net).is_empty());
     assert_eq!(
         target_progress(&net).last(),
-        Some(&Progress::Failed(ErrorCode::Cancelled))
+        Some(&Progress::Failed(ErrorCode::Canceled))
     );
     assert_eq!(
         last_progress(&net, phone),
-        Some(Progress::Failed(ErrorCode::Cancelled))
+        Some(Progress::Failed(ErrorCode::Canceled))
     );
     assert!(net.clients[phone].connected());
 }
@@ -1028,7 +1028,7 @@ fn a_new_control_request_ends_a_transfer_request_without_a_ghost_session() {
     // The same device opens a second connection and asks for control.
     let key = net.clients[phone].key.clone();
     let again = net.connect_with(key, "Phone", None);
-    assert_eq!(refused(&net, phone), Some(ErrorCode::Cancelled));
+    assert_eq!(refused(&net, phone), Some(ErrorCode::Canceled));
     assert!(
         net.clients[phone].connected(),
         "the session's connection stays"
@@ -1055,7 +1055,7 @@ fn a_transfer_lost_with_its_connection_says_so_on_the_target() {
     net.drop_link(phone);
     assert_eq!(
         target_progress(&net).last(),
-        Some(&Progress::Failed(ErrorCode::Cancelled))
+        Some(&Progress::Failed(ErrorCode::Canceled))
     );
 }
 
@@ -1069,7 +1069,7 @@ fn a_transfer_lost_with_its_connection_says_so_on_the_controller() {
         controller.lost().events,
         vec![Event::Transfer(ControllerEvent::Progress {
             transfer,
-            progress: Progress::Failed(ErrorCode::Cancelled),
+            progress: Progress::Failed(ErrorCode::Canceled),
         })]
     );
     // It's over, so it isn't lost twice.
@@ -1084,7 +1084,7 @@ fn a_request_lost_with_its_connection_says_so_on_the_controller() {
     assert_eq!(
         net.clients[phone].controller.lost().events,
         vec![Event::Transfer(ControllerEvent::Refused(
-            ErrorCode::Cancelled
+            ErrorCode::Canceled
         ))]
     );
 }
@@ -1098,11 +1098,11 @@ fn a_transfer_lost_with_its_session_says_so_on_the_controller() {
     net.handle(actions);
     assert_eq!(
         last_progress(&net, phone),
-        Some(Progress::Failed(ErrorCode::Cancelled))
+        Some(Progress::Failed(ErrorCode::Canceled))
     );
     assert_eq!(
         target_progress(&net).last(),
-        Some(&Progress::Failed(ErrorCode::Cancelled))
+        Some(&Progress::Failed(ErrorCode::Canceled))
     );
 }
 

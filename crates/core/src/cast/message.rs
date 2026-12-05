@@ -209,7 +209,7 @@ pub enum Incoming {
         request_id: u64,
         detailed_error_code: Option<i64>,
     },
-    LoadCancelled {
+    LoadCanceled {
         request_id: u64,
     },
     /// `INVALID_REQUEST` or `INVALID_PLAYER_STATE`.
@@ -283,7 +283,7 @@ pub fn parse(namespace: &str, text: &str) -> Option<Incoming> {
             request_id: envelope.request_id,
             detailed_error_code: envelope.detailed_error_code,
         },
-        (NS_MEDIA, "LOAD_CANCELLED") => Incoming::LoadCancelled {
+        (NS_MEDIA, "LOAD_CANCELLED") => Incoming::LoadCanceled {
             request_id: envelope.request_id,
         },
         (NS_MEDIA, "INVALID_REQUEST" | "INVALID_PLAYER_STATE") => Incoming::Rejected {

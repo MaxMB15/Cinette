@@ -543,7 +543,7 @@ async fn a_transfer_the_network_cuts_off_fails_and_the_session_resumes() {
     proxy.cut(false);
     link.until(|l| {
         l.transfers()
-            .contains(&ControllerEvent::Refused(ErrorCode::Cancelled))
+            .contains(&ControllerEvent::Refused(ErrorCode::Canceled))
     })
     .await;
     link.until_connected_again().await;

@@ -441,7 +441,7 @@ describe("ConnectStatusDialog", () => {
 		expect(screen.queryByRole("status")).toBeNull();
 	});
 
-	it("says so when cancelling fails, after the dialog has gone", async () => {
+	it("says so when canceling fails, after the dialog has gone", async () => {
 		control.leave.mockImplementationOnce(leavesThenFails);
 		control.state = { ...control.state, link: link({ phase: "pending", expiresInMs: 1 }) };
 		const { rerender } = render(<ConnectStatusDialog />);

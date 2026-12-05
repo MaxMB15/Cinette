@@ -130,7 +130,7 @@ describe("endedText", () => {
 			[{ target: "busy" }, "TV is busy with other requests. Try again in a moment."],
 			[{ target: "shutdown" }, "Cinette closed on TV."],
 			[
-				{ target: "cancelled" },
+				{ target: "canceled" },
 				"TV took a newer connection from this device in place of this one.",
 			],
 			[

@@ -198,6 +198,43 @@ describe("useSplashScreen", () => {
 		consoleError.mockRestore();
 	});
 
+	it("stops without finishing when it closes before a step that threw is handled", async () => {
+		mockUseChannels.mockReturnValue({
+			providers: [
+				{
+					id: "p1",
+					lastUpdated: new Date().toISOString(),
+					epgUrl: "http://epg.example.com/guide.xml",
+				},
+			],
+			initialized: true,
+			autoRefresh: tracker,
+		} as never);
+		mockLoadProviderSettings.mockReturnValue({
+			autoRefresh: false,
+			refreshIntervalHours: 24,
+			epgAutoRefresh: true,
+			epgRefreshIntervalHours: 24,
+		});
+		mockGetEpgLastRefresh.mockImplementation(() => {
+			throw new Error("storage blocked");
+		});
+		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+		const onComplete = vi.fn();
+
+		// The first step throws at once, and the failure lands a tick later,
+		// after the splash has closed.
+		const { unmount } = renderHook(() =>
+			useSplashScreen({ updateState: makeUpdateState(), onComplete })
+		);
+		unmount();
+		await act(async () => {});
+
+		expect(consoleError).toHaveBeenCalled();
+		expect(onComplete).not.toHaveBeenCalled();
+		consoleError.mockRestore();
+	});
+
 	it("does not call refreshEpg when epgAutoRefresh=true but interval not elapsed", async () => {
 		mockUseChannels.mockReturnValue({
 			providers: [

@@ -481,7 +481,7 @@ fn the_other_side_can_stop_a_transfer() {
     assert!(flow_of(flow, cancel, &mut steps).is_none());
     assert_eq!(
         progress_of(&steps),
-        [&Progress::Failed(ErrorCode::Cancelled)]
+        [&Progress::Failed(ErrorCode::Canceled)]
     );
     assert!(sent(&steps).is_empty());
 
@@ -1543,12 +1543,12 @@ fn providers_in_several_parts_number_them_and_mark_the_last() {
 }
 
 #[test]
-fn cancelling_tells_the_target_what_it_knows_of() {
+fn canceling_tells_the_target_what_it_knows_of() {
     let mut out = ControllerOut::default();
     controller_asking(send_history()).cancel(&mut out);
     assert_eq!(out.send, [Message::Cancel]);
     // No transfer id came yet, so the end is said as a refusal.
-    assert_eq!(out.events, [ControllerEvent::Refused(ErrorCode::Cancelled)]);
+    assert_eq!(out.events, [ControllerEvent::Refused(ErrorCode::Canceled)]);
     let mut out = ControllerOut::default();
     ControllerFlow::Exporting {
         transfer: "t".into(),
@@ -1565,7 +1565,7 @@ fn cancelling_tells_the_target_what_it_knows_of() {
         out.events,
         [ControllerEvent::Progress {
             transfer: "t".into(),
-            progress: Progress::Failed(ErrorCode::Cancelled),
+            progress: Progress::Failed(ErrorCode::Canceled),
         }]
     );
 }
@@ -1856,7 +1856,7 @@ fn the_controller_keeps_waiting_while_the_target_writes() {
         },
     ] {
         let mut out = ControllerOut::default();
-        // Cancelling is too late.
+        // Canceling is too late.
         let flow = flow.cancel(&mut out).expect("too late to cancel");
         assert_eq!(out, ControllerOut::default());
         // Providers that take minutes to load don't time out.
@@ -1903,12 +1903,12 @@ fn a_lost_connection_ends_the_controllers_transfer_unless_it_writes() {
         out.events,
         [ControllerEvent::Progress {
             transfer: "t".into(),
-            progress: Progress::Failed(ErrorCode::Cancelled),
+            progress: Progress::Failed(ErrorCode::Canceled),
         }]
     );
     let mut out = ControllerOut::default();
     assert!(controller_asking(send_history()).lost(&mut out).is_none());
-    assert_eq!(out.events, [ControllerEvent::Refused(ErrorCode::Cancelled)]);
+    assert_eq!(out.events, [ControllerEvent::Refused(ErrorCode::Canceled)]);
 }
 
 #[test]

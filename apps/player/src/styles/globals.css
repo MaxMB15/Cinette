@@ -104,7 +104,7 @@
 	}
 	body {
 		@apply bg-background text-foreground;
-		/* iOS: no grey flash on tap and no font resize on rotation. */
+		/* iOS: no gray flash on tap and no font resize on rotation. */
 		-webkit-tap-highlight-color: transparent;
 		-webkit-text-size-adjust: 100%;
 		font-feature-settings:

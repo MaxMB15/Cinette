@@ -25,7 +25,7 @@ export const aggregateForSeries = (
 /**
  * Pure: should `candidate` replace `current` as the representative record for a
  * channel? A completed record always wins; otherwise the most recent attempt
- * does, so a retry supersedes an earlier failed/cancelled record.
+ * does, so a retry supersedes an earlier failed/canceled record.
  */
 export const supersedes = (candidate: DownloadRecord, current: DownloadRecord): boolean =>
 	candidate.status === "completed" ||

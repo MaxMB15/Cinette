@@ -303,7 +303,7 @@ impl Controller {
                     }
                     Some(Message::Renamed { name }) => take_rename(&mut peer, &name, &mut out),
                     // A grant for a request this device stopped making,
-                    // such as one cancelled on its way: the target is told,
+                    // such as one canceled on its way: the target is told,
                     // so it doesn't keep the grant.
                     Some(Message::Granted { transfer, .. }) => {
                         if super::transfer::flow::valid_id(&transfer)

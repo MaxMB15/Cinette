@@ -66,7 +66,7 @@ pub struct RemoteService {
     history: SendingHistory,
     /// See [`ProgressWaiter`].
     progress: ProgressWaiter,
-    /// How many cancels each link has had, so a send that was cancelled
+    /// How many cancels each link has had, so a send that was canceled
     /// while it waited for the cache doesn't ask after all.
     cancels: Mutex<std::collections::HashMap<u64, u64>>,
     /// Whether the app is in the foreground, as the system last said.
@@ -297,7 +297,7 @@ impl RemoteService {
         {
             let mut slot = lock(&self.sending);
             if self.cancel_count(link) != ticket {
-                return Err(CANCELLED.into());
+                return Err(CANCELED.into());
             }
             if slot.as_ref().is_some_and(|(l, _)| *l == link) {
                 return Err(BUSY.into());
@@ -308,10 +308,10 @@ impl RemoteService {
         if asked.is_err() {
             lock(&self.sending).take_if(|(l, _)| *l == link);
         }
-        // Cancelled while the request went out: it's withdrawn.
+        // Canceled while the request went out: it's withdrawn.
         if asked.is_ok() && self.cancel_count(link) != ticket {
             handle.cancel_transfer();
-            return Err(CANCELLED.into());
+            return Err(CANCELED.into());
         }
         asked.map_err(|e| match e {
             AskError::Unsupported => {
@@ -349,7 +349,7 @@ impl RemoteService {
         {
             let mut slot = lock(&self.history);
             if self.cancel_count(link) != ticket {
-                return Err(CANCELLED.into());
+                return Err(CANCELED.into());
             }
             if slot.as_ref().is_some_and(|(l, _)| *l == link) {
                 return Err(BUSY.into());
@@ -363,10 +363,10 @@ impl RemoteService {
         if asked.is_err() {
             lock(&self.history).take_if(|(l, _)| *l == link);
         }
-        // Cancelled while the request went out: it's withdrawn.
+        // Canceled while the request went out: it's withdrawn.
         if asked.is_ok() && self.cancel_count(link) != ticket {
             handle.cancel_transfer();
-            return Err(CANCELLED.into());
+            return Err(CANCELED.into());
         }
         asked.map_err(|e| match e {
             AskError::Unsupported => {
@@ -511,8 +511,8 @@ async fn blocking<R: Runtime, T: Send + 'static>(
         .ok()
 }
 
-/// What a send or ask cancelled on its way says.
-const CANCELLED: &str = "Cancelled.";
+/// What a send or ask canceled on its way says.
+const CANCELED: &str = "Canceled.";
 /// What a second send while one waits says.
 const BUSY: &str = "Another transfer with that device is going on.";
 

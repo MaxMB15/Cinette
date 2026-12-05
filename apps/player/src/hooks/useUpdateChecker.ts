@@ -144,7 +144,7 @@ export const useUpdateChecker = (): UpdateState => {
 				await relaunch();
 			} else {
 				// Android's installer is open. It replaces the app, and the
-				// banner stays so a cancelled install can start again.
+				// banner stays so a canceled install can start again.
 				setInstalling(false);
 				setProgress(null);
 			}

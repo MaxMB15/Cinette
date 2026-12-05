@@ -14,7 +14,7 @@ export const isActiveDownload = ({ status }: Pick<DownloadRecord, "status">): bo
 /**
  * The download button's state for a movie or episode, from the download
  * `groupDownloads` keeps for it, if it has one. A finished download wins over
- * a newer try. A cancelled download shows as idle, so the button starts it
+ * a newer try. A canceled download shows as idle, so the button starts it
  * again.
  */
 export const downloadIconState = (

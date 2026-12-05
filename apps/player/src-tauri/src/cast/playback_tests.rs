@@ -1265,7 +1265,7 @@ async fn a_seek_through_the_converter_stops_the_old_media_first() {
     assert!(!old.is_empty());
     load(&app, "cast:tv", &movie, converted(), Some(2.0)).unwrap();
     // The receiver lets go of the old media before anything else, so it
-    // ends as cancelled rather than with an error from a stream that went
+    // ends as canceled rather than with an error from a stream that went
     // away.
     let mut next = Vec::new();
     while next.len() < 2 {

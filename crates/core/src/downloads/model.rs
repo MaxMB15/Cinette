@@ -22,7 +22,8 @@ pub enum DownloadStatus {
     Downloading,
     Completed,
     Failed,
-    Cancelled,
+    #[serde(alias = "cancelled")]
+    Canceled,
     /// A recording waiting for its start time.
     Scheduled,
     /// A recording that is running.
@@ -38,7 +39,7 @@ impl DownloadStatus {
             DownloadStatus::Downloading => "downloading",
             DownloadStatus::Completed => "completed",
             DownloadStatus::Failed => "failed",
-            DownloadStatus::Cancelled => "cancelled",
+            DownloadStatus::Canceled => "canceled",
             DownloadStatus::Scheduled => "scheduled",
             DownloadStatus::Recording => "recording",
             DownloadStatus::Missed => "missed",
@@ -52,7 +53,7 @@ impl DownloadStatus {
             "downloading" => Some(DownloadStatus::Downloading),
             "completed" => Some(DownloadStatus::Completed),
             "failed" => Some(DownloadStatus::Failed),
-            "cancelled" => Some(DownloadStatus::Cancelled),
+            "canceled" | "cancelled" => Some(DownloadStatus::Canceled),
             "scheduled" => Some(DownloadStatus::Scheduled),
             "recording" => Some(DownloadStatus::Recording),
             "missed" => Some(DownloadStatus::Missed),
@@ -124,13 +125,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_cancellation_status_reads() {
+        assert_eq!(DownloadStatus::parse("cancelled"), Some(DownloadStatus::Canceled));
+        assert_eq!(
+            serde_json::from_str::<DownloadStatus>("\"cancelled\"").unwrap(),
+            DownloadStatus::Canceled
+        );
+    }
+
+    #[test]
     fn status_round_trips_through_str() {
         for s in [
             DownloadStatus::Queued,
             DownloadStatus::Downloading,
             DownloadStatus::Completed,
             DownloadStatus::Failed,
-            DownloadStatus::Cancelled,
+            DownloadStatus::Canceled,
             DownloadStatus::Scheduled,
             DownloadStatus::Recording,
             DownloadStatus::Missed,

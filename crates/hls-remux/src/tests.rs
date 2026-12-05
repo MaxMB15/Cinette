@@ -39,7 +39,7 @@ fn wav(seconds: u32) -> Vec<u8> {
     out
 }
 
-/// `frames` frames of grey 64x36 video at 25 frames a second.
+/// `frames` frames of gray 64x36 video at 25 frames a second.
 fn y4m(frames: usize) -> Vec<u8> {
     let mut out = b"YUV4MPEG2 W64 H36 F25:1 Ip A1:1 C420jpeg\n".to_vec();
     for _ in 0..frames {
@@ -205,7 +205,7 @@ fn copies_audio_a_receiver_plays() {
 #[test]
 fn copies_video_and_cuts_at_keyframes() {
     let dir = tempfile::tempdir().unwrap();
-    let source = file(&dir, "grey.y4m", &y4m(100));
+    let source = file(&dir, "gray.y4m", &y4m(100));
     let opened = Source::open(&source, 0.0, None).unwrap();
     assert_eq!(opened.video().0, Video::Other);
     assert!(opened.audio_tracks().is_empty());
@@ -256,7 +256,7 @@ fn stops_when_the_sink_says_so() {
         track: 0,
         downmix: false,
     };
-    assert_eq!(source.run(audio, 1.0, &mut out), Err(RemuxError::Cancelled));
+    assert_eq!(source.run(audio, 1.0, &mut out), Err(RemuxError::Canceled));
     assert_eq!(out.segments.len(), 1);
 }
 
@@ -271,14 +271,14 @@ fn a_cancel_from_another_thread_stops_it() {
     let mut out = Collected::default();
     assert_eq!(
         source.run(Audio::Copy(0), 1.0, &mut out),
-        Err(RemuxError::Cancelled)
+        Err(RemuxError::Canceled)
     );
 }
 
 #[test]
 fn a_track_that_isnt_there_fails() {
     let dir = tempfile::tempdir().unwrap();
-    let mut source = Source::open(&file(&dir, "grey.y4m", &y4m(10)), 0.0, None).unwrap();
+    let mut source = Source::open(&file(&dir, "gray.y4m", &y4m(10)), 0.0, None).unwrap();
     // Neither video nor the audio asked for: nothing to make.
     let mut out = Collected::default();
     let mut audio_only = Source::open(&file(&dir, "tone.wav", &wav(1)), 0.0, None).unwrap();
@@ -332,7 +332,7 @@ fn errors_read_plainly_and_never_carry_the_url() {
         (RemuxError::Unreachable, "couldn't reach the stream"),
         (RemuxError::Refused, "the provider refused the stream"),
         (RemuxError::Failed, "the converter failed"),
-        (RemuxError::Cancelled, "the conversion was stopped"),
+        (RemuxError::Canceled, "the conversion was stopped"),
     ] {
         assert_eq!(error.to_string(), text);
     }
@@ -340,7 +340,7 @@ fn errors_read_plainly_and_never_carry_the_url() {
     assert_eq!(check(-1), Err(RemuxError::Unreachable));
     assert_eq!(check(-2), Err(RemuxError::Refused));
     assert_eq!(check(-3), Err(RemuxError::Failed));
-    assert_eq!(check(-4), Err(RemuxError::Cancelled));
+    assert_eq!(check(-4), Err(RemuxError::Canceled));
     assert_eq!(check(-99), Err(RemuxError::Failed));
 }
 
@@ -565,7 +565,7 @@ fn a_cancel_stops_an_open_that_hangs() {
         canceller.cancel();
     });
     let started = std::time::Instant::now();
-    assert_eq!(source.connect(&url, 0.0, None), Err(RemuxError::Cancelled));
+    assert_eq!(source.connect(&url, 0.0, None), Err(RemuxError::Canceled));
     // Long before the 15 s read timeout.
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
     cancel.join().unwrap();
@@ -573,13 +573,13 @@ fn a_cancel_stops_an_open_that_hangs() {
 }
 
 #[test]
-fn a_source_cancelled_first_never_opens() {
+fn a_source_canceled_first_never_opens() {
     let dir = tempfile::tempdir().unwrap();
     let mut source = Source::new().unwrap();
     source.canceller().cancel();
     assert_eq!(
         source.connect(&file(&dir, "tone.wav", &wav(1)), 0.0, None),
-        Err(RemuxError::Cancelled)
+        Err(RemuxError::Canceled)
     );
 }
 

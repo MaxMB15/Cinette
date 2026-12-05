@@ -566,7 +566,7 @@ impl Target {
                         self.consent.withdraw(conn);
                         self.sync_prompt(&mut actions);
                         self.set_stage(conn, Stage::Waiting(auth, request));
-                        self.close(conn, Some(CloseReason::Cancelled), &mut actions);
+                        self.close(conn, Some(CloseReason::Canceled), &mut actions);
                     }
                     Message::Ping => {
                         send(&mut auth, conn, &Message::Pong, &mut actions);
@@ -757,7 +757,7 @@ impl Target {
             && let Ok(old) = self.sessions.resume(&id, &auth.peer, conn, now)
         {
             if let Some(old) = old {
-                self.close(old, Some(CloseReason::Cancelled), actions);
+                self.close(old, Some(CloseReason::Canceled), actions);
             }
             let state = self.versioned();
             send(
@@ -837,7 +837,7 @@ impl Target {
                 // A device that had a session got a new one. Its old
                 // connection, if it still has one, mustn't keep control.
                 if let Some(old) = old {
-                    self.close(old, Some(CloseReason::Cancelled), actions);
+                    self.close(old, Some(CloseReason::Canceled), actions);
                 }
                 let state = self.versioned();
                 send(
@@ -1568,7 +1568,7 @@ fn flow_lost(conn: ConnId, c: &Conn, actions: &mut Vec<Action>) {
             name: auth.peer.name.clone(),
             transfer: transfer.to_string(),
             kind: flow.kind(),
-            progress: Progress::Failed(ErrorCode::Cancelled),
+            progress: Progress::Failed(ErrorCode::Canceled),
         });
     }
 }
@@ -1579,7 +1579,7 @@ fn refusal(reason: CloseReason) -> ErrorCode {
         CloseReason::Denied => ErrorCode::Denied,
         CloseReason::Expired => ErrorCode::Expired,
         CloseReason::Busy => ErrorCode::Busy,
-        _ => ErrorCode::Cancelled,
+        _ => ErrorCode::Canceled,
     }
 }
 

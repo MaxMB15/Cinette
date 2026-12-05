@@ -86,7 +86,7 @@ fn asking_again_replaces_the_earlier_request() {
     assert_eq!(replaced[0].request.conn, ConnId(1));
     assert_eq!(
         replaced[0].outcome,
-        Outcome::Refused(CloseReason::Cancelled)
+        Outcome::Refused(CloseReason::Canceled)
     );
     assert_eq!(queue.len(), 1);
 }
@@ -136,7 +136,7 @@ fn withdraw_and_refuse_all_grant_nothing() {
     submit(&mut queue, now, 1, &peer("A")).unwrap();
     submit(&mut queue, now, 2, &peer("B")).unwrap();
     let w = queue.withdraw(ConnId(1)).unwrap();
-    assert_eq!(w.outcome, Outcome::Refused(CloseReason::Cancelled));
+    assert_eq!(w.outcome, Outcome::Refused(CloseReason::Canceled));
     assert!(queue.withdraw(ConnId(1)).is_none());
     let all = queue.refuse_all(CloseReason::NotAllowed);
     assert_eq!(all.len(), 1);

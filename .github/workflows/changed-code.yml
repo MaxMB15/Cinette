@@ -443,7 +443,7 @@ jobs:
         run: python3 scripts/changed-code.py mutants "$RUNNER_TEMP/mutants/mutants.out"
 
   # One check that sums up the others, so a ruleset can require it. A
-  # skipped job is fine, but a failed or cancelled one isn't, including the
+  # skipped job is fine, but a failed or canceled one isn't, including the
   # plan, whose failure would otherwise skip the checks.
   changed-code:
     name: Changed code
@@ -465,6 +465,6 @@ jobs:
           set -euo pipefail
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
           if jq -e 'any(.[]; .result == "failure" or .result == "cancelled")' <<< "$NEEDS" > /dev/null; then
-            echo "::error::A job failed or was cancelled."
+            echo "::error::A job failed or was canceled."
             exit 1
           fi

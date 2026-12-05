@@ -49,7 +49,7 @@ impl From<RemuxError> for HlsError {
         match e {
             RemuxError::Refused => HlsError::Refused,
             RemuxError::Unreachable => HlsError::Unreachable,
-            RemuxError::Failed | RemuxError::Cancelled => HlsError::Failed,
+            RemuxError::Failed | RemuxError::Canceled => HlsError::Failed,
         }
     }
 }

@@ -487,7 +487,7 @@ fn reads_each_player_state() {
         (
             "IDLE",
             Some("CANCELLED"),
-            PlayerState::Idle(IdleReason::Cancelled),
+            PlayerState::Idle(IdleReason::Canceled),
         ),
         (
             "IDLE",
@@ -623,7 +623,7 @@ fn a_status_answers_the_load() {
 }
 
 #[test]
-fn a_cancelled_load_ends_quietly() {
+fn a_canceled_load_ends_quietly() {
     let now = Instant::now();
     let later = now + LOAD_TIMEOUT;
     let pong = from("receiver-0", NS_HEARTBEAT, json!({ "type": "PONG" }));

@@ -536,7 +536,7 @@ its own summary and its own report artifact.
 
 The [Changed code](../.github/workflows/changed-code.yml) workflow checks the lines
 that a pull request into `dev` adds or changes. Its last job, also named Changed code,
-fails when any other job in it failed or was cancelled, so a branch rule only needs to
+fails when any other job in it failed or was canceled, so a branch rule only needs to
 require that one. It runs three checks.
 
 - Tests must run at least 80% of the changed lines, counted apart for the frontend and
@@ -785,8 +785,8 @@ render as often as it did before the compiler.
 
 | Workflow | Runs on | What it does |
 | --- | --- | --- |
-| [Build & Bundle](../.github/workflows/build.yml) | Pushes and pull requests to `main`, `dev` and `release-*`; manual runs | Lint, Clippy, formatting, tests, coverage, and macOS and Linux builds uploaded as artifacts. Rust line coverage below 80% fails the Linux job. The plugin's tests also run against the system libmpv of Debian 12 and Ubuntu 24.04, which the .deb uses. Pull requests build only the platforms their changes affect. The `ci-status` job fails when any other job failed or was cancelled. A manual run builds a signed macOS app. |
-| [Changed code](../.github/workflows/changed-code.yml) | Pull requests to `dev` | Checks the lines a pull request changes. Tests must run at least 80% of them, for the frontend and for Rust each, and every change that Stryker and cargo-mutants make to them must fail a test, unless a comment with a reason skips it. The last job, Changed code, fails when any other job failed or was cancelled. See [Changed code](#changed-code). |
+| [Build & Bundle](../.github/workflows/build.yml) | Pushes and pull requests to `main`, `dev` and `release-*`; manual runs | Lint, Clippy, formatting, tests, coverage, and macOS and Linux builds uploaded as artifacts. Rust line coverage below 80% fails the Linux job. The plugin's tests also run against the system libmpv of Debian 12 and Ubuntu 24.04, which the .deb uses. Pull requests build only the platforms their changes affect. The `ci-status` job fails when any other job failed or was canceled. A manual run builds a signed macOS app. |
+| [Changed code](../.github/workflows/changed-code.yml) | Pull requests to `dev` | Checks the lines a pull request changes. Tests must run at least 80% of them, for the frontend and for Rust each, and every change that Stryker and cargo-mutants make to them must fail a test, unless a comment with a reason skips it. The last job, Changed code, fails when any other job failed or was canceled. See [Changed code](#changed-code). |
 | [Mutation testing](../.github/workflows/mutants.yml) | Mondays, manual runs | Runs cargo-mutants on `mvp-core`, the mpv plugin and the app. A manual run tests one crate or all three, split into shards, and adds up each crate's results. Every Monday, the schedule starts one for all three on `dev`. A missed change is reported and fails nothing. Only an error, such as a build that breaks, fails a run. |
 | [Frontend mutation testing](../.github/workflows/mutants-frontend.yml) | Mondays, manual runs | Runs StrykerJS on all of the frontend helpers in `src/lib`, split into shards of about 1,500 lines. Every Monday, the schedule starts a run on `dev`. It reports the changes that survive and fails only on an error. |
 | [Website](../.github/workflows/site.yml) | Pull requests to `main` and `dev` and pushes to `main` that change the site, full releases, manual runs | Tests and builds the website. Pull requests use a made-up release. Pushes to `main`, releases and manual runs from `main` build `main`'s site with the latest release and publish it to GitHub Pages. A pre-release starts it only once it's changed to a full release. See [Website](#website). |

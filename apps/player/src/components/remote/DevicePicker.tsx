@@ -60,7 +60,7 @@ const EntryIcon = ({ entry }: { entry: PickerEntry }) => {
 /**
  * Where to play: this device, other Cinette devices, Cast receivers and
  * AirPlay, each group under its own heading so app instances and receivers
- * are never mixed up. A row that can't be chosen stays listed, greyed out,
+ * are never mixed up. A row that can't be chosen stays listed, grayed out,
  * with the reason. Choosing a route this device has to convert asks first.
  */
 export const DevicePicker = ({

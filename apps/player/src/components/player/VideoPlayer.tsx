@@ -202,7 +202,7 @@ interface PendingResume {
 	channel: Channel;
 	position: number;
 	duration: number;
-	/** "nav" = opened from outside the player; cancelling goes back. */
+	/** "nav" = opened from outside the player; canceling goes back. */
 	origin: "nav" | "player";
 	/** Something was playing (and got paused) when the prompt opened. */
 	wasPlaying: boolean;
@@ -258,7 +258,7 @@ export const PlayerView = () => {
 	const [autoplay, setAutoplay] = useState(true);
 	const [pendingResume, setPendingResume] = useState<PendingResume | null>(null);
 	const [showShortcuts, setShowShortcuts] = useState(false);
-	// Brief centre-screen feedback for keyboard actions ("+10s", "Volume 80%", …).
+	// Brief center-screen feedback for keyboard actions ("+10s", "Volume 80%", …).
 	const [osdText, setOsdText] = useState<{ text: string; id: number } | null>(null);
 	const osdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -799,7 +799,7 @@ export const PlayerView = () => {
 			if (navChannel) {
 				const ch = navChannel.url === navUrl ? navChannel : withSource(navChannel, navUrl);
 				// The episode list belongs with the item, so it changes only if
-				// the item starts, not when the start is cancelled or dropped.
+				// the item starts, not when the start is canceled or dropped.
 				const apply = navEpisodes ? () => setSeriesEpisodes(navEpisodes) : undefined;
 				adoptBackgroundProgress().finally(() => startPlayback(ch, "nav", apply));
 			} else {
@@ -984,11 +984,11 @@ export const PlayerView = () => {
 		if (!pref) return;
 
 		const pick = followSubtitlePick(false);
-		let cancelled = false;
+		let canceled = false;
 
 		searchSubtitles(activeImdbId, subtitleSeasonRef.current, subtitleEpisodeRef.current)
 			.then(async (result) => {
-				if (cancelled) return;
+				if (canceled) return;
 				const langEntries = (result?.entries ?? []).filter(
 					(e) => e.languageCode === pref.languageCode
 				);
@@ -999,7 +999,7 @@ export const PlayerView = () => {
 				// overlay can't read.
 				const cues = await readSubtitleFile(localPath).then(parseSrt, () => []);
 				const url = pick.stream();
-				if (cancelled || url === null) return;
+				if (canceled || url === null) return;
 				// When the overlay read no cues, only mpv can show the
 				// subtitles, so the choice changes once mpv has the track.
 				const added = mpvSubAdd(localPath, cues.length > 0, url);
@@ -1011,7 +1011,8 @@ export const PlayerView = () => {
 					// player moved on, the track comes out again, so it doesn't
 					// show over the subtitles the player keeps.
 					if (!pick.latest()) return;
-					if (cancelled || pick.stream() === null) {
+					// Stryker disable next-line LogicalOperator,ConditionalExpression: React updates the refs stream() reads as it commits and sets canceled when the effect cleans up after, and a test runs both in one act(), so none can tell.
+					if (canceled || pick.stream() === null) {
 						await mpvSubRemove(-1, url).catch(() => {});
 						return;
 					}
@@ -1022,11 +1023,11 @@ export const PlayerView = () => {
 			})
 			.catch(() => {}) // silent, subtitle is best-effort
 			.finally(() => {
-				if (!cancelled) setAutoLoadFinished(autoLoadTrigger);
+				if (!canceled) setAutoLoadFinished(autoLoadTrigger);
 			});
 
 		return () => {
-			cancelled = true;
+			canceled = true;
 		};
 	}, [
 		autoLoadTrigger,

@@ -286,13 +286,13 @@ fn a_download_is_claimed_once() {
 fn a_stopped_download_is_not_claimed() {
     let cache = CacheStore::open_in_memory().unwrap();
     let mut rec = queued("a", "/dl/a.mkv.part");
-    rec.status = DownloadStatus::Cancelled;
+    rec.status = DownloadStatus::Canceled;
     cache.upsert_download(&rec).unwrap();
 
     assert!(claim_queued(&cache, "a").unwrap().is_none());
     assert_eq!(
         cache.get_download("a").unwrap().unwrap().status,
-        DownloadStatus::Cancelled
+        DownloadStatus::Canceled
     );
 }
 
@@ -541,7 +541,7 @@ fn stopping_a_running_download_deletes_its_partial_file_and_starts_the_next() {
 
     stop_one(&handle, &first).unwrap();
     let stopped = download(&app, &first).unwrap();
-    assert_eq!(stopped.status, DownloadStatus::Cancelled);
+    assert_eq!(stopped.status, DownloadStatus::Canceled);
     assert!(stopped.finished_at.is_some());
     assert!(!Path::new(&part).exists());
     assert!(!is_running(&app, &first));
@@ -571,7 +571,7 @@ fn a_download_stopped_while_it_starts_is_killed_at_once() {
     // ffmpeg, which never comes unless it was killed.
     wait_until("ffmpeg ends", || events.progress(&id).len() == 3);
     let sent = events.progress(&id);
-    assert!(sent.iter().all(|r| r.status == DownloadStatus::Cancelled));
+    assert!(sent.iter().all(|r| r.status == DownloadStatus::Canceled));
     assert_eq!(sent[2].error, None);
 }
 
@@ -731,7 +731,7 @@ fn a_stopped_download_loses_a_partial_file_its_ffmpeg_made_after_the_stop() {
         !events.progress(&id).is_empty()
     });
     assert!(!Path::new(&part).exists());
-    assert_eq!(status(&app, &id), DownloadStatus::Cancelled);
+    assert_eq!(status(&app, &id), DownloadStatus::Canceled);
 }
 
 #[test]
@@ -771,10 +771,10 @@ fn a_download_folder_that_cant_be_made_fails_the_download() {
 }
 
 #[test]
-fn a_download_stopped_before_it_failed_to_start_stays_cancelled() {
+fn a_download_stopped_before_it_failed_to_start_stays_canceled() {
     let app = TestApp::new();
     let part = app.downloads_dir().join("Dune (2021).mkv.part");
-    let rec = record("a", DownloadStatus::Cancelled, &part.to_string_lossy());
+    let rec = record("a", DownloadStatus::Canceled, &part.to_string_lossy());
     add_download(&app, &rec);
 
     fail_to_start(&app.handle(), &rec, "no ffmpeg");
@@ -801,7 +801,7 @@ fn stopping_a_queued_download_cancels_it_and_a_finished_one_keeps_its_file() {
     stop_one(&handle, "gone").unwrap();
 
     let a = download(&app, "a").unwrap();
-    assert_eq!(a.status, DownloadStatus::Cancelled);
+    assert_eq!(a.status, DownloadStatus::Canceled);
     assert!(a.finished_at.is_some());
     assert_eq!(download(&app, "b"), Some(finished("b", &file)));
     assert!(file.exists());

@@ -299,7 +299,7 @@ describe("CategoryManager categories", () => {
 		expect(screen.queryByRole("button", { name: "Save name" })).toBeNull();
 	});
 
-	it("leaves the name alone when it's unchanged, blank or cancelled", async () => {
+	it("leaves the name alone when it's unchanged, blank or canceled", async () => {
 		await renderManager();
 		const rename = () =>
 			fireEvent.click(within(card("Family")).getByRole("button", { name: "Rename" }));

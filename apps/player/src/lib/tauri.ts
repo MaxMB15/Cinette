@@ -704,7 +704,7 @@ export type CastUpdate =
 				/** The receiver's id for this media, which a new load changes. */
 				mediaSessionId: number;
 				player: "idle" | "buffering" | "playing" | "paused";
-				idleReason: "finished" | "cancelled" | "interrupted" | "error" | null;
+				idleReason: "finished" | "cancelled" | "canceled" | "interrupted" | "error" | null;
 				position: number;
 				duration: number | null;
 				live: boolean;
@@ -901,6 +901,7 @@ export type RemoteErrorCode =
 	| "expired"
 	| "busy"
 	| "cancelled"
+	| "canceled"
 	| "too_large"
 	| "unknown";
 

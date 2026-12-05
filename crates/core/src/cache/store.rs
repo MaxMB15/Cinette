@@ -2074,7 +2074,7 @@ impl CacheStore {
         Ok(())
     }
 
-    /// Drop any prior failed/cancelled records for a channel before a fresh
+    /// Drop any prior failed/canceled records for a channel before a fresh
     /// enqueue, so a successful retry doesn't leave a stale error behind.
     /// (Active records are left untouched.)
     pub fn delete_terminal_downloads_for_channel(
@@ -2082,7 +2082,7 @@ impl CacheStore {
         channel_id: &str,
     ) -> Result<(), CacheError> {
         self.conn.execute(
-            "DELETE FROM downloads WHERE channel_id = ?1 AND status IN ('failed','cancelled')",
+            "DELETE FROM downloads WHERE channel_id = ?1 AND status IN ('failed','canceled','cancelled')",
             params![channel_id],
         )?;
         Ok(())

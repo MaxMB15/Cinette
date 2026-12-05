@@ -842,7 +842,7 @@ pub async fn load<R: Runtime>(
     // something on this computer, such as its player, just closed its own.
     let freed = old.is_some() || freed_here;
     if let Some((old, commands)) = old {
-        // The receiver ends the old media as cancelled before its stream
+        // The receiver ends the old media as canceled before its stream
         // goes away, rather than fetch from a stream that's gone and give
         // up with an error while the new one starts.
         let _ = commands.send(Command::StopMedia);

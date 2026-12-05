@@ -1197,7 +1197,7 @@ describe("resuming", () => {
 		expect(loadedUrls()).toEqual([ep1.url]);
 	});
 
-	it("plays the episode again when the prompt for the next one is cancelled near its end", async () => {
+	it("plays the episode again when the prompt for the next one is canceled near its end", async () => {
 		remember(saved("series:show:s1e2", 600, 1300));
 		await openItem(ep1, { episodes: [ep1, ep2] });
 		await setMpv({ state: playing(ep1.url, 1297, 1300) });
@@ -1231,7 +1231,7 @@ describe("resuming", () => {
 		expect(loadedUrls()).toEqual([ep1.url, ep2.url]);
 	});
 
-	it("keeps the episode list of what plays when the prompt for another episode is cancelled", async () => {
+	it("keeps the episode list of what plays when the prompt for another episode is canceled", async () => {
 		await openItem(ep1, { episodes: [ep1, ep2] });
 		await setMpv({ state: playing(ep1.url, 300, 1300) });
 		await goToPage("/");
@@ -1695,7 +1695,7 @@ describe("episodes", () => {
 		expect(loadedUrls()).toEqual([ep1.url, ep2.url]);
 	});
 
-	it("asks about the next episode once when its resume prompt is cancelled", async () => {
+	it("asks about the next episode once when its resume prompt is canceled", async () => {
 		remember(saved("series:show:s1e2", 600, 1300));
 		await openItem(ep1, { episodes: [ep1, ep2] });
 		await setMpv({ state: playing(ep1.url, 1296, 1300) });
@@ -2820,7 +2820,7 @@ describe("subtitles", () => {
 		expect(screen.getByRole("button", { name: "Subtitles" })).not.toHaveClass("text-blue-400");
 	});
 
-	it("keeps the subtitles when the resume prompt for another item is cancelled", async () => {
+	it("keeps the subtitles when the resume prompt for another item is canceled", async () => {
 		tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
 		await openItem(lanternKeeper());
 		pickEnglishSubtitles();

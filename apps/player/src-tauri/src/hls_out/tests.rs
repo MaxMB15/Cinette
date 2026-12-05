@@ -288,7 +288,7 @@ async fn a_source_that_isnt_media_is_unreachable() {
 #[tokio::test]
 async fn video_it_cant_copy_fails() {
     let dir = tempfile::tempdir().unwrap();
-    let source = file(&dir, "grey.y4m", &y4m(50));
+    let source = file(&dir, "gray.y4m", &y4m(50));
     assert_eq!(
         start(request(&source)).await.err(),
         Some(HlsError::VideoCodec)
@@ -438,7 +438,7 @@ fn reads_converter_errors() {
         HlsError::Unreachable
     );
     assert_eq!(HlsError::from(RemuxError::Failed), HlsError::Failed);
-    assert_eq!(HlsError::from(RemuxError::Cancelled), HlsError::Failed);
+    assert_eq!(HlsError::from(RemuxError::Canceled), HlsError::Failed);
 }
 
 fn control(started: Duration) -> Control {

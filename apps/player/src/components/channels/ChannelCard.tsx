@@ -148,7 +148,7 @@ const RowCardView = ({
 				)}
 			</div>
 
-			{/* Right: LIVE badge + favourite */}
+			{/* Right: LIVE badge + favorite */}
 			<div className="flex items-center gap-1 px-2 shrink-0">
 				<span className="flex items-center gap-0.5 text-[9px] font-semibold text-red-400 whitespace-nowrap">
 					<span className="h-1.5 w-1.5 rounded-full bg-red-400 animate-pulse" />

@@ -248,7 +248,7 @@ pub fn enqueue_record<R: Runtime>(
         // One lock for choosing the path and saving the record, so two
         // downloads added at once can't choose the same path.
         let cache = app_state.cache.lock().map_err(|e| e.to_string())?;
-        // Clear any prior failed/cancelled attempt for this channel so a retry
+        // Clear any prior failed/canceled attempt for this channel so a retry
         // doesn't leave a duplicate/stale record behind.
         cache
             .delete_terminal_downloads_for_channel(channel_id)
@@ -392,7 +392,7 @@ fn source_url(cache: &CacheStore, rec: &DownloadRecord) -> Result<String, String
 /// and holds up the queue.
 fn fail_to_start<R: Runtime>(app: &AppHandle<R>, rec: &DownloadRecord, err: &str) {
     update_record(app, &rec.id, |r| {
-        // A download the user stopped in the meantime stays cancelled.
+        // A download the user stopped in the meantime stays canceled.
         if matches!(
             r.status,
             DownloadStatus::Queued | DownloadStatus::Downloading
@@ -528,7 +528,7 @@ fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<
     // cleans up after it as after any other stop.
     if matches!(
         current_status(app, &rec.id),
-        Some(DownloadStatus::Cancelled | DownloadStatus::Queued)
+        Some(DownloadStatus::Canceled | DownloadStatus::Queued)
     ) {
         manager.kill(&rec.id);
     }
@@ -607,7 +607,7 @@ fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<
         if !ours && !exiting {
             // A stopped download never runs again, so its partial file goes.
             // The stop deleted it already unless ffmpeg made it afterwards.
-            if current_status(&app, &id) == Some(DownloadStatus::Cancelled) {
+            if current_status(&app, &id) == Some(DownloadStatus::Canceled) {
                 let _ = std::fs::remove_file(format!("{final_path}{PART_SUFFIX}"));
             }
             // The record stays as the stop or the new run left it. Sending it
@@ -626,11 +626,11 @@ fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<
                 r.finished_at = Some(now_secs());
             });
         } else {
-            // A download the user stopped is already Cancelled, and one put
+            // A download the user stopped is already Canceled, and one put
             // back in the queue is Queued. Neither failed.
             let was_stopped = matches!(
                 current_status(&app, &id),
-                Some(DownloadStatus::Cancelled | DownloadStatus::Queued)
+                Some(DownloadStatus::Canceled | DownloadStatus::Queued)
             );
             if !was_stopped {
                 update_record(&app, &id, |r| {
@@ -650,7 +650,7 @@ fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<
     Ok(())
 }
 
-/// Stop a single in-progress or queued download: mark Cancelled, kill the child
+/// Stop a single in-progress or queued download: mark Canceled, kill the child
 /// if running, and delete any partial file. Safe to call on any state.
 pub fn stop_one<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<(), String> {
     // A stopped recording keeps its file, so it has its own stop. When the
@@ -669,10 +669,10 @@ pub fn stop_one<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<(), String> 
         Some(_) => {}
     }
 
-    // Mark cancelled first so the spawn task's exit handler won't flip it to Failed.
+    // Mark canceled first so the spawn task's exit handler won't flip it to Failed.
     update_record(app, id, |r| {
         if r.status == DownloadStatus::Queued || r.status == DownloadStatus::Downloading {
-            r.status = DownloadStatus::Cancelled;
+            r.status = DownloadStatus::Canceled;
             r.finished_at = Some(now_secs());
         }
     });

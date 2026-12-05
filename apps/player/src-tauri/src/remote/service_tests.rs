@@ -2243,7 +2243,7 @@ impl Running {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_send_cancelled_while_it_waits_for_the_cache_never_asks() {
+async fn a_send_canceled_while_it_waits_for_the_cache_never_asks() {
     let (mac, mut tv, _) = mac_controls_tv_with_a_provider().await;
     // Another thread holds the cache, as a refresh would.
     let (locked, release) = (
@@ -2274,13 +2274,13 @@ async fn a_send_cancelled_while_it_waits_for_the_cache_never_asks() {
         .unwrap();
     release_tx.send(()).unwrap();
     holding.join().unwrap();
-    assert_eq!(send.await.unwrap(), Err(json!("Cancelled.")));
+    assert_eq!(send.await.unwrap(), Err(json!("Canceled.")));
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!tv.has_had("remote://consent"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn cancelling_a_waiting_send_takes_the_dialog_down_and_saves_nothing() {
+async fn canceling_a_waiting_send_takes_the_dialog_down_and_saves_nothing() {
     let (mac, mut tv, _) = mac_controls_tv_with_a_provider().await;
     invoke_async(
         &mac,
@@ -2370,7 +2370,7 @@ async fn after_a_denial_the_same_providers_can_be_sent_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_history_send_cancelled_while_it_counts_never_asks() {
+async fn a_history_send_canceled_while_it_counts_never_asks() {
     let (mac, mut tv) = history_pair().await;
     let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
@@ -2397,7 +2397,7 @@ async fn a_history_send_cancelled_while_it_counts_never_asks() {
     };
     let (asked, ()) = tokio::join!(ask, cancel);
     holding.join().unwrap();
-    assert_eq!(asked, Err(json!("Cancelled.")));
+    assert_eq!(asked, Err(json!("Canceled.")));
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!tv.has_had("remote://consent"));
 }
@@ -2734,7 +2734,7 @@ async fn a_link_that_closes_lets_go_of_its_transfer() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn cancelling_while_the_other_device_asks_lets_go_at_once() {
+async fn canceling_while_the_other_device_asks_lets_go_at_once() {
     let (mac, mut tv) = history_pair().await;
     watch(&mac, "xt-mac-movie-8", 1234.0);
     invoke_async(

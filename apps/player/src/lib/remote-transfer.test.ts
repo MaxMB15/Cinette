@@ -117,7 +117,7 @@ describe("refusalText", () => {
 		expect(refusalText("TV", "busy")).toBe(
 			"TV is busy with another request. Try again in a moment."
 		);
-		expect(refusalText("TV", "cancelled")).toBe("It was cancelled.");
+		expect(refusalText("TV", "canceled")).toBe("It was canceled.");
 		expect(refusalText("TV", "unsupported")).toBe(
 			"TV can't take this. It may need a newer Cinette."
 		);

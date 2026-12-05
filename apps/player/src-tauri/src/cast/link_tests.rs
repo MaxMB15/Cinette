@@ -192,7 +192,7 @@ fn every_update_reads_as_the_frontend_expects() {
     assert_eq!(player(PlayerState::Paused), ("paused", None));
     for (reason, text) in [
         (IdleReason::Finished, Some("finished")),
-        (IdleReason::Cancelled, Some("cancelled")),
+        (IdleReason::Canceled, Some("canceled")),
         (IdleReason::Interrupted, Some("interrupted")),
         (IdleReason::Error, Some("error")),
         (IdleReason::None, None),
