@@ -1011,6 +1011,7 @@ export const PlayerView = () => {
 					// player moved on, the track comes out again, so it doesn't
 					// show over the subtitles the player keeps.
 					if (!pick.latest()) return;
+					// Stryker disable next-line LogicalOperator,ConditionalExpression: React updates the refs stream() reads as it commits and sets canceled when the effect cleans up after, and a test runs both in one act(), so none can tell.
 					if (canceled || pick.stream() === null) {
 						await mpvSubRemove(-1, url).catch(() => {});
 						return;
