@@ -92,7 +92,7 @@ export const SubtitlePicker = ({
 	// ── Local UI state ──────────────────────────────────────────────────────
 	const [loading, setLoading] = useState(true);
 	const [result, setResult] = useState<SubtitleSearchResult | null>(null);
-	// Initialise selectedFileId from the prop so checkmark is correct on reopen
+	// Initialize selectedFileId from the prop so checkmark is correct on reopen
 	const [selectedFileId, setSelectedFileId] = useState<number | null>(currentSelectedId);
 	const [downloadingId, setDownloadingId] = useState<number | null>(null);
 	const [error, setError] = useState<string | null>(null);

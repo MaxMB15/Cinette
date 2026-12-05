@@ -362,3 +362,14 @@ fn a_rename_and_its_feature_on_the_wire() {
         Feature::Rename
     );
 }
+
+#[test]
+fn cancellation_spellings_read_with_legacy_output() {
+    for spelling in ["cancelled", "canceled"] {
+        let text = format!("\"{spelling}\"");
+        assert_eq!(serde_json::from_str::<CloseReason>(&text).unwrap(), CloseReason::Canceled);
+        assert_eq!(serde_json::from_str::<ErrorCode>(&text).unwrap(), ErrorCode::Canceled);
+    }
+    assert_eq!(serde_json::to_string(&CloseReason::Canceled).unwrap(), "\"cancelled\"");
+    assert_eq!(serde_json::to_string(&ErrorCode::Canceled).unwrap(), "\"cancelled\"");
+}

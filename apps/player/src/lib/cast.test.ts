@@ -66,7 +66,7 @@ describe("castStatus", () => {
 });
 
 describe("castEntries", () => {
-	it("checks each receiver until its route is known, and greys out one that's gone", () => {
+	it("checks each receiver until its route is known, and grays out one that's gone", () => {
 		const statuses = new Map([["cast:a", { via: "direct" as const }]]);
 		expect(
 			castEntries(

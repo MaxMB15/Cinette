@@ -87,7 +87,7 @@ struct CinetteRemux {
   double last_time;
   int64_t segment_bytes;
 
-  atomic_int cancelled;
+  atomic_int canceled;
   cinette_remux_write_fn write;
   cinette_remux_cut_fn cut;
   void *ctx;
@@ -95,12 +95,12 @@ struct CinetteRemux {
 
 static int interrupted(void *opaque) {
   CinetteRemux *r = opaque;
-  return atomic_load(&r->cancelled);
+  return atomic_load(&r->canceled);
 }
 
 /* What an FFmpeg error means here. */
 static int open_error(const CinetteRemux *r, int err) {
-  if (atomic_load(&r->cancelled)) return CINETTE_REMUX_CANCELLED;
+  if (atomic_load(&r->canceled)) return CINETTE_REMUX_CANCELED;
   if (err == AVERROR_HTTP_UNAUTHORIZED || err == AVERROR_HTTP_FORBIDDEN)
     return CINETTE_REMUX_REFUSED;
   return CINETTE_REMUX_UNREACHABLE;
@@ -154,7 +154,7 @@ int cinette_remux_new(CinetteRemux **out) {
   *out = NULL;
   CinetteRemux *r = calloc(1, sizeof *r);
   if (!r) return CINETTE_REMUX_FAILED;
-  atomic_init(&r->cancelled, 0);
+  atomic_init(&r->canceled, 0);
   r->video_in = -1;
   r->audio_in = -1;
   r->video_out = -1;
@@ -164,7 +164,7 @@ int cinette_remux_new(CinetteRemux **out) {
 }
 
 int cinette_remux_open(CinetteRemux *r, const char *url, double start, const char *user_agent) {
-  if (atomic_load(&r->cancelled)) return CINETTE_REMUX_CANCELLED;
+  if (atomic_load(&r->canceled)) return CINETTE_REMUX_CANCELED;
   if (r->in) return CINETTE_REMUX_FAILED;
   r->in = avformat_alloc_context();
   if (!r->in) return CINETTE_REMUX_FAILED;
@@ -329,7 +329,7 @@ static int cut_segment(CinetteRemux *r, double at) {
   r->segment_start = at;
   r->segment_bytes = 0;
   av_opt_set(r->out->priv_data, "mpegts_flags", "+resend_headers", 0);
-  if (r->cut(r->ctx, duration > 0 ? duration : 0, started)) return CINETTE_REMUX_CANCELLED;
+  if (r->cut(r->ctx, duration > 0 ? duration : 0, started)) return CINETTE_REMUX_CANCELED;
   return CINETTE_REMUX_OK;
 }
 
@@ -526,7 +526,7 @@ static int finish(CinetteRemux *r) {
 
 int cinette_remux_run(CinetteRemux *r) {
   for (;;) {
-    if (atomic_load(&r->cancelled)) return CINETTE_REMUX_CANCELLED;
+    if (atomic_load(&r->canceled)) return CINETTE_REMUX_CANCELED;
     int err = av_read_frame(r->in, r->pkt);
     if (err == AVERROR_EOF) break;
     if (err < 0) return open_error(r, err);
@@ -549,7 +549,7 @@ int cinette_remux_run(CinetteRemux *r) {
   return finish(r);
 }
 
-void cinette_remux_cancel(CinetteRemux *r) { atomic_store(&r->cancelled, 1); }
+void cinette_remux_cancel(CinetteRemux *r) { atomic_store(&r->canceled, 1); }
 
 void cinette_remux_close(CinetteRemux *r) {
   if (!r) return;

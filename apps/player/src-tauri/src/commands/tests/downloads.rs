@@ -96,7 +96,7 @@ async fn a_movie_download_starts_in_the_movies_folder() {
     );
 
     stop_download(app.handle(), id.clone()).await.unwrap();
-    assert_eq!(status(&app, &id), DownloadStatus::Cancelled);
+    assert_eq!(status(&app, &id), DownloadStatus::Canceled);
 }
 
 #[tokio::test]
@@ -201,7 +201,7 @@ async fn a_batch_of_episodes_queues_in_order_and_stops_together() {
 
     stop_downloads(app.handle(), ids.clone()).await.unwrap();
     for id in &ids {
-        assert_eq!(status(&app, id), DownloadStatus::Cancelled);
+        assert_eq!(status(&app, id), DownloadStatus::Canceled);
     }
 }
 

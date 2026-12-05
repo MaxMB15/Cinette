@@ -52,7 +52,7 @@ pub enum CloseReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdleReason {
     Finished,
-    Cancelled,
+    Canceled,
     Interrupted,
     Error,
     /// Idle with no reason given, before anything has loaded.
@@ -449,7 +449,7 @@ impl Session {
                     });
                 }
             }
-            Incoming::LoadCancelled { request_id } if from_app => {
+            Incoming::LoadCanceled { request_id } if from_app => {
                 if self.loading.is_some_and(|(id, _)| id == request_id) {
                     self.loading = None;
                 }
@@ -685,7 +685,7 @@ fn player_state(state: &str, idle_reason: Option<&str>) -> PlayerState {
         "BUFFERING" | "LOADING" => PlayerState::Buffering,
         _ => PlayerState::Idle(match idle_reason {
             Some("FINISHED") => IdleReason::Finished,
-            Some("CANCELLED") => IdleReason::Cancelled,
+            Some("CANCELLED") => IdleReason::Canceled,
             Some("INTERRUPTED") => IdleReason::Interrupted,
             Some("ERROR") => IdleReason::Error,
             _ => IdleReason::None,

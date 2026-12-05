@@ -82,6 +82,7 @@ export const endedText = (name: string, reason: Ended): string | null => {
 		case "shutdown":
 			return `Cinette closed on ${name}.`;
 		case "cancelled":
+		case "canceled":
 			return `${name} took a newer connection from this device in place of this one.`;
 		case "version":
 			return `${name} has a version of Cinette this one can't talk to. Update both.`;

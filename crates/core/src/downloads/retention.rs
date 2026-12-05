@@ -103,7 +103,7 @@ mod tests {
             DownloadStatus::Queued,
             DownloadStatus::Downloading,
             DownloadStatus::Failed,
-            DownloadStatus::Cancelled,
+            DownloadStatus::Canceled,
             DownloadStatus::Scheduled,
             DownloadStatus::Recording,
             DownloadStatus::Missed,

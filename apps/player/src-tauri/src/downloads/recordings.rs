@@ -886,7 +886,7 @@ fn finish<R: Runtime>(app: &AppHandle<R>, id: &str) {
     };
     match ended {
         Ok(Stopped::Ending) => manager::emit_progress(app, id),
-        Ok(Stopped::Cancelled) => return manager::emit_removed(app, id),
+        Ok(Stopped::Canceled) => return manager::emit_removed(app, id),
         Ok(Stopped::Nothing) => return,
         // Stopping ffmpeg matters more than the record.
         Err(e) => tracing::warn!("Could not end a recording: {e}"),
@@ -947,7 +947,7 @@ pub(crate) fn ask_to_stop<R: Runtime>(app: &AppHandle<R>, id: &str) -> bool {
 #[derive(Debug, PartialEq)]
 enum Stopped {
     /// It hadn't started, so it's gone.
-    Cancelled,
+    Canceled,
     /// It's recording and now ends at once.
     Ending,
     /// It isn't scheduled or recording.
@@ -965,7 +965,7 @@ fn end_now(cache: &CacheStore, id: &str, now: i64) -> Result<Stopped, String> {
     match rec.status {
         DownloadStatus::Scheduled => {
             cache.delete_download(id).map_err(|e| e.to_string())?;
-            Ok(Stopped::Cancelled)
+            Ok(Stopped::Canceled)
         }
         DownloadStatus::Recording => {
             rec.end_at = Some(rec.end_at.map_or(now, |end| end.min(now)));
@@ -977,7 +977,7 @@ fn end_now(cache: &CacheStore, id: &str, now: i64) -> Result<Stopped, String> {
 }
 
 /// Stop a recording now and keep what it recorded. One that hasn't started
-/// is cancelled and removed.
+/// is canceled and removed.
 pub fn stop<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<(), String> {
     let stopped = {
         let app_state = app.state::<AppState>();
@@ -985,7 +985,7 @@ pub fn stop<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<(), String> {
         end_now(&cache, id, manager::now_secs())?
     };
     match stopped {
-        Stopped::Cancelled => {
+        Stopped::Canceled => {
             app.state::<Recorder>().tries().remove(id);
             manager::emit_removed(app, id);
         }
@@ -1367,7 +1367,7 @@ mod tests {
         let waiting = schedule(&cache, "xt-1-xt-0", 100, 1_000, None, 50).unwrap();
         assert_eq!(
             end_now(&cache, &waiting.id, 60).unwrap(),
-            Stopped::Cancelled
+            Stopped::Canceled
         );
         assert!(cache.get_download(&waiting.id).unwrap().is_none());
 

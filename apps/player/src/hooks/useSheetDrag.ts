@@ -253,7 +253,7 @@ export const useSheetDrag = ({
 
 	// True when the gesture was a drag, so the tap under the finger should be dropped.
 	const end = useCallback(
-		(cancelled: boolean): boolean => {
+		(canceled: boolean): boolean => {
 			const g = gestureRef.current;
 			const sheet = sheetRef.current;
 			gestureRef.current = null;
@@ -261,7 +261,7 @@ export const useSheetDrag = ({
 			g.unlockScroller();
 			if (g.mode !== "drag") return false;
 			const { expanded, onClose } = latestRef.current;
-			const action = cancelled
+			const action = canceled
 				? "settle"
 				: sheetReleaseAction({
 						offset: g.offset,

@@ -88,7 +88,8 @@ export const refusalText = (name: string, code: RemoteErrorCode): string => {
 		case "busy":
 			return `${name} is busy with another request. Try again in a moment.`;
 		case "cancelled":
-			return "It was cancelled.";
+		case "canceled":
+			return "It was canceled.";
 		case "unsupported":
 			return `${name} can't take this. It may need a newer Cinette.`;
 		case "too_large":

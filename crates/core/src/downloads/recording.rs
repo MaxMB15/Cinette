@@ -714,7 +714,7 @@ mod tests {
         let records = vec![
             first.clone(),
             rec("done", "c1", DownloadStatus::Completed, 1_000, 5_000),
-            rec("cancelled", "c1", DownloadStatus::Cancelled, 900, 6_000),
+            rec("canceled", "c1", DownloadStatus::Canceled, 900, 6_000),
             rec("failed", "c1", DownloadStatus::Failed, 1_000, 7_000),
         ];
         assert_eq!(backstop_secs(&records, &first, &[], 100), 900 + 300);

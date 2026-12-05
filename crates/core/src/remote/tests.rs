@@ -1007,7 +1007,7 @@ fn a_new_session_from_the_same_device_closes_its_old_connection() {
     let key = DeviceKey::generate();
     let a = net.connect_with(key.clone(), "Phone", None);
     let b = net.connect_with(key, "Phone", None);
-    assert_eq!(net.clients[a].closed_reason(), Some(CloseReason::Cancelled));
+    assert_eq!(net.clients[a].closed_reason(), Some(CloseReason::Canceled));
     assert!(net.clients[b].connected());
     assert_eq!(net.target.sessions().len(), 1);
 

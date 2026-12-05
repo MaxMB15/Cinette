@@ -147,7 +147,9 @@ pub enum CloseReason {
     /// No one answered the request in time.
     Expired,
     /// The controller stopped asking, or the request was replaced.
-    Cancelled,
+    // Keep legacy output for peers using the current protocol version.
+    #[serde(rename = "cancelled", alias = "canceled")]
+    Canceled,
     /// The target ended the session.
     Revoked,
     /// The controller left.
@@ -186,7 +188,9 @@ pub enum ErrorCode {
     /// The target is already asking about, or running, another transfer.
     Busy,
     /// Either side stopped a transfer.
-    Cancelled,
+    // Keep legacy output for peers using the current protocol version.
+    #[serde(rename = "cancelled", alias = "canceled")]
+    Canceled,
     /// A transfer is larger than the other side takes.
     TooLarge,
     /// A code from a newer version of Cinette.

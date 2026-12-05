@@ -27,7 +27,7 @@ enum {
   /* Something on this device failed, such as an encoder. */
   CINETTE_REMUX_FAILED = -3,
   /* cinette_remux_cancel stopped it. */
-  CINETTE_REMUX_CANCELLED = -4,
+  CINETTE_REMUX_CANCELED = -4,
 };
 
 enum {
@@ -55,7 +55,7 @@ typedef struct {
   int decodable;
 } CinetteAudioTrack;
 
-/* Makes a converter that hasn't opened anything, so it can be cancelled
+/* Makes a converter that hasn't opened anything, so it can be canceled
  * while it opens. Returns CINETTE_REMUX_OK and sets `*out`, or an error.
  * Free it with cinette_remux_close, whether it opened or not. */
 int cinette_remux_new(CinetteRemux **out);

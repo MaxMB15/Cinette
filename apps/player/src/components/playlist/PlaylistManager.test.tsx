@@ -258,7 +258,7 @@ describe("PlaylistManager actions", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
-	it("keeps the provider when removing is cancelled", () => {
+	it("keeps the provider when removing is canceled", () => {
 		state.providers = [makeProvider()];
 		render(<PlaylistManager />);
 		fireEvent.click(cardButton("Home", "Remove"));

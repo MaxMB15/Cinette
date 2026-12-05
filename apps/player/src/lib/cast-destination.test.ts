@@ -186,7 +186,7 @@ describe("castPlaybackState", () => {
 		expect(status({ media: media({ player: "paused" }) })).toBe("paused");
 		expect(status({ media: media({ player: "buffering" }) })).toBe("buffering");
 		expect(status({ media: media({ player: "idle", idleReason: "finished" }) })).toBe("ended");
-		expect(status({ media: media({ player: "idle", idleReason: "cancelled" }) })).toBe("idle");
+		expect(status({ media: media({ player: "idle", idleReason: "canceled" }) })).toBe("idle");
 		expect(status({})).toBe("idle");
 	});
 

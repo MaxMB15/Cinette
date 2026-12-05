@@ -250,10 +250,10 @@ installs on TVs and phones.
 
 Fire TV's launcher ignores `android:banner` for an app that didn't come from the
 Appstore. It shows the launcher activity's `android:icon` instead, centered in a wide
-tile, so a square icon gets grey on both sides. The Amazon build sets that icon to the
+tile, so a square icon gets gray on both sides. The Amazon build sets that icon to the
 banner, through the `launcherIcon` placeholder in `app/build.gradle.kts`. The Google
 and GitHub builds keep the square icon there, which Google TV's apps row shows. So a
-GitHub APK on a Fire TV gets the grey sides. The launcher
+GitHub APK on a Fire TV gets the gray sides. The launcher
 caches the tile, so a changed one only shows after uninstalling and installing again.
 
 ## Releases

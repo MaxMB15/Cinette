@@ -796,7 +796,7 @@ impl TargetFlow {
         };
         match (self, message) {
             (_, Message::TransferCancel { .. }) => {
-                steps.push(progress(&id, kind, Progress::Failed(ErrorCode::Cancelled)));
+                steps.push(progress(&id, kind, Progress::Failed(ErrorCode::Canceled)));
                 Ok(None)
             }
             (_, Message::TransferError { code, .. }) => {
@@ -1301,7 +1301,7 @@ impl ControllerFlow {
         }
         match (self, message) {
             (_, Message::TransferCancel { .. }) => {
-                out.fail(&id, ErrorCode::Cancelled, false);
+                out.fail(&id, ErrorCode::Canceled, false);
                 None
             }
             (_, Message::TransferError { code, .. }) => {
@@ -1510,7 +1510,7 @@ impl ControllerFlow {
         }
     }
 
-    /// The user cancelled. Tells the target, if it has heard of it. Once
+    /// The user canceled. Tells the target, if it has heard of it. Once
     /// either side has everything and is writing it, it's too late: the
     /// transfer goes on, and its result comes as usual.
     pub fn cancel(self, out: &mut ControllerOut) -> Option<ControllerFlow> {
@@ -1524,14 +1524,14 @@ impl ControllerFlow {
                 // under way any more: no transfer id came, so no other event
                 // will.
                 out.events
-                    .push(ControllerEvent::Refused(ErrorCode::Cancelled));
+                    .push(ControllerEvent::Refused(ErrorCode::Canceled));
             }
             flow => {
                 if let Some(id) = flow.transfer() {
                     out.send.push(Message::TransferCancel {
                         transfer: id.to_string(),
                     });
-                    out.progress(id, Progress::Failed(ErrorCode::Cancelled));
+                    out.progress(id, Progress::Failed(ErrorCode::Canceled));
                 }
             }
         }
@@ -1545,10 +1545,10 @@ impl ControllerFlow {
             return Some(self);
         }
         match self.transfer() {
-            Some(id) => out.progress(id, Progress::Failed(ErrorCode::Cancelled)),
+            Some(id) => out.progress(id, Progress::Failed(ErrorCode::Canceled)),
             None => out
                 .events
-                .push(ControllerEvent::Refused(ErrorCode::Cancelled)),
+                .push(ControllerEvent::Refused(ErrorCode::Canceled)),
         }
         None
     }

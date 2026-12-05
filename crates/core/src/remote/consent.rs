@@ -89,7 +89,7 @@ impl ConsentQueue {
     }
 
     /// Adds a request. A device asking again replaces its earlier request,
-    /// which comes back as cancelled. Refuses a device denied a moment ago,
+    /// which comes back as canceled. Refuses a device denied a moment ago,
     /// any request right after a denial, and any request when the queue is
     /// full.
     pub fn submit(
@@ -119,7 +119,7 @@ impl ConsentQueue {
             .and_then(|i| self.waiting.remove(i))
             .map(|request| Resolved {
                 request,
-                outcome: Outcome::Refused(CloseReason::Cancelled),
+                outcome: Outcome::Refused(CloseReason::Canceled),
             })
             .into_iter()
             .collect();
@@ -202,7 +202,7 @@ impl ConsentQueue {
         let request = self.waiting.remove(i).expect("the index was just found");
         Some(Resolved {
             request,
-            outcome: Outcome::Refused(CloseReason::Cancelled),
+            outcome: Outcome::Refused(CloseReason::Canceled),
         })
     }
 

@@ -282,7 +282,7 @@ export const useMpv = () => {
 	const requestedUrlRef = useRef<string | null>(null);
 	// Sticky last-good position. We need this (rather than `state.position`)
 	// for resume-on-recovery because during a Rust-side retry the polled
-	// position can briefly drop to 0 as the new loadfile is initialising —
+	// position can briefly drop to 0 as the new loadfile is initializing —
 	// capturing the position at the moment of recovery would land us at
 	// 00:00. `lastKnownPositionRef` only ever takes ON forward progress,
 	// so an outage-time recovery sees the pre-outage position.

@@ -48,7 +48,7 @@ pub struct MediaView {
     pub media_session_id: i64,
     /// `idle`, `buffering`, `playing` or `paused`.
     pub player: &'static str,
-    /// Why it's idle: `finished`, `cancelled`, `interrupted` or `error`.
+    /// Why it's idle: `finished`, `canceled`, `interrupted` or `error`.
     pub idle_reason: Option<&'static str>,
     /// Seconds, as of when the status arrived.
     pub position: f64,
@@ -65,7 +65,7 @@ impl From<&MediaState> for MediaView {
                 "idle",
                 match reason {
                     IdleReason::Finished => Some("finished"),
-                    IdleReason::Cancelled => Some("cancelled"),
+                    IdleReason::Canceled => Some("canceled"),
                     IdleReason::Interrupted => Some("interrupted"),
                     IdleReason::Error => Some("error"),
                     IdleReason::None => None,

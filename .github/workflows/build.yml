@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  # Keep a manual run from cancelling, or being cancelled by, a push build.
+  # Keep a manual run from canceling, or being canceled by, a push build.
   group: build-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
   cancel-in-progress: true
 
@@ -223,7 +223,7 @@ jobs:
       # site.yml's deploy can push to gh-pages at the same moment, which rejects
       # the later push and would fail the gate below. Trying again starts from
       # the new branch. The two jobs don't share a concurrency group, because a
-      # cancelled pending job would fail the gate too.
+      # canceled pending job would fail the gate too.
       - name: Wait for the other push
         if: steps.publish.outcome == 'failure'
         run: sleep 30
@@ -563,7 +563,7 @@ jobs:
 
   # ── Overall result ──────────────────────────────────────────────────────
   # One check that sums up the whole run, so a ruleset can require it instead
-  # of each job. A skipped job is fine, but a failed or cancelled one isn't,
+  # of each job. A skipped job is fine, but a failed or canceled one isn't,
   # including detect-changes, whose failure would otherwise skip the builds.
   ci-status:
     if: always()
@@ -585,6 +585,6 @@ jobs:
           set -euo pipefail
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
           if jq -e 'any(.[]; .result == "failure" or .result == "cancelled")' <<< "$NEEDS" > /dev/null; then
-            echo "::error::A job failed or was cancelled."
+            echo "::error::A job failed or was canceled."
             exit 1
           fi

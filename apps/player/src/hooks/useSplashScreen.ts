@@ -94,7 +94,7 @@ export const useSplashScreen = (options: UseSplashScreenOptions): SplashScreenSt
 		// The providers and the update check as they were when loading finished.
 		const { providers: loaded, updateState: updates } = startup.current;
 
-		let cancelled = false;
+		let canceled = false;
 
 		const setStepStatus = (id: string, status: StepStatus, label?: string) => {
 			setSteps((prev) =>
@@ -137,7 +137,7 @@ export const useSplashScreen = (options: UseSplashScreenOptions): SplashScreenSt
 					return true;
 				}
 				const results = await Promise.allSettled(step.ids.map((id) => step.refresh(id)));
-				if (cancelled) return false;
+				if (canceled) return false;
 				const failed = results.filter((r) => r.status === "rejected").length;
 				if (failed === results.length) {
 					setStepStatus(step.id, "error", step.labels.failed);
@@ -208,14 +208,14 @@ export const useSplashScreen = (options: UseSplashScreenOptions): SplashScreenSt
 					),
 				]);
 			} catch {
-				if (cancelled) return;
+				if (canceled) return;
 				setStepStatus("updates", "error", "Unable to check for updates");
 				setAllDone(true);
 				onCompleteRef.current?.(didRefreshProviders);
 				return;
 			}
 
-			if (cancelled) return;
+			if (canceled) return;
 
 			if (foundUpdate) {
 				setStepStatus("updates", "done", `Update available — v${foundUpdate.version}`);
@@ -230,7 +230,7 @@ export const useSplashScreen = (options: UseSplashScreenOptions): SplashScreenSt
 		run().catch((err) => {
 			// A step that throws must still leave the splash with a way out.
 			console.error("[splash] startup steps failed:", err);
-			if (cancelled) return;
+			if (canceled) return;
 			setSteps((prev) =>
 				prev.map((s) =>
 					s.status === "pending" || s.status === "active" ? { ...s, status: "error" } : s
@@ -240,7 +240,7 @@ export const useSplashScreen = (options: UseSplashScreenOptions): SplashScreenSt
 			onCompleteRef.current?.(true);
 		});
 		return () => {
-			cancelled = true;
+			canceled = true;
 		};
 		// The steps run once, with the providers loaded at startup: the other
 		// dependencies are a state that never changes, the context's tracker

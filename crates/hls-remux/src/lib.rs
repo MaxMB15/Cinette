@@ -82,7 +82,7 @@ mod ffi {
 
 const UNREACHABLE: c_int = -1;
 const REFUSED: c_int = -2;
-const CANCELLED: c_int = -4;
+const CANCELED: c_int = -4;
 const AUDIO_COPY: c_int = 0;
 /// The audio stream number that means none.
 const NO_TRACK: c_int = -1;
@@ -96,8 +96,8 @@ pub enum RemuxError {
     Refused,
     /// Something on this device failed, such as an encoder.
     Failed,
-    /// It was cancelled, or the sink asked it to stop.
-    Cancelled,
+    /// It was canceled, or the sink asked it to stop.
+    Canceled,
 }
 
 impl std::fmt::Display for RemuxError {
@@ -106,7 +106,7 @@ impl std::fmt::Display for RemuxError {
             RemuxError::Unreachable => "couldn't reach the stream",
             RemuxError::Refused => "the provider refused the stream",
             RemuxError::Failed => "the converter failed",
-            RemuxError::Cancelled => "the conversion was stopped",
+            RemuxError::Canceled => "the conversion was stopped",
         })
     }
 }
@@ -118,7 +118,7 @@ fn check(code: c_int) -> Result<(), RemuxError> {
         0 => Ok(()),
         UNREACHABLE => Err(RemuxError::Unreachable),
         REFUSED => Err(RemuxError::Refused),
-        CANCELLED => Err(RemuxError::Cancelled),
+        CANCELED => Err(RemuxError::Canceled),
         _ => Err(RemuxError::Failed),
     }
 }
@@ -166,7 +166,7 @@ pub trait Sink {
 }
 
 /// The C handle. Only [`Source::run`] uses it on one thread at a time;
-/// cancelling is an atomic store, which any thread may do.
+/// canceling is an atomic store, which any thread may do.
 struct Handle(NonNull<ffi::CinetteRemux>);
 
 // SAFETY: the C object has no thread affinity. `Source` gives out `&mut`

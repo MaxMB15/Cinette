@@ -271,7 +271,7 @@ export type DownloadStatus =
 	| "downloading"
 	| "completed"
 	| "failed"
-	| "cancelled"
+	| "canceled"
 	| "scheduled"
 	| "recording"
 	| "missed";

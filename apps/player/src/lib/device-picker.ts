@@ -6,7 +6,7 @@
  * each row's line under the name, which rows can be chosen, and the warning
  * before a route that keeps this device busy.
  *
- * Rows that can't be chosen stay listed, greyed out, with the reason.
+ * Rows that can't be chosen stay listed, grayed out, with the reason.
  */
 
 import {

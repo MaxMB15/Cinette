@@ -24,18 +24,18 @@ const useHasOmdbKey = (needed: boolean): boolean | null => {
 	const [hasKey, setHasKey] = useState<boolean | null>(lastKnown);
 	useEffect(() => {
 		if (!needed) return;
-		let cancelled = false;
+		let canceled = false;
 		getOmdbApiKey()
 			.then((key) => {
 				lastKnown = Boolean(key);
-				if (!cancelled) setHasKey(lastKnown);
+				if (!canceled) setHasKey(lastKnown);
 			})
 			// If the store can't be read, act as if a key is set so nothing changes.
 			.catch(() => {
-				if (!cancelled) setHasKey(true);
+				if (!canceled) setHasKey(true);
 			});
 		return () => {
-			cancelled = true;
+			canceled = true;
 		};
 	}, [needed]);
 	return hasKey;
