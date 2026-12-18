@@ -17,6 +17,9 @@ import {
 	Keyboard,
 	Check,
 	AudioLines,
+	ChevronLeft,
+	Ellipsis,
+	ListVideo,
 	type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -32,7 +35,6 @@ import type { SkipIntervals } from "@/lib/player-prefs";
 import { useState, useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { useChanged } from "@/hooks/useChanged";
-import { useLatestRef } from "@/hooks/useLatestRef";
 import { CenterControls } from "./CenterControls";
 import { SkipIcon } from "./SkipIcon";
 
@@ -46,9 +48,10 @@ interface ControlsProps {
 	onPause?: () => void;
 	onStop: () => void;
 	onSeek: (position: number) => void;
-	/** Called with true when a pointer presses the seek bar, and with false
-	 *  when that press ends, even if the bar goes away first. */
-	onSeekPress?: (pressed: boolean) => void;
+	/** Called with true when the controls have to stay up, while a pointer
+	 *  presses the seek bar or the volume or a menu is open, and with false
+	 *  once that's over, even if the controls go away first. */
+	onHold?: (held: boolean) => void;
 	/** Leave out, with `onToggleMute`, where the volume can't be set: there's
 	 *  no volume control then. */
 	onVolumeChange?: (volume: number) => void;
@@ -83,7 +86,8 @@ interface ControlsProps {
 	onSkip?: (seconds: number) => void;
 	/**
 	 * Phones and tablets. Play and pause and the skip buttons move to a row in
-	 * the middle of the video, which leaves the bottom bar room for the rest.
+	 * the middle of the video, and what's used less goes in a More menu, so the
+	 * bottom bar fits on one line.
 	 */
 	touchLayout?: boolean;
 	/**
@@ -94,77 +98,150 @@ interface ControlsProps {
 	hideCenterControls?: boolean;
 }
 
-interface ChoiceMenuProps {
-	open: boolean;
-	onOpenChange: (open: boolean) => void;
+interface ChoiceList {
+	id: "source" | "audio";
 	/** The button's name and the list's heading. */
 	label: string;
 	icon: LucideIcon;
 	choices: { key: string; title: React.ReactNode; detail?: string | null }[];
 	/** The choice in use, which is checked. */
 	current?: string | null;
+	/** The choice in use in a few words, for its row in the More menu. */
+	value?: string;
 	/** Called with a choice other than the one in use. */
 	onPick: (key: string) => void;
 }
 
+interface OpenProps {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+}
+
+const ITEM = "text-white hover:bg-white/10 focus-visible:bg-white/10 pointer-coarse:min-h-11";
+
+/** A button's size on the touch bar, where seven fit on the smallest phone. */
+const TOUCH_BUTTON = "h-11 w-10 min-[360px]:w-11";
+
+/** The choices of a list, with the one in use checked. */
+const Choices = ({ choices, current, onPick }: ChoiceList) =>
+	choices.map(({ key, title, detail }) => {
+		const active = key === current;
+		return (
+			<MenuItem
+				key={key}
+				checked={active}
+				onSelect={() => {
+					if (!active) onPick(key);
+				}}
+				className={cn(ITEM, active && "bg-white/10")}
+			>
+				<span className="w-3.5 shrink-0">
+					{active && <Check className="h-3.5 w-3.5 text-blue-400" />}
+				</span>
+				<span className="min-w-0 flex-1">
+					<span className="block text-xs font-medium pointer-coarse:text-sm">
+						{title}
+					</span>
+					{detail && (
+						<span className="block truncate text-[10px] text-white/50 pointer-coarse:text-xs">
+							{detail}
+						</span>
+					)}
+				</span>
+			</MenuItem>
+		);
+	});
+
 /** A button on the bar that opens a list to pick one of, as the sources. */
-const ChoiceMenu = ({
-	open,
-	onOpenChange,
-	label,
-	icon: Icon,
-	choices,
-	current,
-	onPick,
-}: ChoiceMenuProps) => (
+const ChoiceMenu = ({ list, ...menu }: OpenProps & { list: ChoiceList }) => (
 	<Menu
-		open={open}
-		onOpenChange={onOpenChange}
+		{...menu}
 		trigger={(props) => (
 			<Button
 				{...props}
 				variant="ghost"
 				size="icon"
-				className={cn("text-white hover:bg-white/20", open && "bg-white/20")}
-				aria-label={label}
-				title={label}
+				className={cn("text-white hover:bg-white/20", menu.open && "bg-white/20")}
+				aria-label={list.label}
+				title={list.label}
 			>
-				<Icon className="h-5 w-5" />
+				<list.icon className="h-5 w-5" />
 			</Button>
 		)}
 		className="bottom-full right-0 mb-2 w-60 max-h-72 border border-white/10 bg-black/90 backdrop-blur-xs"
 	>
 		<p className="px-2.5 pt-1.5 pb-1 text-[10px] font-medium uppercase tracking-wide text-white/40">
-			{label}
+			{list.label}
 		</p>
-		{choices.map(({ key, title, detail }) => {
-			const active = key === current;
-			return (
-				<MenuItem
-					key={key}
-					checked={active}
-					onSelect={() => {
-						if (!active) onPick(key);
-					}}
-					className={cn(
-						"text-white hover:bg-white/10 focus-visible:bg-white/10",
-						active && "bg-white/10"
-					)}
-				>
-					<span className="w-3.5 shrink-0">
-						{active && <Check className="h-3.5 w-3.5 text-blue-400" />}
-					</span>
-					<span className="min-w-0 flex-1">
-						<span className="block text-xs font-medium">{title}</span>
-						{detail && (
-							<span className="block truncate text-[10px] text-white/50">
-								{detail}
-							</span>
-						)}
+		<Choices {...list} />
+	</Menu>
+);
+
+interface MoreRow {
+	label: string;
+	icon: LucideIcon;
+	value?: string;
+	onSelect: () => void;
+}
+
+/**
+ * The touch bar's last button, for what's used less. A list, such as the
+ * sources, takes the menu's place when its row is picked.
+ */
+const MoreMenu = ({
+	rows,
+	list,
+	onBack,
+	...menu
+}: OpenProps & {
+	rows: MoreRow[];
+	/** The list that's open instead of the rows. */
+	list?: ChoiceList;
+	onBack: () => void;
+}) => (
+	<Menu
+		{...menu}
+		view={list?.id}
+		trigger={(props) => (
+			<Button
+				{...props}
+				variant="ghost"
+				size="icon"
+				className={cn(
+					TOUCH_BUTTON,
+					"text-white hover:bg-white/20",
+					menu.open && "bg-white/20"
+				)}
+				aria-label="More"
+			>
+				<Ellipsis className="h-5 w-5" />
+			</Button>
+		)}
+		className="bottom-full right-0 mb-2 w-62 max-h-[min(18rem,60dvh)] rounded-2xl border border-border bg-card p-2"
+	>
+		{list ? (
+			<>
+				<MenuItem onSelect={onBack} className={cn(ITEM, "text-sm font-medium")}>
+					<ChevronLeft className="h-5 w-5 text-white/60" aria-hidden />
+					<span>
+						<span className="sr-only">Back from</span> {list.label}
 					</span>
 				</MenuItem>
-			);
-		})}
+				<Choices {...list} />
+			</>
+		) : (
+			rows.map(({ label, icon: Icon, value, onSelect }) => (
+				<MenuItem
+					key={label}
+					onSelect={onSelect}
+					className={cn(ITEM, "min-h-12 gap-3 text-sm font-medium")}
+				>
+					<Icon className="h-5 w-5 shrink-0 text-white/60" aria-hidden />
+					<span className="flex-1">{label}</span>
+					<span className="truncate font-normal text-white/60">{value}</span>
+				</MenuItem>
+			))
+		)}
 	</Menu>
 );
 
@@ -176,7 +253,7 @@ export const Controls = ({
 	onPause,
 	onStop,
 	onSeek,
-	onSeekPress,
+	onHold,
 	onVolumeChange,
 	onToggleMute,
 	onFullscreen,
@@ -215,17 +292,21 @@ export const Controls = ({
 	const [dragPos, setDragPos] = useState<number | null>(null);
 	// The pointer over the seek bar, as a fraction of its width.
 	const [pointerAt, setPointerAt] = useState<number | null>(null);
-	// The source or audio menu, whichever is open.
-	const [openMenu, setOpenMenu] = useState<"source" | "audio" | null>(null);
+	// The menu that's open. On touch layouts the lists open inside More.
+	const [openMenu, setOpenMenu] = useState<"more" | ChoiceList["id"] | null>(null);
+	// The slider a pointer presses.
+	const [pressed, setPressed] = useState<"seek" | "volume" | null>(null);
 	const hasSourceChoice = !!onSelectSource && (sources?.length ?? 0) > 1;
 	const hasAudioChoice = !!onSelectAudio && (audioTracks?.length ?? 0) > 1;
 
 	// Hiding the controls closes the menu with them.
 	if (!visible && openMenu) setOpenMenu(null);
-	const menuProps = (menu: "source" | "audio") => ({
-		open: openMenu === menu,
-		onOpenChange: (open: boolean) => setOpenMenu(open ? menu : null),
-	});
+	const held = openMenu !== null || pressed !== null;
+	useEffect(() => {
+		if (!held || !onHold) return;
+		onHold(true);
+		return () => onHold(false);
+	}, [held, onHold]);
 
 	const hasDuration = state.duration > 0;
 	// A new stream starts from its own position, and a drag that began on the
@@ -237,32 +318,25 @@ export const Controls = ({
 	if (urlChanged || durationChanged) {
 		setDragPos(null);
 		setPointerAt(null);
+		// A press gets no release when its bar goes away, so it ends here.
+		if (!hasDuration) setPressed(null);
 	}
 	useEffect(() => {
 		const press = pressRef.current;
 		if (press) pressRef.current = hasDuration ? { ...press, to: null, dropped: true } : null;
 	}, [state.currentUrl, hasDuration]);
-	// A press gets no release when its bar goes away, alone or with the rest
-	// of the controls, so it ends here.
-	const onSeekPressRef = useLatestRef(onSeekPress);
-	useEffect(
-		() => () => {
-			if (pressRef.current) onSeekPressRef.current?.(false);
-		},
-		[hasDuration, onSeekPressRef]
-	);
 
 	// The slider only passes on a press it follows.
 	const startPress = (e: React.PointerEvent) => {
 		pressRef.current = { pointerId: e.pointerId, to: null, dropped: false };
-		onSeekPress?.(true);
+		setPressed("seek");
 	};
 	const endPress = (e: React.PointerEvent, seek: boolean) => {
 		const press = pressRef.current;
 		if (press?.pointerId !== e.pointerId) return;
 		pressRef.current = null;
 		setDragPos(null);
-		onSeekPress?.(false);
+		setPressed(null);
 		if (seek && press && !press.dropped && press.to !== null) onSeek(press.to);
 	};
 	// The arrow keys move the bar too, and those seek straight away.
@@ -304,6 +378,75 @@ export const Controls = ({
 	const paused = state.isPaused || !state.isPlaying;
 	const skipButtons = skip && onSkip ? { skip, onSkip } : null;
 	const playbackInBar = !touchLayout && !hideCenterControls;
+	const muted = state.volume === 0;
+	const toggleMute = onToggleMute ?? (() => onVolumeChange?.(muted ? 100 : 0));
+	// Only series have the episode buttons, and autoplay is for those.
+	const toggleAutoplay =
+		onAutoplayChange && (onPrevEpisode || onNextEpisode)
+			? () => onAutoplayChange(!autoplay)
+			: undefined;
+
+	const lists: ChoiceList[] = [];
+	if (hasSourceChoice)
+		lists.push({
+			id: "source",
+			label: "Source",
+			icon: Layers,
+			choices: sources!.map((url, idx) => ({
+				key: url,
+				title: (
+					<>
+						Source {idx + 1}
+						{idx === 0 && <span className="text-white/40 font-normal"> (default)</span>}
+					</>
+				),
+				detail: describeSource(url),
+			})),
+			current: currentSource,
+			value: `${Math.max(sources!.indexOf(currentSource ?? ""), 0) + 1} of ${sources!.length}`,
+			onPick: onSelectSource!,
+		});
+	if (hasAudioChoice)
+		lists.push({
+			id: "audio",
+			label: "Audio",
+			icon: AudioLines,
+			choices: audioTracks!.map((track) => ({
+				key: track.id,
+				title: track.label,
+				detail: track.language,
+			})),
+			current: audioId,
+			value: audioTracks!.find((track) => track.id === audioId)?.label,
+			onPick: onSelectAudio!,
+		});
+
+	// The hardware buttons set the volume where there's no slider, so there
+	// the sound is only turned off and on, from the More menu.
+	const soundInMenu = touchLayout && !showVolumeSlider;
+	const moreRows: MoreRow[] = touchLayout
+		? lists.map(({ id, label, icon, value }) => ({
+				label,
+				icon,
+				value,
+				onSelect: () => setOpenMenu(id),
+			}))
+		: [];
+	if (touchLayout && toggleAutoplay)
+		moreRows.push({
+			label: "Autoplay",
+			icon: ListVideo,
+			value: autoplay ? "On" : "Off",
+			onSelect: toggleAutoplay,
+		});
+	if (soundInMenu && onVolumeChange)
+		moreRows.push({
+			label: "Sound",
+			icon: muted ? VolumeX : Volume2,
+			value: muted ? "Off" : "On",
+			onSelect: toggleMute,
+		});
+	const barButton = cn("text-white hover:bg-white/20", touchLayout && TOUCH_BUTTON);
 
 	return (
 		<>
@@ -370,16 +513,21 @@ export const Controls = ({
 					</div>
 				)}
 
-				{/* The controls keep their size. When they don't fit, as on a phone
-				    in portrait, the rest go on to another line, which ends at the
-				    right like the first. */}
-				<div className="flex flex-wrap items-center justify-end gap-2">
+				{/* The controls keep their size. When they don't fit, as in a narrow
+				    window, the rest go on to another line, which ends at the right
+				    like the first. */}
+				<div
+					className={cn(
+						"flex flex-wrap items-center justify-end",
+						!touchLayout && "gap-2"
+					)}
+				>
 					{/* Info button — leftmost */}
 					{onInfo && (
 						<Button
 							variant="ghost"
 							size="icon"
-							className="text-white hover:bg-white/20"
+							className={barButton}
 							onClick={onInfo}
 							aria-label="Channel info"
 						>
@@ -387,7 +535,9 @@ export const Controls = ({
 						</Button>
 					)}
 
-					{onInfo && <div className="w-px h-4 bg-white/20 mx-0.5 shrink-0" />}
+					{onInfo && !touchLayout && (
+						<div className="w-px h-4 bg-white/20 mx-0.5 shrink-0" />
+					)}
 
 					{/* Playback controls. The touch layout has them in the middle of the
 					    video, and neither layout shows them while the stream can't play. */}
@@ -396,7 +546,7 @@ export const Controls = ({
 							variant="ghost"
 							size="icon"
 							onClick={() => skipButtons.onSkip(-skipButtons.skip.back)}
-							className="text-white hover:bg-white/20"
+							className={barButton}
 							aria-label={`Skip back ${skipButtons.skip.back} seconds`}
 							title={`Skip back ${skipButtons.skip.back} seconds`}
 						>
@@ -415,7 +565,7 @@ export const Controls = ({
 								variant="ghost"
 								size="icon"
 								onClick={onPlay}
-								className="text-white hover:bg-white/20"
+								className={barButton}
 								aria-label="Play"
 							>
 								<Play className="h-5 w-5" />
@@ -426,7 +576,7 @@ export const Controls = ({
 									variant="ghost"
 									size="icon"
 									onClick={onPause}
-									className="text-white hover:bg-white/20"
+									className={barButton}
 									aria-label="Pause"
 								>
 									<Pause className="h-5 w-5" />
@@ -439,7 +589,7 @@ export const Controls = ({
 							variant="ghost"
 							size="icon"
 							onClick={() => skipButtons.onSkip(skipButtons.skip.forward)}
-							className="text-white hover:bg-white/20"
+							className={barButton}
 							aria-label={`Skip forward ${skipButtons.skip.forward} seconds`}
 							title={`Skip forward ${skipButtons.skip.forward} seconds`}
 						>
@@ -456,26 +606,23 @@ export const Controls = ({
 						variant="ghost"
 						size="icon"
 						onClick={onStop}
-						className="text-white hover:bg-white/20"
+						className={barButton}
 						aria-label="Stop"
 					>
 						<Square className="h-4 w-4" />
 					</Button>
 
 					{/* Volume */}
-					{onVolumeChange && (
+					{onVolumeChange && !soundInMenu && (
 						<div className="flex items-center gap-2 ml-2">
 							<Button
 								variant="ghost"
 								size="icon"
-								onClick={
-									onToggleMute ??
-									(() => onVolumeChange(state.volume > 0 ? 0 : 100))
-								}
-								className="text-white hover:bg-white/20"
-								aria-label={state.volume === 0 ? "Unmute" : "Mute"}
+								onClick={toggleMute}
+								className={barButton}
+								aria-label={muted ? "Unmute" : "Mute"}
 							>
-								{state.volume === 0 ? (
+								{muted ? (
 									<VolumeX className="h-5 w-5" />
 								) : (
 									<Volume2 className="h-5 w-5" />
@@ -489,6 +636,10 @@ export const Controls = ({
 										max={maxVolume}
 										step={1}
 										onValueChange={onVolumeChange}
+										onPointerDown={() => setPressed("volume")}
+										onPointerUp={() => setPressed(null)}
+										// A cancelled touch sends no pointerup.
+										onLostPointerCapture={() => setPressed(null)}
 										onKeyDown={leaveSliderKeysToPlayer}
 										aria-label="Volume"
 										aria-valuetext={`${state.volume}%`}
@@ -505,7 +656,7 @@ export const Controls = ({
 						<Button
 							variant="ghost"
 							size="icon"
-							className="text-white hover:bg-white/20"
+							className={barButton}
 							onClick={onPrevEpisode}
 							aria-label="Previous episode"
 						>
@@ -517,7 +668,7 @@ export const Controls = ({
 						<Button
 							variant="ghost"
 							size="icon"
-							className="text-white hover:bg-white/20"
+							className={barButton}
 							onClick={onNextEpisode}
 							aria-label="Next episode"
 						>
@@ -525,87 +676,53 @@ export const Controls = ({
 						</Button>
 					)}
 
-					{/* Autoplay toggle — only shown for series (when episode nav is available) */}
-					{onAutoplayChange !== undefined &&
-						(onPrevEpisode !== undefined || onNextEpisode !== undefined) && (
-							<button
-								onClick={() => onAutoplayChange(!autoplay)}
-								aria-label={autoplay ? "Autoplay on" : "Autoplay off"}
-								className="flex items-center gap-1.5 px-1.5 py-1 rounded hover:bg-white/10 transition-colors"
+					{/* Autoplay toggle, only shown for series. */}
+					{toggleAutoplay && !touchLayout && (
+						<button
+							onClick={toggleAutoplay}
+							aria-label={autoplay ? "Autoplay on" : "Autoplay off"}
+							className="flex items-center gap-1.5 px-1.5 py-1 rounded hover:bg-white/10 transition-colors"
+						>
+							<span
+								className={cn(
+									"text-[10px] font-medium uppercase tracking-wide",
+									autoplay ? "text-white/70" : "text-white/30"
+								)}
 							>
-								<span
-									className={cn(
-										"text-[10px] font-medium uppercase tracking-wide",
-										autoplay ? "text-white/70" : "text-white/30"
-									)}
-								>
-									Auto
-								</span>
-								{/* Pill toggle */}
+								Auto
+							</span>
+							{/* Pill toggle */}
+							<div
+								className={cn(
+									"relative w-7 h-3.5 rounded-full transition-colors duration-200",
+									autoplay ? "bg-blue-500" : "bg-white/20"
+								)}
+							>
 								<div
 									className={cn(
-										"relative w-7 h-3.5 rounded-full transition-colors duration-200",
-										autoplay ? "bg-blue-500" : "bg-white/20"
+										"absolute top-0.5 w-2.5 h-2.5 rounded-full bg-white shadow-sm transition-transform duration-200",
+										autoplay ? "translate-x-[14px]" : "translate-x-0.5"
 									)}
-								>
-									<div
-										className={cn(
-											"absolute top-0.5 w-2.5 h-2.5 rounded-full bg-white shadow-sm transition-transform duration-200",
-											autoplay ? "translate-x-[14px]" : "translate-x-0.5"
-										)}
-									/>
-								</div>
-							</button>
-						)}
-
-					{hasSourceChoice && (
-						<ChoiceMenu
-							{...menuProps("source")}
-							label="Source"
-							icon={Layers}
-							choices={sources!.map((url, idx) => ({
-								key: url,
-								title: (
-									<>
-										Source {idx + 1}
-										{idx === 0 && (
-											<span className="text-white/40 font-normal">
-												{" "}
-												(default)
-											</span>
-										)}
-									</>
-								),
-								detail: describeSource(url),
-							}))}
-							current={currentSource}
-							onPick={onSelectSource!}
-						/>
+								/>
+							</div>
+						</button>
 					)}
 
-					{hasAudioChoice && (
-						<ChoiceMenu
-							{...menuProps("audio")}
-							label="Audio"
-							icon={AudioLines}
-							choices={audioTracks!.map((track) => ({
-								key: track.id,
-								title: track.label,
-								detail: track.language,
-							}))}
-							current={audioId}
-							onPick={onSelectAudio!}
-						/>
-					)}
+					{!touchLayout &&
+						lists.map((list) => (
+							<ChoiceMenu
+								key={list.id}
+								list={list}
+								open={openMenu === list.id}
+								onOpenChange={(open) => setOpenMenu(open ? list.id : null)}
+							/>
+						))}
 
 					{onSubtitles && (
 						<Button
 							variant="ghost"
 							size="icon"
-							className={cn(
-								"text-white hover:bg-white/20",
-								hasSubtitles && "text-blue-400"
-							)}
+							className={cn(barButton, hasSubtitles && "text-blue-400")}
 							onClick={onSubtitles}
 							aria-label="Subtitles"
 						>
@@ -625,7 +742,7 @@ export const Controls = ({
 						<Button
 							variant="ghost"
 							size="icon"
-							className="text-white hover:bg-white/20"
+							className={barButton}
 							onClick={onShortcuts}
 							aria-label="Keyboard shortcuts"
 							title="Keyboard shortcuts (?)"
@@ -638,7 +755,7 @@ export const Controls = ({
 						<Button
 							variant="ghost"
 							size="icon"
-							className="text-white hover:bg-white/20"
+							className={barButton}
 							onClick={onFullscreen}
 							aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
 						>
@@ -648,6 +765,16 @@ export const Controls = ({
 								<Maximize className="h-5 w-5" />
 							)}
 						</Button>
+					)}
+
+					{moreRows.length > 0 && (
+						<MoreMenu
+							rows={moreRows}
+							list={lists.find((list) => list.id === openMenu)}
+							open={openMenu !== null}
+							onOpenChange={(open) => setOpenMenu(open ? "more" : null)}
+							onBack={() => setOpenMenu("more")}
+						/>
 					)}
 				</div>
 			</div>

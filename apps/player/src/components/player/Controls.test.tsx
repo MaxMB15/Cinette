@@ -437,10 +437,141 @@ describe("Controls audio menu", () => {
 	});
 });
 
+describe("Controls More menu on touch layouts", () => {
+	afterEach(cleanup);
+
+	const sources = ["http://main.example.com/a.m3u8", "http://backup.example.com/a.ts"];
+	const audioTracks = [
+		{ id: "a1", label: "English 5.1", language: "eng" },
+		{ id: "a2", label: "Commentary" },
+	];
+	const renderTouch = (overrides: Partial<ControlsProps> = {}) =>
+		renderControls({ touchLayout: true, showVolumeSlider: false, ...overrides });
+	const more = () => screen.getByRole("button", { name: "More" });
+	const row = (name: RegExp) => screen.getByRole("menuitem", { name });
+	const rows = () => screen.getAllByRole("menuitem").map((item) => item.textContent);
+
+	it("keeps what's used most on the bar and puts the rest in More", () => {
+		const view = renderTouch({
+			onInfo: noop,
+			onSubtitles: noop,
+			sources,
+			currentSource: sources[1],
+			onSelectSource: noop,
+			audioTracks,
+			audioId: "a1",
+			onSelectAudio: noop,
+			autoplay: true,
+			onAutoplayChange: noop,
+		});
+		const bar = [...view.container.lastElementChild!.querySelectorAll("button")];
+		expect(bar.map((b) => b.getAttribute("aria-label"))).toEqual([
+			"Channel info",
+			"Stop",
+			"Previous episode",
+			"Next episode",
+			"Subtitles",
+			"More",
+		]);
+		fireEvent.click(more());
+		expect(rows()).toEqual(["Source2 of 2", "AudioEnglish 5.1", "AutoplayOn", "SoundOn"]);
+	});
+
+	it("leaves out More when there's nothing to put in it, and on desktop", () => {
+		const view = renderTouch({ onVolumeChange: undefined });
+		expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+		view.rerender({ touchLayout: false, onVolumeChange: noop });
+		expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+	});
+
+	it("counts the first source as playing until it's known which one is", () => {
+		renderTouch({ sources, currentSource: null, onSelectSource: noop });
+		fireEvent.click(more());
+		expect(row(/^Source/)).toHaveTextContent("1 of 2");
+	});
+
+	it("opens a list in the menu's place, and goes back from it", () => {
+		renderTouch({ sources, currentSource: sources[1], onSelectSource: noop });
+		fireEvent.click(more());
+		expect(row(/^Source/)).toHaveFocus();
+		fireEvent.click(row(/^Source/));
+		expect(screen.getAllByRole("menu")).toHaveLength(1);
+		// The focus goes on to the source that's playing.
+		expect(screen.getByRole("menuitemradio", { name: /^Source 2/ })).toHaveFocus();
+		fireEvent.click(row(/^Back from Source$/));
+		expect(rows()).toEqual(["Source2 of 2", "SoundOn"]);
+		expect(row(/^Source/)).toHaveFocus();
+	});
+
+	it("switches from a list and closes the menu", () => {
+		const onSelectAudio = vi.fn();
+		renderTouch({ audioTracks, audioId: "a1", onSelectAudio });
+		fireEvent.click(more());
+		fireEvent.click(row(/^Audio/));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /^Commentary/ }));
+		expect(onSelectAudio).toHaveBeenCalledExactlyOnceWith("a2");
+		expect(screen.queryByRole("menu")).toBeNull();
+		// It opens on the rows again.
+		fireEvent.click(more());
+		expect(row(/^Audio/)).toBeInTheDocument();
+	});
+
+	it("goes back to the rows when the open list goes away", () => {
+		const view = renderTouch({ audioTracks, audioId: "a1", onSelectAudio: noop });
+		fireEvent.click(more());
+		fireEvent.click(row(/^Audio/));
+		view.rerender({ audioTracks: [] });
+		expect(rows()).toEqual(["SoundOn"]);
+	});
+
+	it("turns autoplay on and off, for series only", () => {
+		const onAutoplayChange = vi.fn();
+		const view = renderTouch({ autoplay: false, onAutoplayChange });
+		fireEvent.click(more());
+		expect(row(/^Autoplay/)).toHaveTextContent("Off");
+		fireEvent.click(row(/^Autoplay/));
+		expect(onAutoplayChange).toHaveBeenCalledExactlyOnceWith(true);
+		view.rerender({ onPrevEpisode: undefined, onNextEpisode: undefined });
+		fireEvent.click(more());
+		expect(rows()).toEqual(["SoundOn"]);
+	});
+
+	it("turns the sound off and on", () => {
+		const onToggleMute = vi.fn();
+		const view = renderTouch({ onToggleMute });
+		fireEvent.click(more());
+		fireEvent.click(row(/^Sound/));
+		expect(onToggleMute).toHaveBeenCalledTimes(1);
+		view.rerender({ state: { ...playing, volume: 0 } });
+		fireEvent.click(more());
+		expect(row(/^Sound/)).toHaveTextContent("Off");
+	});
+
+	it("keeps the volume on the bar where it has a slider, as for a TV", () => {
+		renderTouch({ showVolumeSlider: true });
+		expect(screen.getByRole("button", { name: "Mute" })).toBeInTheDocument();
+		expect(screen.getByRole("slider", { name: "Volume" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+	});
+});
+
+describe("Controls that have to stay up", () => {
+	afterEach(cleanup);
+
+	it("says so while a menu is open", () => {
+		const onHold = vi.fn();
+		renderControls({ touchLayout: true, showVolumeSlider: false, onHold });
+		fireEvent.click(screen.getByRole("button", { name: "More" }));
+		expect(onHold.mock.calls).toEqual([[true]]);
+		fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+		expect(onHold.mock.calls).toEqual([[true], [false]]);
+	});
+});
+
 describe("Controls seek bar", () => {
 	const renderSeekBar = (
 		overrides: Partial<PlayerState> = {},
-		onSeekPress?: (pressed: boolean) => void
+		onHold?: (pressed: boolean) => void
 	) => {
 		const onSeek = vi.fn();
 		const onVolumeChange = vi.fn();
@@ -452,7 +583,7 @@ describe("Controls seek bar", () => {
 				onPause={noop}
 				onStop={noop}
 				onSeek={onSeek}
-				onSeekPress={onSeekPress}
+				onHold={onHold}
 				onVolumeChange={onVolumeChange}
 			/>
 		);
@@ -944,34 +1075,48 @@ describe("Controls seek bar", () => {
 		});
 
 		it("says when a press starts and when it's let go or cancelled", () => {
-			const onSeekPress = vi.fn();
-			const bar = renderSeekBar({}, onSeekPress);
+			const onHold = vi.fn();
+			const bar = renderSeekBar({}, onHold);
 			withWidth(bar.root());
 			press(bar.track(), { clientX: 500 });
-			expect(onSeekPress.mock.calls).toEqual([[true]]);
+			expect(onHold.mock.calls).toEqual([[true]]);
 			fireEvent.pointerMove(bar.track(), { pointerId: 1, clientX: 750 });
 			release(bar.track(), { clientX: 750 });
-			expect(onSeekPress.mock.calls).toEqual([[true], [false]]);
+			expect(onHold.mock.calls).toEqual([[true], [false]]);
 
 			press(bar.track(), { pointerType: "touch", clientX: 500 });
 			fireEvent.pointerCancel(bar.track(), { pointerId: 1, pointerType: "touch" });
-			expect(onSeekPress.mock.calls).toEqual([[true], [false], [true], [false]]);
+			expect(onHold.mock.calls).toEqual([[true], [false], [true], [false]]);
+		});
+
+		it("says when the volume is pressed and when it's let go or cancelled", () => {
+			const onHold = vi.fn();
+			renderSeekBar({}, onHold);
+			const volume = screen.getByRole("slider", { name: "Volume" });
+			press(volume);
+			expect(onHold.mock.calls).toEqual([[true]]);
+			release(volume);
+			expect(onHold.mock.calls).toEqual([[true], [false]]);
+
+			press(volume, { pointerType: "touch" });
+			fireEvent.lostPointerCapture(volume, { pointerId: 1 });
+			expect(onHold.mock.calls).toEqual([[true], [false], [true], [false]]);
 		});
 
 		it("ends a press when the bar goes away under it", () => {
-			const onSeekPress = vi.fn();
-			const bar = renderSeekBar({}, onSeekPress);
+			const onHold = vi.fn();
+			const bar = renderSeekBar({}, onHold);
 			press(bar.track(), { clientX: 500 });
 			bar.rerender({ duration: 0 });
-			expect(onSeekPress.mock.calls).toEqual([[true], [false]]);
+			expect(onHold.mock.calls).toEqual([[true], [false]]);
 			// Nothing pressed the bar that comes back, so nothing ends.
 			bar.rerender({ duration: 1800 });
-			expect(onSeekPress).toHaveBeenCalledTimes(2);
+			expect(onHold).toHaveBeenCalledTimes(2);
 
 			// The whole bar goes away when the player stops showing it.
 			press(bar.track(), { clientX: 500 });
 			bar.unmount();
-			expect(onSeekPress.mock.calls).toEqual([[true], [false], [true], [false]]);
+			expect(onHold.mock.calls).toEqual([[true], [false], [true], [false]]);
 		});
 	});
 
