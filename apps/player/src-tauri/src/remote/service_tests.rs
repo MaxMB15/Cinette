@@ -2443,6 +2443,48 @@ async fn the_library_is_read_while_the_user_decides() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_downloads_episodes_reach_every_controller() {
+    let running = Running::start(|_| {}).await;
+    let mut phone = connected(&running).await;
+    let episode = |id: &str| {
+        json!({ "id": id, "name": "The Show S01E01", "url": "http://127.0.0.1:9/1.mkv",
+                "logoUrl": null, "groupTitle": "", "tvgId": null, "tvgName": null,
+                "isFavorite": false, "contentType": "series", "sources": [] })
+    };
+    let about = |args: Value| {
+        let mut all = json!({ "seriesChannelId": "s1", "seriesTitle": "The Show" });
+        all.as_object_mut()
+            .unwrap()
+            .extend(args.as_object().unwrap().clone());
+        all
+    };
+    running
+        .invoke(
+            "enqueue_episode_download",
+            about(json!({ "episode": episode("e1") })),
+        )
+        .unwrap();
+    running
+        .invoke(
+            "enqueue_episodes_batch",
+            about(json!({ "episodes": [episode("e2"), episode("e3")] })),
+        )
+        .unwrap();
+    let mut changes = Vec::new();
+    phone
+        .wait_for(|e| {
+            if let Event::LibraryChanged(change) = e {
+                changes.push(change.clone());
+            }
+            (changes.len() == 2).then_some(())
+        })
+        .await;
+    assert_eq!(changes, [LibraryChange::Channels, LibraryChange::Channels]);
+    let channels = ask_library(&mut phone, LibraryCall::Channels).await;
+    assert_eq!(channels.as_array().unwrap().len(), 3);
+}
+
 /// Waits until `running` asked the system exactly `asked`, in order.
 async fn until_kept(running: &Running, asked: &[bool]) {
     let deadline = tokio::time::Instant::now() + WAIT;
