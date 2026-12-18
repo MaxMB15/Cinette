@@ -2222,6 +2222,8 @@ export const PlayerView = () => {
 					</div>
 				)}
 				{!remote &&
+					!activeChannel &&
+					!pendingResume &&
 					!mpv.error &&
 					!mpv.opening &&
 					!mpv.state.currentUrl &&

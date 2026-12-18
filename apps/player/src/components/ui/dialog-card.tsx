@@ -51,7 +51,8 @@ interface DialogCardProps {
 	buttons: ReactNode;
 	/** Beside the buttons, or under them on a phone. */
 	note?: ReactNode;
-	/** Lets the title take the focus, so no button has it at first. */
+	/** Lets the title take the focus, so no button has it at first, and no
+	 *  field, which would bring up a phone's keyboard. */
 	focusTitle?: boolean;
 	/** Keeps the keys pressed in it from the components that render it, such
 	 *  as the player, which React passes them on to. Not for a TV, whose
@@ -95,7 +96,7 @@ export const DialogCard = ({
 			labelledBy={titleId}
 			// The player in full screen sits at z-9999.
 			overlayClassName={cn(
-				"z-10000 items-end p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:items-center sm:p-4",
+				"z-10000 items-end p-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:items-center sm:px-4",
 				overlayClassName
 			)}
 			className={cn(

@@ -207,6 +207,7 @@ export const ProviderSettingsModal = ({
 			// Closing mid-save would drop a save error, so it stays until it's done.
 			onClose={save.busy ? () => {} : onClose}
 			className="sm:w-[30rem]"
+			focusTitle
 			title="Playlist Settings"
 			text={isXtream ? "Xtream Codes" : "M3U playlist"}
 			buttons={

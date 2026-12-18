@@ -1299,6 +1299,8 @@ describe("resuming", () => {
 		remember(saved(MOVIE_KEY, 1800, 3600));
 		await openItem(lanternKeeper());
 		expect(resumePrompt()).toBeInTheDocument();
+		// Something is picked, so it doesn't ask to pick something.
+		expect(screen.queryByText("Select a channel to start watching")).not.toBeInTheDocument();
 		expect(fakeMpv.actions.load).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole("button", { name: "Resume from 30:00" }));
 		await flush();

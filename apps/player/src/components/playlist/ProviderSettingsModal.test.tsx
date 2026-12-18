@@ -46,10 +46,10 @@ describe("ProviderSettingsModal", () => {
 		cleanup();
 	});
 
-	it("is a dialog named by its title that takes focus", () => {
+	it("is a dialog that starts on its title, since a field would bring up a phone's keyboard", () => {
 		renderModal();
-		const dialog = screen.getByRole("dialog", { name: "Playlist Settings" });
-		expect(dialog.contains(document.activeElement)).toBe(true);
+		expect(screen.getByRole("dialog", { name: "Playlist Settings" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Playlist Settings" })).toHaveFocus();
 	});
 
 	it.each([
