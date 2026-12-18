@@ -20,7 +20,7 @@ use mvp_core::remote::library::{LibraryCall, LibraryChange};
 use mvp_core::remote::message::{CloseReason, Command, ErrorCode, Feature, Hello, VersionedState};
 use mvp_core::remote::target::IDLE_TIMEOUT;
 use mvp_core::remote::transfer::flow::{
-    ControllerEvent, Direction, ProviderName, ProviderSettings,
+    ControllerEvent, Direction, KeyService, ProviderName, ProviderSettings, ServiceKey,
 };
 use mvp_core::remote::transfer::merge::Report;
 use mvp_core::remote::transfer::{Counts, Export, What};
@@ -195,8 +195,12 @@ enum Input {
     Command(Command, oneshot::Sender<Result<u64, LinkError>>),
     Catalog(CatalogQuery, oneshot::Sender<Page>),
     Library(LibraryCall, oneshot::Sender<Result<Vec<u8>, LinkError>>),
-    AskProviders(Vec<ProviderName>, oneshot::Sender<Result<(), AskError>>),
-    SendProviders(String, Vec<ProviderSettings>),
+    AskProviders(
+        Vec<ProviderName>,
+        Vec<KeyService>,
+        oneshot::Sender<Result<(), AskError>>,
+    ),
+    SendProviders(String, Vec<ProviderSettings>, Vec<ServiceKey>),
     CancelTransfer,
     AskHistory(
         Direction,
@@ -258,19 +262,32 @@ impl LinkHandle {
         rx.await.unwrap_or(Err(LinkError::NotConnected))
     }
 
-    /// Asks the target to take these providers. Resolves once the request
-    /// went out; the answer comes through [`LinkHost::transfer`].
-    pub async fn ask_providers(&self, names: Vec<ProviderName>) -> Result<(), AskError> {
+    /// Asks the target to take these providers and the API keys of these
+    /// services. Resolves once the request went out; the answer comes
+    /// through [`LinkHost::transfer`].
+    pub async fn ask_providers(
+        &self,
+        names: Vec<ProviderName>,
+        keys: Vec<KeyService>,
+    ) -> Result<(), AskError> {
         let (tx, rx) = oneshot::channel();
         self.inbox
-            .send(Input::AskProviders(names, tx))
+            .send(Input::AskProviders(names, keys, tx))
             .map_err(|_| AskError::NotConnected)?;
         rx.await.unwrap_or(Err(AskError::NotConnected))
     }
 
-    /// Sends the providers' settings after the target allowed them.
-    pub fn send_providers(&self, grant: String, providers: Vec<ProviderSettings>) {
-        let _ = self.inbox.send(Input::SendProviders(grant, providers));
+    /// Sends the providers' settings and the API keys after the target
+    /// allowed them.
+    pub fn send_providers(
+        &self,
+        grant: String,
+        providers: Vec<ProviderSettings>,
+        keys: Vec<ServiceKey>,
+    ) {
+        let _ = self
+            .inbox
+            .send(Input::SendProviders(grant, providers, keys));
     }
 
     /// Stops the transfer asked for or running. Nothing is written.
@@ -878,15 +895,15 @@ async fn connection(
                         let _ = reply.send(Err(LinkError::NotConnected));
                     }
                 },
-                Some(Input::AskProviders(names, reply)) => {
-                    let asked = controller.ask_providers(names, (config.clock)()).map(|bytes| {
+                Some(Input::AskProviders(names, keys, reply)) => {
+                    let asked = controller.ask_providers(names, keys, (config.clock)()).map(|bytes| {
                         let _ = writer.send(bytes);
                         last_sent = (config.clock)();
                     });
                     let _ = reply.send(asked);
                 }
-                Some(Input::SendProviders(grant, providers)) => {
-                    let out = controller.send_providers(&grant, providers, (config.clock)());
+                Some(Input::SendProviders(grant, providers, keys)) => {
+                    let out = controller.send_providers(&grant, providers, keys, (config.clock)());
                     pass_on(out, &writer, &mut last_sent, config, host, link, device);
                 }
                 Some(Input::AskHistory(direction, what, counts, reply)) => {

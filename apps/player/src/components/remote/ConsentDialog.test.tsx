@@ -158,6 +158,23 @@ describe("ConsentDialog", () => {
 		expect(remoteAnswerConsent).toHaveBeenCalledWith(4, "deny");
 	});
 
+	it("names the services whose keys come and the one this device would lose", async () => {
+		await shown();
+		ask(4, 30_000, {
+			kind: "providers",
+			providers: [],
+			keys: [
+				{ service: "omdb", replaces: true },
+				{ service: "gemini", replaces: false },
+			],
+		});
+		const dialog = screen.getByRole("dialog", {
+			name: "Max's iPhone is sending you 2 API keys",
+		});
+		expect(dialog).toHaveTextContent("OMDb API key, in place of the one saved here");
+		expect(dialog).toHaveTextContent("Gemini API key");
+	});
+
 	it("scrolls a long list inside the dialog, so Deny and Allow stay on screen", async () => {
 		const providers = Array.from({ length: 40 }, (_, i) => ({
 			name: `Provider ${i}`,

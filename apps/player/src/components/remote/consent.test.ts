@@ -71,6 +71,36 @@ describe("consentText", () => {
 		]);
 	});
 
+	it("names the services whose keys come, and says which keys they replace", () => {
+		const keys: RemoteAsked = {
+			kind: "providers",
+			providers: [],
+			keys: [{ service: "omdb", replaces: true }],
+		};
+		expect(consentText("mac", keys)).toMatchObject({
+			title: "is sending you an API key",
+			text: "Add it only if your Mac shows the same code.",
+			allow: "Add it",
+			deny: "Don't add it",
+		});
+		expect(points("mac", keys)).toEqual(["OMDb API key, in place of the one saved here"]);
+
+		const both: RemoteAsked = {
+			kind: "providers",
+			providers: [{ name: "Home", kind: "xtream" }],
+			keys: [{ service: "openSubtitles", replaces: false }],
+		};
+		expect(consentText("mac", both)).toMatchObject({
+			title: "is sending you a provider and an API key",
+			allow: "Add them",
+		});
+		expect(points("mac", both)).toEqual([
+			"Home, Xtream Codes",
+			"OpenSubtitles API key",
+			"(Its login comes along, so this Mac can play it by itself)",
+		]);
+	});
+
 	it("says which way history goes, with counts when it has them", () => {
 		const send: RemoteAsked = {
 			kind: "history",

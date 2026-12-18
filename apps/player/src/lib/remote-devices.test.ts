@@ -12,7 +12,6 @@ import {
 	localNetworkDenied,
 	endedText,
 	fitName,
-	formatCode,
 	isTv,
 	MAX_NAME_BYTES,
 	secondsLeft,
@@ -144,17 +143,6 @@ describe("secondsLeft", () => {
 		expect(secondsLeft(30_000, 29_999)).toBe(1);
 		expect(secondsLeft(30_000, 30_000)).toBe(0);
 		expect(secondsLeft(30_000, 45_000)).toBe(0);
-	});
-});
-
-describe("formatCode", () => {
-	it("splits six digits into two groups", () => {
-		expect(formatCode("042917")).toBe("042 917");
-	});
-
-	it("leaves anything else as it is", () => {
-		expect(formatCode("12345")).toBe("12345");
-		expect(formatCode("1234567")).toBe("1234567");
 	});
 });
 

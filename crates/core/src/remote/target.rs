@@ -46,7 +46,9 @@ use super::message::{
 };
 use super::sessions::{Session, Sessions};
 use super::settings::{self, ControlMode, Decision, RemoteSettings};
-use super::transfer::flow::{Asked, Progress, ProviderResult, ProviderSettings, Step, TargetFlow};
+use super::transfer::flow::{
+    Asked, Progress, ProviderSettings, Saved, ServiceKey, Step, TargetFlow,
+};
 use super::transfer::merge::Report;
 use super::transfer::refs::Salt;
 use super::transfer::{Export, What};
@@ -148,15 +150,16 @@ pub enum Action {
         salt: Salt,
         export: Box<Export>,
     },
-    /// A controller sent providers the user allowed: save them as this
-    /// device's own, and call [`Target::providers_saved`]. They hold logins:
-    /// never log them, and drop them once saved.
+    /// A controller sent providers and API keys the user allowed: save them
+    /// as this device's own, and call [`Target::providers_saved`]. They hold
+    /// logins and keys: never log them, and drop them once saved.
     SaveProviders {
         conn: ConnId,
         grant: String,
         /// The sending device's name, for a provider whose name is taken.
         from: String,
         providers: Vec<ProviderSettings>,
+        keys: Vec<ServiceKey>,
     },
     /// How a transfer with a controller is going, for the UI.
     TransferProgress {
@@ -360,8 +363,8 @@ impl Target {
         self.settings.name(&self.default_name)
     }
 
-    /// Offers history transfers or receiving providers too, once the
-    /// platform layer carries out their actions. Control, the catalog, the
+    /// Offers history transfers or receiving providers and API keys too, once
+    /// the platform layer carries out their actions. Control, the catalog, the
     /// library and renames are always offered. Connections from now on see
     /// the change.
     pub fn offer(&mut self, history: bool, providers: bool) {
@@ -376,6 +379,7 @@ impl Target {
         }
         if providers {
             self.features.push(Feature::Providers);
+            self.features.push(Feature::ApiKeys);
         }
     }
 
@@ -1366,7 +1370,7 @@ impl Target {
         actions.push(Action::Close { conn });
     }
 
-    /// A controller in a session asks for history or providers. Always
+    /// A controller in a session asks for history, providers or keys. Always
     /// allow doesn't cover it: the user always gets the dialog.
     fn request_transfer(
         &mut self,
@@ -1389,11 +1393,8 @@ impl Target {
         let checked = match Asked::from_request(request) {
             None => Err(refuse(ErrorCode::Invalid)),
             Some((id, asked)) => {
-                let feature = match asked.kind() {
-                    RequestKind::Providers => Feature::Providers,
-                    _ => Feature::History,
-                };
-                if !self.features.contains(&feature) || !auth.peer.features.contains(&feature) {
+                let offered = |f| self.features.contains(f) && auth.peer.features.contains(f);
+                if !asked.needs().iter().all(offered) {
                     Err((Some(id), ErrorCode::Unsupported))
                 } else if c.flow.is_some() {
                     Err((Some(id), ErrorCode::Busy))
@@ -1546,15 +1547,10 @@ impl Target {
         self.with_flow(conn, |flow, steps| flow.imported(transfer, result, steps))
     }
 
-    /// The providers a controller sent were saved.
-    pub fn providers_saved(
-        &mut self,
-        conn: ConnId,
-        grant: &str,
-        results: Vec<ProviderResult>,
-    ) -> Vec<Action> {
+    /// The providers and API keys a controller sent were saved.
+    pub fn providers_saved(&mut self, conn: ConnId, grant: &str, saved: Saved) -> Vec<Action> {
         self.with_flow(conn, |flow, steps| {
-            flow.providers_saved(grant, results, steps)
+            flow.providers_saved(grant, saved, steps)
         })
     }
 
@@ -1637,11 +1633,16 @@ impl Target {
                     salt,
                     export,
                 }),
-                Step::SaveProviders { grant, providers } => actions.push(Action::SaveProviders {
+                Step::SaveProviders {
+                    grant,
+                    providers,
+                    keys,
+                } => actions.push(Action::SaveProviders {
                     conn,
                     grant,
                     from: self.peer_name(conn),
                     providers,
+                    keys,
                 }),
                 Step::Progress {
                     transfer,

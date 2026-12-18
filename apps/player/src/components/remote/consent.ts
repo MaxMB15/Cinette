@@ -3,10 +3,11 @@
 
 /** What the consent dialog says for each thing another device can ask. */
 
-import { Heart, History, LayoutGrid, ListPlus, Lock, Pin, Play } from "lucide-react";
+import { Heart, History, KeyRound, LayoutGrid, ListPlus, Lock, Pin, Play } from "lucide-react";
 import type { Point } from "@/components/remote/device-parts";
 import { formatCount } from "@/lib/format";
 import { deviceWord, thisDevice } from "@/lib/remote-devices";
+import { howMany, keyName } from "@/lib/remote-transfer";
 import type { RemoteAsked } from "@/lib/tauri";
 
 export interface ConsentText {
@@ -61,25 +62,33 @@ export const consentText = (deviceType: string, asked: RemoteAsked | undefined):
 			note: `Deny also blocks this ${theirs}. You can unblock it in Settings.`,
 		};
 	if (asked.kind === "providers") {
-		const one = asked.providers.length === 1;
+		const { providers, keys = [] } = asked;
+		const it = providers.length + keys.length === 1 ? "it" : "them";
+		const points: Point[] = [
+			...providers.map(({ name, kind }) => ({
+				icon: ListPlus,
+				text: `${name}, ${KIND[kind]}`,
+			})),
+			...keys.map(({ service, replaces }) => ({
+				icon: KeyRound,
+				text: `${keyName(service)}${replaces ? ", in place of the one saved here" : ""}`,
+			})),
+		];
+		if (providers.length > 0)
+			points.push({
+				icon: Lock,
+				text:
+					providers.length === 1
+						? `Its login comes along, so ${here} can play it by itself`
+						: `Their logins come along, so ${here} can play them by itself`,
+				quiet: true,
+			});
 		return {
-			title: one
-				? "is sending you a provider"
-				: `is sending you ${asked.providers.length} providers`,
-			text: `Add ${one ? "it" : "them"} ${sameCode}`,
-			points: [
-				...asked.providers.map(({ name, kind }) => ({
-					icon: ListPlus,
-					text: `${name}, ${KIND[kind]}`,
-				})),
-				{
-					icon: Lock,
-					text: `${one ? "Its login comes" : "Their logins come"} along, so ${here} can play ${one ? "it" : "them"} by itself`,
-					quiet: true,
-				},
-			],
-			allow: one ? "Add it" : "Add them",
-			deny: one ? "Don't add it" : "Don't add them",
+			title: `is sending you ${howMany(providers.length, keys.length)}`,
+			text: `Add ${it} ${sameCode}`,
+			points,
+			allow: `Add ${it}`,
+			deny: `Don't add ${it}`,
 		};
 	}
 	const sending = asked.direction === "send";

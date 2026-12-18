@@ -219,6 +219,9 @@ export const guideSearchQuery = (term: string, source: Source = LOCAL) =>
 const keepFound = (query: { state: { data: unknown } }) =>
 	query.state.data == null ? 0 : Infinity;
 
+/** The key all of OMDb's details share. */
+export const omdbKey = (source: Source = LOCAL) => [source, "omdb"] as const;
+
 /**
  * OMDb's details for a movie or show, by the channel the backend saves them
  * for and the title it searches.
@@ -230,7 +233,7 @@ export const omdbQuery = (
 	source: Source = LOCAL
 ) =>
 	queryOptions({
-		queryKey: [source, "omdb", id, title, kind] as const,
+		queryKey: [...omdbKey(source), id, title, kind] as const,
 		queryFn: () => libraryOf(source).fetchOmdbData(id, title, kind),
 		staleTime: keepFound,
 	});

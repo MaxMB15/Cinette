@@ -15,7 +15,8 @@ use mvp_core::remote::message::{DeviceType, Feature, PlaybackSnapshot, PROTOCOL_
 use mvp_core::remote::settings::{ControlMode, RemoteSettings};
 use mvp_core::remote::target::{ConsentPrompt, SessionInfo};
 use mvp_core::remote::transfer::flow::{
-    ControllerEvent, Progress, ProviderKind, ProviderName, ProviderSettings, WRITE_TIMEOUT,
+    ControllerEvent, Progress, ProviderKind, ProviderName, ProviderSettings, Saved, ServiceKey,
+    WRITE_TIMEOUT,
 };
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -63,11 +64,17 @@ impl Gate {
 }
 
 impl TargetHost for Player {
-    fn save_providers(&self, _: String, _: Vec<ProviderSettings>, done: target::SavedProviders) {
+    fn save_providers(
+        &self,
+        _: String,
+        _: Vec<ProviderSettings>,
+        _: Vec<ServiceKey>,
+        done: target::SavedProviders,
+    ) {
         if self.silent.load(Ordering::SeqCst) {
             self.held.lock().unwrap().push(done);
         } else {
-            done(Vec::new());
+            done(Saved::default());
         }
     }
     fn show_consent(&self, prompt: &ConsentPrompt) {
@@ -665,10 +672,13 @@ async fn a_transfer_the_network_cuts_off_fails_and_the_session_resumes() {
     let mut link = link_to(&t, proxy.port, GRACE);
     link.until_phase(Phase::Connected).await;
     link.handle
-        .ask_providers(vec![ProviderName {
-            name: "Home".into(),
-            kind: ProviderKind::M3u,
-        }])
+        .ask_providers(
+            vec![ProviderName {
+                name: "Home".into(),
+                kind: ProviderKind::M3u,
+            }],
+            vec![],
+        )
         .await
         .unwrap();
     // The other device's dialog is up when the network drops.
@@ -1549,10 +1559,13 @@ async fn providers_go_through_a_link_and_a_stalled_transfer_ends_alone() {
         name: "Home".into(),
         kind: ProviderKind::M3u,
     }];
-    link.handle.ask_providers(names.clone()).await.unwrap();
+    link.handle
+        .ask_providers(names.clone(), vec![])
+        .await
+        .unwrap();
     // Asking twice at once is refused here, before it goes anywhere.
     assert_eq!(
-        link.handle.ask_providers(names).await,
+        link.handle.ask_providers(names, vec![]).await,
         Err(mvp_core::remote::controller::AskError::Busy)
     );
     let (request, _) = timeout(WAIT, t.prompts.recv()).await.unwrap().unwrap();
@@ -1582,6 +1595,7 @@ async fn providers_go_through_a_link_and_a_stalled_transfer_ends_alone() {
             password: None,
             epg_url: None,
         }],
+        vec![],
     );
     link.until(|l| {
         l.transfers().iter().any(|e| {

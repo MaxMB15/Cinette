@@ -858,10 +858,11 @@ describe("backend commands", () => {
 		],
 		[
 			"remoteSendProviders",
-			() => tauri.remoteSendProviders(5, ["xt-1"]),
+			() => tauri.remoteSendProviders(5, ["xt-1"], ["omdb"]),
 			"remote_send_providers",
-			{ link: 5, providerIds: ["xt-1"] },
+			{ link: 5, providerIds: ["xt-1"], keyServices: ["omdb"] },
 		],
+		["remoteKeyServices", () => tauri.remoteKeyServices(), "remote_key_services"],
 		[
 			"remoteAskHistory",
 			() =>

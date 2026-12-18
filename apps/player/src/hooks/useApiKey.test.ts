@@ -5,10 +5,19 @@ import { StrictMode } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deferred } from "@/test/deferred";
+import type { KeyService } from "@/lib/tauri";
 import { SAVED_MS, useApiKey, type ApiKeyService } from "./useApiKey";
+
+const events = vi.hoisted(() => new Map<string, (payload: unknown) => void>());
+vi.mock("@/hooks/useRemoteTarget", () => ({
+	useTauriEvent: (event: string, handler: (payload: unknown) => void) => {
+		events.set(event, handler);
+	},
+}));
 
 /** A service with `saved` as its key, where every save and check works. */
 const makeService = (saved: string | null = null) => ({
+	id: "omdb" as const,
 	load: vi.fn<ApiKeyService["load"]>().mockResolvedValue(saved),
 	save: vi.fn<ApiKeyService["save"]>().mockResolvedValue(undefined),
 	test: vi.fn<ApiKeyService["test"]>().mockResolvedValue(true),
@@ -790,5 +799,109 @@ describe("useApiKey with text from the TV's keyboard", () => {
 
 		expect(service.test).not.toHaveBeenCalled();
 		expect(view.result.current.testStatus).toBe("idle");
+	});
+});
+
+describe("useApiKey when another device sends a key", () => {
+	/** Another device sent keys for these services, and they're saved here. */
+	const sent = async (...keys: KeyService[]) => {
+		await act(async () =>
+			events.get("remote://providers-added")!({ from: "Mac", names: [], keys })
+		);
+	};
+
+	it("shows the new key and drops what the check of the old one found", async () => {
+		const service = makeService("old-key");
+		const view = await renderKey(service);
+		await check(view);
+		expect(view.result.current.testStatus).toBe("valid");
+
+		service.load.mockResolvedValue("new-key");
+		await sent("gemini", "omdb");
+
+		expect(view.result.current).toMatchObject({
+			value: "new-key",
+			saved: "new-key",
+			dirty: false,
+			testStatus: "idle",
+		});
+	});
+
+	it("ignores a check of the old key that comes back late", async () => {
+		const service = makeService("old-key");
+		const testing = deferred<boolean>();
+		service.test.mockReturnValue(testing.promise);
+		const view = await renderKey(service);
+		act(() => void view.result.current.test());
+
+		await sent("omdb");
+		await act(async () => testing.resolve(false));
+
+		expect(view.result.current.testStatus).toBe("idle");
+	});
+
+	it("still ignores that check after the next edit", async () => {
+		const service = makeService("old-key");
+		const testing = deferred<boolean>();
+		service.test.mockReturnValue(testing.promise);
+		const view = await renderKey(service);
+		act(() => void view.result.current.test());
+
+		await sent("omdb");
+		type(view, "typed-key");
+		await act(async () => testing.resolve(false));
+
+		expect(view.result.current.testStatus).toBe("idle");
+	});
+
+	it("loads each key that comes", async () => {
+		const service = makeService("old-key");
+		const view = await renderKey(service);
+		for (const key of ["first-key", "second-key"]) {
+			service.load.mockResolvedValue(key);
+			await sent("omdb");
+			expect(view.result.current).toMatchObject({ value: key, saved: key });
+		}
+	});
+
+	it("keeps text that isn't saved yet", async () => {
+		const service = makeService("old-key");
+		const view = await renderKey(service);
+		type(view, "typed-key");
+
+		service.load.mockResolvedValue("new-key");
+		await sent("omdb");
+
+		expect(view.result.current).toMatchObject({
+			value: "typed-key",
+			saved: "new-key",
+			dirty: true,
+		});
+	});
+
+	it("takes the place of a key typed and saved before", async () => {
+		const service = makeService();
+		const view = await renderKey(service);
+		type(view, "typed-key");
+		await save(view);
+
+		service.load.mockResolvedValue("new-key");
+		await sent("omdb");
+
+		expect(view.result.current).toMatchObject({ value: "new-key", saved: "new-key" });
+	});
+
+	it("leaves the field alone when nothing came for its service", async () => {
+		const service = makeService("old-key");
+		const view = await renderKey(service);
+		await check(view);
+
+		await sent("gemini");
+		await act(async () =>
+			events.get("remote://providers-added")!({ from: "Mac", names: ["Home"] })
+		);
+
+		expect(service.load).toHaveBeenCalledOnce();
+		expect(view.result.current.testStatus).toBe("valid");
 	});
 });

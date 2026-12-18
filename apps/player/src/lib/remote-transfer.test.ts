@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	countStats,
+	howMany,
 	nextHistoryState,
 	reportStats,
 	unchangedText,
@@ -11,15 +12,24 @@ import {
 	UNMATCHED_SHOWN,
 	type HistoryState,
 	isLocalFile,
+	keyResultText,
+	keysFor,
 	listOf,
 	nextSendState,
 	providersAddedText,
 	providerResultText,
 	refusalText,
+	resultLines,
 	type SendState,
 	stayOpenNote,
 } from "./remote-transfer";
-import type { RemoteTransferNotice, TransferReport } from "./tauri";
+import type {
+	KeyResult,
+	KeyService,
+	RemoteTransferNotice,
+	SendResults,
+	TransferReport,
+} from "./tauri";
 
 describe("listOf", () => {
 	it("joins with commas and a last and", () => {
@@ -27,6 +37,15 @@ describe("listOf", () => {
 		expect(listOf(["a"])).toBe("a");
 		expect(listOf(["a", "b"])).toBe("a and b");
 		expect(listOf(["a", "b", "c"])).toBe("a, b and c");
+	});
+});
+
+describe("howMany", () => {
+	it("counts each kind there is", () => {
+		expect(howMany(1, 0)).toBe("a provider");
+		expect(howMany(2, 0)).toBe("2 providers");
+		expect(howMany(0, 1)).toBe("an API key");
+		expect(howMany(1, 2)).toBe("a provider and 2 API keys");
 	});
 });
 
@@ -68,6 +87,51 @@ describe("providerResultText", () => {
 	});
 });
 
+describe("keyResultText", () => {
+	it("says what became of each key", () => {
+		const text = (outcome: KeyResult["outcome"]) =>
+			keyResultText({ service: "omdb", outcome }, "TV");
+		expect(text("added")).toBe("Added");
+		expect(text("replaced")).toBe("Replaced the old key");
+		expect(text("same")).toBe("Already the same");
+		expect(text("failed")).toBe("Couldn't save it on TV");
+		expect(text("unknown")).toBe("Unknown");
+	});
+});
+
+describe("resultLines", () => {
+	it("has a line for each provider, then for each key", () => {
+		expect(
+			resultLines(
+				{
+					providers: [
+						{ name: "Home", outcome: "added" },
+						{ name: "Sports", outcome: "failed" },
+					],
+					keys: [
+						{ service: "openSubtitles", outcome: "failed" },
+						{ service: "gemini", outcome: "same" },
+					],
+				},
+				"TV"
+			)
+		).toEqual([
+			{ name: "Home", text: "Added", failed: false },
+			{ name: "Sports", text: "Couldn't add it on TV", failed: true },
+			{ name: "OpenSubtitles API key", text: "Couldn't save it on TV", failed: true },
+			{ name: "Gemini API key", text: "Already the same", failed: false },
+		]);
+	});
+});
+
+describe("keysFor", () => {
+	it("leaves Gemini's key out for a TV, which has no use for it", () => {
+		const saved: KeyService[] = ["omdb", "openSubtitles", "gemini"];
+		expect(keysFor("fire-tv", saved)).toEqual(["omdb", "openSubtitles"]);
+		expect(keysFor("iphone", saved)).toEqual(saved);
+	});
+});
+
 describe("nextSendState", () => {
 	const notice = (rest: object) => ({ deviceId: "d", link: 1, ...rest }) as RemoteTransferNotice;
 
@@ -101,7 +165,10 @@ describe("nextSendState", () => {
 			0
 		);
 		expect(saving).toEqual({ step: "saving" });
-		const results = [{ name: "Home", outcome: "added" as const }];
+		const results: SendResults = {
+			providers: [{ name: "Home", outcome: "added" }],
+			keys: [{ service: "omdb", outcome: "same" }],
+		};
 		expect(
 			nextSendState(
 				saving,
@@ -146,7 +213,7 @@ describe("nextSendState", () => {
 		const pending = notice({ step: "pending", expiresInMs: 1 });
 		for (const state of [
 			{ step: "choosing" },
-			{ step: "done", results: [] },
+			{ step: "done", results: { providers: [], keys: [] } },
 			{ step: "failed", message: "x" },
 		] as SendState[]) {
 			expect(nextSendState(state, pending, "TV", 0)).toBe(state);
@@ -167,6 +234,16 @@ describe("providersAddedText", () => {
 		expect(providersAddedText({ from: "Mac", names: ["Home"] })).toBe("Added “Home” from Mac.");
 		expect(providersAddedText({ from: "Mac", names: ["Home", "Sports"] })).toBe(
 			"Added 2 providers from Mac: “Home” and “Sports”."
+		);
+	});
+
+	it("names the services that got a key", () => {
+		const text = (names: string[], keys: KeyService[]) =>
+			providersAddedText({ from: "Mac", names, keys });
+		expect(text([], ["omdb"])).toBe("Added the OMDb API key from Mac.");
+		expect(text([], ["omdb", "gemini"])).toBe("Added 2 API keys from Mac: OMDb and Gemini.");
+		expect(text(["Home"], ["openSubtitles"])).toBe(
+			"Added a provider and an API key from Mac: “Home” and OpenSubtitles."
 		);
 	});
 });
@@ -318,7 +395,12 @@ describe("nextHistoryState", () => {
 
 	it("ignores what isn't about history, and anything before asking or after the end", () => {
 		expect(
-			nextHistoryState(running, progress({ state: "providersDone", data: [] }), "TV", 0)
+			nextHistoryState(
+				running,
+				progress({ state: "providersDone", data: { providers: [], keys: [] } }),
+				"TV",
+				0
+			)
 		).toBe(running);
 		for (const state of [
 			{ step: "choosing" },

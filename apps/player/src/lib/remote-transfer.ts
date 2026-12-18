@@ -2,25 +2,49 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 /**
- * Copying history and sending providers between Cinette devices: what the
- * dialogs say, and how a send moves along on the device that asked.
+ * Copying history and sending providers and API keys between Cinette devices:
+ * what the dialogs say, and how a send moves along on the device that asked.
  */
 
 import { getPlatform, isMobilePlatform } from "@/lib/platform";
+import { isTv } from "@/lib/remote-devices";
 import type { Platform, Provider } from "@/lib/types";
 import type {
+	KeyResult,
+	KeyService,
 	ProviderResult,
 	RemoteProvidersAdded,
 	TransferCounts,
 	TransferReport,
 	RemoteErrorCode,
 	RemoteTransferNotice,
+	SendResults,
 } from "@/lib/tauri";
+
+/** What opens the send dialog, and its title. */
+export const SEND_LABEL = "Send providers and API keys";
+
+const KEY_NAMES: Record<KeyService, string> = {
+	omdb: "OMDb",
+	openSubtitles: "OpenSubtitles",
+	gemini: "Gemini",
+};
+
+/** A service's API key, as in "OMDb API key". */
+export const keyName = (service: KeyService): string => `${KEY_NAMES[service]} API key`;
 
 /** "a, b and c". */
 export const listOf = (items: string[]): string => {
 	if (items.length <= 1) return items[0] ?? "";
 	return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+};
+
+/** "2 providers and an API key", without the kind there's none of. */
+export const howMany = (providers: number, keys: number): string => {
+	const kinds: string[] = [];
+	if (providers) kinds.push(providers === 1 ? "a provider" : `${providers} providers`);
+	if (keys) kinds.push(keys === 1 ? "an API key" : `${keys} API keys`);
+	return listOf(kinds);
 };
 
 /**
@@ -70,13 +94,49 @@ export const providerResultText = (result: ProviderResult, device: string): stri
 	}
 };
 
-/** Where sending providers stands on the device that asked. */
+/** One sent API key's line in the result. */
+export const keyResultText = (result: KeyResult, device: string): string => {
+	switch (result.outcome) {
+		case "added":
+			return "Added";
+		case "replaced":
+			return "Replaced the old key";
+		case "same":
+			return "Already the same";
+		case "failed":
+			return `Couldn't save it on ${device}`;
+		default:
+			return "Unknown";
+	}
+};
+
+/** A line of the result for each provider and API key sent. */
+export const resultLines = (results: SendResults, device: string) => [
+	...results.providers.map((r) => ({
+		name: r.name,
+		text: providerResultText(r, device),
+		failed: r.outcome === "failed",
+	})),
+	...results.keys.map((r) => ({
+		name: keyName(r.service),
+		text: keyResultText(r, device),
+		failed: r.outcome === "failed",
+	})),
+];
+
+/** The services whose keys a device of type `deviceType` has a use for, out
+ *  of `saved`. Cinette on a TV has no AI features, and no field that shows or
+ *  removes a Gemini key. */
+export const keysFor = (deviceType: string, saved: KeyService[]): KeyService[] =>
+	isTv(deviceType) ? saved.filter((service) => service !== "gemini") : saved;
+
+/** Where sending providers and API keys stands on the device that asked. */
 export type SendState =
 	| { step: "choosing" }
 	| { step: "asking" }
 	| { step: "waiting"; expiresAt: number }
 	| { step: "saving" }
-	| { step: "done"; results: ProviderResult[] }
+	| { step: "done"; results: SendResults }
 	| { step: "failed"; message: string };
 
 /** The send after a `remote://transfer` notice for its link. `now` is
@@ -112,12 +172,15 @@ export const nextSendState = (
 export const isLocalFile = (provider: Pick<Provider, "type" | "url">): boolean =>
 	provider.type === "m3u" && provider.url.trim().startsWith("file:");
 
-/** What this device says when another one's providers were saved here. */
-export const providersAddedText = ({ from, names }: RemoteProvidersAdded): string => {
+/** What this device says when another one's providers and API keys were saved
+ *  here. */
+export const providersAddedText = ({ from, names, keys = [] }: RemoteProvidersAdded): string => {
 	const quoted = names.map((n) => `“${n}”`);
-	return names.length === 1
-		? `Added ${quoted[0]} from ${from}.`
-		: `Added ${names.length} providers from ${from}: ${listOf(quoted)}.`;
+	if (quoted.length + keys.length === 1) {
+		return `Added ${quoted[0] ?? `the ${keyName(keys[0])}`} from ${from}.`;
+	}
+	const all = listOf([...quoted, ...keys.map((service) => KEY_NAMES[service])]);
+	return `Added ${howMany(names.length, keys.length)} from ${from}: ${all}.`;
 };
 
 /** A number and what it counts, as "12" and "favorites". */

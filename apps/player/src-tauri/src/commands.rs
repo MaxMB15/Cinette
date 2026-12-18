@@ -663,8 +663,8 @@ pub async fn search_epg_programmes(
 
 // --- OMDB Commands ---
 
-const OMDB_STORE_FILE: &str = "settings.json";
-const OMDB_API_KEY: &str = "omdb_api_key";
+pub(crate) const OMDB_STORE_FILE: &str = "settings.json";
+pub(crate) const OMDB_API_KEY: &str = "omdb_api_key";
 /// 30-day TTL in seconds
 const OMDB_CACHE_TTL: i64 = 30 * 24 * 60 * 60;
 
@@ -690,7 +690,11 @@ fn non_empty_key(value: Option<serde_json::Value>) -> Option<String> {
 
 /// The saved key under `name` in the store file `file`, or None when there
 /// isn't one.
-fn saved_key<R: Runtime>(app: &AppHandle<R>, file: &str, name: &str) -> Result<Option<String>, String> {
+pub(crate) fn saved_key<R: Runtime>(
+    app: &AppHandle<R>,
+    file: &str,
+    name: &str,
+) -> Result<Option<String>, String> {
     let store = app.store(file).map_err(|e| e.to_string())?;
     Ok(non_empty_key(store.get(name)))
 }
@@ -703,7 +707,7 @@ fn trimmed_key(key: &str) -> Option<&str> {
 
 /// Saves an API key under `name` in the store file `file`. A blank key
 /// removes the saved one.
-fn save_key<R: Runtime>(
+pub(crate) fn save_key<R: Runtime>(
     app: &AppHandle<R>,
     file: &str,
     name: &str,
@@ -1053,7 +1057,7 @@ fn keep_skip_times(
 
 // --- OpenSubtitles Commands ---
 
-const OPENSUBTITLES_API_KEY: &str = "opensubtitles_api_key";
+pub(crate) const OPENSUBTITLES_API_KEY: &str = "opensubtitles_api_key";
 
 #[command]
 pub async fn get_opensubtitles_api_key<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
@@ -1490,8 +1494,8 @@ pub async fn get_pinned_groups(
 
 // --- Gemini API Commands ---
 
-const GEMINI_STORE_FILE: &str = "gemini.json";
-const GEMINI_KEY: &str = "apiKey";
+pub(crate) const GEMINI_STORE_FILE: &str = "gemini.json";
+pub(crate) const GEMINI_KEY: &str = "apiKey";
 
 #[command]
 pub async fn get_gemini_api_key<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {

@@ -109,6 +109,7 @@ fn ask(target: &mut Target, conn: ConnId, channel: &mut Channel, now: Instant) -
         what: None,
         counts: None,
         providers: None,
+        keys: None,
     };
     say(target, conn, channel, &request, now)
 }
@@ -713,6 +714,7 @@ fn before_asking_a_controller_can_ping_and_hear_what_isnt_offered() {
         what: None,
         counts: None,
         providers: None,
+        keys: None,
     };
     let actions = say(&mut target, conn, &mut channel, &history, now);
     assert_eq!(
@@ -844,6 +846,7 @@ fn over_the_limit_a_session_hears_only_that_it_is_limited() {
         what: None,
         counts: None,
         providers: None,
+        keys: None,
     };
     assert!(say(&mut target, conn, &mut channel, &history, now).is_empty());
     let limited = |re| Message::Error {
@@ -935,4 +938,48 @@ fn a_refused_command_is_logged_by_its_action_and_code_alone() {
     assert!(text.contains("[remote] refused pause: StaleItem"), "{text}");
     assert!(!text.contains("refused stop"), "{text}");
     assert!(!text.contains("secret"), "{text}");
+}
+
+#[test]
+fn a_target_from_before_api_keys_is_never_asked_for_them() {
+    use crate::remote::controller::AskError;
+    use crate::remote::settings::ControlMode;
+    use crate::remote::tests::Net;
+    use crate::remote::transfer::flow::{KeyService, ProviderKind, ProviderName};
+    let mut net = Net::with_mode(ControlMode::Always);
+    net.target.offer(true, true);
+    net.target.features.retain(|f| *f != Feature::ApiKeys);
+    let phone = net.connect("Phone");
+    let home = || {
+        vec![ProviderName {
+            name: "Home".into(),
+            kind: ProviderKind::M3u,
+        }]
+    };
+    let asked = |net: &mut Net, providers, keys| {
+        net.clients[phone]
+            .controller
+            .ask_providers(providers, keys, net.now)
+            .map(|_| ())
+    };
+    let keys = || vec![KeyService::Omdb];
+    assert_eq!(asked(&mut net, vec![], keys()), Err(AskError::Unsupported));
+    assert_eq!(asked(&mut net, home(), keys()), Err(AskError::Unsupported));
+    // One that asks anyway is told so, and no dialog shows.
+    let request = Asked::Providers {
+        providers: home(),
+        keys: keys(),
+    }
+    .request(41);
+    let bytes = net.clients[phone].controller.seal_raw(&request).unwrap();
+    net.send(phone, bytes);
+    assert_eq!(net.prompt(), None);
+    assert!(net.clients[phone]
+        .events
+        .contains(&crate::remote::controller::Event::Reply {
+            request: 41,
+            result: Err(ErrorCode::Unsupported),
+        }));
+    // Providers alone still go.
+    assert_eq!(asked(&mut net, home(), vec![]), Ok(()));
 }

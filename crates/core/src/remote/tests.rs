@@ -43,6 +43,7 @@ pub(crate) fn hello(key: &DeviceKey, name: &str, device_type: DeviceType) -> Hel
             Feature::Catalog,
             Feature::History,
             Feature::Providers,
+            Feature::ApiKeys,
             Feature::Rename,
         ],
     }

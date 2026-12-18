@@ -24,8 +24,8 @@ use super::message::{
 };
 use super::target::HANDSHAKE_TIMEOUT;
 use super::transfer::flow::{
-    Asked, ControllerEvent, ControllerFlow, ControllerOut, Direction, ProviderName,
-    ProviderSettings,
+    Asked, ControllerEvent, ControllerFlow, ControllerOut, Direction, KeyService, ProviderName,
+    ProviderSettings, ServiceKey,
 };
 use super::transfer::merge::Report;
 use super::transfer::{Counts, Export, What};
@@ -528,7 +528,6 @@ impl Controller {
         now: Instant,
     ) -> Result<Vec<u8>, AskError> {
         self.ask(
-            Feature::History,
             Asked::History {
                 direction,
                 what,
@@ -538,21 +537,24 @@ impl Controller {
         )
     }
 
-    /// Asks to send the named providers. Once allowed,
-    /// [`ControllerEvent::ProvidersGranted`] asks for their settings.
+    /// Asks to send the named providers and the API keys of the named
+    /// services. Once allowed, [`ControllerEvent::ProvidersGranted`] asks for
+    /// them. A target that doesn't offer [`Feature::ApiKeys`] is never asked
+    /// to take keys.
     pub fn ask_providers(
         &mut self,
         providers: Vec<ProviderName>,
+        keys: Vec<KeyService>,
         now: Instant,
     ) -> Result<Vec<u8>, AskError> {
-        self.ask(Feature::Providers, Asked::Providers(providers), now)
+        self.ask(Asked::Providers { providers, keys }, now)
     }
 
-    fn ask(&mut self, feature: Feature, asked: Asked, now: Instant) -> Result<Vec<u8>, AskError> {
+    fn ask(&mut self, asked: Asked, now: Instant) -> Result<Vec<u8>, AskError> {
         let Stage::InSession { peer, .. } = &self.stage else {
             return Err(AskError::NotConnected);
         };
-        if !peer.features.contains(&feature) {
+        if !asked.needs().iter().all(|f| peer.features.contains(f)) {
             return Err(AskError::Unsupported);
         }
         if self.flow.is_some() {
@@ -602,14 +604,16 @@ impl Controller {
         self.transfer(|flow, out| flow.imported(transfer, result, out))
     }
 
-    /// Providers: their settings, after [`ControllerEvent::ProvidersGranted`].
+    /// Providers: their settings and the API keys, after
+    /// [`ControllerEvent::ProvidersGranted`].
     pub fn send_providers(
         &mut self,
         grant: &str,
         providers: Vec<ProviderSettings>,
+        keys: Vec<ServiceKey>,
         now: Instant,
     ) -> Output {
-        self.transfer(|flow, out| flow.send_providers(grant, providers, now, out))
+        self.transfer(|flow, out| flow.send_providers(grant, providers, keys, now, out))
     }
 
     /// Stops the transfer asked for or running, and nothing is written.

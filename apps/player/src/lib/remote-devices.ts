@@ -86,10 +86,6 @@ export const isTv = (deviceType: string): boolean =>
 export const secondsLeft = (expiresAt: number, now: number): number =>
 	Math.max(0, Math.ceil((expiresAt - now) / 1000));
 
-/** A 6-digit code in two groups of three, the way both screens show it. */
-export const formatCode = (code: string): string =>
-	code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
-
 /** Why a link ended, as the store keeps it. */
 export type Ended = { target: string } | "unreachable" | "lost" | "left";
 

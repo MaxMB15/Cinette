@@ -26,6 +26,7 @@ fn messages_read_back() {
             what: None,
             counts: None,
             providers: None,
+            keys: None,
         },
         Message::Pending { expires_in: 30, re: None },
         Message::Closed {
@@ -211,6 +212,7 @@ fn known_types_match_the_message_enum() {
             what: None,
             counts: None,
             providers: None,
+            keys: None,
         },
         Message::Pending { expires_in: 0, re: None },
         Message::Cancel,
@@ -307,10 +309,12 @@ fn known_types_match_the_message_enum() {
             part: 0,
             last: true,
             providers: vec![],
+            keys: vec![],
         },
         Message::ProvidersAdded {
             grant: String::new(),
             results: vec![],
+            keys: vec![],
         },
         Message::Renamed {
             name: String::new(),
@@ -465,4 +469,93 @@ fn a_commands_name_is_its_action_on_the_wire() {
         let json = serde_json::to_value(&command).unwrap();
         assert_eq!(json["action"], command.name());
     }
+}
+
+#[test]
+fn messages_without_keys_read_as_before_keys() {
+    let request = json!({"v": 1, "type": "request", "kind": "providers", "id": 1,
+        "providers": [{"name": "Home", "kind": "m3u"}]});
+    assert!(matches!(
+        decode(&bytes(request)),
+        Ok(Message::Request { keys: None, .. })
+    ));
+    let send = json!({"v": 1, "type": "providersSend", "grant": "g", "part": 0, "providers": []});
+    assert_eq!(
+        decode(&bytes(send.clone())),
+        Ok(Message::ProvidersSend {
+            grant: "g".into(),
+            part: 0,
+            last: false,
+            providers: vec![],
+            keys: vec![],
+        })
+    );
+    let added = json!({"v": 1, "type": "providersAdded", "grant": "g", "results": []});
+    let read = decode(&bytes(added)).unwrap();
+    assert_eq!(
+        read,
+        Message::ProvidersAdded {
+            grant: "g".into(),
+            results: vec![],
+            keys: vec![],
+        }
+    );
+    // And an older Cinette never sees the field without any.
+    assert!(serde_json::to_value(&read).unwrap().get("keys").is_none());
+    let sent = serde_json::to_value(decode(&bytes(send)).unwrap()).unwrap();
+    assert!(sent.get("keys").is_none());
+}
+
+#[test]
+fn a_service_only_a_newer_version_knows_doesnt_break_a_message() {
+    use crate::remote::transfer::flow::{KeyOutcome, KeyResult, KeyService, ServiceKey};
+    let request = json!({"v": 1, "type": "request", "kind": "providers", "id": 1,
+        "keys": ["omdb", "openSubtitles", "gemini", "tmdb"]});
+    let Ok(Message::Request {
+        keys: Some(keys), ..
+    }) = decode(&bytes(request))
+    else {
+        panic!("the request reads");
+    };
+    assert_eq!(
+        keys,
+        [
+            KeyService::Omdb,
+            KeyService::OpenSubtitles,
+            KeyService::Gemini,
+            KeyService::Unknown,
+        ]
+    );
+    let send = json!({"v": 1, "type": "providersSend", "grant": "g", "part": 0, "providers": [],
+        "keys": [{"service": "tmdb", "key": "made-up"}]});
+    let Ok(Message::ProvidersSend { keys, .. }) = decode(&bytes(send)) else {
+        panic!("the keys read");
+    };
+    let unknown = ServiceKey {
+        service: KeyService::Unknown,
+        key: "made-up".into(),
+    };
+    assert_eq!(keys, [unknown]);
+    let added = json!({"v": 1, "type": "providersAdded", "grant": "g", "results": [],
+        "keys": [{"service": "tmdb", "outcome": "paused"}]});
+    let Ok(Message::ProvidersAdded { keys, .. }) = decode(&bytes(added)) else {
+        panic!("the results read");
+    };
+    assert_eq!(
+        keys,
+        [KeyResult {
+            service: KeyService::Unknown,
+            outcome: KeyOutcome::Unknown,
+        }]
+    );
+    assert_eq!(serde_json::to_value(Feature::ApiKeys).unwrap(), "apiKeys");
+}
+
+#[test]
+fn a_bad_message_doesnt_say_the_key_in_it() {
+    let bad = json!({"v": 1, "type": "providersSend", "grant": "g", "part": "first",
+        "providers": [], "keys": [{"service": "omdb", "key": "made-up-key"}]});
+    let error = decode(&bytes(bad)).unwrap_err();
+    assert_eq!(error, DecodeError::Invalid { id: None });
+    assert!(!format!("{error} {error:?}").contains("made-up"));
 }
