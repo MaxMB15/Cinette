@@ -2315,8 +2315,8 @@ fn normalize_title(title: &str) -> String {
 /// Does not modify the database — the next playlist refresh will persist the correct values.
 fn enrich_stale_series(channels: &mut [Channel]) {
     for ch in channels.iter_mut() {
-        let known = ch.series_title.is_some() && ch.season.is_some() && ch.episode.is_some();
-        if let Some((title, season, episode)) = stale_series(&ch.content_type, &ch.name, known) {
+        let saved = (ch.series_title.as_deref(), ch.season, ch.episode);
+        if let Some((title, season, episode)) = stale_series(&ch.content_type, &ch.name, saved) {
             ch.series_title = Some(title);
             ch.season = Some(season);
             ch.episode = Some(episode);
@@ -2325,9 +2325,17 @@ fn enrich_stale_series(channels: &mut [Channel]) {
 }
 
 /// The show, season and episode a series channel's name says, unless all
-/// three are `known`.
-fn stale_series(content_type: &str, name: &str, known: bool) -> Option<(String, u32, u32)> {
-    (content_type == "series" && !known).then(|| parse_series_name(name))?
+/// three are `saved`.
+fn stale_series(
+    content_type: &str,
+    name: &str,
+    saved: (Option<&str>, Option<u32>, Option<u32>),
+) -> Option<(String, u32, u32)> {
+    match saved {
+        (Some(_), Some(_), Some(_)) => None,
+        _ if content_type != "series" => None,
+        _ => parse_series_name(name),
+    }
 }
 
 mod library;

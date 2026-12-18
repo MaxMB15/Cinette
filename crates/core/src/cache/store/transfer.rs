@@ -565,8 +565,8 @@ impl CacheStore {
 /// they were stored, as [`CacheStore::get_all_channels`] does.
 fn enrich_names(channels: &mut [DestChannel]) {
     for c in channels {
-        let known = c.series_title.is_some() && c.season.is_some() && c.episode.is_some();
-        if let Some((title, season, episode)) = stale_series(&c.content_type, &c.name, known) {
+        let saved = (c.series_title.as_deref(), c.season, c.episode);
+        if let Some((title, season, episode)) = stale_series(&c.content_type, &c.name, saved) {
             c.series_title = Some(title);
             c.season = Some(season);
             c.episode = Some(episode);

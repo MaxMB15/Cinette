@@ -74,8 +74,7 @@ impl CacheStore {
             }
             let (mut season, mut episode): (Option<u32>, Option<u32>) = (row.get(9)?, row.get(10)?);
             let [name, _, _, kind, ..] = texts.map(Option::unwrap_or_default);
-            let known = texts[7].is_some() && season.is_some() && episode.is_some();
-            let parsed = stale_series(kind, name, known);
+            let parsed = stale_series(kind, name, (texts[7], season, episode));
             if let Some((show, s, e)) = &parsed {
                 texts[7] = Some(show);
                 (season, episode) = (Some(*s), Some(*e));
