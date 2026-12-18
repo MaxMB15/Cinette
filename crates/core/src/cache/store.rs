@@ -756,9 +756,13 @@ impl CacheStore {
         Ok(())
     }
 
+    /// The providers the user added. The placeholder row that
+    /// [`upsert_channel`](Self::upsert_channel) makes for downloaded episodes
+    /// is left out, since it's no provider of theirs.
     pub fn get_providers(&self) -> Result<Vec<Provider>, CacheError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, provider_type, url, username, password, last_updated, channel_count, epg_url FROM providers"
+            "SELECT id, name, provider_type, url, username, password, last_updated, channel_count, epg_url FROM providers
+             WHERE provider_type <> 'sentinel'"
         )?;
         let providers = stmt.query_map([], |row| {
             let ptype: String = row.get(2)?;
@@ -1138,6 +1142,7 @@ impl CacheStore {
     /// Insert or update a single channel row, keyed on `channel.id`.
     /// On conflict, mutable fields are updated but `is_favorite` and `provider_id` are preserved.
     /// Ensures the `provider_id` row exists in the `providers` table (idempotent INSERT OR IGNORE).
+    /// A row made here has the type `sentinel`, which `get_providers` leaves out.
     pub fn upsert_channel(&self, provider_id: &str, ch: &Channel) -> Result<(), CacheError> {
         // Satisfy the FK constraint: ensure the provider row exists.
         self.conn.execute(
@@ -3752,6 +3757,20 @@ mod tests {
         assert_eq!(updated.url, "http://stream.example.com/ep001v2");
         // is_favorite must be preserved (not overwritten).
         assert!(!updated.is_favorite);
+    }
+
+    #[test]
+    fn get_providers_leaves_out_the_downloads_placeholder() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "Home")).unwrap();
+        store
+            .upsert_channel("__downloads__", &make_channel("ep-1", "Episode 1", "Drama"))
+            .unwrap();
+
+        let ids: Vec<_> = store.get_providers().unwrap().into_iter().map(|p| p.id).collect();
+        assert_eq!(ids, ["p1"]);
+        // The placeholder row stays, so the downloaded episode keeps its channel.
+        assert_eq!(store.get_channels("__downloads__").unwrap().len(), 1);
     }
 
     #[test]

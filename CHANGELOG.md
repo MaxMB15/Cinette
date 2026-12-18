@@ -28,6 +28,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 ### Fixed
 
 - A subtitle file you picked while a stream was still opening, or while it reconnected, could fail to show, even though the player kept it as picked. The player now adds it as soon as the stream has opened (#340).
+- After you downloaded an episode, a provider called `__downloads__` showed under Your Providers in Playlists and in Send providers. It's a placeholder the app keeps for downloaded episodes, and it no longer shows there.
 
 ## [0.8.0] - 2026-10-17
 
