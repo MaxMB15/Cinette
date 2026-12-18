@@ -50,8 +50,8 @@ const marked = (channels: Channel[], marks: Marks): Channel[] =>
 		return isFavorite === undefined ? ch : { ...ch, isFavorite };
 	});
 
-/** The channel lists loading now, each with the marks that changed meanwhile. */
-const loads = new Set<{ source: Source; marks: Map<string, boolean> }>();
+/** The marks that changed since each source's channels last began to load. */
+const marksSinceLoad = new Map<Source, Map<string, boolean>>();
 
 /**
  * Loads `source`'s channels. The other side may have read them before a
@@ -59,14 +59,10 @@ const loads = new Set<{ source: Source; marks: Map<string, boolean> }>();
  * saves loading a big library twice.
  */
 const loadChannels = async (source: Source): Promise<Channel[]> => {
-	const load = { source, marks: new Map<string, boolean>() };
-	loads.add(load);
-	try {
-		const channels = await libraryOf(source).getAllChannels();
-		return load.marks.size > 0 ? marked(channels, load.marks) : channels;
-	} finally {
-		loads.delete(load);
-	}
+	const marks = new Map<string, boolean>();
+	marksSinceLoad.set(source, marks);
+	const channels = await libraryOf(source).getAllChannels();
+	return marks.size > 0 ? marked(channels, marks) : channels;
 };
 
 /** Every channel, movie and series of every provider. */
@@ -94,9 +90,7 @@ export const seriesEpisodesQuery = (seriesId: string, source: Source = LOCAL) =>
  * them. A list that's still loading gets them when it's there.
  */
 export const showFavorites = (client: QueryClient, source: Source, marks: Marks) => {
-	for (const load of loads) {
-		if (load.source === source) marks.forEach((mark, id) => load.marks.set(id, mark));
-	}
+	marks.forEach((mark, id) => marksSinceLoad.get(source)?.set(id, mark));
 	client.setQueryData(
 		channelsQuery(source).queryKey,
 		(prev: Channel[] | undefined) => prev && marked(prev, marks)
