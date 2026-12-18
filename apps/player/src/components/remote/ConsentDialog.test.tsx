@@ -27,6 +27,7 @@ vi.mock("@/lib/tauri", () => ({
 
 import { remoteAnswerConsent, remotePendingConsent } from "@/lib/tauri";
 import { FOCUSABLE } from "@/hooks/useFocusTrap";
+import { installPointerEvent } from "@/test/pointer-event";
 import { ARM_MS, ConsentDialog } from "./ConsentDialog";
 
 const ask = (request = 3, expiresInMs = 30_000, asked?: object) =>
@@ -70,6 +71,8 @@ const shownOnFakeTime = async () => {
 const armed = () => act(() => vi.advanceTimersByTime(ARM_MS));
 
 const QUESTION = "Allow “Max's iPhone” to control this device?";
+
+installPointerEvent();
 
 beforeEach(() => {
 	handlers.clear();
@@ -187,6 +190,51 @@ describe("ConsentDialog", () => {
 		armed();
 		fireEvent.click(allow);
 		expect(remoteAnswerConsent).toHaveBeenCalledWith(7, "allow");
+	});
+
+	// On iOS the page gets its focus from the first touch, after the press
+	// and before the click.
+	it.each([
+		["a first touch, which gives the page its focus", "touch", true],
+		["a mouse click that brings the window back", "mouse", false],
+	])("handles %s", async (_, pointerType, allows) => {
+		await shownOnFakeTime();
+		ask(7);
+		armed();
+		const allow = screen.getByRole("button", { name: "Allow" });
+		fireEvent.pointerDown(allow, { pointerType });
+		act(() => window.dispatchEvent(new Event("focus")));
+		fireEvent.click(allow, { detail: 1 });
+		expect(vi.mocked(remoteAnswerConsent).mock.calls).toEqual(allows ? [[7, "allow"]] : []);
+	});
+
+	it("ignores a touch too soon after the prompt shows or the app comes back", async () => {
+		await shownOnFakeTime();
+		ask(7);
+		const allow = screen.getByRole("button", { name: "Allow" });
+		const tap = () => {
+			fireEvent.pointerDown(allow, { pointerType: "touch" });
+			fireEvent.click(allow, { detail: 1 });
+		};
+		tap();
+		armed();
+		act(() => window.dispatchEvent(new Event("focus")));
+		tap();
+		expect(remoteAnswerConsent).not.toHaveBeenCalled();
+		armed();
+		tap();
+		expect(remoteAnswerConsent).toHaveBeenCalledExactlyOnceWith(7, "allow");
+	});
+
+	it("doesn't count an earlier touch for a key pressed as the window comes back", async () => {
+		await shownOnFakeTime();
+		ask(7);
+		armed();
+		const allow = screen.getByRole("button", { name: "Allow" });
+		fireEvent.pointerDown(allow, { pointerType: "touch" });
+		act(() => window.dispatchEvent(new Event("focus")));
+		fireEvent.click(allow);
+		expect(remoteAnswerConsent).not.toHaveBeenCalled();
 	});
 
 	it("works exactly a moment after it shows", async () => {

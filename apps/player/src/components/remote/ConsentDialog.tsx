@@ -77,6 +77,10 @@ const ConsentPrompt = ({
 	// A pointer press that began before this prompt was on screen was
 	// meant for what was there before.
 	const pressedHere = useRef(false);
+	// Whether the last press was a touch once Allow worked. iOS gives the page
+	// its focus with the first touch, between the press and the click, so that
+	// focus doesn't make the touch one for another window.
+	const touchedInTime = useRef(false);
 	const allowButton = useRef<HTMLButtonElement>(null);
 	// On a TV the remote moves only between Deny and Allow, and starts on
 	// Allow. A center press on the title did nothing and showed no cursor,
@@ -93,8 +97,8 @@ const ConsentPrompt = ({
 	);
 	const allow = (fromPointer: boolean) => {
 		// Past its time, the button is disabled.
-		if (performance.now() < armedAt) return;
 		if (fromPointer && !pressedHere.current) return;
+		if (performance.now() < armedAt && !(fromPointer && touchedInTime.current)) return;
 		answer("allow");
 	};
 	return createPortal(
@@ -150,7 +154,11 @@ const ConsentPrompt = ({
 						`${BUTTON} bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50`,
 						!armed && "opacity-50 cursor-default hover:bg-primary"
 					)}
-					onPointerDown={() => (pressedHere.current = true)}
+					onPointerDown={(e) => {
+						pressedHere.current = true;
+						touchedInTime.current =
+							e.pointerType === "touch" && performance.now() >= armedAt;
+					}}
 					// A click from a key has no pointer press; detail counts clicks.
 					onClick={(e) => allow(e.detail > 0)}
 				>
