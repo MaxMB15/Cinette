@@ -1109,6 +1109,16 @@ describe("Controls seek bar", () => {
 			expect(onHold.mock.calls).toEqual([[true], [false], [true], [false]]);
 		});
 
+		it("keeps a press going when only the stream changes under it", () => {
+			const onHold = vi.fn();
+			const bar = renderSeekBar({}, onHold);
+			press(bar.track(), { clientX: 500 });
+			bar.rerender({ currentUrl: "http://example.com/next.mkv" });
+			expect(onHold.mock.calls).toEqual([[true]]);
+			release(bar.track(), { clientX: 500 });
+			expect(onHold.mock.calls).toEqual([[true], [false]]);
+		});
+
 		it("says when the volume is pressed and when it's let go or cancelled", () => {
 			const onHold = vi.fn();
 			renderSeekBar({}, onHold);
