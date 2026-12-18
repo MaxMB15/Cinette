@@ -117,10 +117,10 @@ interface OpenProps {
 	onOpenChange: (open: boolean) => void;
 }
 
-const ITEM = "text-white hover:bg-white/10 focus-visible:bg-white/10 pointer-coarse:min-h-11";
+const ITEM = cn("text-white hover:bg-white/10 focus-visible:bg-white/10 pointer-coarse:min-h-11");
 
 /** A button's size on the touch bar, where seven fit on the smallest phone. */
-const TOUCH_BUTTON = "h-11 w-10 min-[360px]:w-11";
+const TOUCH_BUTTON = cn("h-11 w-10 min-[360px]:w-11");
 
 /** The choices of a list, with the one in use checked. */
 const Choices = ({ choices, current, onPick }: ChoiceList) =>
@@ -294,14 +294,14 @@ export const Controls = ({
 	const [pointerAt, setPointerAt] = useState<number | null>(null);
 	// The menu that's open. On touch layouts the lists open inside More.
 	const [openMenu, setOpenMenu] = useState<"more" | ChoiceList["id"] | null>(null);
-	// The slider a pointer presses.
-	const [pressed, setPressed] = useState<"seek" | "volume" | null>(null);
+	// Whether a pointer presses the seek bar or the volume.
+	const [pressed, setPressed] = useState(false);
 	const hasSourceChoice = !!onSelectSource && (sources?.length ?? 0) > 1;
 	const hasAudioChoice = !!onSelectAudio && (audioTracks?.length ?? 0) > 1;
 
 	// Hiding the controls closes the menu with them.
 	if (!visible && openMenu) setOpenMenu(null);
-	const held = openMenu !== null || pressed !== null;
+	const held = openMenu !== null || pressed;
 	useEffect(() => {
 		if (!held || !onHold) return;
 		onHold(true);
@@ -319,7 +319,7 @@ export const Controls = ({
 		setDragPos(null);
 		setPointerAt(null);
 		// A press gets no release when its bar goes away, so it ends here.
-		if (!hasDuration) setPressed(null);
+		if (!hasDuration) setPressed(false);
 	}
 	useEffect(() => {
 		const press = pressRef.current;
@@ -329,14 +329,14 @@ export const Controls = ({
 	// The slider only passes on a press it follows.
 	const startPress = (e: React.PointerEvent) => {
 		pressRef.current = { pointerId: e.pointerId, to: null, dropped: false };
-		setPressed("seek");
+		setPressed(true);
 	};
 	const endPress = (e: React.PointerEvent, seek: boolean) => {
 		const press = pressRef.current;
 		if (press?.pointerId !== e.pointerId) return;
 		pressRef.current = null;
 		setDragPos(null);
-		setPressed(null);
+		setPressed(false);
 		if (seek && press && !press.dropped && press.to !== null) onSeek(press.to);
 	};
 	// The arrow keys move the bar too, and those seek straight away.
@@ -379,7 +379,7 @@ export const Controls = ({
 	const skipButtons = skip && onSkip ? { skip, onSkip } : null;
 	const playbackInBar = !touchLayout && !hideCenterControls;
 	const muted = state.volume === 0;
-	const toggleMute = onToggleMute ?? (() => onVolumeChange?.(muted ? 100 : 0));
+	const toggleMute = onVolumeChange && (onToggleMute ?? (() => onVolumeChange(muted ? 100 : 0)));
 	// Only series have the episode buttons, and autoplay is for those.
 	const toggleAutoplay =
 		onAutoplayChange && (onPrevEpisode || onNextEpisode)
@@ -403,7 +403,12 @@ export const Controls = ({
 				detail: describeSource(url),
 			})),
 			current: currentSource,
-			value: `${Math.max(sources!.indexOf(currentSource ?? ""), 0) + 1} of ${sources!.length}`,
+			value: `${
+				Math.max(
+					sources!.findIndex((url) => url === currentSource),
+					0
+				) + 1
+			} of ${sources!.length}`,
 			onPick: onSelectSource!,
 		});
 	if (hasAudioChoice)
@@ -439,7 +444,7 @@ export const Controls = ({
 			value: autoplay ? "On" : "Off",
 			onSelect: toggleAutoplay,
 		});
-	if (soundInMenu && onVolumeChange)
+	if (soundInMenu && toggleMute)
 		moreRows.push({
 			label: "Sound",
 			icon: muted ? VolumeX : Volume2,
@@ -636,10 +641,10 @@ export const Controls = ({
 										max={maxVolume}
 										step={1}
 										onValueChange={onVolumeChange}
-										onPointerDown={() => setPressed("volume")}
-										onPointerUp={() => setPressed(null)}
+										onPointerDown={() => setPressed(true)}
+										onPointerUp={() => setPressed(false)}
 										// A cancelled touch sends no pointerup.
-										onLostPointerCapture={() => setPressed(null)}
+										onLostPointerCapture={() => setPressed(false)}
 										onKeyDown={leaveSliderKeysToPlayer}
 										aria-label="Volume"
 										aria-valuetext={`${state.volume}%`}
@@ -772,7 +777,9 @@ export const Controls = ({
 							rows={moreRows}
 							list={lists.find((list) => list.id === openMenu)}
 							open={openMenu !== null}
+							// Stryker disable next-line StringLiteral: any name that isn't a list's shows the rows.
 							onOpenChange={(open) => setOpenMenu(open ? "more" : null)}
+							// Stryker disable next-line StringLiteral: any name that isn't a list's shows the rows.
 							onBack={() => setOpenMenu("more")}
 						/>
 					)}

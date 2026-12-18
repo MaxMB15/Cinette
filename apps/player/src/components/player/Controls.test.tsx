@@ -397,6 +397,9 @@ describe("Controls audio menu", () => {
 		expect(first).toHaveTextContent("English 5.1eng");
 		expect(first).toHaveAttribute("aria-checked", "false");
 		expect(second).toHaveTextContent(/^Commentary$/);
+		// No empty line where a track has no language.
+		expect(first.querySelectorAll(".block")).toHaveLength(2);
+		expect(second.querySelectorAll(".block")).toHaveLength(1);
 		expect(second).toHaveAttribute("aria-checked", "true");
 	});
 
@@ -482,6 +485,23 @@ describe("Controls More menu on touch layouts", () => {
 		expect(screen.queryByRole("button", { name: "More" })).toBeNull();
 		view.rerender({ touchLayout: false, onVolumeChange: noop });
 		expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+	});
+
+	it("sets the info button apart on desktop only", () => {
+		const view = renderControls({ onInfo: noop });
+		const info = () => screen.getByRole("button", { name: "Channel info" });
+		expect(info().nextElementSibling).not.toHaveAttribute("aria-label");
+		view.rerender({ touchLayout: true });
+		expect(info().nextElementSibling).toHaveAccessibleName("Stop");
+		view.rerender({ onInfo: undefined });
+		const bar = screen.getByRole("button", { name: "Skip back 10 seconds" }).parentElement!;
+		expect(bar.firstElementChild).toHaveAccessibleName("Skip back 10 seconds");
+	});
+
+	it("names the audio track that's playing", () => {
+		renderTouch({ audioTracks, audioId: "a2", onSelectAudio: noop });
+		fireEvent.click(more());
+		expect(row(/^Audio/)).toHaveTextContent(/^AudioCommentary$/);
 	});
 
 	it("counts the first source as playing until it's known which one is", () => {
