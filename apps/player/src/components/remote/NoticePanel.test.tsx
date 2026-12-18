@@ -335,7 +335,7 @@ describe("NoticePanel", () => {
 		expect(stack.parentElement).toBe(document.body);
 		// So the D-pad goes from it to the lists under it.
 		expect(stack).toHaveAttribute(TV_FLOATING_ATTRIBUTE);
-		expect(one).toHaveClass("rounded-[0.875rem]", "bg-card/90", "backdrop-blur-md");
+		expect(one).toHaveClass("rounded-[0.875rem]", "bg-card");
 	});
 
 	it("keeps one column for every notice that comes later", () => {
