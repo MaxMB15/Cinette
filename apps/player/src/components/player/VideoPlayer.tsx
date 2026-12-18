@@ -203,6 +203,8 @@ const LOADED_URL_KEY = "mvp_lastLoadedUrl";
 const MAX_WATCH_STEP_SECONDS = 5;
 /** How long the controls stay up after they appear or the player is clicked or tapped. */
 const CONTROLS_HIDE_MS = 4000;
+/** How often a pointer moving over the seek bar starts that wait again. */
+const SEEK_MOVE_MS = 500;
 /** A TV's viewer is further away and reads the bar for longer. */
 const TV_CONTROLS_HIDE_MS = 6000;
 /** Where the subtitles go while the TV's subtitle panel is open, in percent of the player's width. */
@@ -1267,6 +1269,15 @@ export const PlayerView = () => {
 		setShowControls(true);
 		setControlsActivity((n) => n + 1);
 	}, []);
+	// Moves over the seek bar keep the controls up. Each one would render the
+	// whole player, so only some of them count.
+	const seekMovedRef = useRef(0);
+	const handleSeekMove = useCallback(() => {
+		const now = performance.now();
+		if (now - seekMovedRef.current < SEEK_MOVE_MS) return;
+		seekMovedRef.current = now;
+		revealControls();
+	}, [revealControls]);
 	const handleMouseMove = useCallback(() => setShowControls(true), []);
 	// A tap on a touch screen also sends a mousemove, which would undo the
 	// tap's toggle, so there only a real mouse or trackpad shows the controls.
@@ -2387,6 +2398,7 @@ export const PlayerView = () => {
 					onSeekPress={setSeekPressed}
 					skip={seekable ? skip : undefined}
 					onSkip={(seconds) => flashOsd(formatSkip(skipBy(seconds)))}
+					onSeekMove={handleSeekMove}
 					touchLayout={touchDevice}
 					// Play, pause and skip do nothing useful while the stream opens
 					// or after it fails, and the spinner or the error has the middle

@@ -81,6 +81,8 @@ interface ControlsProps {
 	/** How far the skip buttons jump. Leave out when the stream can't seek. */
 	skip?: SkipIntervals;
 	onSkip?: (seconds: number) => void;
+	/** Called on each move of the pointer that the seek bar follows. */
+	onSeekMove?: () => void;
 	/**
 	 * Phones and tablets. Play and pause and the skip buttons move to a row in
 	 * the middle of the video, which leaves the bottom bar room for the rest.
@@ -200,6 +202,7 @@ export const Controls = ({
 	castSlot,
 	skip,
 	onSkip,
+	onSeekMove,
 	touchLayout = false,
 	hideCenterControls = false,
 }: ControlsProps) => {
@@ -286,6 +289,7 @@ export const Controls = ({
 	};
 	const trackPointer = (e: React.PointerEvent<HTMLElement>) => {
 		if (isOtherPointer(e)) return;
+		onSeekMove?.();
 		const { left, width } = e.currentTarget.getBoundingClientRect();
 		const at = Math.min(Math.max((e.clientX - left) / width, 0), 1);
 		// React renders a pointer move in a later task, which can paint the

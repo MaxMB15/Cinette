@@ -36,7 +36,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - A channel, movie or episode whose name in an M3U playlist had a comma, such as "Movie, The (1999)", showed only the part after the last comma. Two movies whose names ended the same way, like "MP4, HEVC" and "MKV, HEVC", also became one movie with two sources. Names now keep their commas.
 - The guide now downloads again an hour before it runs out, rather than only once its refresh interval has passed, so channels from a provider whose guide covers only the next few hours no longer go without one for part of the day.
 - A playlist's address on its card, and in its settings, could show your provider login to anyone looking at the screen. The card now shows only the server's name, and the address fields in a playlist's settings stay hidden until you press the eye button.
-- The player's controls no longer hide while you drag the seek bar, or while you skip with the arrow keys several times in a row. They hide a few seconds after you stop.
+- The player's controls no longer hide while you drag the seek bar, or while you skip with the arrow keys several times in a row. They also no longer flicker while the mouse moves over the seek bar. They hide a few seconds after you stop.
 
 ## [0.8.0] - 2026-10-17
 
