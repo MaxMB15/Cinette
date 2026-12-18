@@ -68,7 +68,7 @@ Who can control the device depends on the Remote control setting:
 - Always allow lets in any device running Cinette on the network without asking, so it suits only a network you trust.
 - Never allow refuses every connection.
 
-A device that controls another sees what the other is playing, where it is in it, its volume, and the names and languages of its subtitle and audio tracks. It also sees the names, groups and logos of the other device's channels, movies and series, and loads the logos from their addresses itself. It never gets their stream addresses, providers or logins.
+A device that controls another sees what the other is playing, where it is in it, its volume, and the names and languages of its subtitle and audio tracks. It also sees the other device's library as that device shows it: its channels, movies and series with their logos, the names of its providers, its program guide, favorites, pinned groups and watch history, and where you stopped. It can change the favorites, pinned groups and history. It loads the logos from their addresses itself. It also sees whether Cinette is open there. It never gets stream addresses, guide addresses or logins.
 
 Cinette never copies your history, providers or API keys to another device by itself. Nothing is sent unless you open one of the two transfers below, choose what to copy and confirm it. That also needs Allow on the device being controlled each time, even with Always allow:
 
