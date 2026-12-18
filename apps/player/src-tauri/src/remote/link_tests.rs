@@ -419,6 +419,15 @@ fn link_clocked(
     limits: Limits,
     clock: Clock,
 ) -> Link {
+    // With no address to try, a link that doesn't wait between attempts never
+    // yields, so its test can't end it, and its phases fill the memory. This
+    // ends it long before then.
+    let looks = AtomicUsize::new(0);
+    let addresses: Addresses = Arc::new(move || {
+        let looked = looks.fetch_add(1, Ordering::SeqCst);
+        assert!(looked < 50, "the link tries again without waiting");
+        addresses()
+    });
     let (tx, changes) = mpsc::unbounded_channel();
     let recorder = Arc::new(Recorder {
         seen: Mutex::default(),
@@ -996,19 +1005,7 @@ async fn a_device_missing_from_discovery_for_a_while_is_tried_again() {
         proxy.port,
     ))]));
     let list = found.clone();
-    let looks = AtomicUsize::new(0);
-    let mut link = link_with(
-        &t,
-        Arc::new(move || {
-            // With no address to try, a link that doesn't wait between
-            // attempts never yields, so this test can't run again until the
-            // grace is gone. This ends it long before then.
-            let looked = looks.fetch_add(1, Ordering::SeqCst);
-            assert!(looked < 50, "the link tries again without waiting");
-            list.lock().unwrap().clone()
-        }),
-        GRACE,
-    );
+    let mut link = link_with(&t, Arc::new(move || list.lock().unwrap().clone()), GRACE);
     link.until_phase(Phase::Connected).await;
     let addresses = std::mem::take(&mut *found.lock().unwrap());
     proxy.cut(false);
