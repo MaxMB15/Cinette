@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { isXtreamSeries, seriesTitleOf, titleKey } from "./channels";
+import { remoteControlMessage } from "./cinette-destination";
 import { resumePoint, type PlaybackDestination, type PlaybackStatus } from "./destination";
 import { isSameEpisode } from "./episodes";
 import { remotePlaybackItem } from "./library";
@@ -99,6 +100,6 @@ export const playThere = async ({ channel, at }: Playing, taker: Taker): Promise
 		.load(remotePlaybackItem(found, found.name), { startAt: at > 0 ? at : undefined })
 		.then(
 			() => null,
-			() => `Couldn't play ${channel.name} on ${taker.name}.`
+			(e: unknown) => `Couldn't play ${channel.name}. ${remoteControlMessage(taker.name, e)}`
 		);
 };

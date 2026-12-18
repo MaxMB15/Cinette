@@ -357,6 +357,23 @@ pub enum Command {
     Stop,
 }
 
+impl Command {
+    /// Its action, for the log, which never names the item.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::Load { .. } => "load",
+            Command::Play { .. } => "play",
+            Command::Pause { .. } => "pause",
+            Command::Seek { .. } => "seek",
+            Command::Volume { .. } => "volume",
+            Command::Subtitle { .. } => "subtitle",
+            Command::Audio { .. } => "audio",
+            Command::ExternalSubtitle { .. } => "externalSubtitle",
+            Command::Stop => "stop",
+        }
+    }
+}
+
 /// Every message after the handshake.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(

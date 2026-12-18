@@ -293,7 +293,7 @@ describe("createCinetteDestination", () => {
 		d.receive(versioned(snapshot()), 0);
 		const refused = d.pause();
 		await expect(refused).rejects.toBeInstanceOf(RemoteCommandError);
-		await expect(refused).rejects.toMatchObject({ code: "stale_item" });
+		await expect(refused).rejects.toMatchObject({ code: "stale_item", action: "pause" });
 		send.mockImplementationOnce(() => Promise.reject("unsupported"));
 		await expect(d.play()).rejects.toBeInstanceOf(UnsupportedError);
 	});
@@ -303,7 +303,7 @@ describe("createCinetteDestination", () => {
 		expect(commandError("link_timed_out").message).toBe(
 			"The other device didn't carry it out: link_timed_out"
 		);
-		expect(commandError(new Error("odd"))).toMatchObject({ code: "failed" });
+		expect(commandError(new Error("odd"))).toMatchObject({ code: "unknown" });
 		expect(commandError("unsupported")).toMatchObject({ code: "unsupported" });
 		expect(commandError("unsupported").message).toBe(
 			"That on the other device isn't supported here"
@@ -732,13 +732,23 @@ describe("remoteControlMessage", () => {
 		const tooMany = "Too many commands went to TV at once. Try again in a moment.";
 		expect(said("link_busy")).toBe(tooMany);
 		expect(said("rate_limited")).toBe(tooMany);
-		expect(said("stale_item")).toBe("TV couldn't do that.");
-		expect(remoteControlMessage("TV", new UnsupportedError("That"))).toBe(
-			"TV couldn't do that."
-		);
 		// Only a refused command's code counts.
 		expect(remoteControlMessage("TV", { code: "link_not_connected" })).toBe(
 			"TV couldn't do that."
 		);
+	});
+
+	it("says why the device turned a command down", () => {
+		const said = (code: string, action?: RemoteCommand["action"]) =>
+			remoteControlMessage("TV", commandError(code, action));
+		expect(said("not_found", "load")).toBe("That isn't in the library on TV.");
+		expect(said("not_found", "audio")).toBe("TV doesn't have that track anymore.");
+		expect(said("stale_item", "pause")).toBe("TV isn't playing that anymore.");
+		expect(said("failed", "load")).toBe("The player on TV had a problem.");
+		expect(said("unsupported", "seek")).toBe("TV can't do that right now.");
+		// A call on its library has no player in it.
+		expect(said("failed")).toBe("Something went wrong on TV.");
+		// A code from a newer Cinette.
+		expect(said("brand_new", "load")).toBe("TV couldn't do that.");
 	});
 });

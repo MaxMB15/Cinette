@@ -225,7 +225,7 @@ describe("playThere", () => {
 		const mac = taker([there]);
 		mac.destination.load.mockRejectedValue(new Error("refused"));
 		expect(await playThere({ channel: movie, at: 0 }, mac)).toBe(
-			"Couldn't play The Matrix on Living room Mac."
+			"Couldn't play The Matrix. Living room Mac couldn't do that."
 		);
 	});
 });

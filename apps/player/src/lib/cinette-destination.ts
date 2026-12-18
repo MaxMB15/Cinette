@@ -203,17 +203,23 @@ export interface VersionedSnapshot {
  *  `link_`: `link_not_connected`, `link_timed_out` or `link_busy`. */
 export class RemoteCommandError extends Error {
 	readonly code: string;
-	constructor(code: string) {
+	/** The command's action, or undefined for a call on the library. */
+	readonly action?: RemoteCommand["action"];
+	constructor(code: string, action?: RemoteCommand["action"]) {
 		super(`The other device didn't carry it out: ${code}`);
 		this.name = "RemoteCommandError";
 		this.code = code;
+		this.action = action;
 	}
 }
 
-/** What to say when a command to `name` failed. Only a link that isn't up
- *  means the device couldn't be reached; it answered every other code. */
+/** What to say when a command to `name`, or a call on its library, failed.
+ *  Only a link that isn't up means the device couldn't be reached; it
+ *  answered every other code. */
 export const remoteControlMessage = (name: string, error: unknown): string => {
-	switch (error instanceof RemoteCommandError ? error.code : null) {
+	if (error instanceof UnsupportedError) return `${name} can't do that right now.`;
+	const refused = error instanceof RemoteCommandError ? error : null;
+	switch (refused?.code) {
 		case "link_not_connected":
 			return `Couldn't reach ${name}.`;
 		case "link_timed_out":
@@ -221,18 +227,30 @@ export const remoteControlMessage = (name: string, error: unknown): string => {
 		case "link_busy":
 		case "rate_limited":
 			return `Too many commands went to ${name} at once. Try again in a moment.`;
+		case "not_found":
+			// Only a load names an item. The rest name a track of what plays.
+			return refused.action === "load"
+				? `That isn't in the library on ${name}.`
+				: `${name} doesn't have that track anymore.`;
+		case "stale_item":
+			return `${name} isn't playing that anymore.`;
+		case "failed":
+			return refused.action
+				? `The player on ${name} had a problem.`
+				: `Something went wrong on ${name}.`;
 		default:
 			return `${name} couldn't do that.`;
 	}
 };
 
 /** What a rejected command becomes: the destination's own error for what
- *  isn't supported there, and a {@link RemoteCommandError} for the rest. */
-export const commandError = (e: unknown): Error => {
-	const code = typeof e === "string" ? e : "failed";
+ *  isn't supported there, and a {@link RemoteCommandError} for the rest.
+ *  `action` is the command's, left out for a call on the library. */
+export const commandError = (e: unknown, action?: RemoteCommand["action"]): Error => {
+	const code = typeof e === "string" ? e : "unknown";
 	return code === "unsupported"
 		? new UnsupportedError("That on the other device")
-		: new RemoteCommandError(code);
+		: new RemoteCommandError(code, action);
 };
 
 /** The least time between two volumes sent to the other device. A slider
@@ -307,7 +325,7 @@ export const createCinetteDestination = (
 		try {
 			return await send(command);
 		} catch (e) {
-			throw commandError(e);
+			throw commandError(e, command.action);
 		}
 	};
 	const current = (): string => {

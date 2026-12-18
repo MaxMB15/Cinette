@@ -63,6 +63,7 @@ import { remoteLibrary, type LibraryCall } from "@/lib/tauri";
 import { RemoteLibrary } from "./RemoteLibrary";
 import { ChannelsContext } from "@/hooks/useChannels";
 import { channelsQuery } from "@/lib/queries";
+import { RemoteCommandError } from "@/lib/cinette-destination";
 import { remoteSource } from "@/lib/library";
 import type { Link } from "@/lib/remote-control";
 import type { Channel } from "@/lib/types";
@@ -420,11 +421,11 @@ describe("RemoteLibrary", () => {
 	});
 
 	it("says when the other device couldn't play a pick, until the next one", async () => {
-		load.mockRejectedValueOnce(new Error("notFound"));
+		load.mockRejectedValueOnce(new RemoteCommandError("not_found", "load"));
 		show();
 		fireEvent.click(await screen.findByRole("button", { name: "News" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent(
-			"Living Room couldn't play News."
+			"Couldn't play News. That isn't in the library on Living Room."
 		);
 		expect(navigate).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole("button", { name: "Sport" }));

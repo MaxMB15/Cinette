@@ -377,6 +377,8 @@ fn spawn_accept(
 struct Pending {
     conn: ConnId,
     request: u64,
+    /// The command's [`Command::name`].
+    name: &'static str,
     deadline: Instant,
 }
 
@@ -535,6 +537,9 @@ impl Task {
 
     fn finish(&mut self, token: u64, result: Result<(), ErrorCode>) {
         if let Some(p) = self.pending.remove(&token) {
+            if let Err(code) = result {
+                tracing::info!("[remote] {} failed: {code:?}", p.name);
+            }
             let actions = self.target.finish_command(p.conn, p.request, result);
             self.carry_out(actions);
         }
@@ -689,6 +694,7 @@ impl Task {
                             // mutants: skip BinaryOperator: < and <= differ only at one instant of a clock that never stops
                             .is_some_and(|at| now.saturating_duration_since(at) < self.limits.load_gap)
                         {
+                            tracing::info!("[remote] refused load: too soon after the last one");
                             let actions = self.target.finish_command(
                                 conn,
                                 request,
@@ -706,6 +712,7 @@ impl Task {
                         Pending {
                             conn,
                             request,
+                            name: command.name(),
                             deadline: clock::now() + self.limits.command_timeout,
                         },
                     );
