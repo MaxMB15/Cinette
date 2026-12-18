@@ -50,6 +50,7 @@ vi.mock("@/lib/platform", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/platform")>()),
 	getPlatform: () => os.platform,
 }));
+vi.mock("@/hooks/useHasOmdbKey", () => ({ rememberHasOmdbKey: vi.fn() }));
 vi.mock("@/lib/tauri", () => ({
 	remoteDisconnect: vi.fn(() => Promise.resolve()),
 	remoteLocalNetworkDenied: vi.fn(() => Promise.resolve(false)),
@@ -60,6 +61,7 @@ vi.mock("@/lib/tauri", () => ({
 	markPositionFinished: vi.fn(() => Promise.resolve()),
 }));
 
+import { rememberHasOmdbKey } from "@/hooks/useHasOmdbKey";
 import { getVpnActive, remoteDisconnect, remoteLocalNetworkDenied, remoteOpen } from "@/lib/tauri";
 import { LOCAL_NETWORK_DENIED, LOCAL_NETWORK_DENIED_IOS } from "@/lib/remote-devices";
 import { VPN_HINT } from "@/lib/cast";
@@ -1072,6 +1074,21 @@ describe("ProvidersAddedNotice", () => {
 		expect(screen.queryByRole("status")).toBeNull();
 	});
 
+	it("loads OMDb's details again when its key came", () => {
+		const client = createTestQueryClient();
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		render(<ProvidersAddedNotice />, { wrapper: wrapperFor(client) });
+		const added = (event: object) =>
+			act(() => tauriEvents.get("remote://providers-added")!({ from: "Mac", ...event }));
+		added({ names: [], keys: ["gemini"] });
+		expect(screen.getByRole("status")).toHaveTextContent("Added the Gemini API key from Mac.");
+		expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["local", "omdb"] });
+		expect(rememberHasOmdbKey).not.toHaveBeenCalled();
+		added({ names: [], keys: ["omdb", "gemini"] });
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["local", "omdb"] });
+		expect(rememberHasOmdbKey).toHaveBeenCalledExactlyOnceWith(true);
+	});
+
 	it("says what was added and loads the lists again", () => {
 		const client = createTestQueryClient();
 		const invalidate = vi.spyOn(client, "invalidateQueries");
@@ -1081,6 +1098,7 @@ describe("ProvidersAddedNotice", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("Added “Home” from Mac.");
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["local", "providers"] });
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["local", "channels"] });
+		expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["local", "omdb"] });
 		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
 		expect(screen.queryByRole("status")).toBeNull();
 	});

@@ -41,6 +41,7 @@ import {
 import { makeProvider } from "@/test/app-fixtures";
 import { deferred } from "@/test/deferred";
 import { wrapperFor } from "@/test/query";
+import { emitTauriEvent } from "@/test/tauri-events";
 import { activeRow, column, cursorTo, enterText, pressOk } from "@/test/tv-columns";
 import { TvSettings } from "./TvSettings";
 import { TvSettingsColumns } from "./TvSettingsColumns";
@@ -68,9 +69,13 @@ vi.mock("@/lib/tauri", async (importOriginal) => ({
 }));
 
 const devices = vi.hoisted(() => ({ sessions: [] as unknown[], blocked: [] as unknown[] }));
-vi.mock("@/hooks/useRemoteTarget", () => ({
+vi.mock("@/hooks/useRemoteTarget", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/hooks/useRemoteTarget")>()),
 	useRemoteSessions: () => devices.sessions,
 	useRemoteBlocked: () => devices.blocked,
+}));
+vi.mock("@tauri-apps/api/event", async () => ({
+	listen: (await import("@/test/tauri-events")).listen,
 }));
 
 const limit = vi.hoisted(() => ({ text: null as string | null }));
@@ -373,6 +378,18 @@ describe("TvSettings", () => {
 
 			expect(row()).toHaveTextContent("OMDb keySaved");
 			expect(screen.queryByText("Get a free key at omdbapi.com")).not.toBeInTheDocument();
+		});
+
+		it("shows keys another device sent while it's open", async () => {
+			await showSection("Services");
+			expect(rowLabels("Services")).toEqual(["OMDb keyNot set"]);
+
+			vi.mocked(getOmdbApiKey).mockResolvedValue("sent-key");
+			vi.mocked(getOpenSubtitlesApiKey).mockResolvedValue("sent-key");
+			const keys = ["omdb", "openSubtitles"];
+			await emitTauriEvent("remote://providers-added", { from: "Mac", names: [], keys });
+
+			expect(rowLabels("Services")).toEqual(["OMDb keySaved", "OpenSubtitles keySaved"]);
 		});
 
 		it("offers OpenSubtitles once an OMDb key is saved", async () => {

@@ -26,10 +26,11 @@ import { SendProvidersDialog } from "@/components/remote/SendProvidersDialog";
 import { TransferHistoryDialog } from "@/components/remote/TransferHistoryDialog";
 import { NoticePanel } from "@/components/remote/NoticePanel";
 import { useDestinationState } from "@/hooks/useDestinationState";
+import { rememberHasOmdbKey } from "@/hooks/useHasOmdbKey";
 import { useNowPlaying } from "@/hooks/useNowPlaying";
 import { useRemoteControl } from "@/hooks/useRemoteControl";
 import { useRemoteSessions, useTauriEvent } from "@/hooks/useRemoteTarget";
-import { channelsQuery, providersQuery } from "@/lib/queries";
+import { channelsQuery, omdbKey, providersQuery } from "@/lib/queries";
 import { providersAddedText, SEND_LABEL } from "@/lib/remote-transfer";
 import {
 	getVpnActive,
@@ -613,8 +614,8 @@ export const TvBar = () => {
 };
 
 /**
- * Says which providers another device sent were saved here, and loads the
- * provider and channel lists again, so they show without a restart.
+ * Says which providers and API keys another device sent were saved here, and
+ * loads what they change again, so it shows without a restart.
  */
 export const ProvidersAddedNotice = () => {
 	const queryClient = useQueryClient();
@@ -622,6 +623,12 @@ export const ProvidersAddedNotice = () => {
 	useTauriEvent<RemoteProvidersAdded>("remote://providers-added", (event) => {
 		void queryClient.invalidateQueries({ queryKey: providersQuery().queryKey });
 		void queryClient.invalidateQueries({ queryKey: channelsQuery().queryKey });
+		// A sheet that's open asks OMDb again now, and one that opens later
+		// doesn't ask for a key first.
+		if (event.keys?.includes("omdb")) {
+			rememberHasOmdbKey(true);
+			void queryClient.invalidateQueries({ queryKey: omdbKey() });
+		}
 		setAdded(event);
 	});
 	return added ? (

@@ -35,6 +35,7 @@ import type { LayoutMode, Platform } from "@/lib/types";
 import { fakeUpdate, makeUpdateState } from "@/test/app-fixtures";
 import { deferred } from "@/test/deferred";
 import { createTestQueryClient, wrapperFor } from "@/test/query";
+import { emitTauriEvent } from "@/test/tauri-events";
 import { makeHistoryEntry } from "@/test/channel-fixtures";
 import { historyKey, omdbQuery, watchHistoryQuery } from "@/lib/queries";
 import { REPO_URL } from "./LegalNotices";
@@ -75,6 +76,10 @@ vi.mock("@/lib/tauri", () => ({
 }));
 
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn() }));
+
+vi.mock("@tauri-apps/api/event", async () => ({
+	listen: (await import("@/test/tauri-events")).listen,
+}));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(), open: vi.fn() }));
 
@@ -282,18 +287,46 @@ describe("Settings when it opens", () => {
 // checking in useApiKey.test.ts. These check that each field talks to its
 // own service.
 const services = [
-	{ name: "Gemini", load: getGeminiApiKey, save: setGeminiApiKey, test: testGeminiApiKey },
-	{ name: "OMDb", load: getOmdbApiKey, save: setOmdbApiKey, test: testOmdbApiKey },
+	{
+		name: "Gemini",
+		sentAs: "gemini",
+		load: getGeminiApiKey,
+		save: setGeminiApiKey,
+		test: testGeminiApiKey,
+	},
+	{
+		name: "OMDb",
+		sentAs: "omdb",
+		load: getOmdbApiKey,
+		save: setOmdbApiKey,
+		test: testOmdbApiKey,
+	},
 	{
 		name: "OpenSubtitles",
+		sentAs: "openSubtitles",
 		load: getOpenSubtitlesApiKey,
 		save: setOpenSubtitlesApiKey,
 		test: testOpenSubtitlesApiKey,
 	},
 ] as const;
 
-describe.each(services)("Settings $name key", ({ name, load, save, test }) => {
+describe.each(services)("Settings $name key", ({ name, sentAs, load, save, test }) => {
 	const others = services.filter((s) => s.name !== name);
+
+	it("shows a key another device sent while Settings is open", async () => {
+		vi.mocked(load).mockResolvedValue("old-key");
+		await renderSettings();
+		vi.mocked(load).mockResolvedValue("sent-key");
+
+		await emitTauriEvent("remote://providers-added", {
+			from: "Mac",
+			names: [],
+			keys: [sentAs],
+		});
+
+		expect(keyInput(name)).toHaveValue("sent-key");
+		for (const other of others) expect(other.load).toHaveBeenCalledOnce();
+	});
 
 	it("loads, checks and saves the key with its own service", async () => {
 		vi.mocked(load).mockResolvedValue("saved-key");

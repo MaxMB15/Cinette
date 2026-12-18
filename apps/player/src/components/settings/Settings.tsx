@@ -87,12 +87,14 @@ const SKIPDB_URL = "https://skipdb.tv";
 const INTRODB_URL = "https://introdb.app";
 
 const GEMINI_KEY: ApiKeyService = {
+	id: "gemini",
 	load: getGeminiApiKey,
 	save: setGeminiApiKey,
 	test: testGeminiApiKey,
 };
 
 export const OMDB_KEY: ApiKeyService = {
+	id: "omdb",
 	load: getOmdbApiKey,
 	save: setOmdbApiKey,
 	test: testOmdbApiKey,
@@ -101,6 +103,7 @@ export const OMDB_KEY: ApiKeyService = {
 };
 
 export const OPENSUBTITLES_KEY: ApiKeyService = {
+	id: "openSubtitles",
 	load: getOpenSubtitlesApiKey,
 	save: setOpenSubtitlesApiKey,
 	test: testOpenSubtitlesApiKey,
