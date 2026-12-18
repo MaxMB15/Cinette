@@ -1060,10 +1060,12 @@ impl CacheStore {
         Ok(counts)
     }
 
+    /// Every channel, by name. SQLite would sort a big library by writing all
+    /// of it to a temporary file, so it's sorted here.
     pub fn get_all_channels(&self) -> Result<Vec<Channel>, CacheError> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, url, logo_url, group_title, tvg_id, tvg_name, is_favorite, content_type, sources, series_title, season, episode
-             FROM channels ORDER BY name"
+             FROM channels"
         )?;
         let mut channels = stmt.query_map([], |row| {
             let sources_json: String = row.get(9).unwrap_or_else(|_| "[]".to_string());
@@ -1084,6 +1086,7 @@ impl CacheStore {
                 episode: row.get::<_, Option<i64>>(12)?.map(|e| e as u32),
             })
         })?.collect::<SqlResult<Vec<_>>>()?;
+        channels.sort_by(|a, b| a.name.cmp(&b.name));
         enrich_stale_series(&mut channels);
         Ok(channels)
     }
