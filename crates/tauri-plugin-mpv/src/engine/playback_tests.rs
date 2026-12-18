@@ -237,6 +237,29 @@ fn seeks_to_a_position_and_by_an_offset() {
 }
 
 #[test]
+fn goes_back_after_reading_the_end_of_a_stream() {
+    // FFmpeg 8.1 to 8.1.3 asks for the next part on the connection that just
+    // reached the end. When the server closed it without saying so, the seek
+    // fails and mpv goes to the end. An MKV with its index at the end gets
+    // there on its first seek.
+    let replies = (0..8).map(|_| Reply::WholeUnannounced).collect();
+    let server = Server::start(wav(600), replies);
+    let mut engine = engine(&[]);
+    start(&mut engine, &server.url(), Some(590.0));
+    wait_until("the end of the stream to be read", || {
+        mpv(&engine)
+            .get_property::<bool>("demuxer-cache-idle")
+            .unwrap_or(false)
+    });
+
+    engine.seek(10.0).unwrap();
+    // mpv reports 10 seconds before the seek is done, even when it fails.
+    wait_until("playback to go on from 10 seconds", || {
+        (10.5..20.0).contains(&engine.get_state().position)
+    });
+}
+
+#[test]
 fn reports_the_end_only_once_playback_reaches_it() {
     let media = MediaDir::new();
     let path = media.file("tone.wav", &wav(10));
