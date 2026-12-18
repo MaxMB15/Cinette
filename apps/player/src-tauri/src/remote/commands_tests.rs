@@ -209,3 +209,26 @@ fn the_source_that_plays_is_passed_on() {
     let older = state(serde_json::Value::Null).into_snapshot(&[]).item.unwrap();
     assert_eq!(older.source, None);
 }
+
+#[cfg(remote)]
+#[test]
+fn a_command_that_failed_is_logged_by_its_name_and_code() {
+    use crate::remote::link::LinkError;
+    let logged = crate::test_support::Logged::default();
+    let _guard = logged.start();
+    assert_eq!(
+        imp::command_error("load", LinkError::Refused(ErrorCode::NotFound)),
+        "not_found"
+    );
+    assert_eq!(
+        imp::command_error("pause", LinkError::TimedOut),
+        "link_timed_out"
+    );
+    let text = logged.text();
+    for line in [
+        "[remote] load failed on the other device: Refused(NotFound)",
+        "[remote] pause failed on the other device: TimedOut",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+}

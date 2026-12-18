@@ -427,3 +427,42 @@ fn a_rename_and_its_feature_on_the_wire() {
         Feature::Rename
     );
 }
+
+#[test]
+fn a_commands_name_is_its_action_on_the_wire() {
+    let item_id = || "m".to_owned();
+    for command in [
+        Command::Load {
+            item_id: item_id(),
+            start_at: None,
+            source: None,
+        },
+        Command::Play { item_id: item_id() },
+        Command::Pause { item_id: item_id() },
+        Command::Seek {
+            item_id: item_id(),
+            to: Some(1.0),
+            by: None,
+        },
+        Command::Volume { value: 1 },
+        Command::Subtitle {
+            item_id: item_id(),
+            track_id: None,
+        },
+        Command::Audio {
+            item_id: item_id(),
+            track_id: "1".into(),
+        },
+        Command::ExternalSubtitle {
+            item_id: item_id(),
+            part: 0,
+            last: true,
+            cues: Vec::new(),
+            delay: 0.0,
+        },
+        Command::Stop,
+    ] {
+        let json = serde_json::to_value(&command).unwrap();
+        assert_eq!(json["action"], command.name());
+    }
+}

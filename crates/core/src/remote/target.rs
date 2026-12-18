@@ -662,18 +662,17 @@ impl Target {
                 };
                 match message {
                     Message::Command { id, command } => {
-                        match (allowed, validate(&command, &self.state)) {
-                            (false, _) => error(
-                                &mut auth,
-                                conn,
-                                Some(id),
-                                ErrorCode::RateLimited,
-                                &mut actions,
-                            ),
-                            (true, Err(code)) => {
-                                error(&mut auth, conn, Some(id), code, &mut actions)
+                        let checked = if allowed {
+                            validate(&command, &self.state)
+                        } else {
+                            Err(ErrorCode::RateLimited)
+                        };
+                        match checked {
+                            Err(code) => {
+                                tracing::info!("[remote] refused {}: {code:?}", command.name());
+                                error(&mut auth, conn, Some(id), code, &mut actions);
                             }
-                            (true, Ok(())) => actions.push(Action::Apply {
+                            Ok(()) => actions.push(Action::Apply {
                                 conn,
                                 request: id,
                                 command,

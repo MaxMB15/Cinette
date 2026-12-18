@@ -5,7 +5,8 @@ use super::*;
 use crate::remote::channel::FrameReader;
 use crate::remote::handshake::ControllerHandshake;
 use crate::remote::message::{Capabilities, Cue};
-use crate::remote::tests::{hello, item, playing};
+use crate::remote::tests::{hello, item, playing, Net};
+use crate::test_log::Logged;
 
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
@@ -914,4 +915,24 @@ fn a_rename_before_asking_or_during_the_handshake_is_refused() {
         "{actions:?}"
     );
     assert!(target.sessions().is_empty());
+}
+
+#[test]
+fn a_refused_command_is_logged_by_its_action_and_code_alone() {
+    let mut net = Net::with_mode(ControlMode::Always);
+    let phone = net.connect("Phone");
+    net.set_state(playing("secret-item", 0.0));
+    let logged = Logged::default();
+    let _guard = logged.start();
+    net.command(
+        phone,
+        Command::Pause {
+            item_id: "secret-old".into(),
+        },
+    );
+    net.command(phone, Command::Stop);
+    let text = logged.text();
+    assert!(text.contains("[remote] refused pause: StaleItem"), "{text}");
+    assert!(!text.contains("refused stop"), "{text}");
+    assert!(!text.contains("secret"), "{text}");
 }

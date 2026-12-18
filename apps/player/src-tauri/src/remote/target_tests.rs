@@ -347,6 +347,8 @@ async fn a_load_right_after_another_is_refused_but_other_commands_go_on() {
         load_gap: Duration::from_secs(3600),
         ..Limits::STANDARD
     };
+    let logged = crate::test_support::Logged::default();
+    let _guard = logged.start();
     let mut h = Harness::start_with_limits(ControlMode::Always, limits).await;
     h.handle.set_state(playing("live-7"));
     let mut phone = h.connect("Phone").await;
@@ -372,6 +374,9 @@ async fn a_load_right_after_another_is_refused_but_other_commands_go_on() {
         phone.command(load("live-2")).await,
         Err(ErrorCode::RateLimited)
     );
+    let text = logged.text();
+    assert!(text.contains("[remote] refused load: too soon"), "{text}");
+    assert!(!text.contains("load failed"), "the first one worked: {text}");
     // A pause isn't a load, so it goes to the player.
     let (_, bytes) = phone
         .controller
@@ -385,7 +390,9 @@ async fn a_load_right_after_another_is_refused_but_other_commands_go_on() {
 }
 
 #[tokio::test]
-async fn the_players_error_reaches_the_controller() {
+async fn the_players_error_reaches_the_controller_and_the_log() {
+    let logged = crate::test_support::Logged::default();
+    let _guard = logged.start();
     let mut h = Harness::start(ControlMode::Always).await;
     let mut phone = h.connect("Phone").await;
     phone.connected().await;
@@ -412,6 +419,9 @@ async fn the_players_error_reaches_the_controller() {
         })
         .await;
     assert_eq!(result, Some(Err(ErrorCode::NotFound)));
+    let text = logged.text();
+    assert!(text.contains("[remote] load failed: NotFound"), "{text}");
+    assert!(!text.contains("gone"), "no item: {text}");
 }
 
 #[tokio::test]

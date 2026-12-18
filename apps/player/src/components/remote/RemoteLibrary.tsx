@@ -112,9 +112,11 @@ export const RemoteLibrary = ({ link, onLeave }: { link: Link; onLeave: () => vo
 				() => {
 					if (pickRef.current === pick) void navigate("/player");
 				},
-				() => {
+				(e: unknown) => {
 					if (pickRef.current === pick)
-						setMessage(`${link.name} couldn't play ${state.channelName}.`);
+						setMessage(
+							`Couldn't play ${state.channelName}. ${remoteControlMessage(link.name, e)}`
+						);
 				}
 			);
 	};

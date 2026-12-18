@@ -1451,6 +1451,125 @@ describe("resuming", () => {
 	});
 });
 
+describe("Play with nothing loaded", () => {
+	/** Plays `channel` for `seconds` of `duration`, then stops it as a link to
+	 *  another device does, and ends the link. */
+	const stopForAnother = async (channel: Channel, seconds: number, duration: number) => {
+		await openItem(channel);
+		await setMpv({ state: playing(channel.url, seconds, duration) });
+		const link = {
+			id: 1,
+			phase: { phase: "connected" },
+			destination: createCinetteDestination("dev1", "Den Mac", async () => undefined),
+		} as unknown as Link;
+		act(() => fakeRemote.set(link));
+		await flush();
+		expect(fakeMpv.actions.stop).toHaveBeenCalled();
+		await setMpv({ state: idleState() });
+		act(() => fakeRemote.set(null));
+		await flush();
+		fakeMpv.actions.load.mockClear();
+	};
+
+	const pressPlay = async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Play" }));
+		await flush();
+	};
+
+	it.each([
+		["a movie from where it stopped", () => lanternKeeper(), 900, 5400, 900],
+		["a movie stopped right after it started", () => lanternKeeper(), 12, 5400, 12],
+		["a movie that was over from the beginning", () => lanternKeeper(), 5390, 5400, undefined],
+		["a channel live", () => makeNewsChannel(), 340, 0, undefined],
+	])("starts %s", async (_, channel, seconds, duration, at) => {
+		await stopForAnother(channel(), seconds, duration);
+		await pressPlay();
+		expect(fakeMpv.actions.load.mock.calls).toStrictEqual([[channel().url, at]]);
+		expect(fakeMpv.actions.play).not.toHaveBeenCalled();
+		expect(resumePrompt()).toBeNull();
+	});
+
+	it("starts what played last from its saved place on a page opened since", async () => {
+		sessionStorage.setItem("mvp_lastChannel", JSON.stringify(lanternKeeper()));
+		remember(saved(MOVIE_KEY, 1800, 3600));
+		renderPlayer(null);
+		await flush();
+		await pressPlay();
+		expect(fakeMpv.actions.load.mock.calls).toStrictEqual([[MOVIE_URL, 1800]]);
+	});
+
+	it("takes Space and a device controlling this one too", async () => {
+		await stopForAnother(lanternKeeper(), 900, 5400);
+		await press(" ");
+		expect(fakeMpv.actions.load).toHaveBeenLastCalledWith(MOVIE_URL, 900);
+		await act(() => getMountedPlayer()!.play());
+		expect(fakeMpv.actions.load).toHaveBeenCalledTimes(2);
+	});
+
+	it("only plays on while a stream is loaded or opening, or with no item", async () => {
+		await openItem(lanternKeeper());
+		await setMpv({ state: paused(MOVIE_URL, 900, 5400) });
+		await pressPlay();
+		expect(fakeMpv.actions.play).toHaveBeenCalledTimes(1);
+		await setMpv({ state: idleState(), opening: true });
+		await press(" ");
+		expect(fakeMpv.actions.play).toHaveBeenCalledTimes(2);
+		expect(loadedUrls()).toEqual([MOVIE_URL]);
+		cleanup();
+		sessionStorage.clear();
+		await setMpv({ opening: false });
+		renderPlayer(null);
+		await flush();
+		await press(" ");
+		expect(fakeMpv.actions.play).toHaveBeenCalledTimes(3);
+		expect(loadedUrls()).toEqual([MOVIE_URL]);
+	});
+
+	it("gives way to a newer start, or to the page closing, while it looks up the place", async () => {
+		sessionStorage.setItem("mvp_lastChannel", JSON.stringify(lanternKeeper()));
+		const lookups = [deferred<PlaybackPosition | null>(), deferred<PlaybackPosition | null>()];
+		tauri.getPlaybackPosition
+			.mockReturnValueOnce(lookups[0].promise)
+			.mockResolvedValueOnce(null)
+			.mockReturnValueOnce(lookups[1].promise);
+		renderPlayer(null);
+		await flush();
+		await pressPlay();
+		await goTo({ url: harborLights().url, channel: harborLights() });
+		await act(async () => lookups[0].resolve(null));
+		await flush();
+		expect(loadedUrls()).toEqual([harborLights().url]);
+		await pressPlay();
+		await goToPage("/");
+		await act(async () => lookups[1].resolve(null));
+		await flush();
+		expect(loadedUrls()).toEqual([harborLights().url]);
+	});
+
+	it("replaces a start still looking up its place, and later starts still work", async () => {
+		sessionStorage.setItem("mvp_lastChannel", JSON.stringify(lanternKeeper()));
+		const slow = deferred<PlaybackPosition | null>();
+		tauri.getPlaybackPosition.mockImplementation(async (key) =>
+			key === MOVIE_KEY ? null : slow.promise
+		);
+		renderPlayer(null);
+		await flush();
+		await goTo({ url: harborLights().url, channel: harborLights() });
+		await pressPlay();
+		await goTo({ url: NEWS_URL, channel: makeNewsChannel() });
+		await act(async () => slow.resolve(null));
+		await flush();
+		expect(loadedUrls()).toEqual([MOVIE_URL, NEWS_URL]);
+	});
+
+	it("leaves a stream that won't open to the player's own error", async () => {
+		await stopForAnother(lanternKeeper(), 900, 5400);
+		fakeMpv.actions.load.mockRejectedValueOnce(new Error("can't open it"));
+		await pressPlay();
+		expect(loadedUrls()).toEqual([MOVIE_URL]);
+	});
+});
+
 /** The player's destination, once the player has rendered. */
 const destination = () => {
 	if (!local.destination) throw new Error("The player hasn't rendered");
@@ -2137,6 +2256,7 @@ describe("skipping intros and credits", () => {
 describe("keyboard shortcuts", () => {
 	it("plays with Space and pauses with K", async () => {
 		await openItem(lanternKeeper());
+		await setMpv({ state: paused(MOVIE_URL, 10, 3600) });
 		await press(" ");
 		expect(fakeMpv.actions.play).toHaveBeenCalledTimes(1);
 		await setMpv({ state: playing(MOVIE_URL, 10, 3600) });
@@ -2173,6 +2293,7 @@ describe("keyboard shortcuts", () => {
 
 		it("plays and pauses with the center button when there's nothing to skip", async () => {
 			await openItem(lanternKeeper());
+			await setMpv({ state: paused(MOVIE_URL, 10, 3600) });
 			expect(await press("Enter")).toBe(false);
 			expect(fakeMpv.actions.play).toHaveBeenCalledTimes(1);
 			await setMpv({ state: playing(MOVIE_URL, 10, 3600) });
@@ -4597,12 +4718,12 @@ describe("the TV player", () => {
 
 	describe("its buttons", () => {
 		it.each([
-			["nothing plays yet", { isPlaying: false, isPaused: false }, "Play"],
+			["the stream hasn't started", { isPlaying: false, isPaused: false }, "Play"],
 			["mpv holds a paused stream", { isPlaying: true, isPaused: true }, "Play"],
 			["it's playing", { isPlaying: true, isPaused: false }, "Pause"],
 		])("presses play or pause when %s", async (_, state, label) => {
 			await openItem(lanternKeeper());
-			await setMpv({ state });
+			await setMpv({ state: { currentUrl: MOVIE_URL, ...state } });
 			await openTvRow();
 			fireEvent.click(tvButton(label));
 			const { play, pause } = fakeMpv.actions;

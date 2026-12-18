@@ -251,6 +251,13 @@ mod imp {
         }
     }
 
+    /// [`link_error`] for a command, which goes in the log by its
+    /// [`Command::name`](mvp_core::remote::message::Command::name).
+    pub fn command_error(name: &str, e: crate::remote::link::LinkError) -> String {
+        tracing::info!("[remote] {name} failed on the other device: {e:?}");
+        link_error(e)
+    }
+
     pub fn provider_hosts<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
         let state = app.state::<crate::commands::AppState>();
         let Ok(cache) = state.cache.lock() else {
@@ -589,7 +596,10 @@ pub async fn remote_command<R: Runtime>(
         let link = imp::service(&app)?
             .link(link)
             .ok_or_else(imp::not_connected)?;
-        link.command(command).await.map_err(imp::link_error)
+        let name = command.name();
+        link.command(command)
+            .await
+            .map_err(|e| imp::command_error(name, e))
     }
     #[cfg(not(remote))]
     {
