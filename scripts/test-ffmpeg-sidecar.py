@@ -44,29 +44,29 @@ from pathlib import Path
 # crates/core/src/downloads/ffmpeg.rs and ffmpeg_args("URL", "DEST", 60) in
 # crates/core/src/downloads/recording.rs return. A test there fails when these
 # lines no longer match.
-DOWNLOAD_ARGS = "-hide_banner -loglevel error -reconnect 1 -reconnect_delay_max 30 -i URL -c copy -movflags +faststart -f mp4 -progress pipe:1 -nostats -y DEST"
+DOWNLOAD_ARGS = "-hide_banner -loglevel warning -reconnect 1 -reconnect_delay_max 30 -rw_timeout 15000000 -reconnect_on_network_error 1 -reconnect_delay_total_max 3 -i URL -c copy -movflags +faststart -f mp4 -progress pipe:1 -nostats -y DEST"
 RECORDING_ARGS = "-hide_banner -loglevel error -reconnect 1 -reconnect_delay_max 30 -rw_timeout 15000000 -reconnect_on_network_error 1 -stats_period 5 -i URL -c copy -f mpegts -progress pipe:1 -nostats -t 60 -y DEST"
 # What converting a stream for a Cast receiver runs, from
 # mvp_core::convert::args with a server's URL, copying the video and turning
 # the audio into AAC. A file is read at its own pace after a 10-second burst,
 # which covers the whole of a test file. The app writes to pipe:1, and the
 # test writes to a file in its place.
-CONVERT_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -protocol_whitelist http,https,tcp,tls,crypto -readrate 1 -readrate_initial_burst 10 -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -c:a aac -b:a 256k -ac 2 -f matroska -live 1 -flush_packets 1 pipe:1"
+CONVERT_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -reconnect_on_network_error 1 -abort_on empty_output -protocol_whitelist http,https,tcp,tls,crypto -readrate 1 -readrate_initial_burst 10 -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -c:a aac -b:a 256k -ac 2 -f matroska -live 1 -flush_packets 1 pipe:1"
 # The same for AC-3, E-AC-3 and DTS, whose decoders mix down to stereo.
-CONVERT_DOWNMIX_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -downmix stereo -protocol_whitelist http,https,tcp,tls,crypto -readrate 1 -readrate_initial_burst 10 -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -c:a aac -b:a 256k -ac 2 -f matroska -live 1 -flush_packets 1 pipe:1"
+CONVERT_DOWNMIX_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -reconnect_on_network_error 1 -abort_on empty_output -downmix stereo -protocol_whitelist http,https,tcp,tls,crypto -readrate 1 -readrate_initial_burst 10 -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -c:a aac -b:a 256k -ac 2 -f matroska -live 1 -flush_packets 1 pipe:1"
 # The same for a 5.1 source, which stays 5.1. The side channels that
 # decoders give are renamed back ones, which ffmpeg's AAC encoder needs.
-CONVERT_SURROUND_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -protocol_whitelist http,https,tcp,tls,crypto -readrate 1 -readrate_initial_burst 10 -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -af channelmap=channel_layout=5.1 -c:a aac -b:a 448k -f matroska -live 1 -flush_packets 1 pipe:1"
+CONVERT_SURROUND_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -reconnect_on_network_error 1 -abort_on empty_output -protocol_whitelist http,https,tcp,tls,crypto -readrate 1 -readrate_initial_burst 10 -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -af channelmap=channel_layout=5.1 -c:a aac -b:a 448k -f matroska -live 1 -flush_packets 1 pipe:1"
 # A live channel, which isn't paced.
-CONVERT_LIVE_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -protocol_whitelist http,https,tcp,tls,crypto -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -c:a aac -b:a 256k -ac 2 -f matroska -live 1 -flush_packets 1 pipe:1"
+CONVERT_LIVE_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -reconnect_on_network_error 1 -abort_on empty_output -protocol_whitelist http,https,tcp,tls,crypto -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -c:a aac -b:a 256k -ac 2 -f matroska -live 1 -flush_packets 1 pipe:1"
 # Copying both tracks from two seconds in. AAC is only copied from MP4 and
 # Matroska (mvp_core::convert::matroska_copies).
-CONVERT_SEEK_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -protocol_whitelist http,https,tcp,tls,crypto -readrate 1 -readrate_initial_burst 10 -ss 2.000 -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -c:a copy -f matroska -live 1 -flush_packets 1 pipe:1"
+CONVERT_SEEK_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -reconnect_on_network_error 1 -abort_on empty_output -protocol_whitelist http,https,tcp,tls,crypto -readrate 1 -readrate_initial_burst 10 -ss 2.000 -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -c:a copy -f matroska -live 1 -flush_packets 1 pipe:1"
 # On macOS, with Apple's AAC encoder, and a full transcode on VideoToolbox
 # that deinterlaces and scales anything above 1080p down.
-CONVERT_MAC_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -protocol_whitelist http,https,tcp,tls,crypto -readrate 1 -readrate_initial_burst 10 -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -c:a aac_at -aac_at_mode cvbr -b:a 256k -ar 48000 -ac 2 -f matroska -live 1 -flush_packets 1 pipe:1"
-CONVERT_MAC_SURROUND_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -protocol_whitelist http,https,tcp,tls,crypto -readrate 1 -readrate_initial_burst 10 -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -c:a aac_at -aac_at_mode cvbr -b:a 448k -ar 48000 -f matroska -live 1 -flush_packets 1 pipe:1"
-CONVERT_MAC_TRANSCODE_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -protocol_whitelist http,https,tcp,tls,crypto -readrate 1 -readrate_initial_burst 10 -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -vf bwdif=mode=send_field,scale=-2:'min(ih,1080)',format=yuv420p -c:v h264_videotoolbox -b:v 10M -maxrate 12M -bufsize 20M -force_key_frames expr:gte(t,n_forced*2) -c:a aac_at -aac_at_mode cvbr -b:a 256k -ar 48000 -ac 2 -f matroska -live 1 -flush_packets 1 pipe:1"
+CONVERT_MAC_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -reconnect_on_network_error 1 -abort_on empty_output -protocol_whitelist http,https,tcp,tls,crypto -readrate 1 -readrate_initial_burst 10 -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -c:a aac_at -aac_at_mode cvbr -b:a 256k -ar 48000 -ac 2 -f matroska -live 1 -flush_packets 1 pipe:1"
+CONVERT_MAC_SURROUND_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -reconnect_on_network_error 1 -abort_on empty_output -protocol_whitelist http,https,tcp,tls,crypto -readrate 1 -readrate_initial_burst 10 -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -c:a aac_at -aac_at_mode cvbr -b:a 448k -ar 48000 -f matroska -live 1 -flush_packets 1 pipe:1"
+CONVERT_MAC_TRANSCODE_ARGS = "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 -rw_timeout 15000000 -reconnect_on_network_error 1 -abort_on empty_output -protocol_whitelist http,https,tcp,tls,crypto -readrate 1 -readrate_initial_burst 10 -i http://URL -map 0:v:0 -map 0:a:0 -sn -dn -vf bwdif=mode=send_field,scale=-2:'min(ih,1080)',format=yuv420p -c:v h264_videotoolbox -b:v 10M -maxrate 12M -bufsize 20M -force_key_frames expr:gte(t,n_forced*2) -c:a aac_at -aac_at_mode cvbr -b:a 256k -ar 48000 -ac 2 -f matroska -live 1 -flush_packets 1 pipe:1"
 CONVERT = {
     "aac": CONVERT_ARGS,
     "downmix": CONVERT_DOWNMIX_ARGS,
@@ -176,6 +176,9 @@ def make_media(ffmpeg: str, folder: Path) -> None:
     run(*sound(LENGTH), "-c:a", "flac", www / "sound.flac")
     # Like the WAV that the app's own download tests serve.
     run(*sound(LENGTH), "-c:a", "pcm_u8", "-ar", "8000", "-ac", "1", www / "sound.wav")
+    # Only the header of the same, with no samples after it.
+    wav = (www / "sound.wav").read_bytes()
+    (www / "empty.wav").write_bytes(wav[: wav.index(b"data") + 4] + bytes(4))
     run(*picture(LIVE_LENGTH), *sound(LIVE_LENGTH), *h264, *aac, www / "live.ts")
 
     hls = ["-c", "copy", "-f", "hls", "-hls_time", "1", "-hls_playlist_type", "vod"]
@@ -214,6 +217,8 @@ class Server(http.server.ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Handler)
         self.root = root.resolve()
         self.stop = threading.Event()
+        # The /gone/ and /refuse/ files whose connection has dropped.
+        self.dropped: set[str] = set()
         self.context = None
         if tls is not None:
             self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -251,8 +256,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             if kind == "status":
                 self.send_status(int(rest))
-            elif kind in ("media", "drop"):
-                self.send_file(rest, drop=kind == "drop")
+            elif kind == "gone" and self.path in self.server.dropped:
+                self.close_connection = True
+            elif kind == "refuse" and self.path in self.server.dropped:
+                self.send_status(403)
+            elif kind == "hole" and rest.endswith("seg2.ts"):
+                self.send_status(404)
+            elif kind in ("media", "drop", "gone", "refuse", "hole"):
+                self.send_file(rest, drop=kind in ("drop", "gone", "refuse"))
             elif kind in ("live", "stall"):
                 self.send_live(rest, stall=kind == "stall")
             else:
@@ -301,8 +312,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end - 1}/{len(data)}")
         else:
             self.send_response(200)
-        # An answer for a /drop/ file that starts before the middle stops
-        # there and closes the connection, though it didn't say it would.
+        # An answer for a /drop/, /gone/ or /refuse/ file that starts before
+        # the middle stops there and closes the connection, though it didn't
+        # say it would.
         # ffmpeg counts that as a drop and reconnects from the middle. After
         # "Connection: close" it would take the early end for the end of the
         # file.
@@ -316,6 +328,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         if cut:
             self.wfile.write(data[start:middle])
+            self.server.dropped.add(self.path)
             self.close_connection = True
             return
         self.wfile.write(data[start:end])
@@ -367,6 +380,10 @@ class Case:
     # for a case that fails. StreamError::classify in
     # crates/core/src/downloads/recording.rs reads these lines.
     error: str = ""
+    # ffmpeg leaves part of the video out but still exits with 0. The app
+    # goes by the error line, which MissingPart in
+    # crates/core/src/downloads/ffmpeg.rs reads.
+    short: bool = False
     recording: bool = False
     # Run the arguments CONVERT names instead of a download's or a
     # recording's. "surround" and "mac-surround" also check that the AAC is
@@ -466,6 +483,16 @@ def cases() -> list[Case]:
         # "4XX Client Error".
         Case("410", "/status/410", "mkv", error="4xx client error"),
         Case("500", "/status/500", "mkv", error="5xx server error"),
+        Case("A server that goes away halfway", "/gone/live.ts", "ts", short=True,
+             error="error during demuxing: input/output error"),
+        Case("A server that refuses the rest of an MKV", "/refuse/av.mkv", "mkv", short=True,
+             error=r"will reconnect at[\s\S]*http error 403"),
+        Case("A server that refuses the rest of an MP4", "/refuse/av.mp4", "mp4", short=True,
+             error="partial file"),
+        Case("HLS with a missing segment", "/hole/hls/index.m3u8", "mkv", short=True,
+             error="segment 2 of playlist 0 failed too many times, skipping"),
+        Case("A video with nothing in it", "/media/empty.wav", "mkv", short=True,
+             error="output file is empty"),
         Case("Connection refused", f"http://127.0.0.1:{closed_port()}/live/a.ts", "ts",
              error="connection refused", recording=True),
         Case("Unknown host", "http://sidecar-test.invalid/live/a.ts", "ts",
@@ -603,7 +630,7 @@ def check(ffmpeg: str, reader: str, case: Case, urls: dict[str, str], out: Path)
         # The app counts a download as done when ffmpeg exits with 0. A
         # recording goes by when ffmpeg stopped and by its error lines, and
         # ffmpeg exits with 0 when a live stream stops sending.
-        if run.code == 0 and not case.recording:
+        if run.code == 0 and not case.recording and not case.short:
             return f"ffmpeg exited with 0. It said: {errors}"
         return ""
     if run.code != 0:

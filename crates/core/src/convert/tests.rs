@@ -52,8 +52,8 @@ fn a_remux_copies_both_tracks_into_live_matroska() {
         joined(&args),
         format!(
             "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 \
-             -rw_timeout 15000000 {FILE_INPUT} -i http://srv/live/u/p/1.ts -map 0:v:0 \
-             -map 0:a:0 -sn -dn -c:v copy -c:a copy -f matroska -live 1 -flush_packets 1 pipe:1"
+             -rw_timeout 15000000 -reconnect_on_network_error 1 -abort_on empty_output \
+             {FILE_INPUT} -i http://srv/live/u/p/1.ts -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -c:a copy -f matroska -live 1 -flush_packets 1 pipe:1"
         )
     );
 }
@@ -66,8 +66,8 @@ fn hls_output_writes_mpeg_ts_with_the_same_input_and_codecs() {
         ts,
         format!(
             "-hide_banner -nostdin -loglevel error -reconnect 1 -reconnect_delay_max 5 \
-             -rw_timeout 15000000 {FILE_INPUT} -i http://srv/live/u/p/1.ts -map 0:v:0 \
-             -map 0:a:0 -sn -dn -c:v copy -c:a aac_at -aac_at_mode cvbr -b:a 256k -ar 48000 -ac 2 \
+             -rw_timeout 15000000 -reconnect_on_network_error 1 -abort_on empty_output \
+             {FILE_INPUT} -i http://srv/live/u/p/1.ts -map 0:v:0 -map 0:a:0 -sn -dn -c:v copy -c:a aac_at -aac_at_mode cvbr -b:a 256k -ar 48000 -ac 2 \
              -f mpegts -flush_packets 1 pipe:1"
         )
     );
@@ -91,7 +91,7 @@ fn a_live_channel_comes_at_its_own_pace() {
     let args = joined(&args(URL, &live, LINUX).unwrap());
     assert!(
         args.contains(
-            "-rw_timeout 15000000 -protocol_whitelist http,https,tcp,tls,crypto -i http://srv"
+            "-abort_on empty_output -protocol_whitelist http,https,tcp,tls,crypto -i http://srv"
         ),
         "{args}"
     );
@@ -145,7 +145,7 @@ fn dolby_and_dts_mix_down_in_their_decoder() {
     let args = joined(&args(URL, &p, LINUX).unwrap());
     assert!(
         args.contains(&format!(
-            "-rw_timeout 15000000 -downmix stereo {FILE_INPUT} -ss 30.000 -i "
+            "-abort_on empty_output -downmix stereo {FILE_INPUT} -ss 30.000 -i "
         )),
         "{args}"
     );

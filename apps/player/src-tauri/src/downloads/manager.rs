@@ -6,7 +6,7 @@ use crate::downloads::recordings;
 use crate::downloads::scheduler::{start_queued, waits_for_recording};
 use mvp_core::cache::store::{CacheError, CacheStore};
 use mvp_core::downloads::ffmpeg::{
-    build_ffmpeg_args, container_from_part_path, fold_progress_line, ProgressUpdate,
+    build_ffmpeg_args, container_from_part_path, fold_progress_line, MissingPart, ProgressUpdate,
 };
 use mvp_core::downloads::model::{DownloadKind, DownloadRecord, DownloadStatus};
 use mvp_core::downloads::paths::{
@@ -551,6 +551,7 @@ fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<
         let mut last_bytes: i64 = 0;
         let mut exit_ok = false;
         let mut err_text: Option<String> = None;
+        let mut missing = MissingPart::default();
 
         while let Some(event) = rx.recv().await {
             match event {
@@ -571,8 +572,9 @@ fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<
                     }
                 }
                 CommandEvent::Stderr(line) => {
-                    let line = String::from_utf8_lossy(&line);
-                    err_text = Some(redact_credentials(&line));
+                    let line = redact_credentials(&String::from_utf8_lossy(&line));
+                    missing.read(&line);
+                    err_text = Some(line);
                 }
                 CommandEvent::Terminated(payload) => {
                     exit_ok = payload.code == Some(0);
@@ -617,7 +619,9 @@ fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<
             return;
         }
 
-        if exit_ok {
+        // When ffmpeg says it failed, its last line is the reason.
+        let missing = missing.error().filter(|_| exit_ok);
+        if exit_ok && missing.is_none() {
             // Rename .part -> final.
             let _ = std::fs::rename(format!("{final_path}{PART_SUFFIX}"), &final_path);
             update_record(&app, &id, |r| {
@@ -635,7 +639,9 @@ fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<
             if !was_stopped {
                 update_record(&app, &id, |r| {
                     r.status = DownloadStatus::Failed;
-                    r.error = err_text.clone().or(Some("ffmpeg exited non-zero".into()));
+                    r.error = missing
+                        .or(err_text)
+                        .or(Some("ffmpeg exited non-zero".into()));
                     r.finished_at = Some(now_secs());
                 });
             }

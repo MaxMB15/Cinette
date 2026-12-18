@@ -41,6 +41,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - The player's controls no longer hide while you drag the seek bar or the volume, while a menu such as the sources is open, or while you skip with the arrow keys several times in a row. They also no longer flicker while the mouse moves over the seek bar. They hide a few seconds after you stop.
 - A playlist's address on its card, and in its settings, could show your provider login to anyone looking at the screen. The card now shows only the server's name, and the address fields in a playlist's settings stay hidden until you press the eye button.
 - After you downloaded an episode, a provider called `__downloads__` showed under Your Providers in Playlists and in Send providers. It's a placeholder the app keeps for downloaded episodes, and it no longer shows there.
+- On macOS and Linux, a download showed as finished with part of the video missing when the provider went away partway, refused to go on after the connection dropped, or left out a piece of the stream. It now shows as failed, with the reason. A download from a provider that stops answering fails too, where it used to wait for good.
 
 ## [0.8.0] - 2026-10-17
 

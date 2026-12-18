@@ -60,28 +60,17 @@ pub fn dest_path(root: &Path, channel_name: &str, start: NaiveDateTime) -> PathB
 /// ffmpeg finish the file, so these must never include `-nostdin`. The length
 /// limit is a backstop for when the app can't, as after a crash.
 pub fn ffmpeg_args(url: &str, dest: &str, max_secs: i64) -> Vec<String> {
-    let input = [
-        // A stream that sends nothing for 15 seconds counts as dropped, so
-        // ffmpeg stops instead of waiting on it for good, and the recording
-        // tries again. In microseconds.
-        "-rw_timeout",
-        "15000000",
-        // Connect again when connecting fails with a network error. A stream
-        // that drops later ends ffmpeg, and the recording goes on in a new
-        // file. With `-reconnect` on, `-reconnect_streamed` would pick the
-        // stream up in place, but ffmpeg's wait between tries starts over
-        // whenever any bytes arrive. A server that answers with a few bytes
-        // and closes the connection would get new connections without a
-        // pause until the end.
-        "-reconnect_on_network_error",
-        "1",
-        // Report the size of the file every 5 seconds, not twice a second.
-        "-stats_period",
-        "5",
-    ]
-    .map(String::from);
+    // A stream that drops, or sends nothing for a while, ends ffmpeg, and the
+    // recording goes on in a new file. With `-reconnect` on,
+    // `-reconnect_streamed` would pick the stream up in place, but ffmpeg's
+    // wait between tries starts over whenever any bytes arrive. A server that
+    // answers with a few bytes and closes the connection would get new
+    // connections without a pause until the end.
+    //
+    // Report the size of the file every 5 seconds, not twice a second.
+    let input = ["-stats_period", "5"].map(String::from);
     let output = ["-t".to_string(), max_secs.to_string()];
-    stream_copy_args(url, dest, CONTAINER, &input, &output)
+    stream_copy_args(url, dest, CONTAINER, "error", &input, &output)
 }
 
 /// How long the ffmpeg for `rec` may run when it starts at `now`, in seconds.
