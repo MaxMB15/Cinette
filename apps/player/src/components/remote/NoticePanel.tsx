@@ -37,7 +37,7 @@ export const TV_NOTICE_BUTTON = cn(
 
 /** A notice on a TV, in the stack at the top right. */
 const TV_CARD =
-	"relative flex items-center gap-[0.875rem] overflow-hidden rounded-[0.875rem] border border-white/8 bg-card/90 px-[1rem] py-[0.875rem] text-[0.9375rem] font-semibold break-words shadow-[0_0.75rem_2rem_rgb(0_0_0/0.45)] backdrop-blur-md transition-opacity duration-300";
+	"relative flex items-center gap-[0.875rem] overflow-hidden rounded-[0.875rem] border border-white/8 bg-card px-[1rem] py-[0.875rem] text-[0.9375rem] font-semibold break-words shadow-[0_0.75rem_2rem_rgb(0_0_0/0.45)] transition-opacity duration-300";
 
 /** A notice on a phone, tablet or computer. */
 const NEAR_CARD =
