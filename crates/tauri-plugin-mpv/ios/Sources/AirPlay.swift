@@ -34,7 +34,15 @@ final class AirPlayHost: NSObject, AVRoutePickerViewDelegate {
   private var closedCallback: MvpAirPlayClosedCallback?
   private var reportCallback: MvpAirPlayReportCallback?
 
-  private let detector = AVRouteDetector()
+  /// Nil in the Simulator, which has no AirPlay. There AVRouteDetector's
+  /// init returns nil, and Swift stops the app at the first use of it.
+  private let detector: AVRouteDetector? = {
+    #if targetEnvironment(simulator)
+      return nil
+    #else
+      return AVRouteDetector()
+    #endif
+  }()
   private var detectorObservation: NSKeyValueObservation?
   private var picker: AVRoutePickerView?
   /// The AirPlay receiver the audio route went to last, as name and uid.
@@ -73,7 +81,7 @@ final class AirPlayHost: NSObject, AVRoutePickerViewDelegate {
     routeCallback = route
     closedCallback = closed
     reportCallback = report
-    detectorObservation = detector.observe(\.multipleRoutesDetected, options: [.new]) {
+    detectorObservation = detector?.observe(\.multipleRoutesDetected, options: [.new]) {
       [weak self] detector, _ in
       let detected = detector.multipleRoutesDetected
       DispatchQueue.main.async { self?.availableCallback?(detected) }
@@ -87,6 +95,7 @@ final class AirPlayHost: NSObject, AVRoutePickerViewDelegate {
   // MARK: Receivers
 
   func setDetection(_ enabled: Bool) {
+    guard let detector else { return }
     detector.isRouteDetectionEnabled = enabled
     if enabled {
       availableCallback?(detector.multipleRoutesDetected)
