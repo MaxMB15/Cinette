@@ -94,7 +94,6 @@ const ImportedNotice = ({ controlling }: { controlling: boolean }) => {
 			onDismiss={() => setShown(null)}
 			action={!!channel}
 			icon={HistoryIcon}
-			className="fixed left-1/2 -translate-x-1/2 bottom-4 z-10000 flex w-max max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 shadow-2xl break-words"
 		>
 			<div className="min-w-0 flex-1">
 				<p className="text-sm font-semibold leading-tight">

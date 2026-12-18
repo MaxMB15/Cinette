@@ -6,7 +6,6 @@ import {
 	useRef,
 	useState,
 	type CSSProperties,
-	type FocusEvent,
 	type KeyboardEvent,
 	type ReactNode,
 } from "react";
@@ -20,7 +19,9 @@ import { cn } from "@/lib/utils";
 
 /** How long a notice without a button stays on a TV. */
 export const NOTICE_LIFE = 30_000;
-/** The most it stays after the next key press, which shows someone is there. */
+/** How long one stays on a phone, tablet or computer, where whoever uses it is right there. */
+export const NOTICE_LIFE_NEAR = 8_000;
+/** The most it stays on a TV after the next key press, which shows someone is there. */
 export const NOTICE_LIFE_AFTER_KEY = 5_000;
 /** How long a notice with a button stays once the focus leaves it. */
 export const NOTICE_AWAY = 4_000;
@@ -38,22 +39,35 @@ export const TV_NOTICE_BUTTON = cn(
 const TV_CARD =
 	"relative flex items-center gap-[0.875rem] overflow-hidden rounded-[0.875rem] border border-white/8 bg-card/90 px-[1rem] py-[0.875rem] text-[0.9375rem] font-semibold break-words shadow-[0_0.75rem_2rem_rgb(0_0_0/0.45)] backdrop-blur-md transition-opacity duration-300";
 
-/** The id of the column the notices stack in on a TV. */
+/** A notice on a phone, tablet or computer. */
+const NEAR_CARD =
+	"pointer-events-auto flex max-w-full items-center gap-3 rounded-xl border border-border bg-card px-4 py-2 text-sm break-words shadow-2xl transition-opacity duration-300";
+
+/** The ids of the column the notices stack in, on a TV and elsewhere. */
 export const TV_STACK_ID = "tv-notices";
+export const NEAR_STACK_ID = "notices";
 
 /**
- * The column at the top right of a TV that the notices stack in. Each one
- * joins it at the end, and it runs upward, so the newest is on top. It starts
- * below the corner, so the time and the devices controlling the TV still show.
+ * The column the notices stack in. Each one joins it at the end.
+ *
+ * On a TV it's at the top right and runs upward, so the newest is on top. It
+ * starts below the corner, so the time and the devices controlling the TV
+ * still show.
+ *
+ * Elsewhere it's at the top, since sheets open from the bottom with their
+ * buttons there, and leave the top free. It runs down, so a new one doesn't
+ * move the others. Around the notices, clicks go to the page.
  */
-const tvStack = (): HTMLElement => {
-	const found = document.getElementById(TV_STACK_ID);
+const noticeStack = (tv: boolean): HTMLElement => {
+	const id = tv ? TV_STACK_ID : NEAR_STACK_ID;
+	const found = document.getElementById(id);
 	if (found) return found;
 	const stack = document.createElement("div");
-	stack.id = TV_STACK_ID;
-	stack.toggleAttribute(TV_FLOATING_ATTRIBUTE, true);
-	stack.className =
-		"fixed top-[3.5rem] right-[2rem] z-10000 flex w-[23.75rem] flex-col-reverse gap-[0.625rem]";
+	stack.id = id;
+	stack.toggleAttribute(TV_FLOATING_ATTRIBUTE, tv);
+	stack.className = tv
+		? "fixed top-[3.5rem] right-[2rem] z-10000 flex w-[23.75rem] flex-col-reverse gap-[0.625rem]"
+		: "pointer-events-none fixed inset-x-4 top-[calc(0.5rem+env(safe-area-inset-top))] z-10000 flex flex-col items-center gap-2";
 	document.body.append(stack);
 	return stack;
 };
@@ -68,22 +82,25 @@ interface Countdown {
 const countdownOf =
 	(ms: number) =>
 	// Stryker disable next-line ArithmeticOperator: counting down also gives each countdown a key of its own, so the line starts over either way.
-	(last: Countdown | null): Countdown => ({ ms, n: (last?.n ?? 0) + 1 });
+	(last: Countdown): Countdown => ({ ms, n: last.n + 1 });
 
 /**
- * A notice. Off a TV it shows where `className` puts it. On a TV it joins the
- * stack at the top right, with `icon` beside it.
+ * A notice, in the stack at the top of the screen. On a TV it has `icon`
+ * beside it.
  *
- * On a TV, one without a button (`action` false) never takes the focus. It
- * stays 30 s, and 5 s at most after the next key press, while a line along
- * its foot runs down. Then it fades out and goes.
+ * One without a button (`action` false) only tells something, so it goes by
+ * itself, after 30 s on a TV and 8 s elsewhere, and never takes the focus. It
+ * waits while a pointer or the focus is on it, and starts over after. On a TV
+ * a line along its foot runs down, and it stays 5 s at most after the next key
+ * press.
  *
- * One with a button takes the focus when it shows, or shows something new
- * (`shown` changes), since nothing else would bring the D-pad to it. The
- * panel takes it, not a button, so a center press meant for the player
- * behind does nothing, and OK does nothing at all for half a second. It fades
- * out 4 s after the focus leaves it, unless the focus comes back. If it goes
- * while it has the focus, the focus goes back to where it was.
+ * One with a button stays until it's used or dismissed, but not on a TV. There
+ * it takes the focus when it shows, or shows something new (`shown` changes),
+ * since nothing else would bring the D-pad to it. The panel takes it, not a
+ * button, so a center press meant for the player behind does nothing, and OK
+ * does nothing at all for half a second. It goes 4 s after the focus leaves
+ * it, unless the focus comes back. If it goes while it has the focus, the
+ * focus goes back to where it was.
  *
  * Escape, which is the TV's Back, dismisses it, and stops there.
  */
@@ -92,40 +109,40 @@ export const NoticePanel = ({
 	onDismiss,
 	action = false,
 	icon: Icon = Info,
-	className,
 	children,
 }: {
 	/** What it says. Something new starts it over. */
 	shown: unknown;
 	onDismiss: () => void;
-	/** It has a button for the remote to reach. */
+	/** It has a button to press, or for a TV's remote to reach. */
 	action?: boolean;
 	/** Beside it on a TV. */
 	icon?: LucideIcon;
-	/** Where and how it shows off a TV. */
-	className: string;
 	children: ReactNode;
 }) => {
 	const tv = getPlatform() === "tv";
 	const info = tv && !action;
 	const away = tv && action;
+	const stays = action && !tv;
+	const life = !tv ? NOTICE_LIFE_NEAR : action ? NOTICE_AWAY : NOTICE_LIFE;
 	const panel = useRef<HTMLDivElement>(null);
 	const dismiss = useLatestRef(onDismiss);
 	// When the countdown runs out.
 	const ends = useRef(0);
 	// OK does nothing before this.
 	const enterFrom = useRef(0);
-	const [countdown, setCountdown] = useState<Countdown | null>(
-		info ? { ms: NOTICE_LIFE, n: 0 } : null
-	);
+	const [countdown, setCountdown] = useState<Countdown>({ ms: life, n: 0 });
+	const [pointerOn, setPointerOn] = useState(false);
+	const [focusOn, setFocusOn] = useState(false);
+	const held = pointerOn || focusOn;
 	const [fading, setFading] = useState(false);
 	if (useChanged(shown)) {
-		setCountdown(info ? countdownOf(NOTICE_LIFE) : null);
+		setCountdown(countdownOf(life));
 		setFading(false);
 	}
 
 	useEffect(() => {
-		if (!countdown) return;
+		if (stays || held) return;
 		ends.current = Date.now() + countdown.ms;
 		const fade = setTimeout(() => setFading(true), countdown.ms);
 		const gone = setTimeout(() => dismiss.current(), countdown.ms + NOTICE_FADE);
@@ -133,7 +150,7 @@ export const NoticePanel = ({
 			clearTimeout(fade);
 			clearTimeout(gone);
 		};
-	}, [countdown, dismiss]);
+	}, [countdown, stays, held, dismiss]);
 
 	// A key press says someone has seen it, so it needn't stay long.
 	useEffect(() => {
@@ -169,13 +186,12 @@ export const NoticePanel = ({
 		e.stopPropagation();
 		onDismiss();
 	};
-	const onBlur = (e: FocusEvent) => {
-		if (away && !panel.current!.contains(e.relatedTarget)) {
-			setCountdown(countdownOf(NOTICE_AWAY));
-		}
+	const onPointerEnter = () => {
+		setPointerOn(true);
+		setFading(false);
 	};
 	const onFocus = () => {
-		setCountdown(null);
+		setFocusOn(true);
 		setFading(false);
 	};
 
@@ -186,8 +202,10 @@ export const NoticePanel = ({
 			tabIndex={away ? 0 : undefined}
 			onKeyDown={onKeyDown}
 			onFocus={onFocus}
-			onBlur={onBlur}
-			className={tv ? cn(TV_CARD, fading && "opacity-0") : className}
+			onBlur={() => setFocusOn(false)}
+			onPointerEnter={onPointerEnter}
+			onPointerLeave={() => setPointerOn(false)}
+			className={cn(tv ? TV_CARD : NEAR_CARD, fading && "opacity-0")}
 		>
 			{tv ? (
 				<>
@@ -197,7 +215,7 @@ export const NoticePanel = ({
 					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-[0.5rem]">
 						{children}
 					</div>
-					{countdown && !action && (
+					{info && !held && (
 						<span
 							key={countdown.n}
 							aria-hidden
@@ -216,6 +234,6 @@ export const NoticePanel = ({
 				children
 			)}
 		</div>,
-		tv ? tvStack() : document.body
+		noticeStack(tv)
 	);
 };
