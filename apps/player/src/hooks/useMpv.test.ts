@@ -121,6 +121,36 @@ describe("useMpv", () => {
 		await waitFor(() => expect(result.current.firstFrameReady).toBe(true));
 	});
 
+	it("leaves the login in a stream's address out of its logs", async () => {
+		const url = "http://panel.test/live/USER/SECRET/1.ts";
+		const logged = (["debug", "info", "log", "warn", "error"] as const).map((level) =>
+			vi.spyOn(console, level).mockImplementation(() => {})
+		);
+		const state = await mpvGetState();
+		mockMpvGetState.mockResolvedValue({ ...state, currentUrl: url });
+		const { result } = renderHook(() => useMpv());
+		await act(() => result.current.load(url));
+		await waitFor(() => expect(result.current.state.currentUrl).toBe(url));
+		for (const event of ["reconnecting", "reconnected", "load-failed", "window-closed"]) {
+			act(() => mockListenCallbacks.get(`mpv://${event}`)!({ payload: { url, attempt: 1 } }));
+		}
+		await waitFor(() => expect(mockMpvGetState.mock.calls.length).toBeGreaterThan(2));
+
+		const lines = logged.flatMap((level) => level.mock.calls.map((call) => call.join(" ")));
+		for (const start of [
+			"[useMpv] poll state:",
+			"[useMpv] reconnecting (attempt #1):",
+			"[useMpv] reconnected:",
+			"[useMpv] load failed (retries exhausted):",
+			"[useMpv] mpv window closed:",
+		]) {
+			expect(
+				lines.find((line) => line.startsWith(start) && line.includes("panel.test"))
+			).toBeDefined();
+		}
+		expect(lines.join("\n")).not.toMatch(/USER|SECRET/);
+	});
+
 	// ── load ──────────────────────────────────────────────────────────
 
 	it("calls mpvLoad and updates currentUrl", async () => {

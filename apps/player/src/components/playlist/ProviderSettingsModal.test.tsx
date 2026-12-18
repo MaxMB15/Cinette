@@ -26,11 +26,11 @@ const provider: Provider = {
 	channelCount: 12,
 };
 
-const renderModal = (onRefreshNow = vi.fn()) => {
+const renderModal = (onRefreshNow = vi.fn(), overrides: Partial<Provider> = {}) => {
 	const onClose = vi.fn();
 	render(
 		<ProviderSettingsModal
-			provider={provider}
+			provider={{ ...provider, ...overrides }}
 			onClose={onClose}
 			onRefreshNow={onRefreshNow}
 			onUpdateProvider={vi.fn()}
@@ -106,6 +106,32 @@ describe("ProviderSettingsModal", () => {
 		renderModal();
 		fireEvent.click(screen.getByRole("button", { name: "Auto-detect" }));
 		expect(await screen.findByText("No EPG URL detected")).toBeTruthy();
+	});
+
+	it("names only the server of the guide it found", async () => {
+		const found = "http://example.com/xmltv.php?username=USER&password=SECRET";
+		vi.mocked(detectEpgUrl).mockResolvedValue(found);
+		renderModal();
+		fireEvent.click(screen.getByRole("button", { name: "Auto-detect" }));
+		expect(await screen.findByText("Found the guide on example.com")).toBeInTheDocument();
+		expect(screen.getByLabelText("EPG URL")).toHaveValue(found);
+		expect(screen.getByRole("dialog")).not.toHaveTextContent(/USER|SECRET/);
+	});
+
+	it.each([
+		["Server URL", "Show server URL", {}],
+		["Playlist URL", "Show playlist URL", { type: "m3u" as const }],
+		["EPG URL", "Show EPG URL", { epgUrl: "http://example.com/epg.xml?token=SECRET" }],
+	])("hides the %s until its button is pressed", (label, show, overrides) => {
+		renderModal(undefined, overrides);
+		const input = screen.getByLabelText(label);
+		expect(input).toHaveAttribute("type", "password");
+
+		fireEvent.click(screen.getByRole("button", { name: show }));
+		expect(input).toHaveAttribute("type", "text");
+
+		fireEvent.change(input, { target: { value: "http://new.test" } });
+		expect(input).toHaveValue("http://new.test");
 	});
 
 	it("closes on Escape", () => {

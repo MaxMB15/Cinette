@@ -7,9 +7,10 @@ import { BusyButton } from "@/components/ui/busy-button";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
+import { HiddenInput } from "@/components/ui/hidden-input";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
-import { fileUrlFromPath, isFileUrl, pathFromFileUrl } from "@/lib/file-url";
+import { displayUrl, fileUrlFromPath, isFileUrl, pathFromFileUrl } from "@/lib/file-url";
 import type { Provider } from "@/lib/types";
 import {
 	type ProviderSettings,
@@ -57,6 +58,9 @@ const OFF_ON: SegmentedOption<boolean>[] = [
 
 /** Shown when a guide refreshed by hand had no programs. */
 export const EMPTY_GUIDE_MESSAGE = "The guide came back with no programs, so nothing changed.";
+
+/** Shown when the guide's address was found. */
+export const guideFoundMessage = (url: string): string => `Found the guide on ${displayUrl(url)}`;
 
 const SectionLabel = ({ children }: { children: React.ReactNode }) => (
 	<p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-2">
@@ -153,6 +157,7 @@ export const ProviderSettingsModal = ({
 			const detected = await detectEpgUrl(provider.id);
 			if (detected) {
 				setEpgUrlState(detected);
+				detect.setMessage(guideFoundMessage(detected));
 			} else {
 				detect.setMessage("No EPG URL detected");
 			}
@@ -270,8 +275,9 @@ export const ProviderSettingsModal = ({
 						) : (
 							<Field label="Playlist URL">
 								{(id) => (
-									<Input
+									<HiddenInput
 										id={id}
+										name="playlist URL"
 										value={url}
 										onChange={(e) => setUrl(e.target.value)}
 										placeholder="https://example.com/playlist.m3u"
@@ -356,8 +362,9 @@ export const ProviderSettingsModal = ({
 								{(id) => (
 									<>
 										<div className="flex gap-2">
-											<Input
+											<HiddenInput
 												id={id}
+												name="EPG URL"
 												value={epgUrl}
 												onChange={(e) => setEpgUrlState(e.target.value)}
 												placeholder="https://example.com/epg.xml"

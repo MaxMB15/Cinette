@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useId, useState, type ReactNode, type Ref, type SubmitEvent } from "react";
-import { CircleAlert, CircleCheckBig, CircleX, Eye, EyeOff } from "lucide-react";
+import { useId, type ReactNode, type Ref, type SubmitEvent } from "react";
+import { CircleAlert, CircleCheckBig, CircleX } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { HiddenInput } from "@/components/ui/hidden-input";
 import type { ApiKeyState } from "@/hooks/useApiKey";
 import { cn } from "@/lib/utils";
 
@@ -126,7 +126,6 @@ export const ApiKeyField = ({
 	validNote,
 	inputRef,
 }: ApiKeyFieldProps) => {
-	const [visible, setVisible] = useState(false);
 	const inputId = useId();
 	const descriptionId = useId();
 	const statusId = useId();
@@ -149,36 +148,16 @@ export const ApiKeyField = ({
 				</p>
 			)}
 			<div className="flex items-center gap-2">
-				<div className="relative flex-1">
-					<Input
-						id={inputId}
-						ref={inputRef}
-						type={visible ? "text" : "password"}
-						placeholder={placeholder}
-						value={field.value}
-						onChange={(e) => field.setValue(e.target.value)}
-						autoComplete="off"
-						autoCapitalize="none"
-						autoCorrect="off"
-						spellCheck={false}
-						aria-describedby={description ? `${descriptionId} ${statusId}` : statusId}
-						aria-invalid={field.testStatus === "invalid" || undefined}
-						className="pr-10"
-					/>
-					<button
-						type="button"
-						className="absolute inset-y-0 right-2 flex items-center text-muted-foreground hover:text-foreground"
-						onClick={() => setVisible((v) => !v)}
-						aria-label={`Show ${name} API key`}
-						aria-pressed={visible}
-					>
-						{visible ? (
-							<EyeOff className="h-4 w-4" aria-hidden="true" />
-						) : (
-							<Eye className="h-4 w-4" aria-hidden="true" />
-						)}
-					</button>
-				</div>
+				<HiddenInput
+					id={inputId}
+					ref={inputRef}
+					name={`${name} API key`}
+					placeholder={placeholder}
+					value={field.value}
+					onChange={(e) => field.setValue(e.target.value)}
+					aria-describedby={description ? `${descriptionId} ${statusId}` : statusId}
+					aria-invalid={field.testStatus === "invalid" || undefined}
+				/>
 				{/* While busy, the buttons stay enabled so they keep focus, and the hook
 				    ignores clicks. Save also stays enabled when it has nothing to do, so
 				    it keeps focus when Saved turns back into Save. aria-disabled tells
