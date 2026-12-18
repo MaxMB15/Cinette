@@ -57,6 +57,7 @@ vi.mock("@/lib/remote-target", async (importOriginal) => ({
 	waitForMountedPlayer: () => Promise.resolve({ load: target.load }),
 }));
 
+import { channelsQuery } from "@/lib/queries";
 import { getPlaybackPosition } from "@/lib/tauri";
 import {
 	NOTICE_AWAY,
@@ -89,6 +90,7 @@ const imported = (extra: Partial<RemoteHistoryImported> = {}): RemoteHistoryImpo
 		unmatchedTotal: 0,
 		resume: { channelId: heat.id, name: "Heat", position: 1234 },
 	},
+	favorites: [],
 	channel: heat,
 	...extra,
 });
@@ -194,13 +196,18 @@ describe("HistoryImportedNotice", () => {
 	it("says where the history came from and loads the lists again", () => {
 		const client = createTestQueryClient();
 		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const { queryKey } = channelsQuery();
+		const other = { ...heat, id: "xt-tv-movie-9" };
+		client.setQueryData(queryKey, [heat, other]);
 		render(<HistoryImportedNotice />, { wrapper: wrapperFor(client) });
 		expect(screen.queryByRole("status")).toBeNull();
-		show(imported());
+		show(imported({ favorites: [heat.id] }));
 		expect(screen.getByRole("status")).toHaveTextContent("History added from Mac");
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["local", "history"] });
-		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["local", "channels"] });
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["local", "pinnedGroups"] });
+		// A big library takes a TV a while to load, so only the new favorites change in it.
+		expect(invalidate).toHaveBeenCalledTimes(2);
+		expect(client.getQueryData(queryKey)).toEqual([{ ...heat, isFavorite: true }, other]);
 		expect(target.load, "nothing plays by itself").not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
 		expect(screen.queryByRole("status")).toBeNull();

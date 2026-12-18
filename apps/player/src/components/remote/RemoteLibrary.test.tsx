@@ -292,28 +292,23 @@ describe("RemoteLibrary", () => {
 		expect(screen.getByRole("button", { name: "Loading 11" })).toBeInTheDocument();
 	});
 
-	it("loads the channels again for a star made while they were loading", async () => {
+	it("keeps a star made while the channels were loading", async () => {
 		const client = createTestQueryClient();
 		show(client).unmount();
 		await waitFor(() =>
 			expect(client.getQueryData(channelsQuery(remoteSource(9)).queryKey)).toBeDefined()
 		);
 		const stale = deferred<Channel[]>();
-		const channels = vi
-			.fn<() => Promise<Channel[]>>()
-			.mockReturnValueOnce(stale.promise)
-			.mockResolvedValue([{ ...news, isFavorite: true }, sport]);
-		const providers = vi.fn(async () => []);
-		answer({ channels, providers, toggleFavorite: async () => true }, [10]);
+		const channels = vi.fn<() => Promise<Channel[]>>().mockReturnValueOnce(stale.promise);
+		answer({ channels, providers: async () => [], toggleFavorite: async () => true }, [10]);
 		show(client, linkTo(10));
 		fireEvent.click(screen.getByRole("button", { name: "Star News" }));
 		expect(await screen.findByRole("button", { name: "Unstar News" })).toBeInTheDocument();
-		await waitFor(() => expect(channels).toHaveBeenCalledTimes(2));
-		// The copy read before the star is dropped.
+		// The other device read them before the star.
 		await act(async () => stale.resolve([news, sport]));
 		expect(screen.getByRole("button", { name: "Unstar News" })).toBeInTheDocument();
-		// Only the channels load again.
-		expect(providers).toHaveBeenCalledOnce();
+		// A big library isn't loaded a second time for it.
+		expect(channels).toHaveBeenCalledOnce();
 	});
 
 	it("says there are no channels when the other device has none", async () => {

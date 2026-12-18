@@ -12,7 +12,7 @@ import { useTauriEvent } from "@/hooks/useRemoteTarget";
 import { formatTime } from "@/lib/format";
 import { playbackKey } from "@/lib/playback";
 import { controlsOthers, getPlatform } from "@/lib/platform";
-import { channelsQuery, historyKey } from "@/lib/queries";
+import { LOCAL, historyKey, showFavorites } from "@/lib/queries";
 import { applyRemoteCommand, getMountedPlayer, waitForMountedPlayer } from "@/lib/remote-target";
 import { getPlaybackPosition, mpvStop, type RemoteHistoryImported } from "@/lib/tauri";
 import type { Channel } from "@/lib/types";
@@ -59,7 +59,9 @@ const ImportedNotice = ({ controlling }: { controlling: boolean }) => {
 	);
 	useTauriEvent<RemoteHistoryImported>("remote://history-imported", (event) => {
 		void queryClient.invalidateQueries({ queryKey: historyKey() });
-		void queryClient.invalidateQueries({ queryKey: channelsQuery().queryKey });
+		// Nothing else about the channels changed, and a big library takes a
+		// TV a while to load.
+		showFavorites(queryClient, LOCAL, new Map(event.favorites.map((id) => [id, true])));
 		void queryClient.invalidateQueries({ queryKey: ["local", "pinnedGroups"] });
 		setShown({ imported: event });
 		if (!event.channel) return;

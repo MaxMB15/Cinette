@@ -114,6 +114,22 @@ pub struct HistoryImported {
     pub imported: super::history::Imported,
 }
 
+/// Has this device's screens, and those of the devices controlling it, show
+/// what an import from the device named `from` wrote here.
+fn show_import<R: Runtime>(app: &AppHandle<R>, from: String, imported: super::history::Imported) {
+    super::library_changed(app, LibraryChange::History);
+    // Without a new favorite, the channels are as they were, and loading a
+    // big library takes a controller a while.
+    if !imported.favorites.is_empty() {
+        super::library_changed(app, LibraryChange::Channels);
+    }
+    super::library_changed(app, LibraryChange::PinnedGroups);
+    let _ = app.emit(
+        "remote://history-imported",
+        HistoryImported { from, imported },
+    );
+}
+
 struct Saved {
     settings: RemoteSettings,
     key: DeviceKey,
@@ -960,19 +976,7 @@ impl<R: Runtime> TargetHost for TauriHost<R> {
             .await;
             done(imported.clone().map(|i| i.report));
             if let Ok(imported) = imported {
-                // As this device's own screens do, the controllers load
-                // what an import can add.
-                for change in [
-                    LibraryChange::History,
-                    LibraryChange::Channels,
-                    LibraryChange::PinnedGroups,
-                ] {
-                    super::library_changed(&emit, change);
-                }
-                let _ = emit.emit(
-                    "remote://history-imported",
-                    HistoryImported { from, imported },
-                );
+                show_import(&emit, from, imported);
             }
         });
     }
@@ -1431,10 +1435,7 @@ impl<R: Runtime> TauriLinkHost<R> {
             .await;
             handle.imported(transfer, imported.clone().map(|i| i.report));
             if let Ok(imported) = imported {
-                let _ = emit.emit(
-                    "remote://history-imported",
-                    HistoryImported { from, imported },
-                );
+                show_import(&emit, from, imported);
             }
         });
     }

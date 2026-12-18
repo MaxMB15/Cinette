@@ -984,6 +984,8 @@ export interface TransferReport {
 export interface RemoteHistoryImported {
 	from: string;
 	report: TransferReport;
+	/** The ids of the channels it made favorites here. */
+	favorites: string[];
 	/** The channel to continue watching, when it matched one here. */
 	channel?: Channel;
 }

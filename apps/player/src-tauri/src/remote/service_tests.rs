@@ -2349,6 +2349,8 @@ async fn history_sent_to_another_instance_resumes_there() {
     let (mut mac, mut tv) = history_pair().await;
     watch(&mac, "xt-mac-movie-8", 1234.0);
     watch_ronin_later(&mac, "xt-mac").await;
+    mac.invoke("toggle_favorite", json!({ "channelId": "xt-mac-movie-9" }))
+        .unwrap();
     invoke_async(
         &mac,
         "remote_ask_history",
@@ -2380,15 +2382,11 @@ async fn history_sent_to_another_instance_resumes_there() {
     assert_eq!(imported["channel"]["id"], json!("xt-tv-movie-8"));
     assert_eq!(imported["report"]["resume"]["position"], json!(1234.0));
     assert_eq!(position_of(&tv), Some(1234.0));
+    assert_eq!(imported["favorites"], json!(["xt-tv-movie-9"]));
     // The Mac shows the TV's library, so it loads what an import adds.
-    let mut parts = Vec::new();
-    for _ in 0..3 {
-        let changed = mac.event("remote://link-library-changed").await;
-        parts.push(changed["change"]["part"].clone());
-    }
     assert_eq!(
-        parts,
-        [json!("history"), json!("channels"), json!("pinnedGroups")]
+        changed_parts(&mut mac, 3).await,
+        ["history", "channels", "pinnedGroups"]
     );
     loop {
         let event = transfer_step(&mut mac, "progress").await;
@@ -2400,6 +2398,35 @@ async fn history_sent_to_another_instance_resumes_there() {
     // Both kept running for it while it ran, and let go once it was done.
     assert_eq!(*lock(&mac.kept), [true, false]);
     until_kept(&tv, &[true, false]).await;
+}
+
+/// The next `count` parts of the controlled device's library that changed.
+async fn changed_parts(running: &mut Running, count: usize) -> Vec<String> {
+    let mut parts = Vec::new();
+    for _ in 0..count {
+        let changed = running.event("remote://link-library-changed").await;
+        parts.push(changed["change"]["part"].as_str().unwrap().to_owned());
+    }
+    parts
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_without_favorites_leaves_the_channels_alone() {
+    let (mut mac, mut tv) = history_pair().await;
+    watch(&mac, "xt-mac-movie-8", 1234.0);
+    ask_all(&mac, "send").await.unwrap();
+    let consent = tv.event("remote://consent").await;
+    tv.invoke(
+        "remote_answer_consent",
+        json!({ "request": consent["request"], "answer": "allow" }),
+    )
+    .unwrap();
+    let imported = tv.event("remote://history-imported").await;
+    assert_eq!(imported["favorites"], json!([]));
+    assert_eq!(
+        changed_parts(&mut mac, 2).await,
+        ["history", "pinnedGroups"]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -233,24 +233,52 @@ describe("toggleFavoriteIn", () => {
 		expect(client.getQueryData(local)).toEqual([ch("a", true)]);
 	});
 
-	it("loads the list again when a copy read before the change was loading", async () => {
+	it("keeps the mark when a copy read before the change was still loading", async () => {
 		const client = createTestQueryClient();
-		await client.fetchQuery(providersQuery());
-		vi.mocked(getAllChannels).mockResolvedValueOnce([ch("a")]);
+		vi.mocked(getAllChannels).mockResolvedValueOnce([ch("a"), ch("b")]);
 		await client.fetchQuery(channelsQuery());
 		const stale = deferred<Channel[]>();
-		vi.mocked(getAllChannels)
-			.mockReturnValueOnce(stale.promise)
-			.mockResolvedValueOnce([ch("a", true)]);
-		void client.refetchQueries({ queryKey: local });
+		vi.mocked(getAllChannels).mockReturnValueOnce(stale.promise);
+		const loaded = client.refetchQueries({ queryKey: local });
 		await toggleFavoriteIn(client, LOCAL, "a");
-		await vi.waitFor(() => expect(getAllChannels).toHaveBeenCalledTimes(3));
-		// The copy read before the star is dropped.
-		stale.resolve([ch("a")]);
-		await vi.waitFor(() => expect(client.isFetching()).toBe(0));
-		expect(client.getQueryData(local)).toEqual([ch("a", true)]);
-		// Only the channels load again.
-		expect(getProviders).toHaveBeenCalledOnce();
+		expect(client.getQueryData(local)).toEqual([ch("a", true), ch("b")]);
+		stale.resolve([ch("a"), ch("b"), ch("new")]);
+		await loaded;
+		expect(client.getQueryData(local)).toEqual([ch("a", true), ch("b"), ch("new")]);
+		// A big library isn't loaded a second time for it.
+		expect(getAllChannels).toHaveBeenCalledTimes(2);
+	});
+
+	it("puts a mark only on the list of the device it changed on", async () => {
+		const client = createTestQueryClient();
+		const tv = remoteSource(3);
+		const loading = deferred<Channel[]>();
+		vi.mocked(remoteLibrary).mockReturnValueOnce(loading.promise);
+		const loaded = client.fetchQuery(channelsQuery(tv));
+		showFavorite(client, LOCAL, "a", true);
+		showFavorite(client, tv, "b", true);
+		// The last mark is the one that counts.
+		showFavorite(client, tv, "c", true);
+		showFavorite(client, tv, "c", false);
+		const list = [ch("a"), ch("b"), ch("c", true)];
+		loading.resolve(list);
+		expect(await loaded).toEqual([ch("a"), ch("b", true), ch("c")]);
+		// A later load starts with what it's given.
+		vi.mocked(remoteLibrary).mockResolvedValueOnce(list);
+		await client.refetchQueries({ queryKey: channelsQuery(tv).queryKey });
+		expect(client.getQueryData(channelsQuery(tv).queryKey)).toEqual(list);
+	});
+
+	it("forgets the marks of a load that failed", async () => {
+		const client = createTestQueryClient();
+		const loading = deferred<Channel[]>();
+		vi.mocked(getAllChannels).mockReturnValueOnce(loading.promise);
+		const failed = client.fetchQuery(channelsQuery()).catch((e: Error) => e.message);
+		loading.reject(new Error("gone"));
+		expect(await failed).toBe("gone");
+		showFavorite(client, LOCAL, "a", true);
+		vi.mocked(getAllChannels).mockResolvedValueOnce([ch("a")]);
+		expect(await client.fetchQuery(channelsQuery())).toEqual([ch("a")]);
 	});
 
 	it("leaves a list alone that wasn't loading, even while others load", async () => {
