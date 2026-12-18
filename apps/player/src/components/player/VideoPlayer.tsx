@@ -76,6 +76,7 @@ import { DownloadButton } from "@/components/downloads/DownloadButton";
 import {
 	EMPTY_PROGRESS,
 	PROGRESS_SAVE_INTERVAL,
+	isFinished,
 	placeToResume,
 	progressFor,
 	saveProgress,
@@ -693,9 +694,28 @@ export const PlayerView = () => {
 		flushProgress();
 		return commitPlayback(ch, startAt, episodes && (() => setSeriesEpisodes(episodes)));
 	};
+	/**
+	 * Plays on. With nothing loaded, as after this device stopped to control
+	 * another, it starts the item the page shows again, from where it stopped,
+	 * or a channel live.
+	 */
+	const playRef = useLatestRef(async (): Promise<void> => {
+		if (!activeChannel || mpv.state.currentUrl || mpv.opening) return mpv.play();
+		const requestId = ++startRequestRef.current;
+		// A page that opened after the stop has no place of its own.
+		const { position, duration } = progressRef.current;
+		const at =
+			position > 0 && !isFinished(position, duration)
+				? position
+				: (await placeToResume(activeChannel))?.positionSeconds;
+		if (requestId !== startRequestRef.current || !openRef.current) return;
+		// The player shows why it couldn't.
+		await commitPlayback(activeChannel, at).catch(() => {});
+	});
+	const play = useCallback(() => playRef.current(), [playRef]);
 	// The player's controls go through the active destination, which is
 	// always this device for now. It starts an item the way the player does.
-	const playback = useLocalPlayback(mpv, activeChannel, loadFromDestination);
+	const playback = useLocalPlayback({ ...mpv, play }, activeChannel, loadFromDestination);
 	// The receiver the player's controls drive instead of mpv, while one plays.
 	// Another Cinette device this one controls, where it can control others.
 	const { link } = useRemoteControl();
