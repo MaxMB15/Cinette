@@ -58,8 +58,8 @@ export const focusTvStart = (scope: ParentNode): boolean => {
 };
 
 /** The notices `el` is in, which show over the page and any open modal. */
-export const floatingOver = (el: Element | null): Element | null =>
-	el?.closest(`[${TV_FLOATING_ATTRIBUTE}]`) ?? null;
+export const floatingOver = (el: Element): Element | null =>
+	el.closest(`[${TV_FLOATING_ATTRIBUTE}]`);
 
 /**
  * What the D-pad moves between: the modal on top if one is open, or else the
@@ -67,7 +67,8 @@ export const floatingOver = (el: Element | null): Element | null =>
  */
 const focusables = (doc: Document): HTMLElement[] => {
 	const modal = topFocusTrap();
-	const notices = modal && floatingOver(doc.activeElement);
+	// With nothing focused, the page's body is the active element.
+	const notices = modal && floatingOver(doc.activeElement!);
 	return [modal ?? doc, ...(notices ? [notices] : [])]
 		.flatMap((scope) => Array.from(scope.querySelectorAll<HTMLElement>(FOCUSABLE)))
 		.filter((el) => {

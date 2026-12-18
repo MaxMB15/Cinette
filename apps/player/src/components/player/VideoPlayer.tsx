@@ -1024,10 +1024,7 @@ export const PlayerView = () => {
 					fontSize: subtitleFontSize,
 					fontFamily: subtitleFontFamily,
 					preference: subtitlePreference,
-					autoLoad:
-						autoLoadTrigger > autoLoadFinished &&
-						subtitlePreference !== null &&
-						selectedSubtitleId === null,
+					autoLoad: autoLoadTrigger > autoLoadFinished && selectedSubtitleId === null,
 				}
 			: null
 	);
@@ -1075,11 +1072,10 @@ export const PlayerView = () => {
 	const activeImdbId = mediaDetails.omdbData?.imdbId ?? null;
 	// A recording has no info drawer.
 	const hasInfo = !!detailsChannel && detailsChannel.contentType !== "recording";
-	const canShowSubtitles = activeImdbId !== null && mediaKind !== null;
 	// Whether the subtitles downloaded here show where the item plays.
 	const showsDownloads = !tv || tv.capabilities.externalSubtitles;
 	// The IMDb id to search subtitles by, where they'd show.
-	const searchImdbId = canShowSubtitles && showsDownloads ? activeImdbId : null;
+	const searchImdbId = showsDownloads ? activeImdbId : null;
 	// The subtitle tracks in the stream where it plays, which the picker
 	// lists too, with the one in use.
 	const here = streamSubtitles(mpv.state.tracks);
@@ -1123,7 +1119,12 @@ export const PlayerView = () => {
 		// The details are the other device's item while this one controls it.
 		if (remoteId !== undefined) return;
 		const pref = subtitlePreferenceRef.current;
-		if (!pref) return;
+		if (!pref) {
+			// With no language picked there's nothing to load. It counts as
+			// finished, so it doesn't load over a pick the viewer makes later.
+			setAutoLoadFinished(autoLoadTrigger);
+			return;
+		}
 
 		const pick = followSubtitlePick(false);
 		let cancelled = false;
@@ -2378,9 +2379,7 @@ export const PlayerView = () => {
 						onZap: tvPlayer.zap,
 						onChannels: () => setTvPanel("channels"),
 						...episodes,
-						onSubtitles: canShowSubtitles
-							? () => setShowSubtitlePicker(true)
-							: undefined,
+						onSubtitles: activeImdbId ? () => setShowSubtitlePicker(true) : undefined,
 						subtitlesOn: selectedSubtitleId !== null,
 						onInfo: hasInfo ? () => setShowInfoDrawer(true) : undefined,
 					}}

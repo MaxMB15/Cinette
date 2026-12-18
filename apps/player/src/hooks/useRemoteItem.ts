@@ -48,7 +48,7 @@ export const useRemoteItem = (link: Pick<Link, "id" | "destination"> | null): Re
 		gcTime: REMOTE_KEEP_MS,
 	});
 	const { data: episodes = NONE } = useQuery({
-		// Only asked for with a series.
+		// Stryker disable next-line StringLiteral: it only loads with a series, so its placeholder id is never seen.
 		...seriesEpisodesQuery(seriesId ?? "", source),
 		enabled: seriesId !== undefined,
 		staleTime: Infinity,
@@ -64,6 +64,7 @@ export const useRemoteItem = (link: Pick<Link, "id" | "destination"> | null): Re
 		const url = sources[place] ?? found.url;
 		return url === found.url ? found : { ...found, url, sourceList: sources };
 	}, [channels, series, ref, place]);
-	if (source === LOCAL || ref === undefined) return NOTHING;
+	// Without a link there's no item either.
+	if (ref === undefined) return NOTHING;
 	return { source, channel, channels, episodes: series };
 };

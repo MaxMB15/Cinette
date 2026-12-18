@@ -3313,6 +3313,22 @@ describe("subtitles", () => {
 		expect(tauri.mpvSubAdd).toHaveBeenCalledOnce();
 	});
 
+	it("doesn't load subtitles over the viewer's pick when an episode that started without any restarts", async () => {
+		tauri.fetchOmdbData.mockResolvedValue(showOmdb());
+		await openItem(ep1, { episodes: [ep1, ep2] });
+		await press("n");
+		pickEnglishSubtitles();
+		fireEvent.click(screen.getByRole("button", { name: "Close subtitles" }));
+		// The player looks for a download of the episode before it loads it.
+		const local = deferred<string | null>();
+		tauri.resolveLocalDownload.mockReturnValue(local.promise);
+		await goTo({ url: ep2.url, channel: ep2, seriesEpisodes: [ep1, ep2] });
+		await act(async () => local.resolve(null));
+		await flush();
+		expect(loadedUrls()).toEqual([ep1.url, ep2.url, ep2.url]);
+		expect(tauri.searchSubtitles).not.toHaveBeenCalled();
+	});
+
 	it("leaves the next episode's subtitles unpicked when mpv can't add a file the overlay can't read", async () => {
 		tauri.fetchOmdbData.mockResolvedValue(showOmdb());
 		tauri.searchSubtitles.mockResolvedValue({
@@ -4958,6 +4974,20 @@ describe("the TV player", () => {
 				expect(fakeMpv.actions.selectAudio).toHaveBeenCalledWith(2);
 			});
 
+			it("keeps the list open, with no track marked, once none of them plays", async () => {
+				await openItem(lanternKeeper());
+				await setMpv({ state: { tracks } });
+				await openTvTray();
+				fireEvent.click(tvTile("Audio"));
+				await flush();
+				expect(screen.getByLabelText("Playing")).toBeInTheDocument();
+				await setMpv({
+					state: { tracks: tracks.map((t) => ({ ...t, selected: false })) },
+				});
+				expect(screen.getAllByRole("option")).toHaveLength(2);
+				expect(screen.queryByLabelText("Playing")).not.toBeInTheDocument();
+			});
+
 			it("shows a track another device picked as mpv reports it", async () => {
 				await openItem(lanternKeeper());
 				await setMpv({ state: { tracks } });
@@ -5492,16 +5522,21 @@ describe("the TV player", () => {
 
 		it("plays another movie from the start", async () => {
 			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 900, 3600) });
 			await openTvRow();
 			fireEvent.click(tvButton("Info"));
 			fireEvent.click(screen.getByRole("button", { name: "Play another movie" }));
 			await flush();
-			expect(loadedUrls()).toEqual([MOVIE_URL, harborLights().url]);
+			expect(fakeMpv.actions.load.mock.calls.slice(1)).toEqual([
+				[harborLights().url, undefined],
+			]);
+			expect(getMountedPlayer()?.getState().item?.ref).toBe(harborLights().id);
 		});
 
 		it("shows its own for a show, and plays another episode", async () => {
 			env.channels = [seriesCard];
 			await openItem(ep1, { episodes: [ep1, ep2] });
+			await setMpv({ state: playing(ep1.url, 300, 1300) });
 			await openTvRow();
 			fireEvent.click(tvButton("Episodes and info"));
 			expect(dialog(`Info on ${ep1.name}`)).toBeInTheDocument();
@@ -5510,7 +5545,8 @@ describe("the TV player", () => {
 			fireEvent.click(screen.getByRole("button", { name: `Play ${ep2.id}` }));
 			await flush();
 			expect(dialog(`Info on ${ep1.name}`)).not.toBeInTheDocument();
-			expect(loadedUrls()).toEqual([ep1.url, ep2.url]);
+			expect(fakeMpv.actions.load.mock.calls.slice(1)).toEqual([[ep2.url, undefined]]);
+			expect(getMountedPlayer()?.getState().item?.ref).toBe(ep2.id);
 		});
 
 		it("plays the same episode from another source in place", async () => {
@@ -5521,6 +5557,16 @@ describe("the TV player", () => {
 			fireEvent.click(screen.getByRole("button", { name: "Play the second source" }));
 			await flush();
 			expect(fakeMpv.actions.load).toHaveBeenLastCalledWith(MIRROR_URL, 300, true);
+		});
+
+		it("plays another provider's copy of the same episode in place", async () => {
+			await openItem(ep1, { episodes: [ep1, ep1Mirror, ep2] });
+			await setMpv({ state: playing(ep1.url, 300, 1300) });
+			await openTvRow();
+			fireEvent.click(tvButton("Episodes and info"));
+			fireEvent.click(screen.getByRole("button", { name: `Play ${ep1Mirror.id}` }));
+			await flush();
+			expect(fakeMpv.actions.load).toHaveBeenLastCalledWith(ep1Mirror.url, 300, true);
 		});
 
 		it("shows its own for a live channel, and closes", async () => {
@@ -6114,6 +6160,18 @@ describe("AirPlay", () => {
 		fireEvent.click(within(panel).getByRole("button", { name: "Pause" }));
 		await flush();
 		expect(destination.pause).toHaveBeenCalled();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("says nothing when picking a subtitle track fails, which the TV shows", async () => {
+		await openItem(lanternKeeper());
+		const destination = tv();
+		destination.selectSubtitle.mockRejectedValueOnce(new Error("gone"));
+		act(() => fakeAirPlay.set({ destination, state: tvState() }));
+		await press("s");
+		fireEvent.click(screen.getByRole("button", { name: "Track English" }));
+		await flush();
+		expect(destination.selectSubtitle).toHaveBeenCalledWith("0");
 		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
@@ -7881,6 +7939,18 @@ describe("another Cinette device", () => {
 			expect(send).toHaveBeenCalledWith(shown(lantern));
 			await goToPage("/");
 			expect(readSubtitleSession()).toBeNull();
+		});
+
+		it("drops a pick still loading for what played here as it starts controlling", async () => {
+			heatDetails();
+			await openItem(lanternKeeper());
+			fireEvent.click(screen.getByRole("button", { name: "Subtitles" }));
+			fireEvent.click(screen.getByRole("button", { name: "Start a download" }));
+			expect(picker.pick!.latest()).toBe(true);
+			// Before the library there says what plays.
+			act(() => fakeRemote.set(linkTo(undefined, undefined, movie("m1", "Heat")).link));
+			await flush();
+			expect(picker.pick!.latest()).toBe(false);
 		});
 
 		it("doesn't bring back subtitles kept here for what plays there", async () => {

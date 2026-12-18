@@ -104,6 +104,19 @@ describe("useRemoteItem", () => {
 		expect(remoteLibrary).not.toHaveBeenCalled();
 	});
 
+	it("has nothing once the device plays nothing, with its library still loaded", async () => {
+		const link = linkPlaying(item("m2"));
+		const { result } = renderHook(() => useRemoteItem(link), { wrapper: wrapperFor() });
+		await waitFor(() => expect(result.current.channel?.id).toBe("m2"));
+		link.plays(null);
+		expect(result.current).toEqual({
+			source: "local",
+			channel: null,
+			channels: [],
+			episodes: [],
+		});
+	});
+
 	it("finds the movie the device plays in its library", async () => {
 		const link = linkPlaying(item("m2"));
 		const { result } = renderHook(() => useRemoteItem(link), { wrapper: wrapperFor() });
