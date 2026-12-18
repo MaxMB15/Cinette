@@ -712,7 +712,11 @@ export const PlayerView = () => {
 		// The player shows why it couldn't.
 		await commitPlayback(activeChannel, at).catch(() => {});
 	});
-	const play = useCallback(() => playRef.current(), [playRef]);
+	const play = useCallback(
+		() => playRef.current(),
+		// Stryker disable next-line ArrayDeclaration: The ref never changes, so it's the same function with any deps.
+		[playRef]
+	);
 	// The player's controls go through the active destination, which is
 	// always this device for now. It starts an item the way the player does.
 	const playback = useLocalPlayback({ ...mpv, play }, activeChannel, loadFromDestination);

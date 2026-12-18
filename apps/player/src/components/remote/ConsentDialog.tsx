@@ -80,6 +80,7 @@ const ConsentPrompt = ({
 	// Whether the last press was a touch once Allow worked. iOS gives the page
 	// its focus with the first touch, between the press and the click, so that
 	// focus doesn't make the touch one for another window.
+	// Stryker disable next-line BooleanLiteral: a click only counts after a press here, which sets it.
 	const touchedInTime = useRef(false);
 	const allowButton = useRef<HTMLButtonElement>(null);
 	// On a TV the remote moves only between Deny and Allow, and starts on

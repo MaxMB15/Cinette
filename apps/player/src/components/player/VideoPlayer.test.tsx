@@ -1545,6 +1545,22 @@ describe("Play with nothing loaded", () => {
 		expect(loadedUrls()).toEqual([harborLights().url]);
 	});
 
+	it("replaces a start still looking up its place, and later starts still work", async () => {
+		sessionStorage.setItem("mvp_lastChannel", JSON.stringify(lanternKeeper()));
+		const slow = deferred<PlaybackPosition | null>();
+		tauri.getPlaybackPosition.mockImplementation(async (key) =>
+			key === MOVIE_KEY ? null : slow.promise
+		);
+		renderPlayer(null);
+		await flush();
+		await goTo({ url: harborLights().url, channel: harborLights() });
+		await pressPlay();
+		await goTo({ url: NEWS_URL, channel: makeNewsChannel() });
+		await act(async () => slow.resolve(null));
+		await flush();
+		expect(loadedUrls()).toEqual([MOVIE_URL, NEWS_URL]);
+	});
+
 	it("leaves a stream that won't open to the player's own error", async () => {
 		await stopForAnother(lanternKeeper(), 900, 5400);
 		fakeMpv.actions.load.mockRejectedValueOnce(new Error("can't open it"));
