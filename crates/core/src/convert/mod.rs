@@ -287,6 +287,13 @@ pub fn output_args(
         // Give up after 15 s without data.
         "-rw_timeout",
         "15000000",
+        // For the reason in `stream_copy_args`.
+        "-reconnect_on_network_error",
+        "1",
+        // Fail when there was nothing to convert, rather than exit as if the
+        // video had ended.
+        "-abort_on",
+        "empty_output",
     ]
     .map(String::from)
     .to_vec();

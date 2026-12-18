@@ -15,7 +15,8 @@ use mvp_core::downloads::model::{DownloadKind, DownloadRecord, DownloadStatus};
 use mvp_core::http::test_server::{route, serve_routes};
 use mvp_core::models::channel::Channel;
 use std::cell::RefCell;
-use std::net::TcpListener;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
@@ -24,10 +25,11 @@ use std::time::{Duration, Instant};
 use tauri::Listener;
 
 /// A source that never sends anything, so a download of it runs until the
-/// app kills its ffmpeg. ffmpeg connects to a loopback port that takes the
-/// connection and keeps it open without a word. Closing ffmpeg's standard
-/// input doesn't end it, so a test can tell an ffmpeg the app killed from
-/// one it only let go of. The size probe turns the URL down at once.
+/// app kills its ffmpeg, or until ffmpeg gives up after 15 seconds. ffmpeg
+/// connects to a loopback port that takes the connection and keeps it open
+/// without a word. Closing ffmpeg's standard input doesn't end it, so a test
+/// can tell an ffmpeg the app killed from one it only let go of. The size
+/// probe turns the URL down at once.
 pub(crate) fn stalls() -> &'static str {
     static URL: OnceLock<String> = OnceLock::new();
     URL.get_or_init(|| {
@@ -137,18 +139,98 @@ pub(crate) fn missing_url(name: &str) -> String {
     format!("{}/missing/{name}.mkv", server())
 }
 
+/// The URL of a video with no samples in it.
+pub(crate) fn empty_url(name: &str) -> String {
+    format!("{}/empty/{name}.mkv", server())
+}
+
+/// The URL of an HLS playlist whose only segment is missing.
+pub(crate) fn no_segments_url() -> String {
+    format!("{}/list/video.m3u8", server())
+}
+
+/// What the server of [`dropping_url`] does about the second half.
+#[derive(Clone, Copy)]
+pub(crate) enum Rest {
+    Sends,
+    /// Answers 403, as a provider that still counts the first connection.
+    Refuses,
+    /// Never offers it, since it takes no byte ranges.
+    CantResume,
+}
+
+/// The URL of a video whose connection drops halfway.
+pub(crate) fn dropping_url(rest: Rest) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
+    let addr = listener.local_addr().expect("read the bound address");
+    std::thread::spawn(move || {
+        let mut dropped = false;
+        for mut stream in listener.incoming().flatten() {
+            // A client that hangs up early is fine.
+            let _ = answer_halfway(&mut stream, rest, &mut dropped);
+        }
+    });
+    format!("http://{addr}/video.mkv")
+}
+
+fn answer_halfway(stream: &mut TcpStream, rest: Rest, dropped: &mut bool) -> std::io::Result<()> {
+    let mut lines = BufReader::new(stream.try_clone()?).lines();
+    let request = lines.next().transpose()?.unwrap_or_default();
+    while lines
+        .next()
+        .transpose()?
+        .is_some_and(|line| !line.is_empty())
+    {}
+    // The size probe gets no answer it can use.
+    if request.starts_with("HEAD") || *dropped && matches!(rest, Rest::Refuses) {
+        return stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+    }
+    let video = wav(SAMPLES);
+    let (first, second) = video.as_bytes().split_at(video.len() / 2);
+    let (status, offer) = match rest {
+        Rest::CantResume => ("200 OK", String::new()),
+        _ => {
+            let start = if *dropped { first.len() } else { 0 };
+            let (end, total) = (video.len() - 1, video.len());
+            (
+                "206 Partial Content",
+                format!("Content-Range: bytes {start}-{end}/{total}\r\n"),
+            )
+        }
+    };
+    let length = if *dropped { second.len() } else { video.len() };
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\n{offer}Content-Length: {length}\r\n\r\n"
+    )?;
+    stream.write_all(if *dropped { second } else { first })?;
+    *dropped = true;
+    Ok(())
+}
+
 /// One server for every test, since each video is a megabyte. It answers
 /// one request at a time, so downloads that run at once take turns.
 fn server() -> &'static str {
     static URL: OnceLock<String> = OnceLock::new();
-    URL.get_or_init(|| serve_routes(vec![route("/video/", "200 OK", wav())]).0)
+    URL.get_or_init(|| {
+        serve_routes(vec![
+            route("/video/", "200 OK", wav(SAMPLES)),
+            route("/empty/", "200 OK", wav(0)),
+            route(
+                "/list/",
+                "200 OK",
+                "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n/missing/1.ts\n#EXT-X-ENDLIST\n",
+            ),
+        ])
+        .0
+    })
 }
 
 /// A WAV file of 8-bit mono samples at 8 kHz, all the same value. The test
 /// server sends text, and every byte of this one is ASCII.
-fn wav() -> String {
+fn wav(samples: usize) -> String {
     let mut bytes = b"RIFF".to_vec();
-    bytes.extend_from_slice(&(36 + SAMPLES as u32).to_le_bytes());
+    bytes.extend_from_slice(&(36 + samples as u32).to_le_bytes());
     bytes.extend_from_slice(b"WAVEfmt ");
     // The format chunk's length, then PCM, one channel, the sample rate, the
     // byte rate, the bytes per sample and the bits per sample.
@@ -160,8 +242,8 @@ fn wav() -> String {
     bytes.extend_from_slice(&1u16.to_le_bytes());
     bytes.extend_from_slice(&8u16.to_le_bytes());
     bytes.extend_from_slice(b"data");
-    bytes.extend_from_slice(&(SAMPLES as u32).to_le_bytes());
-    bytes.resize(VIDEO_BYTES as usize, b'@');
+    bytes.extend_from_slice(&(samples as u32).to_le_bytes());
+    bytes.resize(bytes.len() + samples, b'@');
     String::from_utf8(bytes).expect("every byte is ASCII")
 }
 

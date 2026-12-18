@@ -28,6 +28,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 ### Fixed
 
 - A subtitle file you picked while a stream was still opening, or while it reconnected, could fail to show, even though the player kept it as picked. The player now adds it as soon as the stream has opened (#340).
+- On macOS and Linux, a download showed as finished with part of the video missing when the provider went away partway, refused to go on after the connection dropped, or left out a piece of the stream. It now shows as failed, with the reason. A download from a provider that stops answering fails too, where it used to wait for good.
 
 ## [0.8.0] - 2026-10-17
 
