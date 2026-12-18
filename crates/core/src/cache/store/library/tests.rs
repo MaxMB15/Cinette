@@ -71,6 +71,15 @@ fn the_version_changes_with_every_provider_and_channel() {
 }
 
 #[test]
+fn removing_a_provider_counts_its_channels_too() {
+    let store = store();
+    let version = store.library_version();
+    store.remove_provider("p1").unwrap();
+    // The provider and its two channels.
+    assert_eq!(store.library_version(), version + 3);
+}
+
+#[test]
 fn the_version_stays_for_what_a_kept_copy_doesnt_hold() {
     let store = store();
     let version = store.library_version();

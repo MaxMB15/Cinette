@@ -12,8 +12,11 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-/// Counts the changes to the providers and channels. SQLite itself reports
-/// each changed row, so no write can be missed.
+/// Counts the changes to the providers and channels, as SQLite reports each
+/// changed row. It doesn't report a `DELETE` without a `WHERE`, a row that
+/// `REPLACE` takes out, a table `WITHOUT ROWID`, or a write by another
+/// connection. Nothing does any of those to these two tables. One that did
+/// would have to add to the count itself.
 pub(super) fn count_changes(conn: &Connection) -> Result<Arc<AtomicU64>, CacheError> {
     let version = Arc::new(AtomicU64::new(0));
     let counted = version.clone();
