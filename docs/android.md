@@ -240,7 +240,7 @@ Back. They aren't the desktop pages made larger.
   `lib/spatial-nav.ts`), inside the open dialog if there is one. Text fields keep Left
   and Right while the caret can move that way, and sliders keep their own axis. A
   focused element that holds controls, like a notice, is entered from the side the press
-  comes from. A held arrow speeds up a one-column list, whose active row then shows how
+  comes from. Leaving a notice goes to the list that shows past it. A held arrow speeds up a one-column list, whose active row then shows how
   far along it is (`rowsPerPress` in `lib/tv-grid.ts`).
 - **Center:** it's Enter, so it presses the focused control. A held OK counts as one
   press. With nothing focused, OK goes to the screen's start.

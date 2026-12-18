@@ -10,6 +10,7 @@ vi.mock("@/lib/platform", async (importOriginal) => ({
 	getPlatform: () => os.platform,
 }));
 
+import { TV_FLOATING_ATTRIBUTE } from "@/lib/tv-focus";
 import {
 	NOTICE_AWAY,
 	NOTICE_ENTER_GUARD,
@@ -318,6 +319,8 @@ describe("NoticePanel", () => {
 		expect(one.nextElementSibling).toBe(two);
 		expect(stack).toHaveClass("fixed", "top-[3.5rem]", "right-[2rem]", "flex-col-reverse");
 		expect(stack.parentElement).toBe(document.body);
+		// So the D-pad goes from it to the lists under it.
+		expect(stack).toHaveAttribute(TV_FLOATING_ATTRIBUTE);
 		expect(one).not.toHaveClass("off-tv");
 		expect(one).toHaveClass("rounded-[0.875rem]", "bg-card/90", "backdrop-blur-md");
 	});

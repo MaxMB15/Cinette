@@ -92,6 +92,28 @@ export const entryEdge = (box: Box, direction: Direction): Box => {
 };
 
 /**
+ * The part of `box` that shows past `over`, which lies on top of it, in
+ * `direction`. It's all of `box` when it doesn't reach past `over`.
+ */
+export const partPast = (box: Box, over: Box, direction: Direction): Box => {
+	const { left, top, right, bottom } = box;
+	switch (direction) {
+		case "down":
+			if (bottom <= over.bottom) return box;
+			return { left, top: Math.max(top, over.bottom), right, bottom };
+		case "up":
+			if (top >= over.top) return box;
+			return { left, top, right, bottom: Math.min(bottom, over.top) };
+		case "right":
+			if (right <= over.right) return box;
+			return { left: Math.max(left, over.right), top, right, bottom };
+		case "left":
+			if (left >= over.left) return box;
+			return { left, top, right: Math.min(right, over.left), bottom };
+	}
+};
+
+/**
  * The candidate nearest to `from` in `direction`, or null when none is in
  * that direction. Of two at the same distance, the first wins, so callers
  * pass candidates in document order.

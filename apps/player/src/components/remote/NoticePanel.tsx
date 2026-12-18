@@ -15,6 +15,7 @@ import { Info, type LucideIcon } from "lucide-react";
 import { useChanged } from "@/hooks/useChanged";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { getPlatform } from "@/lib/platform";
+import { TV_FLOATING_ATTRIBUTE } from "@/lib/tv-focus";
 import { cn } from "@/lib/utils";
 
 /** How long a notice without a button stays on a TV. */
@@ -50,6 +51,7 @@ const tvStack = (): HTMLElement => {
 	if (found) return found;
 	const stack = document.createElement("div");
 	stack.id = TV_STACK_ID;
+	stack.toggleAttribute(TV_FLOATING_ATTRIBUTE, true);
 	stack.className =
 		"fixed top-[3.5rem] right-[2rem] z-10000 flex w-[23.75rem] flex-col-reverse gap-[0.625rem]";
 	document.body.append(stack);

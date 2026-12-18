@@ -5,7 +5,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render } from "@testing-library/react";
 import { useRef } from "react";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
-import { focusTvFirstColumn, focusTvStart, keepsArrow, moveFocus } from "./tv-focus";
+import {
+	TV_FLOATING_ATTRIBUTE,
+	focusTvFirstColumn,
+	focusTvStart,
+	keepsArrow,
+	moveFocus,
+} from "./tv-focus";
 
 /** Gives `el` a box, since jsdom lays nothing out. */
 const place = (el: HTMLElement, left: number, top: number, width = 100, height = 40) => {
@@ -358,6 +364,107 @@ describe("moveFocus", () => {
 
 		expect(moveFocus("right")).toBe(true);
 		expect(document.activeElement).toBe(inside);
+	});
+});
+
+/** The TV's screen in rem, with a notice over the page as each section lays out its columns. */
+describe("moveFocus from a notice over the page", () => {
+	const rem = 10;
+	const at = (el: HTMLElement, left: number, top: number, right: number, bottom: number) =>
+		place(el, left * rem, top * rem, (right - left) * rem, (bottom - top) * rem);
+
+	/** A list and the row that has its cursor, which can be anywhere in it. */
+	const column = (name: string, left: number, right: number, top = 3.5, bottom = 35.5) => {
+		const row = button(
+			name,
+			0,
+			0,
+			list(left * rem, top * rem, (right - left) * rem, (bottom - top) * rem)
+		);
+		at(row, left, top, right, top + 2);
+		return row;
+	};
+
+	let resume: HTMLElement;
+	let rail: HTMLElement;
+
+	beforeEach(() => {
+		Element.prototype.scrollIntoView = () => {};
+		rail = column("rail", 0, 4, 7.5, 28.5);
+		const notices = document.createElement("div");
+		notices.setAttribute(TV_FLOATING_ATTRIBUTE, "");
+		document.body.append(notices);
+		at(notices, 38.25, 3.5, 62, 7.7);
+		resume = button("Continue", 0, 0, notices);
+		at(resume, 54, 4.5, 61, 6.8);
+		resume.focus();
+	});
+
+	afterEach(() => {
+		document.body.innerHTML = "";
+	});
+
+	it("goes Down to the posters under it, not to the rail", () => {
+		column("group", 5.5, 18.5);
+		const poster = column("poster", 19.5, 62);
+
+		expect(moveFocus("down")).toBe(true);
+		expect(document.activeElement).toBe(poster);
+	});
+
+	it("goes Left to the posters beside it, not past them to the groups", () => {
+		column("group", 5.5, 18.5);
+		const poster = column("poster", 19.5, 62);
+
+		expect(moveFocus("left")).toBe(true);
+		expect(document.activeElement).toBe(poster);
+	});
+
+	it("goes Down to the nearest column when the one under it has nothing lower", () => {
+		column("group", 5.5, 18.5);
+		const channel = column("channel", 19.5, 43.5);
+		at(button("Add to favorites", 0, 0), 44.5, 3.5, 62, 6.25);
+
+		expect(moveFocus("down")).toBe(true);
+		expect(document.activeElement).toBe(channel);
+	});
+
+	it("passes over a list that it covers", () => {
+		const settings = column("setting", 19.5, 43);
+		column("answer", 44.5, 62, 3.5, 7);
+
+		expect(moveFocus("down")).toBe(true);
+		expect(document.activeElement).toBe(settings);
+	});
+
+	it("still goes Up to a device's pill in the corner", () => {
+		column("poster", 19.5, 62);
+		const pill = button("pill", 0, 0);
+		at(pill, 50, 0.7, 58, 2.8);
+
+		expect(moveFocus("up")).toBe(true);
+		expect(document.activeElement).toBe(pill);
+	});
+
+	it("goes to a control right under it before a list further down", () => {
+		const below = button("below", 0, 0);
+		at(below, 45, 8, 61, 10);
+		column("poster", 19.5, 62, 12);
+
+		expect(moveFocus("down")).toBe(true);
+		expect(document.activeElement).toBe(below);
+	});
+
+	it("changes nothing for the page's own controls, with a notice up", () => {
+		const group = column("group", 5.5, 18.5);
+		const poster = column("poster", 19.5, 62);
+		poster.focus();
+
+		expect(moveFocus("down")).toBe(false);
+		expect(moveFocus("left")).toBe(true);
+		expect(document.activeElement).toBe(group);
+		expect(moveFocus("left")).toBe(true);
+		expect(document.activeElement).toBe(rail);
 	});
 });
 
