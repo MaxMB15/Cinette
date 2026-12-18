@@ -1121,6 +1121,7 @@ export type LibraryCall =
 	| { name: "schedule"; epgId: string; from: number; to: number }
 	| { name: "guideSearch"; query: string; from: number }
 	| { name: "history"; limit: number; contentType?: string }
+	| { name: "playbackPosition"; key: string }
 	| { name: "seriesEpisodes"; seriesId: string }
 	| { name: "omdb"; id: string; title: string; kind: string }
 	| { name: "whatson"; imdbId: string; kind: string }

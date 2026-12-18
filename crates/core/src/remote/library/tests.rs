@@ -96,6 +96,7 @@ fn calls_within_the_limits_are_valid() {
             imdb_id: "tt1".into(),
             kind: "show".into(),
         },
+        LibraryCall::PlaybackPosition { key: text.clone() },
         LibraryCall::ToggleFavorite { id: id.clone() },
         LibraryCall::DeleteHistory {
             channel_id: id.clone(),
@@ -173,6 +174,7 @@ fn calls_over_a_limit_are_invalid() {
             imdb_id: "tt1".into(),
             kind: "series".into(),
         },
+        LibraryCall::PlaybackPosition { key: text.clone() },
         LibraryCall::ToggleFavorite { id: id.clone() },
         LibraryCall::DeleteHistory {
             channel_id: id.clone(),

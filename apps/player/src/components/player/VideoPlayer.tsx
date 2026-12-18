@@ -57,7 +57,6 @@ import {
 	mpvSubRemove,
 	mpvSetSubDelay,
 	mpvGetState,
-	getPlaybackPosition,
 	deletePlaybackPosition,
 	handOffProgress,
 	resolveLocalDownload,
@@ -77,11 +76,11 @@ import { DownloadButton } from "@/components/downloads/DownloadButton";
 import {
 	EMPTY_PROGRESS,
 	PROGRESS_SAVE_INTERVAL,
-	playbackKey,
+	placeToResume,
 	progressFor,
 	saveProgress,
-	shouldOfferResume,
 	type PlaybackProgress,
+	type Resumable,
 } from "@/lib/playback";
 import { channelSources, withSource } from "@/lib/sources";
 import { downloadIconState } from "@/lib/download-status";
@@ -239,14 +238,15 @@ const handOffToRust = (p: PlaybackProgress) => {
 };
 
 interface PendingResume {
-	channel: Channel;
+	title: string;
 	position: number;
 	duration: number;
 	/** "nav" = opened from outside the player; cancelling goes back. */
 	origin: "nav" | "player";
 	/** Something was playing (and got paused) when the prompt opened. */
 	wasPlaying: boolean;
-	apply?: () => void;
+	/** Starts it from the place picked, or with none from the beginning. */
+	start: (startAt?: number) => void;
 }
 
 /** Extract season/episode numbers from a channel name like "Show S01E05". */
@@ -736,6 +736,9 @@ export const PlayerView = () => {
 	// Controlling another device takes over the player, so nothing plays
 	// here under it, as when a cast or AirPlay starts.
 	const remoteId = remoteLink?.id;
+	// A resume prompt was for where things played before.
+	const linkChanged = useChanged(remoteId);
+	if (linkChanged) setPendingResume(null);
 	useEffect(() => {
 		if (remoteId !== undefined) void stopLocalRef.current();
 	}, [remoteId, stopLocalRef]);
@@ -784,20 +787,25 @@ export const PlayerView = () => {
 		async (ch: Channel, origin: "nav" | "player", apply?: () => void) => {
 			const requestId = ++startRequestRef.current;
 			flushProgress();
-			const key = playbackKey(ch);
-			const saved = key ? await getPlaybackPosition(key).catch(() => null) : null;
+			const saved = await placeToResume(ch);
 			if (requestId !== startRequestRef.current || !openRef.current) return;
-			if (saved && shouldOfferResume(saved.positionSeconds, saved.durationSeconds)) {
+			if (saved) {
 				const s = mpvStateRef.current;
 				const wasPlaying = s.isPlaying && !s.isPaused;
 				if (wasPlaying) mpv.pause();
 				setPendingResume({
-					channel: ch,
+					title: ch.name,
 					position: saved.positionSeconds,
 					duration: saved.durationSeconds,
 					origin,
 					wasPlaying,
-					apply,
+					start: (startAt) => {
+						// Forget the old resume point now; progress tracking only clears
+						// it once playback moves, which a quick stop would skip.
+						if (startAt === undefined)
+							deletePlaybackPosition(saved.contentKey).catch(() => {});
+						commitPlayback(ch, startAt, apply);
+					},
 				});
 				return;
 			}
@@ -817,19 +825,9 @@ export const PlayerView = () => {
 				if (pending.origin === "nav") navigate(-1);
 				return;
 			}
-			if (choice === "restart") {
-				// Forget the old resume point now; progress tracking only clears it
-				// once playback moves, which a quick stop would skip.
-				const key = playbackKey(pending.channel);
-				if (key) deletePlaybackPosition(key).catch(() => {});
-			}
-			commitPlayback(
-				pending.channel,
-				choice === "resume" ? pending.position : undefined,
-				pending.apply
-			);
+			pending.start(choice === "resume" ? pending.position : undefined);
 		},
-		[pendingResume, mpv, navigate, commitPlayback]
+		[pendingResume, mpv, navigate]
 	);
 
 	// When the player is re-entered with a new item while the previous one kept
@@ -1411,9 +1409,28 @@ export const PlayerView = () => {
 	/** Says why something the other Cinette device was asked to do failed. */
 	// Stryker disable next-line BooleanLiteral: Another Cinette device's failure reads the same for a seek.
 	const remoteFailed = (error: unknown) => reportFailure(error, false);
+	/** Starts `item` of the other device's library there with `start`, after
+	 *  asking where from when that device stopped partway through it. */
+	const startThere = async (item: Resumable, start: (startAt?: number) => void) => {
+		const requestId = ++startRequestRef.current;
+		const saved = await placeToResume(item, remotePlaying.source);
+		if (requestId !== startRequestRef.current || !openRef.current) return;
+		if (!saved) return start();
+		setPendingResume({
+			title: item.name,
+			position: saved.positionSeconds,
+			duration: saved.durationSeconds,
+			// Stryker disable next-line StringLiteral: Only "nav" is ever checked, so any other origin means the same.
+			origin: "player",
+			wasPlaying: false,
+			start,
+		});
+	};
 	/** Plays `item` of the other device's catalog there. */
 	const playOn = (device: PlaybackDestination, item: CatalogItem) =>
-		void device.load(remoteItem(item)).catch(remoteFailed);
+		void startThere(item, (startAt) => {
+			device.load(remoteItem(item), { startAt }).catch(remoteFailed);
+		});
 	// The episodes and sources of what the other device plays, from its library.
 	const remoteInfo = useMemo(
 		() => playerEpisodes(remotePlaying.channel, remotePlaying.channels, remotePlaying.episodes),
@@ -2502,7 +2519,11 @@ export const PlayerView = () => {
 								onSwitchSource={(url) =>
 									switchRemoteSource(remoteLink.destination, detailsChannel, url)
 								}
-								onPlay={(channel) => playRemote(remoteLink.destination, channel)}
+								onPlay={(channel) =>
+									void startThere(channel, (startAt) =>
+										playRemote(remoteLink.destination, channel, startAt)
+									)
+								}
 								prefetchedOmdbData={prefetchedOmdbData}
 								prefetchedWhatsonData={prefetchedWhatsonData}
 							/>
@@ -2527,7 +2548,7 @@ export const PlayerView = () => {
 
 			{pendingResume && (
 				<ResumeDialog
-					title={pendingResume.channel.name}
+					title={pendingResume.title}
 					position={pendingResume.position}
 					duration={pendingResume.duration}
 					onResume={() => resolveResume("resume")}

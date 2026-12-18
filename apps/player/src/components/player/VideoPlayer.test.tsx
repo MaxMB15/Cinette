@@ -7157,15 +7157,110 @@ describe("another Cinette device", () => {
 			expect.objectContaining({ kind: "episodes", seriesId: "s9" })
 		);
 		fireEvent.click(within(panel()!).getByRole("button", { name: "Next episode" }));
-		expect(send).toHaveBeenLastCalledWith({ action: "load", itemId: "e3" });
 		await flush();
+		expect(send).toHaveBeenLastCalledWith({ action: "load", itemId: "e3" });
 		// It plays episode 3 there now, and the series is still known.
 		fireEvent.click(within(panel()!).getByRole("button", { name: "Previous episode" }));
-		expect(send).toHaveBeenLastCalledWith({ action: "load", itemId: "e2" });
 		await flush();
+		expect(send).toHaveBeenLastCalledWith({ action: "load", itemId: "e2" });
 		await press("p");
 		expect(send).toHaveBeenLastCalledWith({ action: "load", itemId: "e1" });
 		expect(tauri.remoteCatalog).toHaveBeenCalledTimes(1);
+	});
+
+	describe("an item it stopped partway through", () => {
+		/** Has the other device keep a place of `seconds` under `key`. */
+		const stoppedThere = (key: string, seconds: number) => {
+			const others = tauri.remoteLibrary.getMockImplementation()!;
+			tauri.remoteLibrary.mockImplementation(async (link, call) =>
+				call.name === "playbackPosition"
+					? ((call.key === key ? saved(key, seconds, 3600) : null) as never)
+					: others(link, call)
+			);
+		};
+
+		it("asks before the next episode, and resumes it there", async () => {
+			const { send } = await playingEpisodeTwo();
+			stoppedThere("series:episode 3:s1e3", 76);
+			// A place saved here says nothing about the other device.
+			remember(saved("series:episode 1:s1e1", 600, 3600));
+			await press("n");
+			expect(resumePrompt()).toHaveTextContent("Episode 3");
+			expect(resumePrompt()).toHaveTextContent("Stopped at 1:16 of 1:00:00");
+			expect(send).not.toHaveBeenCalled();
+			fireEvent.click(screen.getByRole("button", { name: "Resume from 1:16" }));
+			await flush();
+			expect(send.mock.calls).toStrictEqual([
+				[{ action: "load", itemId: "e3", startAt: 76 }],
+			]);
+			expect(resumePrompt()).toBeNull();
+			await press("p");
+			expect(resumePrompt()).toBeNull();
+			expect(fakeMpv.actions.load).not.toHaveBeenCalled();
+		});
+
+		it("starts it there from the beginning, and forgets no place here", async () => {
+			const { send } = await playingEpisodeTwo();
+			stoppedThere("series:episode 3:s1e3", 76);
+			await press("n");
+			fireEvent.click(screen.getByRole("button", { name: "Start from the beginning" }));
+			await flush();
+			expect(send.mock.calls).toStrictEqual([[{ action: "load", itemId: "e3" }]]);
+			expect(tauri.deletePlaybackPosition).not.toHaveBeenCalled();
+		});
+
+		it("plays nothing, here or there, when the question is closed", async () => {
+			const { send } = await playingEpisodeTwo();
+			stoppedThere("series:episode 3:s1e3", 76);
+			await press("n");
+			await press("Escape");
+			expect(resumePrompt()).toBeNull();
+			expect(panel()).not.toBeNull();
+			expect(send).not.toHaveBeenCalled();
+			expect(fakeMpv.actions.play).not.toHaveBeenCalled();
+		});
+
+		it("asks about another movie picked in the info", async () => {
+			const { send } = await controllingHeat();
+			stoppedThere("movie:harbor lights", 600);
+			await press("i");
+			fireEvent.click(screen.getByRole("button", { name: "Play another movie" }));
+			await flush();
+			fireEvent.click(screen.getByRole("button", { name: "Resume from 10:00" }));
+			await flush();
+			expect(send.mock.calls).toStrictEqual([
+				[{ action: "load", itemId: harborLights().id, startAt: 600 }],
+			]);
+		});
+
+		it("drops the question when the link ends", async () => {
+			const { send } = await playingEpisodeTwo();
+			stoppedThere("series:episode 3:s1e3", 76);
+			await press("n");
+			expect(resumePrompt()).not.toBeNull();
+			act(() => fakeRemote.set(null));
+			expect(resumePrompt()).toBeNull();
+			expect(send).not.toHaveBeenCalled();
+		});
+
+		it("plays what was picked last, and nothing once the page closed", async () => {
+			const { send } = await playingEpisodeTwo();
+			const slow = deferred<never>();
+			tauri.remoteLibrary.mockReturnValueOnce(slow.promise);
+			await press("n");
+			await press("p");
+			expect(send.mock.calls).toStrictEqual([[{ action: "load", itemId: "e1" }]]);
+			await act(async () => slow.resolve(null as never));
+			await flush();
+			expect(send).toHaveBeenCalledTimes(1);
+			const late = deferred<never>();
+			tauri.remoteLibrary.mockReturnValueOnce(late.promise);
+			await press("n");
+			await goToPage("/");
+			await act(async () => late.resolve(null as never));
+			await flush();
+			expect(send).toHaveBeenCalledTimes(1);
+		});
 	});
 
 	it("says when the episode couldn't go to the other device", async () => {

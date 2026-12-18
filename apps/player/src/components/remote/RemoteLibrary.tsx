@@ -2,10 +2,12 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ChannelList } from "@/components/channels/ChannelList";
+import { ResumePrompt } from "@/components/player/ResumePrompt";
 import { RemoteLoading } from "@/components/remote/RemoteLoading";
 import { commandError, remoteControlMessage } from "@/lib/cinette-destination";
 import { ChannelsContext, useChannels } from "@/hooks/useChannels";
@@ -13,9 +15,10 @@ import { NoDownloadsProvider } from "@/hooks/useDownloads";
 import { LibraryProvider, type PlayState } from "@/hooks/useLibrary";
 import { deriveCategories } from "@/lib/channels";
 import { remotePlaybackItem, remoteSource, type Source } from "@/lib/library";
+import { placeToResume } from "@/lib/playback";
 import { REMOTE_KEEP_MS, channelsQuery, providersQuery, toggleFavoriteIn } from "@/lib/queries";
 import type { Link } from "@/lib/remote-control";
-import type { Channel, Provider } from "@/lib/types";
+import type { Channel, PlaybackPosition, Provider } from "@/lib/types";
 
 // The lists before their first load, kept the same between renders.
 const NO_CHANNELS: Channel[] = [];
@@ -36,7 +39,8 @@ const loadIfEarlier = (query: { state: { dataUpdatedAt: number } }) =>
 
 /**
  * This device's channel screens, showing the library of the device `link`
- * controls. Picking an item there plays it on that device, and a change to a
+ * controls. Picking an item there plays it on that device, after asking
+ * where from when that device stopped partway through it. A change to a
  * favorite, a pinned group or the history changes it there. Until the
  * library loads, it shows how far it got and `onLeave` disconnects.
  */
@@ -84,19 +88,36 @@ export const RemoteLibrary = ({ link, onLeave }: { link: Link; onLeave: () => vo
 		[]
 	);
 
-	const play = (state: PlayState) => {
+	/** The pick waiting for where to start, and the place that device saved. */
+	const [resume, setResume] = useState<{ state: PlayState; saved: PlaybackPosition } | null>(
+		null
+	);
+	const play = async (state: PlayState) => {
 		setMessage(null);
+		setResume(null);
 		const pick = {};
 		pickRef.current = pick;
-		link.destination.load(remotePlaybackItem(state.channel, state.channelName)).then(
-			() => {
-				if (pickRef.current === pick) void navigate("/player");
-			},
-			() => {
-				if (pickRef.current === pick)
-					setMessage(`${link.name} couldn't play ${state.channelName}.`);
-			}
-		);
+		const saved = await placeToResume(state.channel, source);
+		if (pickRef.current !== pick) return;
+		if (saved) setResume({ state, saved });
+		else start(state);
+	};
+
+	/** Plays the latest pick there, from `startAt` or the beginning. */
+	const start = (state: PlayState, startAt?: number) => {
+		setResume(null);
+		const pick = pickRef.current;
+		link.destination
+			.load(remotePlaybackItem(state.channel, state.channelName), { startAt })
+			.then(
+				() => {
+					if (pickRef.current === pick) void navigate("/player");
+				},
+				() => {
+					if (pickRef.current === pick)
+						setMessage(`${link.name} couldn't play ${state.channelName}.`);
+				}
+			);
 	};
 
 	const toggleFavorite = async (id: string) => {
@@ -139,7 +160,7 @@ export const RemoteLibrary = ({ link, onLeave }: { link: Link; onLeave: () => vo
 	}
 
 	return (
-		<LibraryProvider value={{ source, play }}>
+		<LibraryProvider value={{ source, play: (state) => void play(state) }}>
 			<ChannelsContext.Provider
 				value={{
 					...own,
@@ -177,6 +198,21 @@ export const RemoteLibrary = ({ link, onLeave }: { link: Link; onLeave: () => vo
 						<div className="relative flex-1 min-h-0">
 							<ChannelList />
 						</div>
+						{/* Over the details the pick came from, which are still open. */}
+						{resume &&
+							createPortal(
+								<ResumePrompt
+									title={resume.state.channelName}
+									position={resume.saved.positionSeconds}
+									duration={resume.saved.durationSeconds}
+									onResume={() =>
+										start(resume.state, resume.saved.positionSeconds)
+									}
+									onStartOver={() => start(resume.state)}
+									onCancel={() => setResume(null)}
+								/>,
+								document.body
+							)}
 					</div>
 				</NoDownloadsProvider>
 			</ChannelsContext.Provider>

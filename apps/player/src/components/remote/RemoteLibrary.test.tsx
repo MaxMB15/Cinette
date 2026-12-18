@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { ContextType, ReactNode } from "react";
-import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, act, waitFor, within } from "@testing-library/react";
 
 vi.mock("@/lib/tauri", () => ({ remoteLibrary: vi.fn() }));
 const navigate = vi.hoisted(() => vi.fn());
@@ -326,12 +326,97 @@ describe("RemoteLibrary", () => {
 	it("plays a pick on the other device, then opens the player page", async () => {
 		show();
 		fireEvent.click(await screen.findByRole("button", { name: "News" }));
-		expect(load).toHaveBeenCalledExactlyOnceWith({
-			kind: "remote",
-			itemId: "live-1",
-			title: "News",
-		});
+		await waitFor(() =>
+			expect(load).toHaveBeenCalledExactlyOnceWith(
+				{ kind: "remote", itemId: "live-1", title: "News" },
+				{ startAt: undefined }
+			)
+		);
 		await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith("/player"));
+	});
+
+	describe("a movie that device stopped partway through", () => {
+		const heat = channel("m1", "Heat", { contentType: "movie" });
+		const item = { kind: "remote", itemId: "m1", title: "Heat" };
+		const prompt = () => screen.queryByRole("dialog", { name: "Resume watching?" });
+
+		/** Picks Heat, which the other device stopped at 1:16. */
+		const pickHeat = async () => {
+			answer({
+				channels: async () => [heat, news],
+				providers: async () => [],
+				playbackPosition: async () => ({
+					contentKey: "movie:heat",
+					positionSeconds: 76,
+					durationSeconds: 7200,
+					updatedAt: 0,
+				}),
+			});
+			const view = show();
+			fireEvent.click(await screen.findByRole("button", { name: "Heat" }));
+			return view;
+		};
+
+		it("asks where to start, then resumes there", async () => {
+			await pickHeat();
+			expect(await screen.findByText("Stopped at 1:16 of 2:00:00")).toBeInTheDocument();
+			expect(within(prompt()!).getByText("Heat")).toBeInTheDocument();
+			expect(remoteLibrary).toHaveBeenLastCalledWith(9, {
+				name: "playbackPosition",
+				key: "movie:heat",
+			});
+			expect(load).not.toHaveBeenCalled();
+			fireEvent.click(screen.getByRole("button", { name: "Resume from 1:16" }));
+			expect(load).toHaveBeenCalledExactlyOnceWith(item, { startAt: 76 });
+			expect(prompt()).toBeNull();
+			await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith("/player"));
+		});
+
+		it("starts it from the beginning", async () => {
+			await pickHeat();
+			fireEvent.click(
+				await screen.findByRole("button", { name: "Start from the beginning" })
+			);
+			expect(load).toHaveBeenCalledExactlyOnceWith(item, { startAt: undefined });
+		});
+
+		it("plays nothing when the question is closed", async () => {
+			await pickHeat();
+			await screen.findByRole("button", { name: "Resume from 1:16" });
+			fireEvent.keyDown(prompt()!, { key: "Escape" });
+			expect(prompt()).toBeNull();
+			expect(load).not.toHaveBeenCalled();
+		});
+
+		it("drops the question for a newer pick", async () => {
+			await pickHeat();
+			await screen.findByRole("button", { name: "Resume from 1:16" });
+			fireEvent.click(screen.getByRole("button", { name: "News" }));
+			expect(prompt()).toBeNull();
+			await waitFor(() =>
+				expect(load).toHaveBeenCalledExactlyOnceWith(
+					{ kind: "remote", itemId: "live-1", title: "News" },
+					{ startAt: undefined }
+				)
+			);
+		});
+
+		it("plays nothing for a pick a newer one replaced before its place came", async () => {
+			const place = deferred<null>();
+			answer({
+				channels: async () => [heat, news],
+				providers: async () => [],
+				playbackPosition: () => place.promise,
+			});
+			show();
+			fireEvent.click(await screen.findByRole("button", { name: "Heat" }));
+			fireEvent.click(screen.getByRole("button", { name: "News" }));
+			await act(async () => place.resolve(null));
+			expect(load).toHaveBeenCalledExactlyOnceWith(
+				{ kind: "remote", itemId: "live-1", title: "News" },
+				{ startAt: undefined }
+			);
+		});
 	});
 
 	it("says when the other device couldn't play a pick, until the next one", async () => {
@@ -352,7 +437,9 @@ describe("RemoteLibrary", () => {
 		load.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
 		show();
 		fireEvent.click(await screen.findByRole("button", { name: "News" }));
+		await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
 		fireEvent.click(screen.getByRole("button", { name: "Sport" }));
+		await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
 		await act(async () => first.reject(new Error("replaced")));
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		await act(async () => second.resolve());
@@ -364,6 +451,7 @@ describe("RemoteLibrary", () => {
 		load.mockReturnValueOnce(pick.promise);
 		const view = show();
 		fireEvent.click(await screen.findByRole("button", { name: "News" }));
+		await waitFor(() => expect(load).toHaveBeenCalledOnce());
 		view.unmount();
 		await act(async () => pick.resolve());
 		expect(navigate).not.toHaveBeenCalled();

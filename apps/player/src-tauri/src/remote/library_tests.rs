@@ -386,6 +386,23 @@ fn clearing_history_clears_one_type_or_all_of_it() {
     assert!(history_ids(&app).is_empty());
 }
 
+#[test]
+fn a_saved_place_comes_as_this_device_keeps_it() {
+    let app = app();
+    app.state()
+        .cache
+        .lock()
+        .unwrap()
+        .save_playback_position("movie:big fish", 76.0, 7200.0)
+        .unwrap();
+    let place = |key: &str| ask(&app, LibraryCall::PlaybackPosition { key: key.into() });
+    let saved = place("movie:big fish").unwrap();
+    assert_eq!(saved["positionSeconds"], 76.0);
+    assert_eq!(saved["durationSeconds"], 7200.0);
+    assert_eq!(saved["finished"], false);
+    assert_eq!(place("movie:other"), Ok(Value::Null));
+}
+
 fn omdb(poster: &str) -> OmdbData {
     OmdbData {
         title: "Big Fish".into(),

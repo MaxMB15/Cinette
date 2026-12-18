@@ -85,6 +85,12 @@ pub enum LibraryCall {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         content_type: Option<String>,
     },
+    /// Where the target stopped in the movie or episode its player keeps
+    /// under `key`, which is made from the title. An older target answers
+    /// [`ErrorCode::Invalid`].
+    PlaybackPosition {
+        key: String,
+    },
     /// A series' episodes, loaded the way the target's series list loads
     /// them.
     SeriesEpisodes {
@@ -155,6 +161,7 @@ impl LibraryCall {
                 limit,
                 content_type,
             } => *limit <= MAX_HISTORY && content_type.as_deref().is_none_or(kind),
+            LibraryCall::PlaybackPosition { key } => text(key),
             LibraryCall::SeriesEpisodes { series_id } => id(series_id),
             LibraryCall::Omdb {
                 id: channel,

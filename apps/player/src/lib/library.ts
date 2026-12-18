@@ -27,6 +27,7 @@ export type Library = Pick<
 	| "getEpgProgrammes"
 	| "searchEpgProgrammes"
 	| "getWatchHistory"
+	| "getPlaybackPosition"
 	| "getXtreamSeriesEpisodes"
 	| "getCachedSeriesEpisodes"
 	| "fetchOmdbData"
@@ -55,6 +56,7 @@ const remoteLibrary = (link: number): Library => {
 		getEpgProgrammes: (epgId, from, to) => ask({ name: "schedule", epgId, from, to }),
 		searchEpgProgrammes: (query, from) => ask({ name: "guideSearch", query, from }),
 		getWatchHistory: (limit, contentType) => ask({ name: "history", limit, contentType }),
+		getPlaybackPosition: (key) => ask({ name: "playbackPosition", key }),
 		getXtreamSeriesEpisodes: episodes,
 		// That device has no downloads to show here, so its list is the one it loads.
 		getCachedSeriesEpisodes: episodes,

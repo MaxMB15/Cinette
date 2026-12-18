@@ -386,6 +386,18 @@ fn what_the_player_cant_do_is_unsupported() {
 }
 
 #[test]
+fn a_load_can_start_partway_while_nothing_plays() {
+    // The state of a device whose player page is closed.
+    let idle = PlaybackSnapshot::default();
+    let load = Command::Load {
+        item_id: "m".into(),
+        start_at: Some(76.0),
+        source: None,
+    };
+    assert_eq!(validate(&load, &idle), Ok(()));
+}
+
+#[test]
 fn unknown_tracks_are_not_found() {
     let state = playing("m", 10.0);
     assert_eq!(

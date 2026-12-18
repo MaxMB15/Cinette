@@ -102,6 +102,9 @@ pub fn answer<R: Runtime>(
             }
             json(&entries)
         }
+        LibraryCall::PlaybackPosition { key } => {
+            json(&run(commands::get_playback_position(state(), key))?)
+        }
         LibraryCall::SeriesEpisodes { series_id } => {
             let episodes = episodes(&series_id)?;
             let providers = read(&state().cache, |c| c.get_providers())?;

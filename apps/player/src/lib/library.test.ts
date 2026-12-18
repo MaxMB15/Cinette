@@ -81,6 +81,11 @@ describe("libraryOf", () => {
 			{ name: "history", limit: 20, contentType: "movie" },
 		],
 		[
+			"getPlaybackPosition",
+			(l) => l.getPlaybackPosition("movie:sintel"),
+			{ name: "playbackPosition", key: "movie:sintel" },
+		],
+		[
 			"getXtreamSeriesEpisodes",
 			(l) => l.getXtreamSeriesEpisodes("s1"),
 			{ name: "seriesEpisodes", seriesId: "s1" },

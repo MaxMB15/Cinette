@@ -1883,7 +1883,9 @@ pub fn validate(command: &Command, state: &PlaybackSnapshot) -> Result<(), Error
                 if !at.is_finite() || *at < 0.0 {
                     return Err(ErrorCode::Invalid);
                 }
-                require(caps.resume_at)?;
+                // With nothing playing, the capabilities are no player's,
+                // and the one that opens for this can start anywhere.
+                require(state.item.is_none() || caps.resume_at)?;
             }
             Ok(())
         }
