@@ -57,13 +57,23 @@ export const focusTvStart = (scope: ParentNode): boolean => {
 	return target !== null;
 };
 
-/** What the D-pad moves between: the modal on top if one is open, or else the page. */
+/** The notices `el` is in, which show over the page and any open modal. */
+export const floatingOver = (el: Element | null): Element | null =>
+	el?.closest(`[${TV_FLOATING_ATTRIBUTE}]`) ?? null;
+
+/**
+ * What the D-pad moves between: the modal on top if one is open, or else the
+ * page. While a notice over the modal has the focus, its controls count too.
+ */
 const focusables = (doc: Document): HTMLElement[] => {
-	const scope = topFocusTrap() ?? doc;
-	return Array.from(scope.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => {
-		const r = el.getBoundingClientRect();
-		return r.width > 0 && r.height > 0;
-	});
+	const modal = topFocusTrap();
+	const notices = modal && floatingOver(doc.activeElement);
+	return [modal ?? doc, ...(notices ? [notices] : [])]
+		.flatMap((scope) => Array.from(scope.querySelectorAll<HTMLElement>(FOCUSABLE)))
+		.filter((el) => {
+			const r = el.getBoundingClientRect();
+			return r.width > 0 && r.height > 0;
+		});
 };
 
 const listOf = (el: HTMLElement) => el.closest(`[${TV_LIST_ATTRIBUTE}]`);
@@ -82,7 +92,7 @@ const withBoxes = (items: HTMLElement[]) => items.map((el) => ({ item: el, box: 
  * starts beside the notice or above it, so it would never be below.
  */
 const withBoxesFrom = (active: HTMLElement, items: HTMLElement[], direction: Direction) => {
-	const floating = active.closest(`[${TV_FLOATING_ATTRIBUTE}]`)?.getBoundingClientRect();
+	const floating = floatingOver(active)?.getBoundingClientRect();
 	const boxes = withBoxes(items);
 	if (!floating) return boxes;
 	return boxes.map(({ item, box }) => ({

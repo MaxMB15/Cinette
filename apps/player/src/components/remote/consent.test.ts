@@ -51,7 +51,7 @@ describe("consentText", () => {
 		expect(consentText("fire-tv", one).note).toBeUndefined();
 		expect(points("fire-tv", one)).toEqual([
 			"Home, Xtream Codes",
-			"(Its login comes along, so this Mac can play it by itself)",
+			"(The provider's login comes along, so this Mac can play it by itself)",
 		]);
 
 		const two: RemoteAsked = {
@@ -67,7 +67,7 @@ describe("consentText", () => {
 		expect(points("mac", two)).toEqual([
 			"Home, Xtream Codes",
 			"Sports, M3U playlist",
-			"(Their logins come along, so this Mac can play them by itself)",
+			"(The providers' logins come along, so this Mac can play them by itself)",
 		]);
 	});
 
@@ -97,7 +97,7 @@ describe("consentText", () => {
 		expect(points("mac", both)).toEqual([
 			"Home, Xtream Codes",
 			"OpenSubtitles API key",
-			"(Its login comes along, so this Mac can play it by itself)",
+			"(The provider's login comes along, so this Mac can play it by itself)",
 		]);
 	});
 

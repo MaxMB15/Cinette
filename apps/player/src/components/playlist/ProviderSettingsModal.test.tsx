@@ -156,7 +156,7 @@ describe("ProviderSettingsModal", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Save" }));
 		expect(onUpdateProvider).toHaveBeenCalledOnce();
 
-		const close = screen.getByRole("button", { name: "Close" }) as HTMLButtonElement;
+		const close = screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
 		expect(close.disabled).toBe(true);
 		fireEvent.click(close);
 		fireEvent.keyDown(document.body, { key: "Escape" });

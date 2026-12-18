@@ -10,6 +10,7 @@ import {
 	unchangedText,
 	unmatchedLines,
 	UNMATCHED_SHOWN,
+	writtenText,
 	type HistoryState,
 	isLocalFile,
 	keyResultText,
@@ -283,6 +284,15 @@ describe("reportStats", () => {
 			{ count: 4, what: "titles copied" },
 			{ count: 1, what: "pinned group copied" },
 		]);
+	});
+});
+
+describe("writtenText", () => {
+	it("says in a line what was written, or nothing", () => {
+		expect(writtenText(report({ history: tally(1200, 4, 2), positions: tally(1) }))).toBe(
+			"1,204 titles and 1 place"
+		);
+		expect(writtenText(report({ history: tally(0, 0, 3) }))).toBe("");
 	});
 });
 

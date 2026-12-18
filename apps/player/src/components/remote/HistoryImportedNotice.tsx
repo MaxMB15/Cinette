@@ -7,12 +7,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { HistoryIcon, X } from "lucide-react";
 import { NoticePanel, TV_NOTICE_BUTTON } from "@/components/remote/NoticePanel";
 import { BUTTON, ICON_BUTTON } from "@/components/remote/RemoteControls";
+import { DIALOG_MUTED } from "@/components/ui/dialog-card";
 import { useRemoteControl } from "@/hooks/useRemoteControl";
 import { useTauriEvent } from "@/hooks/useRemoteTarget";
 import { formatTime } from "@/lib/format";
 import { playbackKey } from "@/lib/playback";
 import { controlsOthers, getPlatform } from "@/lib/platform";
 import { channelsQuery, historyKey } from "@/lib/queries";
+import { writtenText } from "@/lib/remote-transfer";
 import { applyRemoteCommand, getMountedPlayer, waitForMountedPlayer } from "@/lib/remote-target";
 import { getPlaybackPosition, mpvStop, type RemoteHistoryImported } from "@/lib/tauri";
 import type { Channel } from "@/lib/types";
@@ -72,6 +74,7 @@ const ImportedNotice = ({ controlling }: { controlling: boolean }) => {
 	const { imported, at } = shown;
 	const channel = controlling ? undefined : imported.channel;
 	const place = at ? ` at ${formatTime(at)}` : "";
+	const written = writtenText(imported.report);
 	const resume = async (channel: Channel) => {
 		setShown(null);
 		// It may have been watched here since the button showed.
@@ -99,8 +102,9 @@ const ImportedNotice = ({ controlling }: { controlling: boolean }) => {
 				<p className="text-sm font-semibold leading-tight">
 					History added from <bdi>{imported.from || "another device"}</bdi>
 				</p>
+				{written && <p className={cn("mt-0.5 text-xs", DIALOG_MUTED)}>{written}</p>}
 				{channel && (
-					<p className="mt-0.5 text-xs text-muted-foreground">
+					<p className={cn("mt-0.5 text-xs", DIALOG_MUTED)}>
 						<bdi>{channel.name}</bdi>
 						{place}
 					</p>

@@ -2666,6 +2666,18 @@ describe("showing and hiding the controls", () => {
 		expect(document.activeElement).toBe(stop);
 	});
 
+	it("keeps them up while the mouse moves over the video, and then hides them", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		await openItem(lanternKeeper());
+		for (let at = 0; at < 9000; at += 100) {
+			act(() => vi.advanceTimersByTime(100));
+			expect(controlBar()).toHaveClass("opacity-100");
+			fireEvent.mouseMove(playerArea());
+		}
+		act(() => vi.advanceTimersByTime(4000));
+		expect(controlBar()).toHaveClass("opacity-0");
+	});
+
 	/** The seek bar's track, 1000px wide, so clientX 500 is the middle. */
 	const seekTrack = () => {
 		const root = screen.getByRole("slider", { name: "Seek" }).parentElement!.parentElement!;

@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useId, useState } from "react";
-import { X } from "lucide-react";
+import { useState } from "react";
 import { BusyButton } from "@/components/ui/busy-button";
-import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
+import { DialogButton, DialogCard } from "@/components/ui/dialog-card";
 import { Field } from "@/components/ui/field";
 import { HiddenInput } from "@/components/ui/hidden-input";
 import { Input } from "@/components/ui/input";
@@ -63,9 +61,7 @@ export const EMPTY_GUIDE_MESSAGE = "The guide came back with no programs, so not
 export const guideFoundMessage = (url: string): string => `Found the guide on ${displayUrl(url)}`;
 
 const SectionLabel = ({ children }: { children: React.ReactNode }) => (
-	<p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-		{children}
-	</p>
+	<p className="mb-2.5 text-sm font-semibold">{children}</p>
 );
 
 interface IntervalSelectProps {
@@ -120,7 +116,6 @@ export const ProviderSettingsModal = ({
 	onRefreshNow,
 	onUpdateProvider,
 }: ProviderSettingsModalProps) => {
-	const titleId = useId();
 	// Only seeds the form state below, so storage is read once and not on every keystroke.
 	const [initial] = useState(() => loadProviderSettings(provider.id));
 	const isFile = isFileUrl(provider.url);
@@ -208,36 +203,24 @@ export const ProviderSettingsModal = ({
 		});
 
 	return (
-		<Dialog
-			// Closing mid-save would drop a save error, so the modal stays until it's done.
+		<DialogCard
+			// Closing mid-save would drop a save error, so it stays until it's done.
 			onClose={save.busy ? () => {} : onClose}
-			labelledBy={titleId}
-			overlayClassName="backdrop-blur-xs"
-			className="bg-card border border-border rounded-xl shadow-2xl w-full max-w-md mx-4 flex flex-col max-h-[90vh]"
+			className="sm:w-[30rem]"
+			title="Playlist Settings"
+			text={isXtream ? "Xtream Codes" : "M3U playlist"}
+			buttons={
+				<>
+					<DialogButton onClick={onClose} disabled={save.busy}>
+						Cancel
+					</DialogButton>
+					<DialogButton kind="main" onClick={handleSave} disabled={save.busy}>
+						{save.busy ? "Saving…" : "Save"}
+					</DialogButton>
+				</>
+			}
 		>
-			{/* Header */}
-			<div className="flex items-center justify-between px-5 py-4 border-b border-border shrink-0">
-				<div className="flex items-center gap-2 min-w-0">
-					<h2 id={titleId} className="text-sm font-semibold truncate">
-						Playlist Settings
-					</h2>
-					<span className="text-[10px] px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground font-medium uppercase shrink-0">
-						{provider.type}
-					</span>
-				</div>
-				<button
-					type="button"
-					onClick={onClose}
-					disabled={save.busy}
-					className="ml-3 shrink-0 text-muted-foreground hover:text-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"
-					aria-label="Close"
-				>
-					<X className="h-4 w-4" />
-				</button>
-			</div>
-
-			{/* Scrollable body */}
-			<div className="px-5 py-4 space-y-5 overflow-y-auto">
+			<div className="space-y-6">
 				{/* Details section */}
 				<div>
 					<SectionLabel>Details</SectionLabel>
@@ -449,16 +432,6 @@ export const ProviderSettingsModal = ({
 
 				{save.message && <p className="text-xs text-destructive">{save.message}</p>}
 			</div>
-
-			{/* Footer */}
-			<div className="flex items-center justify-end gap-2 px-5 py-4 border-t border-border shrink-0">
-				<Button variant="ghost" size="sm" onClick={onClose} disabled={save.busy}>
-					Cancel
-				</Button>
-				<Button size="sm" onClick={handleSave} disabled={save.busy}>
-					{save.busy ? "Saving…" : "Save"}
-				</Button>
-			</div>
-		</Dialog>
+		</DialogCard>
 	);
 };

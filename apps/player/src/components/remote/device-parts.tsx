@@ -188,7 +188,11 @@ export const PickRow = ({
 			input.disabled && "opacity-50"
 		)}
 	>
-		<input type="checkbox" className="size-[1.125rem] shrink-0 accent-primary" {...input} />
+		<input
+			type="checkbox"
+			className="size-[1.125rem] shrink-0 scheme-dark accent-primary"
+			{...input}
+		/>
 		<Icon className="size-5 shrink-0 text-foreground/60" strokeWidth={1.8} aria-hidden />
 		<span className="min-w-0 flex-1 truncate">{label}</span>{" "}
 		<span className={cn("shrink-0 tabular-nums", DIALOG_MUTED)}>{value}</span>

@@ -207,8 +207,12 @@ const statsOf = (count: (key: (typeof KINDS)[number]["key"]) => number, after = 
 export const countStats = (counts: TransferCounts): Stat[] => statsOf((key) => counts[key]);
 
 /** What a history transfer wrote, new and newer alike. */
-export const reportStats = (report: TransferReport): Stat[] =>
-	statsOf((key) => report[key].added + report[key].updated, " copied");
+export const reportStats = (report: TransferReport, after = " copied"): Stat[] =>
+	statsOf((key) => report[key].added + report[key].updated, after);
+
+/** The same in a line, as "184 titles and 43 places", or "" for nothing. */
+export const writtenText = (report: TransferReport): string =>
+	listOf(reportStats(report, "").map(({ count, what }) => `${count.toLocaleString()} ${what}`));
 
 /** What a history transfer left as it was, or null when there was nothing. */
 export const unchangedText = (report: TransferReport): string | null => {

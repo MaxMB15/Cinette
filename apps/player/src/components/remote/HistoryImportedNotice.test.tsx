@@ -317,8 +317,27 @@ describe("HistoryImportedNotice", () => {
 	it("offers nothing to continue without a match, and names an unnamed device", () => {
 		render(<HistoryImportedNotice />, { wrapper: wrapperFor() });
 		show(imported({ from: "", channel: undefined }));
-		expect(screen.getByRole("status")).toHaveTextContent(/^History added from another device$/);
+		expect(screen.getByRole("status")).toHaveTextContent("History added from another device");
 		expect(screen.queryByRole("button", { name: /Continue watching/ })).toBeNull();
+	});
+
+	it("has no line for what was added when it was all here already", () => {
+		const nothing = { added: 0, updated: 0, unchanged: 4 };
+		render(<HistoryImportedNotice />, { wrapper: wrapperFor() });
+		show(
+			imported({
+				channel: undefined,
+				report: {
+					...imported().report,
+					history: nothing,
+					positions: nothing,
+					favorites: nothing,
+					pins: nothing,
+				},
+			})
+		);
+		expect(screen.getByRole("status")).toHaveTextContent(/^History added from Mac$/);
+		expect(screen.getByRole("status").querySelectorAll("p")).toHaveLength(1);
 	});
 
 	it("offers nothing to continue while it controls another device, since it would play here", async () => {
@@ -327,7 +346,9 @@ describe("HistoryImportedNotice", () => {
 			act(() => remote.set({ phase: { phase } }));
 			show(imported());
 			await act(async () => {});
-			expect(screen.getByRole("status"), phase).toHaveTextContent(/^History added from Mac$/);
+			expect(screen.getByRole("status"), phase).toHaveTextContent(
+				/^History added from Mac1 title, 1 place, 1 favorite and 1 pinned group$/
+			);
 			expect(screen.queryByRole("button", { name: /Continue watching/ }), phase).toBeNull();
 		}
 		// While it only waits to be let in, nothing is controlled yet.

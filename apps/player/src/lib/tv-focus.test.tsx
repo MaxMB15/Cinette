@@ -455,6 +455,37 @@ describe("moveFocus from a notice over the page", () => {
 		expect(document.activeElement).toBe(below);
 	});
 
+	it("reaches its button over an open modal, then goes into the modal", () => {
+		const Modal = () => {
+			const ref = useRef<HTMLDivElement>(null);
+			useFocusTrap(ref);
+			return (
+				<div ref={ref}>
+					<button>Play</button>
+				</div>
+			);
+		};
+		const { getByText, unmount } = render(<Modal />);
+		const play = getByText("Play");
+		at(play, 40, 20, 50, 23);
+		const behind = button("behind", 0, 0);
+		at(behind, 55, 9, 61, 11);
+		const panel = document.createElement("div");
+		panel.tabIndex = 0;
+		resume.parentElement!.append(panel);
+		panel.append(resume);
+		at(panel, 38.25, 3.5, 62, 7.7);
+		panel.focus();
+
+		expect(moveFocus("down")).toBe(true);
+		expect(document.activeElement).toBe(resume);
+		expect(moveFocus("down")).toBe(true);
+		expect(document.activeElement, "not what's behind the modal").toBe(play);
+		// Once the focus left it, the modal keeps it.
+		expect(moveFocus("up")).toBe(false);
+		unmount();
+	});
+
 	it("changes nothing for the page's own controls, with a notice up", () => {
 		const group = column("group", 5.5, 18.5);
 		const poster = column("poster", 19.5, 62);

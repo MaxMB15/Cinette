@@ -79,8 +79,8 @@ export const consentText = (deviceType: string, asked: RemoteAsked | undefined):
 				icon: Lock,
 				text:
 					providers.length === 1
-						? `Its login comes along, so ${here} can play it by itself`
-						: `Their logins come along, so ${here} can play them by itself`,
+						? `The provider's login comes along, so ${here} can play it by itself`
+						: `The providers' logins come along, so ${here} can play them by itself`,
 				quiet: true,
 			});
 		return {
