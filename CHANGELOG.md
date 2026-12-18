@@ -27,6 +27,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - The channel list scrolls and searches with far less work. While you scroll, only the rows redraw, not the tabs and category filters around them, and typing a search no longer redraws every category. The app is now built with the React Compiler, which skips redrawing what hasn't changed (#307).
 - Going back to a tab, opening a movie's or a show's details again and opening a channel's schedule again show what the app already loaded, instead of asking for it again. A guide refresh, a new playlist or an edit still loads what it changed (#308, #310, #311, #313, #314, #315).
 - Dialogs have a new look: a clear title, bigger buttons, and on a phone a sheet at the bottom of the screen, within reach. Resuming a movie or episode shows its poster, when you stopped and how much is left.
+- On phones and tablets, the player's buttons are bigger and stay on one line. The source, the audio track, autoplay and sound are in a More (⋯) menu at the end.
 
 ### Fixed
 
@@ -38,6 +39,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - The guide now downloads again an hour before it runs out, rather than only once its refresh interval has passed, so channels from a provider whose guide covers only the next few hours no longer go without one for part of the day.
 - Play on the player page did nothing once playback had stopped, as after Stop. It now starts the same movie or episode again from where it stopped, or the channel live.
 - The player's controls no longer hide while you drag the seek bar, or while you skip with the arrow keys several times in a row. They hide a few seconds after you stop.
+- The player's controls no longer hide while you drag the seek bar or the volume, while a menu such as the sources is open, or while you skip with the arrow keys several times in a row. They hide a few seconds after you stop.
 
 ## [0.8.0] - 2026-10-17
 

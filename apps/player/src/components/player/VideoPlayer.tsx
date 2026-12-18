@@ -1274,17 +1274,18 @@ export const PlayerView = () => {
 	// Bumped by each click or tap so pressing a button, such as skip a few
 	// times in a row, keeps the controls up.
 	const [controlsActivity, setControlsActivity] = useState(0);
-	// The seek bar sends no mouse moves or clicks while it's dragged, so the
-	// controls stay up while it's pressed, and the wait starts again on release.
-	const [seekPressed, setSeekPressed] = useState(false);
+	// The sliders send no mouse moves or clicks while they're dragged, and a
+	// menu takes a moment to read, so the controls stay up for those, and the
+	// wait starts again after them.
+	const [controlsHeld, setControlsHeld] = useState(false);
 	useEffect(() => {
-		if (!showControls || seekPressed) return;
+		if (!showControls || controlsHeld) return;
 		const timer = setTimeout(
 			() => setShowControls(false),
 			remote ? TV_CONTROLS_HIDE_MS : CONTROLS_HIDE_MS
 		);
 		return () => clearTimeout(timer);
-	}, [showControls, controlsActivity, seekPressed, remote]);
+	}, [showControls, controlsActivity, controlsHeld, remote]);
 
 	const revealControls = useCallback(() => {
 		setShowControls(true);
@@ -2430,7 +2431,7 @@ export const PlayerView = () => {
 						revealControls();
 						seekTo(position);
 					}}
-					onSeekPress={setSeekPressed}
+					onHold={setControlsHeld}
 					skip={seekable ? skip : undefined}
 					onSkip={(seconds) => flashOsd(formatSkip(skipBy(seconds)))}
 					touchLayout={touchDevice}
