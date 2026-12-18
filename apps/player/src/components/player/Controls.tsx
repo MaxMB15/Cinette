@@ -32,7 +32,7 @@ import { describeSource } from "@/lib/sources";
 import type { Track } from "@/lib/destination";
 import type { PlayerState } from "@/lib/types";
 import type { SkipIntervals } from "@/lib/player-prefs";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { useChanged } from "@/hooks/useChanged";
 import { CenterControls } from "./CenterControls";
@@ -86,8 +86,10 @@ interface ControlsProps {
 	onSkip?: (seconds: number) => void;
 	/**
 	 * Phones and tablets. Play and pause and the skip buttons move to a row in
-	 * the middle of the video, and what's used less goes in a More menu, so the
-	 * bottom bar fits on one line.
+	 * the middle of the video. On a phone held upright, what's used less goes in
+	 * a More menu, so the bottom bar fits on one line. On its side there's room
+	 * for every button but little height, so the bar is lower there and the
+	 * times go beside the seek bar.
 	 */
 	touchLayout?: boolean;
 	/**
@@ -122,6 +124,16 @@ const ITEM = cn("text-white hover:bg-white/10 focus-visible:bg-white/10 pointer-
 /** A button's size on the touch bar, where seven fit on the smallest phone. */
 const TOUCH_BUTTON = cn("h-11 w-10 min-[360px]:w-11");
 
+/** The width from which every button fits on the touch bar, which any phone
+ *  on its side has. */
+const WIDE_TOUCH = 640;
+
+const onResize = (changed: () => void) => {
+	window.addEventListener("resize", changed);
+	return () => window.removeEventListener("resize", changed);
+};
+const isWide = () => window.innerWidth >= WIDE_TOUCH;
+
 /** The choices of a list, with the one in use checked. */
 const Choices = ({ choices, current, onPick }: ChoiceList) =>
 	choices.map(({ key, title, detail }) => {
@@ -153,7 +165,11 @@ const Choices = ({ choices, current, onPick }: ChoiceList) =>
 	});
 
 /** A button on the bar that opens a list to pick one of, as the sources. */
-const ChoiceMenu = ({ list, ...menu }: OpenProps & { list: ChoiceList }) => (
+const ChoiceMenu = ({
+	list,
+	className,
+	...menu
+}: OpenProps & { list: ChoiceList; className?: string }) => (
 	<Menu
 		{...menu}
 		trigger={(props) => (
@@ -161,7 +177,7 @@ const ChoiceMenu = ({ list, ...menu }: OpenProps & { list: ChoiceList }) => (
 				{...props}
 				variant="ghost"
 				size="icon"
-				className={cn("text-white hover:bg-white/20", menu.open && "bg-white/20")}
+				className={cn(className, menu.open && "bg-white/20")}
 				aria-label={list.label}
 				title={list.label}
 			>
@@ -185,8 +201,8 @@ interface MoreRow {
 }
 
 /**
- * The touch bar's last button, for what's used less. A list, such as the
- * sources, takes the menu's place when its row is picked.
+ * The last button of a narrow touch bar, for what's used less. A list, such
+ * as the sources, takes the menu's place when its row is picked.
  */
 const MoreMenu = ({
 	rows,
@@ -292,15 +308,19 @@ export const Controls = ({
 	const [dragPos, setDragPos] = useState<number | null>(null);
 	// The pointer over the seek bar, as a fraction of its width.
 	const [pointerAt, setPointerAt] = useState<number | null>(null);
-	// The menu that's open. On touch layouts the lists open inside More.
+	const wideTouch = useSyncExternalStore(onResize, isWide) && touchLayout;
+	const hasMore = touchLayout && !wideTouch;
+	// The menu that's open. The lists open inside More where that's there.
 	const [openMenu, setOpenMenu] = useState<"more" | ChoiceList["id"] | null>(null);
 	// Whether a pointer presses the seek bar or the volume.
 	const [pressed, setPressed] = useState(false);
 	const hasSourceChoice = !!onSelectSource && (sources?.length ?? 0) > 1;
 	const hasAudioChoice = !!onSelectAudio && (audioTracks?.length ?? 0) > 1;
 
-	// Hiding the controls closes the menu with them.
-	if (!visible && openMenu) setOpenMenu(null);
+	// Hiding the controls closes the menu with them, and so does turning the
+	// phone, which takes its button away.
+	const turned = useChanged(hasMore);
+	if ((!visible || turned) && openMenu) setOpenMenu(null);
 	const held = openMenu !== null || pressed;
 	useEffect(() => {
 		if (!held || !onHold) return;
@@ -428,8 +448,8 @@ export const Controls = ({
 
 	// The hardware buttons set the volume where there's no slider, so there
 	// the sound is only turned off and on, from the More menu.
-	const soundInMenu = touchLayout && !showVolumeSlider;
-	const moreRows: MoreRow[] = touchLayout
+	const soundInMenu = hasMore && !showVolumeSlider;
+	const moreRows: MoreRow[] = hasMore
 		? lists.map(({ id, label, icon, value }) => ({
 				label,
 				icon,
@@ -437,7 +457,7 @@ export const Controls = ({
 				onSelect: () => setOpenMenu(id),
 			}))
 		: [];
-	if (touchLayout && toggleAutoplay)
+	if (hasMore && toggleAutoplay)
 		moreRows.push({
 			label: "Autoplay",
 			icon: ListVideo,
@@ -469,14 +489,28 @@ export const Controls = ({
 			<div
 				className={cn(
 					"absolute bottom-0 left-0 right-0 bg-linear-to-t from-black/80 to-transparent p-4 pt-12 pb-[calc(1rem+env(safe-area-inset-bottom))] pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))] transition-opacity duration-300",
+					// Nothing sits in the middle, where the home indicator is, so the
+					// bar doesn't need its inset. iOS 26 can also still report the
+					// taller one of an upright phone after it turns.
+					wideTouch && "pt-8 pb-2",
 					visible ? "opacity-100" : "opacity-0 pointer-events-none"
 				)}
 			>
 				{state.duration > 0 && (
-					<div className="mb-3">
+					<div
+						className={cn(
+							"grid gap-y-1 text-xs text-white/60 tabular-nums",
+							wideTouch
+								? "mb-1 grid-cols-[auto_1fr_auto] items-center gap-x-3"
+								: "mb-3 grid-cols-2"
+						)}
+					>
 						{/* The release is handled here, after the slider's own handlers. */}
 						<div
-							className="@container relative"
+							className={cn(
+								"@container relative",
+								wideTouch ? "col-start-2 row-start-1" : "col-span-2"
+							)}
 							onPointerMove={trackPointer}
 							onPointerLeave={leaveBar}
 							onPointerUp={(e) => endPress(e, true)}
@@ -511,10 +545,8 @@ export const Controls = ({
 								</div>
 							)}
 						</div>
-						<div className="flex justify-between text-xs text-white/60 mt-1">
-							<span>{formatTime(shownPos)}</span>
-							<span>{formatTime(state.duration)}</span>
-						</div>
+						<span>{formatTime(shownPos)}</span>
+						<span className="text-right">{formatTime(state.duration)}</span>
 					</div>
 				)}
 
@@ -682,11 +714,14 @@ export const Controls = ({
 					)}
 
 					{/* Autoplay toggle, only shown for series. */}
-					{toggleAutoplay && !touchLayout && (
+					{toggleAutoplay && !hasMore && (
 						<button
 							onClick={toggleAutoplay}
 							aria-label={autoplay ? "Autoplay on" : "Autoplay off"}
-							className="flex items-center gap-1.5 px-1.5 py-1 rounded hover:bg-white/10 transition-colors"
+							className={cn(
+								"flex items-center gap-1.5 px-1.5 py-1 rounded hover:bg-white/10 transition-colors",
+								touchLayout && "h-11 px-2.5"
+							)}
 						>
 							<span
 								className={cn(
@@ -713,11 +748,12 @@ export const Controls = ({
 						</button>
 					)}
 
-					{!touchLayout &&
+					{!hasMore &&
 						lists.map((list) => (
 							<ChoiceMenu
 								key={list.id}
 								list={list}
+								className={barButton}
 								open={openMenu === list.id}
 								onOpenChange={(open) => setOpenMenu(open ? list.id : null)}
 							/>
