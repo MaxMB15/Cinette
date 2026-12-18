@@ -24,9 +24,9 @@ const BUTTON = cn(
 /**
  * Asks whether another device may control this one, under "Only when
  * allowed", or, from a device already in control, whether it may copy
- * history or add providers, which always asks. It shows the device's name
- * and type and the code the other screen shows, so the user can tell their
- * own request from a neighbor's.
+ * history or add providers and API keys, which always asks. It shows the
+ * device's name and type and the code the other screen shows, so the user
+ * can tell their own request from a neighbor's.
  * Deny on a request for control blocks that device until it's unblocked in
  * Settings. Closing it, Escape or a click outside refuses only this
  * request. It goes away by itself when the request runs out or is withdrawn.

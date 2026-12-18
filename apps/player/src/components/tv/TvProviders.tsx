@@ -380,7 +380,7 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 			{
 				id: "send",
 				label: "From another device",
-				hint: "Open Cinette on your phone or computer, connect to this TV, and choose Send providers. Each one comes with its login, so there's nothing to type.",
+				hint: "Open Cinette on your phone or computer, connect to this TV, and choose Send providers and API keys. Each provider comes with its login, so there's nothing to type.",
 			},
 			choiceRow("type", "Type", TYPES, form.type, (type) => setForm({ ...form, type })),
 			textRow("name", "Name", form.name, (name) => setForm({ ...form, name: name.trim() })),

@@ -149,6 +149,20 @@ describe("ConsentDialog", () => {
 		expect(screen.getByText("042 917")).toBeInTheDocument();
 	});
 
+	it("names the services whose keys come and the one this device would lose", async () => {
+		await shown();
+		const keys = [
+			{ service: "omdb", replaces: true },
+			{ service: "openSubtitles", replaces: false },
+		];
+		ask(4, 30_000, { kind: "providers", providers: [], keys });
+		expect(
+			screen.getByRole("dialog", { name: "Add 2 API keys from “Max's iPhone”?" })
+		).toHaveTextContent(
+			"The API keys for OMDb and OpenSubtitles will be saved on this device. The OMDb key saved here now will be replaced."
+		);
+	});
+
 	it("scrolls a long list inside the dialog, so Deny and Allow stay on screen", async () => {
 		const providers = Array.from({ length: 40 }, (_, i) => ({
 			name: `Provider ${i}`,

@@ -13,22 +13,41 @@ import {
 	UNMATCHED_SHOWN,
 	type HistoryState,
 	isLocalFile,
+	keyResultText,
+	keysFor,
 	listOf,
 	nextSendState,
 	providersAddedText,
 	providerResultText,
 	refusalText,
+	resultLines,
 	type SendState,
 	stayOpenNote,
 } from "./remote-transfer";
-import type { RemoteAsked, RemoteTransferNotice, SendResults, TransferReport } from "./tauri";
+import type {
+	KeyResult,
+	KeyService,
+	RemoteAsked,
+	RemoteTransferNotice,
+	SendResults,
+	TransferReport,
+} from "./tauri";
 
 const ALL = { history: true, favorites: true, pins: true };
 
-const providers = (...names: string[]): RemoteAsked => ({
-	kind: "providers",
-	providers: names.map((name) => ({ name, kind: "xtream" })),
-});
+const providers = (...names: string[]) =>
+	({
+		kind: "providers",
+		providers: names.map((name) => ({ name, kind: "xtream" })),
+	}) satisfies RemoteAsked;
+
+/** A request for providers with these names, and for API keys. Those in
+ *  `replaces` have a key here already. */
+const withKeys = (names: string[], keys: KeyService[], replaces: KeyService[] = []) =>
+	({
+		...providers(...names),
+		keys: keys.map((service) => ({ service, replaces: replaces.includes(service) })),
+	}) satisfies RemoteAsked;
 
 describe("consentTitle", () => {
 	const title = (asked: RemoteAsked | undefined) => consentTitle(asked).join("Mac");
@@ -40,6 +59,16 @@ describe("consentTitle", () => {
 	it("counts providers", () => {
 		expect(title(providers("Home"))).toBe("Add a provider from “Mac”?");
 		expect(title(providers("Home", "Sports"))).toBe("Add 2 providers from “Mac”?");
+	});
+
+	it("counts API keys, with or without providers", () => {
+		expect(title(withKeys([], ["omdb"]))).toBe("Add an API key from “Mac”?");
+		expect(title(withKeys(["Home"], ["omdb", "gemini"]))).toBe(
+			"Add a provider and 2 API keys from “Mac”?"
+		);
+		expect(title(withKeys(["Home", "Sports"], ["omdb"]))).toBe(
+			"Add 2 providers and an API key from “Mac”?"
+		);
 	});
 
 	it("says which way history goes", () => {
@@ -74,6 +103,21 @@ describe("consentBody", () => {
 		);
 		expect(consentBody("Mac", providers("Home", "Sports"))).toBe(
 			"“Home” and “Sports”, with their logins, will be saved on this device as its own. Only allow it if the code matches the one on that device."
+		);
+	});
+
+	it("names the services whose keys come, and which keys they replace", () => {
+		const match = " Only allow it if the code matches the one on that device.";
+		expect(consentBody("Mac", withKeys([], ["omdb"]))).toBe(
+			`The API key for OMDb will be saved on this device.${match}`
+		);
+		expect(
+			consentBody("Mac", withKeys([], ["omdb", "openSubtitles", "gemini"], ["omdb"]))
+		).toBe(
+			`The API keys for OMDb, OpenSubtitles and Gemini will be saved on this device. The OMDb key saved here now will be replaced.${match}`
+		);
+		expect(consentBody("Mac", withKeys(["Home"], ["omdb", "gemini"], ["omdb", "gemini"]))).toBe(
+			`“Home”, with its login, will be saved on this device as its own. The API keys for OMDb and Gemini will be saved on this device too. The OMDb and Gemini keys saved here now will be replaced.${match}`
 		);
 	});
 
@@ -148,6 +192,51 @@ describe("providerResultText", () => {
 	});
 });
 
+describe("keyResultText", () => {
+	it("says what became of each key", () => {
+		const text = (outcome: KeyResult["outcome"]) =>
+			keyResultText({ service: "omdb", outcome }, "TV");
+		expect(text("added")).toBe("Added");
+		expect(text("replaced")).toBe("Replaced the old key");
+		expect(text("same")).toBe("Already the same");
+		expect(text("failed")).toBe("Couldn't save it on TV");
+		expect(text("unknown")).toBe("Unknown");
+	});
+});
+
+describe("resultLines", () => {
+	it("has a line for each provider, then for each key", () => {
+		expect(
+			resultLines(
+				{
+					providers: [
+						{ name: "Home", outcome: "added" },
+						{ name: "Sports", outcome: "failed" },
+					],
+					keys: [
+						{ service: "openSubtitles", outcome: "failed" },
+						{ service: "gemini", outcome: "same" },
+					],
+				},
+				"TV"
+			)
+		).toEqual([
+			{ name: "Home", text: "Added", failed: false },
+			{ name: "Sports", text: "Couldn't add it on TV", failed: true },
+			{ name: "OpenSubtitles API key", text: "Couldn't save it on TV", failed: true },
+			{ name: "Gemini API key", text: "Already the same", failed: false },
+		]);
+	});
+});
+
+describe("keysFor", () => {
+	it("leaves Gemini's key out for a TV, which has no use for it", () => {
+		const saved: KeyService[] = ["omdb", "openSubtitles", "gemini"];
+		expect(keysFor("fire-tv", saved)).toEqual(["omdb", "openSubtitles"]);
+		expect(keysFor("iphone", saved)).toEqual(saved);
+	});
+});
+
 describe("nextSendState", () => {
 	const notice = (rest: object) => ({ deviceId: "d", link: 1, ...rest }) as RemoteTransferNotice;
 
@@ -183,7 +272,7 @@ describe("nextSendState", () => {
 		expect(saving).toEqual({ step: "saving" });
 		const results: SendResults = {
 			providers: [{ name: "Home", outcome: "added" }],
-			keys: [],
+			keys: [{ service: "omdb", outcome: "same" }],
 		};
 		expect(
 			nextSendState(
@@ -250,6 +339,16 @@ describe("providersAddedText", () => {
 		expect(providersAddedText({ from: "Mac", names: ["Home"] })).toBe("Added “Home” from Mac.");
 		expect(providersAddedText({ from: "Mac", names: ["Home", "Sports"] })).toBe(
 			"Added 2 providers from Mac: “Home” and “Sports”."
+		);
+	});
+
+	it("names the services that got a key", () => {
+		const text = (names: string[], keys: KeyService[]) =>
+			providersAddedText({ from: "Mac", names, keys });
+		expect(text([], ["omdb"])).toBe("Added the OMDb API key from Mac.");
+		expect(text([], ["omdb", "gemini"])).toBe("Added 2 API keys from Mac: OMDb and Gemini.");
+		expect(text(["Home"], ["openSubtitles"])).toBe(
+			"Added a provider and an API key from Mac: “Home” and OpenSubtitles."
 		);
 	});
 });

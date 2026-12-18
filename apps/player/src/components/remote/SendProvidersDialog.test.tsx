@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { StrictMode } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
 import type { Link } from "@/lib/remote-control";
+import { deferred } from "@/test/deferred";
 import { createCinetteDestination } from "@/lib/cinette-destination";
-import type { RemoteTransferNotice } from "@/lib/tauri";
+import type { KeyService, RemoteTransferNotice } from "@/lib/tauri";
 import type { Provider } from "@/lib/types";
 
 const events = vi.hoisted(() => new Map<string, (payload: unknown) => void>());
@@ -22,11 +24,12 @@ vi.mock("@/lib/platform", async (importOriginal) => ({
 	getPlatform: () => os.platform,
 }));
 vi.mock("@/lib/tauri", () => ({
+	remoteKeyServices: vi.fn(),
 	remoteSendProviders: vi.fn(() => Promise.resolve()),
 	remoteCancelTransfer: vi.fn(() => Promise.resolve()),
 }));
 
-import { remoteCancelTransfer, remoteSendProviders } from "@/lib/tauri";
+import { remoteCancelTransfer, remoteKeyServices, remoteSendProviders } from "@/lib/tauri";
 import { SendProvidersDialog } from "./SendProvidersDialog";
 
 const provider = (id: string, name: string, url = `http://${id}.example`): Provider => ({
@@ -44,7 +47,7 @@ const link = (code: string | null = "123456"): Link => ({
 	deviceType: "fire-tv",
 	phase: { phase: "connected" },
 	code,
-	features: ["providers"],
+	features: ["providers", "apiKeys"],
 	destination: createCinetteDestination("tv1", "Living Room", () => Promise.resolve(1)),
 });
 
@@ -62,6 +65,10 @@ beforeEach(() => {
 	onClose.mockClear();
 	vi.mocked(remoteSendProviders).mockClear().mockResolvedValue(undefined);
 	vi.mocked(remoteCancelTransfer).mockClear();
+	// Most of these have no keys to send, and don't wait for the answer.
+	vi.mocked(remoteKeyServices)
+		.mockReset()
+		.mockReturnValue(new Promise(() => {}));
 });
 
 afterEach(() => {
@@ -75,24 +82,106 @@ const pickAndSend = (...names: string[]) => {
 	fireEvent.click(screen.getByRole("button", { name: "Send" }));
 };
 
+/** The dialog once it knows which services have a key on this device. */
+const showWithKeys = async (saved: KeyService[], to: Partial<Link> = {}) => {
+	vi.mocked(remoteKeyServices).mockResolvedValue(saved);
+	const view = render(<SendProvidersDialog link={{ ...link(), ...to }} onClose={onClose} />);
+	await act(async () => {});
+	return view;
+};
+
 describe("SendProvidersDialog", () => {
 	it("lists the providers, leaving out files on this device", () => {
 		render(<SendProvidersDialog link={link()} onClose={onClose} />);
-		expect(screen.getByRole("dialog")).toHaveTextContent("Send providers to Living Room");
-		expect(screen.getByRole("dialog")).toHaveTextContent("API keys aren't sent.");
+		expect(screen.getByRole("dialog")).toHaveTextContent(
+			"Send providers and API keys to Living Room"
+		);
+		expect(screen.getByRole("dialog")).toHaveTextContent("A provider goes with its login.");
 		expect(screen.getByRole("checkbox", { name: "Home" })).toBeEnabled();
 		const mine = screen.getByRole("checkbox", { name: /Mine/ });
 		expect(mine).toBeDisabled();
-		expect(screen.getByText("A file on this device")).toBeInTheDocument();
+		expect(screen.getByText("A file on this device").tagName).toBe("SPAN");
 		expect(screen.queryAllByText("A file on this device")).toHaveLength(1);
 		expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
 	});
 
-	it("says when there's nothing to send", () => {
+	const NOTHING = "There are no providers or API keys to send.";
+
+	it("says when there's nothing to send, once it knows", async () => {
 		channels.providers = [];
+		const { unmount } = render(<SendProvidersDialog link={link()} onClose={onClose} />);
+		expect(screen.queryByText(NOTHING), "the keys aren't known yet").toBeNull();
+		unmount();
+		await showWithKeys([]);
+		expect(screen.getByText(NOTHING)).toBeInTheDocument();
+		expect(screen.queryByRole("group")).toBeNull();
+	});
+
+	it("shows only the groups with something in them", async () => {
+		const { unmount } = await showWithKeys([]);
+		const group = screen.getByRole("group", { name: "Providers" });
+		expect(group.querySelector("p"), "no empty line under its name").toBeNull();
+		const home = screen.getByRole("checkbox", { name: "Home" }).parentElement!;
+		expect(home.querySelector("span"), "nor beside a provider").toBeNull();
+		expect(screen.queryByRole("group", { name: "API keys" })).toBeNull();
+		expect(screen.queryByText(NOTHING)).toBeNull();
+		unmount();
+		channels.providers = [];
+		await showWithKeys(["openSubtitles"]);
+		expect(screen.queryByRole("group", { name: "Providers" })).toBeNull();
+		expect(screen.getByRole("group", { name: "API keys" })).toHaveTextContent(
+			/^API keysOpenSubtitles API key$/
+		);
+		expect(screen.queryByText(NOTHING)).toBeNull();
+	});
+
+	it("has no keys to send when they can't be read", async () => {
+		channels.providers = [];
+		vi.mocked(remoteKeyServices).mockRejectedValue("store");
 		render(<SendProvidersDialog link={link()} onClose={onClose} />);
-		expect(screen.getByText("This device has no providers to send.")).toBeInTheDocument();
-		expect(screen.queryByRole("checkbox")).toBeNull();
+		expect(await screen.findByText(NOTHING)).toBeInTheDocument();
+	});
+
+	it("sends only the keys picked, with or without a provider", async () => {
+		const { unmount } = await showWithKeys(["omdb", "openSubtitles"]);
+		pickAndSend("OMDb API key", "OpenSubtitles API key", "OMDb API key");
+		expect(remoteSendProviders).toHaveBeenCalledWith(3, [], ["openSubtitles"]);
+		unmount();
+		await showWithKeys(["omdb"]);
+		pickAndSend("Home", "OMDb API key");
+		expect(remoteSendProviders).toHaveBeenLastCalledWith(3, ["xt-1"], ["omdb"]);
+	});
+
+	it("doesn't offer a TV Gemini's key", async () => {
+		const { unmount } = await showWithKeys(["omdb", "gemini"]);
+		expect(screen.queryByRole("checkbox", { name: "Gemini API key" })).toBeNull();
+		unmount();
+		await showWithKeys(["omdb", "gemini"], { deviceType: "mac" });
+		expect(screen.getByRole("checkbox", { name: "Gemini API key" })).toBeEnabled();
+	});
+
+	it("says to update a device that can't take keys yet, and offers it none", async () => {
+		const update = "Update Cinette on Living Room to send it API keys.";
+		const { unmount } = await showWithKeys(["omdb"], { features: ["providers"] });
+		const group = screen.getByRole("group", { name: "API keys" });
+		expect(group.querySelector("p")).toHaveTextContent(update);
+		expect(screen.getByRole("checkbox", { name: "OMDb API key" })).toBeDisabled();
+		expect(screen.getByRole("checkbox", { name: "Home" })).toBeEnabled();
+		unmount();
+		await showWithKeys(["omdb"]);
+		expect(screen.getByRole("dialog")).not.toHaveTextContent(update);
+	});
+
+	it("shows the keys from the second check when Strict Mode checks twice", async () => {
+		const first = deferred<KeyService[]>();
+		const second = deferred<KeyService[]>();
+		vi.mocked(remoteKeyServices)
+			.mockReturnValueOnce(first.promise)
+			.mockReturnValueOnce(second.promise);
+		render(<SendProvidersDialog link={link()} onClose={onClose} />, { wrapper: StrictMode });
+		await act(async () => second.resolve(["omdb"]));
+		await act(async () => first.resolve(["openSubtitles"]));
+		expect(screen.getByRole("checkbox", { name: "OMDb API key" })).toBeInTheDocument();
 	});
 
 	it("sends the picked providers, and a second click unpicks one", () => {
@@ -141,13 +230,14 @@ describe("SendProvidersDialog", () => {
 						{ name: "Home", outcome: "added" },
 						{ name: "Sports", outcome: "failed", error: "It didn't load." },
 					],
-					keys: [],
+					keys: [{ service: "omdb", outcome: "replaced" }],
 				},
 			},
 		});
 		const results = screen.getByRole("list", { name: "Results" });
 		expect(results).toHaveTextContent("HomeAdded");
 		expect(results).toHaveTextContent("SportsIt didn't load.");
+		expect(results).toHaveTextContent("OMDb API keyReplaced the old key");
 		expect(screen.getByText("It didn't load.")).toHaveClass("text-destructive");
 		expect(screen.getByText("Added")).not.toHaveClass("text-destructive");
 		fireEvent.click(screen.getByRole("button", { name: "Done" }));

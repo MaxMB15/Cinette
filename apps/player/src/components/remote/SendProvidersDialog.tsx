@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Dialog } from "@/components/ui/dialog";
 import { useChannels } from "@/hooks/useChannels";
@@ -10,27 +10,108 @@ import type { Link } from "@/lib/remote-control";
 import { formatCode, secondsLeft } from "@/lib/remote-devices";
 import {
 	isLocalFile,
+	keyName,
+	keysFor,
 	nextSendState,
-	providerResultText,
+	resultLines,
+	SEND_LABEL,
 	stayOpenNote,
 	type SendState,
 } from "@/lib/remote-transfer";
-import { remoteCancelTransfer, remoteSendProviders, type RemoteTransferNotice } from "@/lib/tauri";
+import {
+	remoteCancelTransfer,
+	remoteKeyServices,
+	remoteSendProviders,
+	type KeyService,
+	type RemoteTransferNotice,
+} from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+
+/** A named group of things to pick, with a line under its name. */
+const PickGroup = ({
+	label,
+	note,
+	children,
+}: {
+	label: string;
+	note?: ReactNode;
+	children: ReactNode;
+}) => (
+	<fieldset>
+		<legend className="text-sm font-medium mb-1">{label}</legend>
+		{note && <p className="text-xs text-muted-foreground mb-1">{note}</p>}
+		<ul className="space-y-1">{children}</ul>
+	</fieldset>
+);
+
+/** One thing to pick. */
+const PickRow = ({
+	name,
+	note,
+	disabled,
+	checked,
+	onToggle,
+}: {
+	name: string;
+	note?: ReactNode;
+	disabled: boolean;
+	checked: boolean;
+	onToggle: () => void;
+}) => (
+	<li>
+		<label
+			className={cn("flex items-center gap-2 text-sm", disabled && "text-muted-foreground")}
+		>
+			<input type="checkbox" disabled={disabled} checked={checked} onChange={onToggle} />
+			<bdi className="truncate">{name}</bdi>
+			{note && <span className="text-xs shrink-0">{note}</span>}
+		</label>
+	</li>
+);
 
 const BUTTON = cn(
 	"px-3 py-1.5 text-sm rounded-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
 );
 
+/** `list` without `item`, or with it when it wasn't in there. */
+const toggled = <T,>(list: T[], item: T): T[] =>
+	list.includes(item) ? list.filter((i) => i !== item) : [...list, item];
+
+/** The services with an API key saved here that `link`'s device has a use
+ *  for, or null until they're known. */
+const useSendableKeys = (link: Link): KeyService[] | null => {
+	const [saved, setSaved] = useState<KeyService[] | null>(null);
+	useEffect(
+		() => {
+			let current = true;
+			remoteKeyServices()
+				.catch(() => [])
+				.then((services) => {
+					if (current) setSaved(services);
+				});
+			return () => {
+				current = false;
+			};
+		},
+		// Stryker disable next-line ArrayDeclaration: any list that never changes runs the effect once, as this one does.
+		[]
+	);
+	return saved && keysFor(link.deviceType, saved);
+};
+
 /**
- * "Send providers to [device]": the user picks providers, the other device
- * asks its own user, and only then do their logins go. The result says
- * which were added, which it had already, and which didn't load there.
+ * "Send providers and API keys to [device]": the user picks providers, keys
+ * or both, the other device asks its own user, and only then do the logins
+ * and keys go. The result says what became of each. It never shows a key.
  */
 export const SendProvidersDialog = ({ link, onClose }: { link: Link; onClose: () => void }) => {
 	const { providers } = useChannels();
 	const titleId = useId();
+	const keys = useSendableKeys(link);
+	// A device whose Cinette came before API keys is never sent one.
+	const takesKeys = link.features.includes("apiKeys");
 	const [picked, setPicked] = useState<string[]>([]);
+	const [pickedKeys, setPickedKeys] = useState<KeyService[]>([]);
 	const [state, setState] = useState<SendState>({ step: "choosing" });
 	// Set from each notice, before the countdown shows.
 	const [now, setNow] = useState(0);
@@ -52,16 +133,14 @@ export const SendProvidersDialog = ({ link, onClose }: { link: Link; onClose: ()
 	// On a phone, tablet or TV, leaving the app can stop a transfer.
 	const stayOpen = stayOpenNote();
 	const close = () => {
-		// Closing before the other device has the logins stops it, and
+		// Closing before the other device has what was picked stops it, and
 		// nothing is saved there. Once it's saving them, it's too late.
 		if (state.step === "asking" || waiting) void remoteCancelTransfer(link.id).catch(() => {});
 		onClose();
 	};
-	const toggle = (id: string) =>
-		setPicked((list) => (list.includes(id) ? list.filter((p) => p !== id) : [...list, id]));
 	const send = () => {
 		setState({ step: "asking" });
-		remoteSendProviders(link.id, picked, []).catch((e: unknown) =>
+		remoteSendProviders(link.id, picked, pickedKeys).catch((e: unknown) =>
 			setState({ step: "failed", message: String(e) })
 		);
 	};
@@ -75,46 +154,63 @@ export const SendProvidersDialog = ({ link, onClose }: { link: Link; onClose: ()
 			className="bg-card border border-border rounded-lg p-5 w-[380px] max-w-[calc(100vw-2rem)] shadow-xl"
 		>
 			<h2 id={titleId} className="text-base font-semibold mb-2 break-words">
-				Send providers to {nameOf(link.name)}
+				{SEND_LABEL} to {nameOf(link.name)}
 			</h2>
 			{state.step === "choosing" && (
 				<>
 					<p className="text-xs text-muted-foreground mb-3">
-						Each one you pick, with its login, is saved on {nameOf(link.name)} as its
-						own, once you allow it there. API keys aren't sent.
+						What you pick is saved on {nameOf(link.name)} as its own, once you allow it
+						there. A provider goes with its login.
 					</p>
-					{providers.length === 0 ? (
-						<p className="text-sm mb-4">This device has no providers to send.</p>
-					) : (
-						<ul className="mb-4 space-y-1 max-h-64 overflow-y-auto">
-							{providers.map((p) => {
-								const local = isLocalFile(p);
-								return (
-									<li key={p.id}>
-										<label
-											className={cn(
-												"flex items-center gap-2 text-sm",
-												local && "text-muted-foreground"
-											)}
-										>
-											<input
-												type="checkbox"
-												disabled={local}
-												checked={picked.includes(p.id)}
-												onChange={() => toggle(p.id)}
-											/>
-											<bdi className="truncate">{p.name}</bdi>
-											{local && (
-												<span className="text-xs shrink-0">
-													A file on this device
-												</span>
-											)}
-										</label>
-									</li>
-								);
-							})}
-						</ul>
-					)}
+					<div className="mb-4 space-y-3 max-h-64 overflow-y-auto">
+						{providers.length === 0 && keys?.length === 0 && (
+							<p className="text-sm">There are no providers or API keys to send.</p>
+						)}
+						{providers.length > 0 && (
+							<PickGroup label="Providers">
+								{providers.map((p) => {
+									const local = isLocalFile(p);
+									return (
+										<PickRow
+											key={p.id}
+											name={p.name}
+											note={local && "A file on this device"}
+											disabled={local}
+											checked={picked.includes(p.id)}
+											onToggle={() =>
+												setPicked((list) => toggled(list, p.id))
+											}
+										/>
+									);
+								})}
+							</PickGroup>
+						)}
+						{!!keys?.length && (
+							<PickGroup
+								label="API keys"
+								note={
+									!takesKeys && (
+										<>
+											Update Cinette on {nameOf(link.name)} to send it API
+											keys.
+										</>
+									)
+								}
+							>
+								{keys.map((service) => (
+									<PickRow
+										key={service}
+										name={keyName(service)}
+										disabled={!takesKeys}
+										checked={pickedKeys.includes(service)}
+										onToggle={() =>
+											setPickedKeys((list) => toggled(list, service))
+										}
+									/>
+								))}
+							</PickGroup>
+						)}
+					</div>
 					<div className="flex justify-end gap-2">
 						<button
 							type="button"
@@ -125,7 +221,7 @@ export const SendProvidersDialog = ({ link, onClose }: { link: Link; onClose: ()
 						</button>
 						<button
 							type="button"
-							disabled={picked.length === 0}
+							disabled={picked.length + pickedKeys.length === 0}
 							className={`${BUTTON} bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50`}
 							onClick={send}
 						>
@@ -183,18 +279,16 @@ export const SendProvidersDialog = ({ link, onClose }: { link: Link; onClose: ()
 			{state.step === "done" && (
 				<>
 					<ul className="mb-4 space-y-1 text-sm" aria-label="Results">
-						{state.results.providers.map((r, i) => (
-							<li key={`${i}-${r.name}`} className="flex justify-between gap-3">
-								<bdi className="truncate">{r.name}</bdi>
+						{resultLines(state.results, link.name).map((line, i) => (
+							<li key={`${i}-${line.name}`} className="flex justify-between gap-3">
+								<bdi className="truncate">{line.name}</bdi>
 								<span
 									className={cn(
 										"shrink-0 text-right",
-										r.outcome === "failed"
-											? "text-destructive"
-											: "text-muted-foreground"
+										line.failed ? "text-destructive" : "text-muted-foreground"
 									)}
 								>
-									{providerResultText(r, link.name)}
+									{line.text}
 								</span>
 							</li>
 						))}

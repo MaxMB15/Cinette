@@ -30,7 +30,7 @@ import { useNowPlaying } from "@/hooks/useNowPlaying";
 import { useRemoteControl } from "@/hooks/useRemoteControl";
 import { useRemoteSessions, useTauriEvent } from "@/hooks/useRemoteTarget";
 import { channelsQuery, providersQuery } from "@/lib/queries";
-import { providersAddedText } from "@/lib/remote-transfer";
+import { providersAddedText, SEND_LABEL } from "@/lib/remote-transfer";
 import {
 	getVpnActive,
 	remoteDisconnect,
@@ -404,7 +404,7 @@ export const RemoteBar = () => {
 				},
 			connected &&
 				link.features.includes("providers") && {
-					label: "Send providers",
+					label: SEND_LABEL,
 					run: () => setSendingFor(link.id),
 				},
 			{
