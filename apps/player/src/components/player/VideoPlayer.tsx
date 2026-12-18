@@ -2521,8 +2521,9 @@ export const PlayerView = () => {
 							/>
 						))}
 
-			{/* mpv's own window shows the subtitles itself, and a TV shows its own. */}
-			{!tv && !mpv.fallbackActive && (subtitleCues.length > 0 || subtitleEditMode) && (
+			{/* mpv's own window shows the subtitles itself, and a TV shows its own.
+			    The overlay shows nothing without a line to show or place. */}
+			{!tv && !mpv.fallbackActive && (
 				<SubtitleOverlay
 					cues={subtitleCues}
 					position={mpv.state.position}
