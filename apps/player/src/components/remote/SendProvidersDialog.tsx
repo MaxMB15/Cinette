@@ -180,11 +180,7 @@ export const SendProvidersDialog = ({ link, onClose }: { link: Link; onClose: ()
 		case "asking":
 		case "waiting":
 			return (
-				<WaitingCard
-					link={link}
-					expiresAt={state.step === "waiting" ? state.expiresAt : undefined}
-					onCancel={close}
-				>
+				<WaitingCard link={link} expiresAt={state.expiresAt} onCancel={close}>
 					{stayOpen && <p className={cn("text-sm", DIALOG_MUTED)}>{stayOpen}</p>}
 				</WaitingCard>
 			);

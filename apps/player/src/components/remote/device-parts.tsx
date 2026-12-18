@@ -168,7 +168,7 @@ export const SmallPrint = ({ icon: Icon, children }: { icon: LucideIcon; childre
 );
 
 /** A sunken box on a dialog, around a code or a number. */
-export const PANEL = "rounded-2xl border border-border bg-background/60";
+export const PANEL = cn("rounded-2xl border border-border bg-background/60");
 
 /** One of the things to send, with a box to tick. */
 export const PickRow = ({

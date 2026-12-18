@@ -104,6 +104,12 @@ describe("TransferHistoryDialog", () => {
 			pins: true,
 		});
 		expect(ends()).toEqual(["FromThis Mac", "", "ToLiving Room"]);
+		// The one that gives is blue.
+		const tiles = screen.getByRole("dialog").querySelectorAll(".size-11.rounded-xl");
+		expect([...tiles].map((tile) => tile.classList.contains("text-primary"))).toEqual([
+			true,
+			false,
+		]);
 		expect(screen.getByRole("dialog")).toHaveTextContent(
 			"Nothing is deleted on either device. Logins, passwords and API keys aren't copied."
 		);
@@ -171,9 +177,13 @@ describe("TransferHistoryDialog", () => {
 			transfer: "t",
 			progress: { state: "sending", data: { done: 2, total: 5 } },
 		});
+		expect(screen.getByRole("dialog", { name: "Copying to Living Room" })).toBeVisible();
 		expect(status()).toHaveTextContent("Sending… 2 of 5");
+		const bar = () => screen.getByRole("dialog").querySelector<HTMLElement>('[style*="width"]');
+		expect(bar()!.style.width).toBe("40%");
 		notify({ step: "progress", transfer: "t", progress: { state: "saving" } });
 		expect(status()).toHaveTextContent("Saving…");
+		expect(bar(), "nothing to measure any more").toBeNull();
 		notify({
 			step: "progress",
 			transfer: "t",
@@ -532,6 +542,16 @@ describe("TransferHistoryDialog", () => {
 		error.mockRestore();
 	});
 
+	it("counts a single title that didn't match as one", async () => {
+		render(<TransferHistoryDialog link={link()} onClose={onClose} />);
+		fireEvent.click(screen.getByRole("button", { name: "Copy to the TV" }));
+		await waitFor(() => expect(remoteAskHistory).toHaveBeenCalled());
+		const unmatched = [{ name: "Heat", kind: "movie" as const, reason: "missing" as const }];
+		const data = report({ unmatched, unmatchedTotal: 1 });
+		notify({ step: "progress", transfer: "t", progress: { state: "done", data } });
+		expect(screen.getByText("1 title wasn't copied")).toBeInTheDocument();
+	});
+
 	it("keeps newer counts when an older read fails late", async () => {
 		let fail: (e: unknown) => void = () => {};
 		vi.mocked(remoteHistoryCounts).mockImplementationOnce(
@@ -545,16 +565,16 @@ describe("TransferHistoryDialog", () => {
 		expect(rows()).toEqual(counted);
 	});
 
-	it("runs a timer only while it counts down", async () => {
-		vi.useFakeTimers();
+	it("runs a clock only while it counts down", async () => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
 		const { unmount } = render(<TransferHistoryDialog link={link()} onClose={onClose} />);
-		const before = vi.getTimerCount();
 		await act(async () => {
 			fireEvent.click(screen.getByRole("button", { name: "Copy to the TV" }));
 		});
+		expect(vi.getTimerCount(), "nothing to count down yet").toBe(0);
 		notify({ step: "pending", expiresInMs: 30_000 });
-		expect(vi.getTimerCount()).toBe(before + 1);
+		expect(vi.getTimerCount()).toBe(1);
 		unmount();
-		expect(vi.getTimerCount()).toBeLessThanOrEqual(before);
+		expect(vi.getTimerCount()).toBe(0);
 	});
 });

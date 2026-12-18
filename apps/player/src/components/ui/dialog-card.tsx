@@ -7,7 +7,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
 /** Quieter text on a dialog, light enough to read on the card. */
-export const DIALOG_MUTED = "text-foreground/65";
+export const DIALOG_MUTED = cn("text-foreground/65");
 
 const KINDS = {
 	main: "bg-primary text-background hover:bg-primary/90",

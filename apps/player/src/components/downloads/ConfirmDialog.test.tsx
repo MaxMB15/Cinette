@@ -205,6 +205,7 @@ describe("ConfirmDialog", () => {
 
 		rerender(dialog({ onCancel: vi.fn(), destructive: false }));
 		expect(go()).not.toHaveClass("text-red-300");
+		expect(go()).toHaveClass("bg-primary");
 
 		rerender(dialog({}));
 		expect(go()).not.toHaveClass("text-red-300");

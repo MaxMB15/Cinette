@@ -1296,20 +1296,17 @@ export const PlayerView = () => {
 	// A moving mouse keeps the controls up. Each move would render the whole
 	// player, so only some of them count.
 	const mouseMovedRef = useRef(-Infinity);
-	const handleMouseMove = useCallback(() => {
+	const handleMouseMove = () => {
 		const now = performance.now();
 		if (now - mouseMovedRef.current < MOUSE_MOVE_MS) return;
 		mouseMovedRef.current = now;
 		revealControls();
-	}, [revealControls]);
+	};
 	// A tap on a touch screen also sends a mousemove, which would undo the
 	// tap's toggle, so there only a real mouse or trackpad shows the controls.
-	const handlePointerMove = useCallback(
-		(e: React.PointerEvent) => {
-			if (e.pointerType === "mouse") handleMouseMove();
-		},
-		[handleMouseMove]
-	);
+	const handlePointerMove = (e: React.PointerEvent) => {
+		if (e.pointerType === "mouse") handleMouseMove();
+	};
 
 	// --- Skipping ---
 	const skip = usePlayerPref(readSkipIntervals, SKIP_INTERVALS_EVENT);
@@ -1455,6 +1452,7 @@ export const PlayerView = () => {
 		item: Resumable & { logoUrl?: string; logo?: string },
 		start: (startAt?: number) => void
 	) => {
+		// Stryker disable next-line UpdateOperator: a start only needs a number unlike the last one's.
 		const requestId = ++startRequestRef.current;
 		const saved = await placeToResume(item, remotePlaying.source);
 		if (requestId !== startRequestRef.current || !openRef.current) return;

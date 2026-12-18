@@ -52,6 +52,14 @@ describe("ProviderSettingsModal", () => {
 		expect(dialog.contains(document.activeElement)).toBe(true);
 	});
 
+	it.each([
+		["xtream", "Xtream Codes"],
+		["m3u", "M3U playlist"],
+	] as const)("says what kind a provider of type %s is", (type, kind) => {
+		renderModal(undefined, { type });
+		expect(screen.getByText(kind)).toBeInTheDocument();
+	});
+
 	it("reads the saved settings once, not on every render", () => {
 		const getItem = vi.spyOn(Storage.prototype, "getItem");
 		renderModal();
@@ -155,6 +163,7 @@ describe("ProviderSettingsModal", () => {
 		fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Renamed" } });
 		fireEvent.click(screen.getByRole("button", { name: "Save" }));
 		expect(onUpdateProvider).toHaveBeenCalledOnce();
+		expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
 
 		const close = screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
 		expect(close.disabled).toBe(true);

@@ -7325,6 +7325,7 @@ describe("another Cinette device", () => {
 		season: 1,
 		episode: n,
 		seriesId: "s9",
+		logo: `http://img.example.com/e${n}.jpg`,
 	});
 
 	/** The player, with the link to a device playing episode 2 of three. */
@@ -7378,6 +7379,10 @@ describe("another Cinette device", () => {
 			await press("n");
 			expect(resumePrompt()).toHaveTextContent("Episode 3");
 			expect(resumePrompt()).toHaveTextContent("1:16");
+			expect(resumePrompt()!.querySelector("img")).toHaveAttribute(
+				"src",
+				"http://img.example.com/e3.jpg"
+			);
 			expect(send).not.toHaveBeenCalled();
 			fireEvent.click(screen.getByRole("button", { name: "Resume from 1:16" }));
 			await flush();

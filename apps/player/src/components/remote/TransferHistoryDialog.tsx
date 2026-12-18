@@ -61,13 +61,17 @@ const PARTS: {
 ];
 
 /** How far the history has come, as words and as a share of the whole. */
-const progressOf = (state: HistoryState, sending: boolean): { text: string; share?: number } => {
+const progressOf = (
+	state: Extract<HistoryState, { step: "moving" | "saving" }>,
+	sending: boolean
+): { text: string; share?: number } => {
 	if (state.step === "saving") return { text: "Saving…" };
-	if (state.step !== "moving" || !sending) return { text: "Receiving…" };
-	if (state.total === null) return { text: "Sending…" };
+	if (!sending) return { text: "Receiving…" };
+	const { done, total } = state;
+	if (total === null) return { text: "Sending…" };
 	return {
-		text: `Sending… ${state.done.toLocaleString()} of ${state.total.toLocaleString()}`,
-		share: state.done / state.total,
+		text: `Sending… ${done.toLocaleString()} of ${total.toLocaleString()}`,
+		share: done / total,
 	};
 };
 
@@ -162,7 +166,7 @@ export const TransferHistoryDialog = ({ link, onClose }: { link: Link; onClose: 
 			.catch((e: unknown) => setState({ step: "failed", message: String(e) }));
 	};
 	const start = (transfer: string) => {
-		setState({ step: "starting" });
+		setState({ step: "moving", done: 0, total: null });
 		remoteStartImport(link.id, transfer).catch((e: unknown) =>
 			setState({ step: "failed", message: String(e) })
 		);
@@ -227,11 +231,7 @@ export const TransferHistoryDialog = ({ link, onClose }: { link: Link; onClose: 
 		case "asking":
 		case "waiting":
 			return (
-				<WaitingCard
-					link={link}
-					expiresAt={state.step === "waiting" ? state.expiresAt : undefined}
-					onCancel={close}
-				>
+				<WaitingCard link={link} expiresAt={state.expiresAt} onCancel={close}>
 					{stayOpen && <p className={cn("text-sm", DIALOG_MUTED)}>{stayOpen}</p>}
 				</WaitingCard>
 			);
@@ -258,7 +258,6 @@ export const TransferHistoryDialog = ({ link, onClose }: { link: Link; onClose: 
 					<Stats label="What it has" stats={countStats(state.counts)} />
 				</DialogCard>
 			);
-		case "starting":
 		case "moving":
 		case "saving": {
 			const { text, share } = progressOf(state, sending);

@@ -57,7 +57,7 @@ const marginText = ({ before, after }: RecordingMargins): string => {
 };
 
 /** The inputs are small, to suit the dialog's small text. */
-const INPUT_CLASS = "h-10 px-3 text-sm";
+const INPUT_CLASS = cn("h-10 px-3 text-sm");
 
 /** The next whole 5 minutes after `unix`, a handy default start. */
 const nextFiveMinutes = (unix: number) => Math.ceil((unix + 1) / 300) * 300;

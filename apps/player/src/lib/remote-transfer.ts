@@ -133,7 +133,7 @@ export const keysFor = (deviceType: string, saved: KeyService[]): KeyService[] =
 /** Where sending providers and API keys stands on the device that asked. */
 export type SendState =
 	| { step: "choosing" }
-	| { step: "asking" }
+	| { step: "asking"; expiresAt?: undefined }
 	| { step: "waiting"; expiresAt: number }
 	| { step: "saving" }
 	| { step: "done"; results: SendResults }
@@ -244,10 +244,9 @@ export const unmatchedLines = (
 /** Where a history transfer stands on the device that asked. */
 export type HistoryState =
 	| { step: "choosing" }
-	| { step: "asking" }
+	| { step: "asking"; expiresAt?: undefined }
 	| { step: "waiting"; expiresAt: number }
 	| { step: "preview"; transfer: string; counts: TransferCounts }
-	| { step: "starting" }
 	| { step: "moving"; done: number; total: number | null }
 	| { step: "saving" }
 	| { step: "done"; report: TransferReport }

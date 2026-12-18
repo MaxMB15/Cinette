@@ -87,6 +87,7 @@ describe("TimeLeft", () => {
 	});
 
 	it("counts down from what was left when it showed, and stops at nothing", () => {
+		vi.advanceTimersByTime(10_000);
 		const { container, unmount } = render(<TimeLeft expiresAt={performance.now() + 4_000} />);
 		const width = () => container.querySelector<HTMLElement>("[style]")!.style.width;
 		expect(width()).toBe("100%");

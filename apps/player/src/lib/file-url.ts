@@ -38,6 +38,7 @@ export const displayUrl = (url: string): string => {
 	if (isFileUrl(url)) return filenameFromPath(pathFromFileUrl(url));
 	// Read as a web address, since an address may come without its scheme, and
 	// an older WebView finds no server in schemes such as rtsp.
+	// Stryker disable next-line Regex: the scheme is optional, so the first match is at the start either way.
 	const web = url.trim().replace(/^([a-z][a-z\d+.-]*:\/\/)?/i, "http://");
 	try {
 		return new URL(web).hostname;

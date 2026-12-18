@@ -97,6 +97,9 @@ describe("SendProvidersDialog", () => {
 			"Send providers and API keys to Living Room"
 		);
 		expect(screen.getByRole("dialog")).toHaveTextContent("A provider goes with its login.");
+		expect(screen.getByRole("dialog")).toHaveTextContent(
+			"What you pick is saved there once you allow it on the TV."
+		);
 		expect(screen.getByRole("checkbox", { name: "Home" })).toBeEnabled();
 		const mine = screen.getByRole("checkbox", { name: /Mine/ });
 		expect(mine).toBeDisabled();
@@ -130,6 +133,7 @@ describe("SendProvidersDialog", () => {
 		expect(screen.getByRole("group", { name: "API keys" })).toHaveTextContent(
 			/^API keysOpenSubtitles API key$/
 		);
+		expect(screen.getByRole("dialog")).not.toHaveTextContent("goes with its login");
 		expect(screen.queryByText(NOTHING)).toBeNull();
 	});
 
@@ -310,6 +314,8 @@ describe("SendProvidersDialog", () => {
 		pickAndSend("Home");
 		notify({ step: "pending", expiresInMs: 30_000 });
 		expect(screen.queryByText(/Keep Cinette open/)).toBeNull();
+		// Not even an empty line in its place.
+		expect(screen.getByRole("dialog").querySelectorAll("p:empty")).toHaveLength(0);
 	});
 
 	it("counts down from when the other device started asking", () => {
@@ -366,14 +372,14 @@ describe("SendProvidersDialog", () => {
 		expect(remoteSendProviders).toHaveBeenCalledWith(3, ["xt-2"], []);
 	});
 
-	it("runs a timer only while it counts down", () => {
-		vi.useFakeTimers();
+	it("runs a clock only while it counts down", () => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
 		const { unmount } = render(<SendProvidersDialog link={link()} onClose={onClose} />);
-		const before = vi.getTimerCount();
 		pickAndSend("Home");
+		expect(vi.getTimerCount(), "nothing to count down yet").toBe(0);
 		notify({ step: "pending", expiresInMs: 30_000 });
-		expect(vi.getTimerCount()).toBe(before + 1);
+		expect(vi.getTimerCount()).toBe(1);
 		unmount();
-		expect(vi.getTimerCount()).toBeLessThanOrEqual(before);
+		expect(vi.getTimerCount()).toBe(0);
 	});
 });
