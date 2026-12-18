@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { check } from "@tauri-apps/plugin-updater";
 import { listen } from "@tauri-apps/api/event";
@@ -11,6 +11,7 @@ import type { UpdateState } from "@/hooks/useUpdateChecker";
 import type { Provider } from "@/lib/types";
 import { resetFakeWindow } from "@/test/fake-window";
 import { fakeUpdate, makeProvider } from "@/test/app-fixtures";
+import { makeChannel } from "@/test/channel-fixtures";
 import App from "./App";
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -195,6 +196,39 @@ describe("App", () => {
 			)
 		);
 	});
+
+	it.each([
+		["a phone", "ios", false],
+		["a computer", "macos", false],
+		["a TV", "android", true],
+	] as const)(
+		"takes the start screen of %s away when another device plays something there",
+		async (_, os, tv) => {
+			vi.mocked(osPlatform).mockReturnValue(os);
+			if (tv) window.__CINETTE_TV__ = true;
+			renderApp();
+			expect(screen.getByText("IPTV Player")).toBeInTheDocument();
+
+			const channel = makeChannel({ id: "mv1" });
+			const play = vi
+				.mocked(listen)
+				.mock.calls.find(([event]) => event === "remote://command")![1];
+			await act(async () =>
+				play({
+					event: "remote://command",
+					id: 1,
+					payload: {
+						token: 1,
+						command: { action: "load", itemId: "mv1" },
+						channel,
+					},
+				})
+			);
+			expect(screen.getByText("Player page")).toBeInTheDocument();
+			expect(screen.queryByText("IPTV Player")).not.toBeInTheDocument();
+			expect(sessionStorage.getItem("splash-shown")).toBe("true");
+		}
+	);
 
 	it("skips the start screen for the rest of the session", async () => {
 		sessionStorage.setItem("splash-shown", "true");

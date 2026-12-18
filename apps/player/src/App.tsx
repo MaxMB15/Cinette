@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useState } from "react";
-import { Navigate, Routes, Route } from "react-router";
+import { useEffect, useState } from "react";
+import { Navigate, Routes, Route, useLocation } from "react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { AppLayout } from "./components/AppLayout";
 import { PlayerView } from "./components/player/VideoPlayer";
@@ -74,6 +74,14 @@ const AppRoutes = ({ updateState }: AppRoutesProps) => {
 			}
 		},
 	});
+
+	// The start screen covers every page, so it goes when the player opens
+	// under it, as when another device plays something here. Its checks go on.
+	const onPlayer = useLocation().pathname === "/player";
+	const { dismiss: leaveStart } = splash;
+	useEffect(() => {
+		if (onPlayer) leaveStart();
+	}, [onPlayer, leaveStart]);
 
 	useLockScreenSkip();
 	// Other Cinette devices' commands for this one.
