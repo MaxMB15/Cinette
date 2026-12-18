@@ -43,6 +43,10 @@ class MainActivity : TauriActivity() {
     // that would lay a film over the page and the video under it, and the page
     // draws its own focus.
     webView.defaultFocusHighlightEnabled = false
+    // Android gives a view the remote's keys once it has focus, and gives this
+    // one none by itself. Until a direction key did, the page didn't get OK,
+    // so Allow on a request did nothing. It runs once the view is on screen.
+    webView.post { webView.requestFocus() }
     val callback = object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
         webView.evaluateJavascript("window.__cinetteBack ? window.__cinetteBack() : null") { answer ->
