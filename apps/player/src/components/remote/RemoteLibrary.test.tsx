@@ -331,6 +331,15 @@ describe("RemoteLibrary", () => {
 		await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith("/player"));
 	});
 
+	it("shows the channels with no provider until the providers come", async () => {
+		const providers = deferred<{ id: string }[]>();
+		answer({ channels: async () => [news], providers: () => providers.promise });
+		show();
+		expect(await screen.findByText(/^0 providers,/)).toBeInTheDocument();
+		await act(async () => providers.resolve([{ id: "p1" }]));
+		expect(screen.getByText(/^1 providers,/)).toBeInTheDocument();
+	});
+
 	describe("a movie that device stopped partway through", () => {
 		const heat = channel("m1", "Heat", { contentType: "movie" });
 		const item = { kind: "remote", itemId: "m1", title: "Heat" };

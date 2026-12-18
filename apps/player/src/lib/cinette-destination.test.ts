@@ -695,8 +695,9 @@ describe("createCinetteDestination", () => {
 
 describe("subtitleParts", () => {
 	const cue = (text: string): SubtitleCue => ({ start: 0, end: 1, text });
-	/** A cue whose JSON, with a comma, takes half a part. */
-	const half = cue("x".repeat(SUBTITLE_PART_BYTES / 2 - 31));
+	/** A cue whose JSON takes `bytes`, with the comma before it. */
+	const cueOf = (bytes: number) => cue("x".repeat(bytes - JSON.stringify(cue("")).length - 1));
+	const half = cueOf(SUBTITLE_PART_BYTES / 2);
 
 	it("makes one empty part of no cues, and one of a few", () => {
 		expect(subtitleParts([])).toStrictEqual([[]]);
@@ -709,6 +710,9 @@ describe("subtitleParts", () => {
 			[half, half],
 			[half],
 		]);
+		// One byte more doesn't fit.
+		const more = cueOf(SUBTITLE_PART_BYTES / 2 + 1);
+		expect(subtitleParts([half, more])).toStrictEqual([[half], [more]]);
 	});
 
 	it("counts bytes, not characters", () => {

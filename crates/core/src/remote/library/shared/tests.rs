@@ -146,14 +146,15 @@ fn no_login_stream_or_provider_logo_is_in_the_answer() {
         .collect();
     let library = store(&channels).library_rows().unwrap().pack();
     let json = String::from_utf8(unpack(&library.packed(), MAX_UNPACKED).unwrap()).unwrap();
-    for secret in [
-        "user1",
-        "s3cret",
-        "line.example",
-        "panel.example",
-        "backup.example",
+    // By their names, so a failure doesn't print what must stay out.
+    for (what, text) in [
+        ("the username", "user1"),
+        ("the password", "s3cret"),
+        ("a stream's site", "line.example"),
+        ("the server", "panel.example"),
+        ("a source's site", "backup.example"),
     ] {
-        assert!(!json.contains(secret), "{secret} in {json}");
+        assert!(!json.contains(text), "{what} is in the answer");
     }
     let shown = read(&library.packed());
     for (id, logo, goes) in logos {

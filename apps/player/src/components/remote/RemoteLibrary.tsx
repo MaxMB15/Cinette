@@ -20,6 +20,7 @@ import type { Link } from "@/lib/remote-control";
 import type { Channel, PlaybackPosition, Provider } from "@/lib/types";
 
 // The lists before their first load, kept the same between renders.
+// Stryker disable next-line ArrayDeclaration: the loading screen shows until the channels are there, so nothing reads these.
 const NO_CHANNELS: Channel[] = [];
 const NO_PROVIDERS: Provider[] = [];
 

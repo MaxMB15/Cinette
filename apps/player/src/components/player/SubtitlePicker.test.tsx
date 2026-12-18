@@ -379,11 +379,13 @@ describe("SubtitlePicker search and selection", () => {
 	it("searches for the episode's subtitles and lists them by language", async () => {
 		renderPicker({ season: 1, episode: 2 });
 		expect(screen.getByText("Searching…")).toBeInTheDocument();
+		expect(screen.queryByText("No subtitles found")).toBeNull();
 		expect(tauri.searchSubtitles).toHaveBeenCalledExactlyOnceWith("tt1727587", 1, 2);
 
 		expect(await screen.findByText("en (2)")).toBeInTheDocument();
 		expect(screen.getByText("nl (1)")).toBeInTheDocument();
 		expect(screen.queryByText("Searching…")).toBeNull();
+		expect(screen.queryByText("No subtitles found")).toBeNull();
 		// The video has no tracks of its own here.
 		expect(screen.queryByText("In the video")).toBeNull();
 		expect(entryButton("Sintel.2010.720p")).toHaveTextContent(".srt");
@@ -959,6 +961,8 @@ describe("SubtitlePicker for another device", () => {
 		await screen.findByText("en (2)");
 		const english = entryButton("English");
 		expect(within(english).getByText("eng")).toBeInTheDocument();
+		// No empty place for the language of a track that names none.
+		expect(entryButton("Commentary").querySelectorAll("span:empty")).toHaveLength(0);
 		expect(
 			english.compareDocumentPosition(entryButton("Sintel.2010.720p")) &
 				Node.DOCUMENT_POSITION_FOLLOWING
