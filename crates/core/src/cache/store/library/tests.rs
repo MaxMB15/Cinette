@@ -111,6 +111,20 @@ fn the_rows_know_the_version_they_are_from() {
 }
 
 #[test]
+fn only_a_series_gets_a_show_from_its_name() {
+    let store = store();
+    let movie = Channel {
+        content_type: "movie".into(),
+        ..channel("m", "Best of S02E05")
+    };
+    store.save_channels("p1", &[movie]).unwrap();
+    let packed = store.library_rows().unwrap().pack().packed();
+    let json = unpack(&packed, MAX_UNPACKED).unwrap();
+    let read: Vec<Channel> = serde_json::from_slice(&json).unwrap();
+    assert_eq!((&read[0].series_title, read[0].season), (&None, None));
+}
+
+#[test]
 fn a_series_saved_without_its_numbers_gets_them_from_its_name() {
     let store = store();
     let named = Channel {
