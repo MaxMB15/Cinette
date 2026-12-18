@@ -117,7 +117,7 @@ export const SendProvidersDialog = ({ link, onClose }: { link: Link; onClose: ()
 							{SEND_LABEL} to {name}
 						</>
 					}
-					text={`What you pick is saved there once you allow it on ${there}.`}
+					text={`Only what you pick is sent, once you allow it on ${there}.`}
 					buttons={
 						<>
 							<DialogButton onClick={close}>Cancel</DialogButton>

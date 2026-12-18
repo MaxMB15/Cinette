@@ -99,13 +99,14 @@ describe("SendProvidersDialog", () => {
 		);
 		expect(screen.getByRole("dialog")).toHaveTextContent("A provider goes with its login.");
 		expect(screen.getByRole("dialog")).toHaveTextContent(
-			"What you pick is saved there once you allow it on the TV."
+			"Only what you pick is sent, once you allow it on the TV."
 		);
 		expect(screen.getByRole("checkbox", { name: "Home" })).toBeEnabled();
 		const mine = screen.getByRole("checkbox", { name: /Mine/ });
 		expect(mine).toBeDisabled();
 		expect(screen.getByText("A file on this device").tagName).toBe("SPAN");
 		expect(screen.queryAllByText("A file on this device")).toHaveLength(1);
+		for (const box of screen.getAllByRole("checkbox")) expect(box).not.toBeChecked();
 		expect(screen.getByRole("button", { name: "Send to the TV" })).toBeDisabled();
 	});
 
