@@ -740,7 +740,7 @@ impl Task {
                     request,
                     call,
                 } => {
-                    // The core runs one call per connection at a time.
+                    // The core runs one read and one edit per connection at a time.
                     let host = self.host.clone();
                     let inbox = self.inbox.clone();
                     let epoch = self.epoch;

@@ -117,7 +117,8 @@ pub enum Action {
         query: CatalogQuery,
     },
     /// Answer a call on this device's library with packed JSON, then call
-    /// [`Target::finish_library`]. A connection has one running at a time.
+    /// [`Target::finish_library`]. A connection has at most one read and
+    /// one edit running.
     Library {
         conn: ConnId,
         request: u64,
