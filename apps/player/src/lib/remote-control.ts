@@ -34,6 +34,8 @@ export interface Link {
 	code: string | null;
 	/** What the other device offers besides control, once the handshake is done. */
 	features: string[];
+	/** Someone left Cinette there for something else. The session goes on. */
+	away: boolean;
 	destination: CinetteDestination;
 }
 
@@ -77,6 +79,7 @@ export interface RemoteControl {
 
 type ControllerEvent = { deviceId: string; link: number } & LinkPhase;
 type RenamedEvent = { deviceId: string; link: number; name: string };
+type AppOpenEvent = { deviceId: string; link: number; open: boolean };
 type StateEvent = {
 	deviceId: string;
 	link: number;
@@ -115,7 +118,9 @@ export const createRemoteControl = (backend: RemoteControlBackend): RemoteContro
 		} else {
 			const expiresAt =
 				phase.phase === "pending" ? backend.now() + phase.expiresInMs : undefined;
-			set({ link: { ...link, phase, expiresAt } });
+			// A session starts, or comes back, with Cinette open there. The
+			// device says so next if it isn't.
+			set({ link: { ...link, phase, expiresAt, away: false } });
 		}
 	};
 
@@ -124,6 +129,13 @@ export const createRemoteControl = (backend: RemoteControlBackend): RemoteContro
 		const link = state.link;
 		if (link?.id !== id || link.deviceId !== deviceId) return;
 		set({ link: { ...link, name } });
+	};
+
+	/** Cinette left the device's screen, or is back on it. */
+	const onAppOpen = ({ deviceId, link: id, open }: AppOpenEvent) => {
+		const link = state.link;
+		if (link?.id !== id || link.deviceId !== deviceId) return;
+		set({ link: { ...link, away: !open } });
 	};
 
 	const onState = ({ deviceId, link: id, state: versioned }: StateEvent) => {
@@ -166,6 +178,7 @@ export const createRemoteControl = (backend: RemoteControlBackend): RemoteContro
 				backend.listen<ControllerEvent>("remote://controller", onPhase),
 				backend.listen<StateEvent>("remote://state", onState),
 				backend.listen<RenamedEvent>("remote://renamed", onRenamed),
+				backend.listen<AppOpenEvent>("remote://app-open", onAppOpen),
 				backend.listen<RemoteSession[]>("remote://sessions", onSessions),
 			]);
 			// Events that came before listening started are in this list.
@@ -208,6 +221,7 @@ export const createRemoteControl = (backend: RemoteControlBackend): RemoteContro
 					phase: { phase: "connecting" },
 					code: null,
 					features: [],
+					away: false,
 					destination,
 				},
 				ended: null,

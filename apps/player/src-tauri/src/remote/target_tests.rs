@@ -1112,6 +1112,31 @@ async fn the_background_stops_advertising_and_listening_but_keeps_sessions() {
 }
 
 #[tokio::test]
+async fn a_load_while_cinette_is_away_is_refused_before_the_command_runs_out() {
+    let mut h = Harness::start(ControlMode::Always).await;
+    let mut phone = h.connect("Phone").await;
+    phone.connected().await;
+    let load = || Command::Load {
+        item_id: "m1".into(),
+        start_at: None,
+        source: None,
+    };
+    h.handle.set_open(false);
+    assert_eq!(phone.command(load()).await, Err(ErrorCode::Unsupported));
+    h.handle.set_open(true);
+    // The player gets this one, and no other.
+    let (_, bytes) = phone.controller.command(load()).unwrap();
+    phone.write(&bytes).await;
+    let token = h
+        .wait_for(|s| match s {
+            Seen::Apply(token, Command::Load { .. }) => Some(*token),
+            _ => None,
+        })
+        .await;
+    assert_eq!(token, 1);
+}
+
+#[tokio::test]
 async fn back_in_the_foreground_it_listens_and_advertises_on_the_new_port() {
     let mut h = Harness::start(ControlMode::Always).await;
     h.handle.background().await;

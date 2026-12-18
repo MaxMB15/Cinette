@@ -256,14 +256,41 @@ pub extern "system" fn Java_app_cinette_mpv_MpvNative_surfaceChanged<'local>(
     surface_changed(&mut state, resized, global, width, height);
 }
 
+/// What wants to know when the app leaves the screen.
+static STOP_WATCHER: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+/// Calls `watcher` on the UI thread each time the app leaves the screen, as
+/// Android's onStop says. It must not block. Only the first one set is called.
+pub fn watch_stop(watcher: impl Fn() + Send + Sync + 'static) {
+    let _ = STOP_WATCHER.set(Box::new(watcher));
+}
+
+/// `MpvNative.stopped()` in the Kotlin plugin, called on the UI thread when
+/// the app leaves the screen. Pauses whatever plays, then tells the watcher.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_cinette_mpv_MpvNative_stopped<'local>(
+    _env: jni::EnvUnowned<'local>,
+    _class: jni::objects::JClass<'local>,
+) {
+    pause_playing();
+    if let Some(watcher) = STOP_WATCHER.get() {
+        watcher();
+    }
+}
+
 /// `MpvNative.pause()` in the Kotlin plugin, called on the UI thread when
-/// the app stops or the HDMI output goes. Pauses whatever plays, if
-/// anything does, through the surface callback's own client.
+/// the HDMI output goes.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_cinette_mpv_MpvNative_pause<'local>(
     _env: jni::EnvUnowned<'local>,
     _class: jni::objects::JClass<'local>,
 ) {
+    pause_playing();
+}
+
+/// Pauses whatever plays, if anything does, through the surface callback's
+/// own client.
+fn pause_playing() {
     let state = lock_or_recover(&SURFACE);
     if let Some(client) = &state.client
         && let Err(e) = client.set_property("pause", true)

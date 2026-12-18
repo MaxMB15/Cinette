@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { makeChannel } from "@/test/channel-fixtures";
 import { deferred } from "@/test/deferred";
 import { fakeDestination, playbackCapabilities, playbackState } from "@/test/destination-fixtures";
 import type { PlaybackStatus } from "./destination";
-import { findSameItem, playThere, takePlaying, type Taker } from "./hand-off";
+import {
+	findOwn,
+	findSameItem,
+	LET_GO_WITHIN_MS,
+	playHere,
+	playThere,
+	takePlaying,
+	type Taker,
+} from "./hand-off";
+import { setMountedPlayer } from "./remote-target";
 import { mpvGetState, mpvStop } from "./tauri";
 import type { Channel, MpvPlayerState } from "./types";
 
@@ -227,5 +236,115 @@ describe("playThere", () => {
 		expect(await playThere({ channel: movie, at: 0 }, mac)).toBe(
 			"Couldn't play The Matrix. Living room Mac couldn't do that."
 		);
+	});
+});
+
+describe("findOwn", () => {
+	const there = makeChannel({ id: "abc", name: "the matrix", contentType: "movie" });
+
+	it("gives this device's copy of the other one's item, or nothing", async () => {
+		const episodesOf = vi.fn(() => Promise.resolve([]));
+		const own = (channels: Channel[]) => ({
+			channels: () => Promise.resolve(channels),
+			episodesOf,
+		});
+		expect(await findOwn(there, own([makeChannel(), movie]))).toEqual({ channel: movie });
+		expect(await findOwn(there, own([makeChannel()]))).toBeNull();
+		expect(episodesOf).not.toHaveBeenCalled();
+	});
+
+	it("gives an Xtream episode with its series, for the player's list", async () => {
+		const episode = (id: string, number: number) =>
+			makeChannel({
+				id,
+				name: `Part ${number}`,
+				contentType: "series",
+				seriesTitle: "The Wire",
+				season: 1,
+				episode: number,
+			});
+		const series = makeChannel({
+			id: "s1",
+			name: "The Wire",
+			contentType: "series",
+			url: "xtream://series/s1",
+		});
+		const episodes = [episode("e1", 1), episode("e2", 2)];
+		const own = {
+			channels: () => Promise.resolve([series]),
+			episodesOf: () => Promise.resolve(episodes),
+		};
+		expect(await findOwn(episode("t2", 2), own)).toEqual({ channel: episodes[1], episodes });
+	});
+});
+
+describe("playHere", () => {
+	const player = fakeDestination("local", "This device");
+	const tv = fakeDestination("cinette", "Den TV");
+	const leave = vi.fn();
+	const openPlayer = vi.fn();
+
+	beforeEach(() => {
+		for (const fn of [player.load, tv.stop, leave, openPlayer]) fn.mockReset();
+		player.load.mockResolvedValue();
+		tv.stop.mockResolvedValue();
+	});
+
+	afterEach(() => {
+		setMountedPlayer(null);
+		vi.useRealTimers();
+	});
+
+	it("plays it on the open player once the other device let it go and the session ended", async () => {
+		setMountedPlayer(player);
+		const stopped = deferred();
+		tv.stop.mockReturnValue(stopped.promise);
+		const episodes = [movie];
+		const playing = playHere({ channel: movie, episodes }, 67, tv, leave, openPlayer);
+		await Promise.resolve();
+		expect(leave).not.toHaveBeenCalled();
+		stopped.resolve();
+		await playing;
+		expect(leave).toHaveBeenCalledOnce();
+		expect(leave.mock.invocationCallOrder[0]).toBeLessThan(
+			player.load.mock.invocationCallOrder[0]
+		);
+		expect(player.load).toHaveBeenCalledExactlyOnceWith(
+			{ kind: "local", channel: movie, episodes },
+			{ startAt: 67 }
+		);
+		expect(openPlayer).not.toHaveBeenCalled();
+	});
+
+	it("opens the player page where none is open, and starts a live channel live", async () => {
+		openPlayer.mockImplementation(() => setMountedPlayer(player));
+		await playHere({ channel: movie }, 0, tv, leave, openPlayer);
+		expect(openPlayer).toHaveBeenCalledOnce();
+		expect(player.load).toHaveBeenCalledExactlyOnceWith(
+			{ kind: "local", channel: movie, episodes: undefined },
+			{ startAt: undefined }
+		);
+	});
+
+	it("goes on when the other device can't stop it, and when the load fails", async () => {
+		setMountedPlayer(player);
+		tv.stop.mockRejectedValue("link_not_connected");
+		player.load.mockRejectedValue(new Error("the player says why"));
+		await playHere({ channel: movie }, 67, tv, leave, openPlayer);
+		expect(leave).toHaveBeenCalledOnce();
+		expect(player.load).toHaveBeenCalledOnce();
+	});
+
+	it("doesn't wait for a device that its system stopped from running", async () => {
+		vi.useFakeTimers();
+		setMountedPlayer(player);
+		tv.stop.mockReturnValue(new Promise(() => {}));
+		const playing = playHere({ channel: movie }, 67, tv, leave, openPlayer);
+		await vi.advanceTimersByTimeAsync(LET_GO_WITHIN_MS - 1);
+		expect(leave).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1);
+		await playing;
+		expect(leave).toHaveBeenCalledOnce();
+		expect(player.load).toHaveBeenCalledOnce();
 	});
 });

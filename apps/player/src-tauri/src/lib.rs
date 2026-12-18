@@ -440,6 +440,15 @@ pub fn run() {
                     crate::remote::set_foreground(&handle, state)
                 });
             }
+            // Tauri has no event for Android's onStop, which says the app left
+            // the screen, so the mpv plugin, which pauses then, passes it on.
+            #[cfg(target_os = "android")]
+            {
+                let handle = app.handle().clone();
+                tauri_plugin_mpv::watch_stop(move || {
+                    crate::remote::set_foreground(&handle, crate::remote::Lifecycle::Background)
+                });
+            }
             #[cfg(all(remote, not(target_os = "android")))]
             let _ = remote_started;
 
@@ -506,7 +515,7 @@ pub fn run() {
             if let tauri::RunEvent::WindowEvent { event, .. } = &event {
                 match event {
                     tauri::WindowEvent::Suspended => {
-                        crate::remote::set_foreground(app, crate::remote::Lifecycle::Background)
+                        crate::remote::set_foreground(app, crate::remote::Lifecycle::Covered)
                     }
                     tauri::WindowEvent::Resumed => {
                         crate::remote::set_foreground(app, crate::remote::Lifecycle::Foreground)

@@ -49,6 +49,7 @@ const link = (code: string | null = "123456"): Link => ({
 	phase: { phase: "connected" },
 	code,
 	features: ["history"],
+	away: false,
 	destination: createCinetteDestination("tv1", "Living Room", () => Promise.resolve(1)),
 });
 

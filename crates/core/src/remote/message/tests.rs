@@ -319,6 +319,7 @@ fn known_types_match_the_message_enum() {
         Message::Renamed {
             name: String::new(),
         },
+        Message::AppOpen { open: true },
         Message::LibraryChanged {
             change: crate::remote::library::LibraryChange::History,
         },
@@ -430,6 +431,28 @@ fn a_rename_and_its_feature_on_the_wire() {
         serde_json::from_value::<Feature>(json!("rename")).unwrap(),
         Feature::Rename
     );
+}
+
+#[test]
+fn whether_the_app_is_open_and_its_feature_on_the_wire() {
+    assert_eq!(
+        decode(&bytes(json!({"v": 1, "type": "appOpen", "open": false}))),
+        Ok(Message::AppOpen { open: false })
+    );
+    assert_eq!(serde_json::to_value(Feature::AppOpen).unwrap(), "appOpen");
+    assert_eq!(
+        serde_json::from_value::<Feature>(json!("appOpen")).unwrap(),
+        Feature::AppOpen
+    );
+}
+
+#[test]
+fn only_iphones_and_ipads_play_in_the_background() {
+    let plays: Vec<DeviceType> = DeviceType::ALL
+        .into_iter()
+        .filter(|t| t.plays_in_background())
+        .collect();
+    assert_eq!(plays, [DeviceType::Iphone, DeviceType::Ipad]);
 }
 
 #[test]

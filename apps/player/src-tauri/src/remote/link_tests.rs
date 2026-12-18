@@ -288,6 +288,9 @@ struct Seen {
     states: Vec<VersionedState>,
     transfers: Vec<ControllerEvent>,
     names: Vec<String>,
+    /// Whether Cinette was on the other device's screen, and how many phases
+    /// had come when the link said so.
+    opens: Vec<(bool, usize)>,
     /// How much of a library answer had come, and of how much.
     progress: Vec<(u64, Option<u64>)>,
 }
@@ -315,6 +318,13 @@ impl LinkHost for Recorder {
     }
     fn renamed(&self, _: u64, _: &DeviceId, name: &str) {
         self.seen.lock().unwrap().names.push(name.to_owned());
+        let _ = self.tx.send(());
+    }
+    fn app_open(&self, _: u64, _: &DeviceId, open: bool) {
+        let mut seen = self.seen.lock().unwrap();
+        let phases = seen.phases.len();
+        seen.opens.push((open, phases));
+        drop(seen);
         let _ = self.tx.send(());
     }
     fn library_progress(&self, _: u64, _: &DeviceId, received: u64, total: Option<u64>) {
@@ -425,6 +435,7 @@ fn link_clocked(
             Feature::Catalog,
             Feature::Providers,
             Feature::Rename,
+            Feature::AppOpen,
         ],
     };
     let handle = super::start(
@@ -1742,4 +1753,26 @@ async fn a_target_renamed_while_the_link_was_down_shows_its_name_on_the_resume()
     proxy.reopen();
     link.until_connected_again().await;
     assert_eq!(link.recorder.seen.lock().unwrap().names, ["Den"]);
+}
+
+#[tokio::test]
+async fn a_link_says_when_cinette_leaves_the_targets_screen_and_after_a_resume() {
+    let t = target(ControlMode::Always).await;
+    let proxy = Proxy::new(t.port).await;
+    let mut link = link_to(&t, proxy.port, GRACE);
+    link.until_phase(Phase::Connected).await;
+    let opens = |link: &Link| link.recorder.seen.lock().unwrap().opens.clone();
+    assert!(opens(&link).is_empty(), "a session starts with it open");
+    t.handle.set_open(false);
+    let heard = link.phases().len();
+    link.until(|l| !opens(l).is_empty()).await;
+    assert_eq!(opens(&link), [(false, heard)]);
+
+    // It's still away after a resume, which says so once it's connected.
+    proxy.cut(true);
+    link.until_phase(Phase::Reconnecting { attempt: 1 }).await;
+    proxy.reopen();
+    link.until_connected_again().await;
+    link.until(|l| opens(l).len() == 2).await;
+    assert_eq!(opens(&link)[1], (false, link.phases().len()));
 }

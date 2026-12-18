@@ -89,6 +89,8 @@ pub enum Event {
     Transfer(ControllerEvent),
     /// The target's name changed. [`Controller::peer`] has it too.
     Renamed(String),
+    /// Whether Cinette is on the target's screen: see [`Message::AppOpen`].
+    AppOpen(bool),
     /// The target's library changed: see [`Message::LibraryChanged`].
     LibraryChanged(LibraryChange),
     /// The connection ended. Close the socket. [`CloseReason::Timeout`]
@@ -326,6 +328,7 @@ impl Controller {
                         return closed(out, reason);
                     }
                     Some(Message::Renamed { name }) => take_rename(&mut peer, &name, &mut out),
+                    Some(Message::AppOpen { open }) => out.events.push(Event::AppOpen(open)),
                     Some(Message::LibraryChanged { change }) => {
                         out.events.push(Event::LibraryChanged(change))
                     }

@@ -152,6 +152,9 @@ pub trait LinkHost: Send + Sync + 'static {
     fn transfer(&self, _link: u64, _device: &DeviceId, _event: &ControllerEvent) {}
     /// The other device has a new name.
     fn renamed(&self, _link: u64, _device: &DeviceId, _name: &str) {}
+    /// Cinette left the other device's screen, or is back on it. A session
+    /// starts with it open, after a resume too.
+    fn app_open(&self, _link: u64, _device: &DeviceId, _open: bool) {}
     /// Part of the other device's library changed.
     fn library_changed(&self, _link: u64, _change: LibraryChange) {}
     /// A piece came of the answer to a library call still waiting, one
@@ -828,6 +831,7 @@ async fn connection(
                         }
                         Event::Transfer(event) => host.transfer(link, device, &event),
                         Event::Renamed(name) => show_name(host, link, device, shown, &name),
+                        Event::AppOpen(open) => host.app_open(link, device, open),
                         Event::LibraryChanged(change) => host.library_changed(link, change),
                         Event::Closed(reason) if !verified => {
                             // Another device is at this address, which it

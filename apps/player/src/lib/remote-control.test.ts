@@ -88,7 +88,7 @@ describe("createRemoteControl", () => {
 		expect(rc.getState().devices).toStrictEqual([tv, den]);
 		expect(changes).toHaveBeenCalledTimes(2);
 		stop();
-		expect(stops).toHaveLength(5);
+		expect(stops).toHaveLength(6);
 		for (const s of stops) expect(s).toHaveBeenCalledTimes(1);
 	});
 
@@ -240,6 +240,38 @@ describe("createRemoteControl", () => {
 		// It's the name the ended notice gives too.
 		emit("remote://controller", { deviceId: "tv1", link: id, phase: "closed", reason: "lost" });
 		expect(rc.getState().ended).toStrictEqual({ name: "Kitchen", reason: "lost" });
+	});
+
+	it("follows Cinette leaving the device's screen and coming back", async () => {
+		const { b, emit } = backend();
+		const rc = createRemoteControl(b);
+		await rc.start();
+		// With no link, there's nothing to say it about.
+		emit("remote://app-open", { deviceId: "tv1", link: 1, open: false });
+		expect(rc.getState().link).toBeNull();
+		await rc.connect(tv);
+		const { id } = rc.getState().link!;
+		const phase = (next: object) =>
+			emit("remote://controller", { deviceId: "tv1", link: id, ...next });
+		const away = () => rc.getState().link!.away;
+		expect(away()).toBe(false);
+		phase({ phase: "connected" });
+		// Another device, and an earlier link to this one, change nothing.
+		emit("remote://app-open", { deviceId: "den1", link: id, open: false });
+		emit("remote://app-open", { deviceId: "tv1", link: id - 1, open: false });
+		expect(away()).toBe(false);
+		emit("remote://app-open", { deviceId: "tv1", link: id, open: false });
+		expect(away()).toBe(true);
+		expect(rc.getState().link!.phase).toStrictEqual({ phase: "connected" });
+		emit("remote://app-open", { deviceId: "tv1", link: id, open: true });
+		expect(away()).toBe(false);
+
+		// A session that drops and comes back starts with it open.
+		emit("remote://app-open", { deviceId: "tv1", link: id, open: false });
+		phase({ phase: "reconnecting", attempt: 1 });
+		expect(away()).toBe(false);
+		phase({ phase: "connected" });
+		expect(away()).toBe(false);
 	});
 
 	it("drops the link and says why when it ends", async () => {

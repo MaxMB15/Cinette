@@ -35,7 +35,7 @@ struct Running {
     kept: Arc<Mutex<Vec<bool>>>,
 }
 
-const EVENTS: [&str; 17] = [
+const EVENTS: [&str; 18] = [
     "remote://save-progress",
     "remote://library-changed",
     "remote://history-imported",
@@ -50,6 +50,7 @@ const EVENTS: [&str; 17] = [
     "remote://transfer-target",
     "remote://providers-added",
     "remote://renamed",
+    "remote://app-open",
     "remote://blocked",
     "remote://library-progress",
     "remote://link-library-changed",
@@ -1104,6 +1105,32 @@ async fn a_new_name_reaches_an_open_session_both_ways() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn leaving_the_tvs_screen_and_coming_back_reach_the_controllers_webview() {
+    let (mut mac, tv) = pair("always").await;
+    let tv_id = tv.device_id().to_string();
+    mac.event("remote://devices").await;
+    mac.invoke("remote_connect", json!({ "deviceId": tv_id, "link": 1 }))
+        .unwrap();
+    phase(&mut mac, "connected").await;
+
+    let handle = tv.app.handle();
+    // A panel over part of Cinette isn't leaving it.
+    set_foreground(&handle, Lifecycle::Covered);
+    set_foreground(&handle, Lifecycle::Background);
+    assert_eq!(
+        mac.event("remote://app-open").await,
+        json!({ "deviceId": tv_id, "link": 1, "open": false })
+    );
+    // Nor is one that Android reports late coming back.
+    set_foreground(&handle, Lifecycle::Covered);
+    rename(&tv, "always", "Den");
+    mac.event("remote://renamed").await;
+    assert!(mac.unclaimed.iter().all(|(name, _)| name != "remote://app-open"));
+    set_foreground(&handle, Lifecycle::Foreground);
+    assert_eq!(mac.event("remote://app-open").await["open"], json!(true));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_change_to_the_controlled_devices_library_reaches_the_webview() {
     let (mut mac, tv) = pair("always").await;
     let tv_id = tv.device_id().to_string();
@@ -1701,9 +1728,11 @@ async fn only_the_last_word_on_the_foreground_counts() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_app_going_to_the_background_reaches_the_service() {
-    let running = Running::start(|_| {}).await;
-    set_foreground(&running.app.handle(), Lifecycle::Background);
-    until_refused(running.port).await;
+    for state in [Lifecycle::Background, Lifecycle::Covered] {
+        let running = Running::start(|_| {}).await;
+        set_foreground(&running.app.handle(), state);
+        until_refused(running.port).await;
+    }
 }
 
 #[test]

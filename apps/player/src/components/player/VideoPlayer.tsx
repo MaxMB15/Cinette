@@ -26,6 +26,8 @@ import { airplayConvertWarning, airplaySeekMessage, airplayKey } from "@/lib/air
 import { AirPlayButton } from "@/components/player/AirPlayButton";
 import { CastButton } from "@/components/player/CastButton";
 import { DestinationView } from "@/components/player/DestinationView";
+import { RemoteAway, useAway } from "@/components/remote/RemoteAway";
+import { LEAVE_FAILED } from "@/components/remote/RemoteControls";
 import { castControlMessage, showsCastButton } from "@/lib/cast";
 import { convertWarning, tvFailureMessage } from "@/lib/device-picker";
 import { Dialog } from "@/components/ui/dialog";
@@ -725,7 +727,7 @@ export const PlayerView = () => {
 	const playback = useLocalPlayback({ ...mpv, play }, activeChannel, loadFromDestination);
 	// The receiver the player's controls drive instead of mpv, while one plays.
 	// Another Cinette device this one controls, where it can control others.
-	const { link } = useRemoteControl();
+	const { link, leave } = useRemoteControl();
 	const linked = link?.phase.phase === "connected" || link?.phase.phase === "reconnecting";
 	const remoteLink = controlsOthers() && linked ? link : null;
 	const tv: PlaybackDestination | null =
@@ -738,6 +740,7 @@ export const PlayerView = () => {
 		const failure = tv && controlFailure(tv, tvName!, error, seeking);
 		if (failure) setNotice(failure);
 	};
+	const remoteAway = useAway(remoteLink);
 	const tvRef = useLatestRef(tv);
 	const tvState = useDestinationState(tv);
 	// A TV follows each change to the subtitle picked. The page opening isn't
@@ -2076,6 +2079,12 @@ export const PlayerView = () => {
 				await cast.stop().catch(() => {});
 				handleStop();
 			}}
+		/>
+	) : remoteLink && remoteAway ? (
+		<RemoteAway
+			link={remoteLink}
+			className="absolute inset-0 z-30"
+			onLeave={() => void leave().catch(() => deviceNotice(LEAVE_FAILED))}
 		/>
 	) : remoteLink ? (
 		<DestinationView

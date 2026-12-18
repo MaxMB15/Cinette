@@ -3,7 +3,9 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
+import type { PlaybackStatus } from "@/lib/destination";
 import type { Link } from "@/lib/remote-control";
+import { fakeDestination, playbackState } from "@/test/destination-fixtures";
 
 const control = vi.hoisted(() => ({
 	link: null as Link | null,
@@ -23,6 +25,14 @@ vi.mock("@/components/remote/RemoteLibrary", () => ({
 	RemoteLibrary: ({ link, onLeave }: { link: Link; onLeave: () => void }) => (
 		<button type="button" onClick={onLeave}>
 			{link.name}'s library
+		</button>
+	),
+}));
+vi.mock("@/components/remote/RemoteAway", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./RemoteAway")>()),
+	RemoteAway: ({ link, onLeave }: { link: Link; onLeave: () => void }) => (
+		<button type="button" onClick={onLeave}>
+			{link.name} without Cinette
 		</button>
 	),
 }));
@@ -71,6 +81,40 @@ describe("ChannelsPage", () => {
 		render(<ChannelsPage />);
 		expect(screen.getByText("Living Room's library")).toBeInTheDocument();
 		expect(screen.queryByText(UPDATE)).not.toBeInTheDocument();
+	});
+
+	/** A link to a device Cinette isn't open on, with its player at `status`. */
+	const awayLink = (status: PlaybackStatus, features: string[]) => ({
+		...link({ phase: "connected" }, features),
+		away: true,
+		destination: fakeDestination(
+			"cinette",
+			"Living Room",
+			playbackState({ status })
+		) as unknown as Link["destination"],
+	});
+
+	it("says when Cinette isn't open there in place of its library, while nothing plays", () => {
+		// An older device that doesn't send its library too.
+		for (const features of [["library"], []]) {
+			control.link = awayLink("paused", features);
+			const { unmount } = render(<ChannelsPage />);
+			expect(screen.getByText("Living Room without Cinette")).toBeInTheDocument();
+			expect(screen.queryByText("Living Room's library")).toBeNull();
+			expect(screen.queryByText(UPDATE)).toBeNull();
+			unmount();
+		}
+		control.link = awayLink("playing", ["library"]);
+		render(<ChannelsPage />);
+		expect(screen.getByText("Living Room's library")).toBeInTheDocument();
+	});
+
+	it("disconnects from a device Cinette isn't open on", () => {
+		control.leave.mockReset().mockResolvedValueOnce();
+		control.link = awayLink("paused", ["library"]);
+		render(<ChannelsPage />);
+		fireEvent.click(screen.getByText("Living Room without Cinette"));
+		expect(control.leave).toHaveBeenCalledOnce();
 	});
 
 	it("shows a TV's own screens, since a TV can't control others", () => {

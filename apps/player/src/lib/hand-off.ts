@@ -6,6 +6,7 @@ import { remoteControlMessage } from "./cinette-destination";
 import { resumePoint, type PlaybackDestination, type PlaybackStatus } from "./destination";
 import { isSameEpisode } from "./episodes";
 import { remotePlaybackItem } from "./library";
+import { getMountedPlayer, waitForMountedPlayer } from "./remote-target";
 import { mpvGetState, mpvStop } from "./tauri";
 import type { Channel } from "./types";
 
@@ -78,13 +79,17 @@ export const findSameItem = async (
 	);
 };
 
-/** The device that takes over what played here. */
-export interface Taker {
-	name: string;
-	/** Its whole library. */
+/** A library to find an item in. */
+interface Items {
+	/** Everything in it. */
 	channels: () => Promise<Channel[]>;
 	/** The episodes of its Xtream series `seriesId`. */
 	episodesOf: (seriesId: string) => Promise<Channel[]>;
+}
+
+/** The device that takes over what played here. */
+export interface Taker extends Items {
+	name: string;
 	destination: Pick<PlaybackDestination, "load">;
 }
 
@@ -102,4 +107,49 @@ export const playThere = async ({ channel, at }: Playing, taker: Taker): Promise
 			() => null,
 			(e: unknown) => `Couldn't play ${channel.name}. ${remoteControlMessage(taker.name, e)}`
 		);
+};
+
+/** An item of this device's library, with its Xtream series' episodes, for
+ *  the player's list. */
+export interface Own {
+	channel: Channel;
+	episodes?: Channel[];
+}
+
+/** The item in this device's library that is the same as `channel` from the
+ *  device it controls, or null where it has none to play. */
+export const findOwn = async (channel: Channel, own: Items): Promise<Own | null> => {
+	let episodes: Channel[] | undefined;
+	const found = await findSameItem(channel, await own.channels(), async (seriesId) => {
+		episodes = await own.episodesOf(seriesId);
+		return episodes;
+	});
+	return found && { channel: found, episodes };
+};
+
+/** How long the other device has to let go of what it plays. One that its
+ *  system stopped from running never answers. */
+export const LET_GO_WITHIN_MS = 3_000;
+
+/**
+ * Plays `own` here from `at` seconds, in place of the device `there`, whose
+ * session `leave` ends. That device stops it first, since many accounts allow
+ * one connection at a time. `openPlayer` opens the player page when it isn't.
+ */
+export const playHere = async (
+	{ channel, episodes }: Own,
+	at: number,
+	there: Pick<PlaybackDestination, "stop">,
+	leave: () => void,
+	openPlayer: () => void
+): Promise<void> => {
+	const late = new Promise((resolve) => setTimeout(resolve, LET_GO_WITHIN_MS));
+	await Promise.race([there.stop().catch(() => {}), late]);
+	leave();
+	if (!getMountedPlayer()) openPlayer();
+	const player = await waitForMountedPlayer();
+	// The player says why it couldn't.
+	await player
+		.load({ kind: "local", channel, episodes }, { startAt: at > 0 ? at : undefined })
+		.catch(() => {});
 };

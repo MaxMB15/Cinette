@@ -163,6 +163,7 @@ enum Input {
     #[cfg_attr(not(mobile), allow(dead_code))]
     Background(oneshot::Sender<()>),
     Foreground(TcpListener),
+    AppOpen(bool),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -254,6 +255,12 @@ impl TargetHandle {
         self.port.store(listener.local_addr()?.port(), Ordering::Relaxed);
         self.send(Input::Foreground(listener));
         Ok(())
+    }
+
+    /// Tells the controllers in a session whether Cinette is on this
+    /// device's screen.
+    pub fn set_open(&self, open: bool) {
+        self.send(Input::AppOpen(open));
     }
 
     /// Closes every connection with `shutdown`, stops advertising, and
@@ -655,6 +662,7 @@ impl Task {
                 self.accept = Some(spawn_accept(listener, self.inbox.clone()));
                 vec![Action::Advertise(self.target.discovery_record())]
             }
+            Input::AppOpen(open) => self.target.set_open(open),
             Input::Shutdown(_) => unreachable!("run handles Shutdown"),
         };
         self.carry_out(actions);

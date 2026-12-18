@@ -133,6 +133,7 @@ const link = (phase: Link["phase"], code: string | null = null, features: string
 		phase,
 		code,
 		features,
+		away: false,
 		destination,
 	};
 };
@@ -688,6 +689,69 @@ describe("RemoteBar", () => {
 		control.state = { ...control.state, link: { ...link({ phase: "connected" }), id: 4 } };
 		rerender(<RemoteBar />);
 		expect(screen.queryByRole("menu")).toBeNull();
+	});
+
+	/** The bar on `path` for a device Cinette isn't open on, whose player is
+	 *  at `status`. */
+	const renderAway = (status: RemoteSnapshot["status"], path: string) => {
+		const l = { ...link({ phase: "connected" }, null, ["history", "providers"]), away: true };
+		l.destination.receive({ epoch: "e", version: 1, state: { ...snapshot, status } }, 0);
+		control.state = { ...control.state, link: l };
+		return render(
+			<MemoryRouter initialEntries={[path]}>
+				<RemoteBar />
+			</MemoryRouter>
+		);
+	};
+
+	it.each(["/", "/player"])(
+		"has only the name and that Cinette isn't open there over the page that says so, at %s",
+		(path) => {
+			renderAway("paused", path);
+			const bar = screen.getByRole("region", { name: "Remote control" });
+			expect(bar.textContent).toBe("Living RoomCinette isn't open there");
+			expect(within(bar).getByTitle("Living Room")).toHaveClass("font-semibold");
+			// The page has its own Disconnect.
+			expect(within(bar).queryByRole("button")).toBeNull();
+		}
+	);
+
+	it("keeps the way back on a page without one while Cinette isn't open there", () => {
+		renderAway("paused", "/settings");
+		const bar = screen.getByRole("region", { name: "Remote control" });
+		expect(bar).toHaveTextContent("Living RoomCinette isn't open there");
+		// No one's there to allow a transfer, and nothing plays to control.
+		expect(
+			within(bar)
+				.getAllByRole("button")
+				.map((b) => b.textContent)
+		).toStrictEqual(["Return to independent playback", ""]);
+		fireEvent.click(screen.getByRole("button", { name: "Return to independent playback" }));
+		expect(control.leave).toHaveBeenCalledOnce();
+	});
+
+	it.each(["opening", "playing", "buffering"] as const)(
+		"keeps the controls for what still plays there, at %s",
+		(status) => {
+			renderAway(status, "/");
+			const bar = screen.getByRole("region", { name: "Remote control" });
+			expect(bar).toHaveTextContent(
+				"Playing on Living RoomCinette isn't open thereNews at Ten"
+			);
+			expect(within(bar).getByTitle("Living Room")).toHaveClass("text-xs");
+			expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+			expect(
+				screen.getByRole("button", { name: "Return to independent playback" })
+			).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Transfer history" })).toBeNull();
+		}
+	);
+
+	it("says nothing about Cinette there while it's open", () => {
+		const l = link({ phase: "connected" });
+		control.state = { ...control.state, link: l };
+		render(<RemoteBar />, { wrapper: MemoryRouter });
+		expect(screen.queryByText("Cinette isn't open there")).toBeNull();
 	});
 
 	it("opens the player from what plays there", () => {

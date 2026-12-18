@@ -125,7 +125,9 @@ macOS code, with the device key in the Keychain, and starts it only once the use
 opened Devices or Settings, so the local network prompt comes then. `remote_open`
 starts it then, and anywhere a start at launch failed. On both, going to the
 background withdraws the record and closes the listener, and coming back listens and
-advertises again. Open sessions carry on. A TV is only controlled; a phone or tablet
+advertises again. Open sessions carry on. The controllers hear when Cinette left the
+screen and when it's back, so they can say so. An iPhone or iPad plays on meanwhile,
+and an Android device refuses to start anything. A TV is only controlled; a phone or tablet
 can also control. While a transfer is under way on iOS, `remote/running.rs` asks for a
 background task (about 30 seconds), so switching away doesn't stall it; Android keeps
 running for a while anyway.
