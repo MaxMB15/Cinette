@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -15,7 +14,7 @@ import { NoDownloadsProvider } from "@/hooks/useDownloads";
 import { LibraryProvider, type PlayState } from "@/hooks/useLibrary";
 import { deriveCategories } from "@/lib/channels";
 import { remotePlaybackItem, remoteSource, type Source } from "@/lib/library";
-import { placeToResume } from "@/lib/playback";
+import { placeToResume, resumePlace } from "@/lib/playback";
 import { REMOTE_KEEP_MS, channelsQuery, providersQuery, toggleFavoriteIn } from "@/lib/queries";
 import type { Link } from "@/lib/remote-control";
 import type { Channel, PlaybackPosition, Provider } from "@/lib/types";
@@ -199,20 +198,16 @@ export const RemoteLibrary = ({ link, onLeave }: { link: Link; onLeave: () => vo
 							<ChannelList />
 						</div>
 						{/* Over the details the pick came from, which are still open. */}
-						{resume &&
-							createPortal(
-								<ResumePrompt
-									title={resume.state.channelName}
-									position={resume.saved.positionSeconds}
-									duration={resume.saved.durationSeconds}
-									onResume={() =>
-										start(resume.state, resume.saved.positionSeconds)
-									}
-									onStartOver={() => start(resume.state)}
-									onCancel={() => setResume(null)}
-								/>,
-								document.body
-							)}
+						{resume && (
+							<ResumePrompt
+								title={resume.state.channelName}
+								poster={resume.state.channel.logoUrl}
+								{...resumePlace(resume.saved)}
+								onResume={() => start(resume.state, resume.saved.positionSeconds)}
+								onStartOver={() => start(resume.state)}
+								onCancel={() => setResume(null)}
+							/>
+						)}
 					</div>
 				</NoDownloadsProvider>
 			</ChannelsContext.Provider>

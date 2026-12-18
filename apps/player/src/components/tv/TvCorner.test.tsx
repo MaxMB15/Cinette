@@ -86,7 +86,7 @@ describe("TvCorner", () => {
 		render(withSessions([PHONE, TABLET], <TvCorner />));
 		fireEvent.click(screen.getByRole("button", { name: "Disconnect Den iPad" }));
 		expect(screen.getByRole("dialog", { name: "Disconnect Den iPad?" })).toBeInTheDocument();
-		expect(screen.getByText("It stops controlling this TV.")).toBeInTheDocument();
+		expect(screen.getByText(/it has to ask again/)).toBeInTheDocument();
 		expect(remoteDisconnect).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
 		expect(remoteDisconnect).toHaveBeenCalledExactlyOnceWith("s2");

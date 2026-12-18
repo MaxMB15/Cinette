@@ -6,7 +6,7 @@ import { ConnectionStatusOverlay } from "./ConnectionStatusOverlay";
 import { OpeningIndicator } from "./OpeningIndicator";
 import { SubtitlePicker } from "./SubtitlePicker";
 import { SubtitleOverlay } from "./SubtitleOverlay";
-import { ResumePrompt } from "./ResumePrompt";
+import { ResumePrompt, type ResumePromptProps } from "./ResumePrompt";
 import { ShortcutsOverlay } from "./ShortcutsOverlay";
 import { VideoTapLayer } from "./VideoTapLayer";
 import { SkipSegmentPrompt } from "./SkipSegmentPrompt";
@@ -78,6 +78,7 @@ import {
 	PROGRESS_SAVE_INTERVAL,
 	placeToResume,
 	progressFor,
+	resumePlace,
 	saveProgress,
 	type PlaybackProgress,
 	type Resumable,
@@ -237,10 +238,10 @@ const handOffToRust = (p: PlaybackProgress) => {
 	handOffProgress(key && url ? { key, url, pendingStart } : null).catch(() => {});
 };
 
-interface PendingResume {
-	title: string;
-	position: number;
-	duration: number;
+interface PendingResume extends Pick<
+	ResumePromptProps,
+	"title" | "poster" | "position" | "duration" | "stoppedAt"
+> {
 	/** "nav" = opened from outside the player; cancelling goes back. */
 	origin: "nav" | "player";
 	/** Something was playing (and got paused) when the prompt opened. */
@@ -795,8 +796,8 @@ export const PlayerView = () => {
 				if (wasPlaying) mpv.pause();
 				setPendingResume({
 					title: ch.name,
-					position: saved.positionSeconds,
-					duration: saved.durationSeconds,
+					poster: ch.logoUrl,
+					...resumePlace(saved),
 					origin,
 					wasPlaying,
 					start: (startAt) => {
@@ -1411,15 +1412,19 @@ export const PlayerView = () => {
 	const remoteFailed = (error: unknown) => reportFailure(error, false);
 	/** Starts `item` of the other device's library there with `start`, after
 	 *  asking where from when that device stopped partway through it. */
-	const startThere = async (item: Resumable, start: (startAt?: number) => void) => {
+	const startThere = async (
+		// A channel of that device's library, or an item of its catalog.
+		item: Resumable & { logoUrl?: string; logo?: string },
+		start: (startAt?: number) => void
+	) => {
 		const requestId = ++startRequestRef.current;
 		const saved = await placeToResume(item, remotePlaying.source);
 		if (requestId !== startRequestRef.current || !openRef.current) return;
 		if (!saved) return start();
 		setPendingResume({
 			title: item.name,
-			position: saved.positionSeconds,
-			duration: saved.durationSeconds,
+			poster: item.logoUrl ?? item.logo,
+			...resumePlace(saved),
 			// Stryker disable next-line StringLiteral: Only "nav" is ever checked, so any other origin means the same.
 			origin: "player",
 			wasPlaying: false,
@@ -2549,8 +2554,10 @@ export const PlayerView = () => {
 			{pendingResume && (
 				<ResumeDialog
 					title={pendingResume.title}
+					poster={pendingResume.poster}
 					position={pendingResume.position}
 					duration={pendingResume.duration}
+					stoppedAt={pendingResume.stoppedAt}
 					onResume={() => resolveResume("resume")}
 					onStartOver={() => resolveResume("restart")}
 					onCancel={() => resolveResume("cancel")}

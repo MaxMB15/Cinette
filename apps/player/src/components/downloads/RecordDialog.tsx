@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { DIALOG_MUTED } from "@/components/ui/dialog-card";
 import { Input } from "@/components/ui/input";
 import { useProviderIds } from "@/hooks/useChannels";
 import { useDownloads } from "@/hooks/useDownloads";
@@ -25,6 +26,7 @@ import {
 } from "@/lib/recordings";
 import { scheduleRecording, stopRecording } from "@/lib/tauri";
 import type { Channel, DownloadRecord, EpgProgram } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 /** What the user asked to record, or to stop. */
 export type RecordRequest =
@@ -55,7 +57,7 @@ const marginText = ({ before, after }: RecordingMargins): string => {
 };
 
 /** The inputs are small, to suit the dialog's small text. */
-const INPUT_CLASS = "h-8 px-2 py-1.5 text-xs";
+const INPUT_CLASS = "h-10 px-3 text-sm";
 
 /** The next whole 5 minutes after `unix`, a handy default start. */
 const nextFiveMinutes = (unix: number) => Math.ceil((unix + 1) / 300) * 300;
@@ -150,11 +152,11 @@ const ScheduleDialog = ({
 			onConfirm={() => void confirm()}
 			onCancel={onClose}
 		>
-			<div className="space-y-2 text-xs">
+			<div className="space-y-3 text-sm">
 				{request.type === "range" && (
 					<div className="space-y-2">
 						<label className="block">
-							<span className="block mb-1 text-muted-foreground">Start</span>
+							<span className={cn("block mb-1", DIALOG_MUTED)}>Start</span>
 							<Input
 								type="datetime-local"
 								value={start}
@@ -164,7 +166,7 @@ const ScheduleDialog = ({
 							/>
 						</label>
 						<label className="block">
-							<span className="block mb-1 text-muted-foreground">
+							<span className={cn("block mb-1", DIALOG_MUTED)}>
 								Length in minutes
 							</span>
 							<Input
@@ -185,7 +187,7 @@ const ScheduleDialog = ({
 					</p>
 				)}
 				{warning && <p className="text-amber-500">{warning}</p>}
-				<p className="text-muted-foreground">
+				<p className={DIALOG_MUTED}>
 					The app has to stay open, with the computer awake, until the recording ends. It
 					uses a stream of its own, so with a provider that allows one stream at a time,
 					watching while it records can stop one of them.
@@ -261,7 +263,7 @@ const StopRecordingPanel = ({
 			onConfirm={() => void confirm()}
 			onCancel={onClose}
 		>
-			{error && <p className="text-xs text-red-400">{error}</p>}
+			{error && <p className="text-sm text-red-400">{error}</p>}
 		</ConfirmDialog>
 	);
 };

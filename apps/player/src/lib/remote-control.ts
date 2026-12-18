@@ -28,6 +28,8 @@ export interface Link {
 	/** The device's type, as the protocol spells it, like `iphone`. */
 	deviceType: string;
 	phase: LinkPhase;
+	/** When the request it waits on runs out, as a `performance.now()` time. */
+	expiresAt?: number;
 	/** The verification code, once the handshake is done. */
 	code: string | null;
 	/** What the other device offers besides control, once the handshake is done. */
@@ -111,7 +113,9 @@ export const createRemoteControl = (backend: RemoteControlBackend): RemoteContro
 				},
 			});
 		} else {
-			set({ link: { ...link, phase } });
+			const expiresAt =
+				phase.phase === "pending" ? backend.now() + phase.expiresInMs : undefined;
+			set({ link: { ...link, phase, expiresAt } });
 		}
 	};
 

@@ -75,7 +75,7 @@ export const TvCorner = ({
 			{asked && (
 				<TvPrompt
 					title={`Disconnect ${asked.name}?`}
-					text="It stops controlling this TV."
+					text="What's playing here keeps playing, and it has to ask again to come back."
 					onClose={close}
 				>
 					<TvButton

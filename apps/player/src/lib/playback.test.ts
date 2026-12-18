@@ -8,6 +8,7 @@ import {
 	isFinished,
 	placeToResume,
 	progressFor,
+	resumePlace,
 	saveProgress,
 	shouldOfferResume,
 } from "./playback";
@@ -229,5 +230,18 @@ describe("saveProgress", () => {
 		await expect(saveProgress(at(600))).resolves.toBeUndefined();
 		await expect(saveProgress(at(5390))).resolves.toBeUndefined();
 		await expect(saveProgress(at(10))).resolves.toBeUndefined();
+	});
+});
+
+describe("resumePlace", () => {
+	it("gives a saved place as the prompts take it", () => {
+		expect(
+			resumePlace({
+				contentKey: "movie:dune",
+				positionSeconds: 90,
+				durationSeconds: 7200,
+				updatedAt: 5,
+			})
+		).toEqual({ position: 90, duration: 7200, stoppedAt: 5 });
 	});
 });

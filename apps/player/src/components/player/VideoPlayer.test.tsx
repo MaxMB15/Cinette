@@ -948,7 +948,8 @@ const tap = (clientX = 0) => {
 };
 
 /** The resume prompt, if it shows. */
-const resumePrompt = () => screen.queryByRole("dialog", { name: "Resume watching?" });
+const resumePrompt = () =>
+	screen.queryByRole("button", { name: /^Resume from/ })?.closest('[role="dialog"]') ?? null;
 
 /** The keyboard shortcut list, if it shows. */
 const shortcutList = () => screen.queryByRole("dialog", { name: "Keyboard shortcuts" });
@@ -1312,7 +1313,7 @@ describe("resuming", () => {
 	it("forgets the saved spot and plays from the beginning on start over", async () => {
 		remember(saved(MOVIE_KEY, 1800, 3600));
 		await openItem(lanternKeeper());
-		fireEvent.click(screen.getByRole("button", { name: "Start from the beginning" }));
+		fireEvent.click(screen.getByRole("button", { name: "Start over" }));
 		await flush();
 		expect(tauri.deletePlaybackPosition).toHaveBeenCalledWith(MOVIE_KEY);
 		expect(fakeMpv.actions.load).toHaveBeenCalledWith(MOVIE_URL, undefined);
@@ -4086,7 +4087,7 @@ describe("when the app's backend fails", () => {
 		fakeMpv.actions.reload.mockRejectedValue(down);
 		remember(saved(MOVIE_KEY, 1800, 3600));
 		await openItem(lanternKeeper());
-		fireEvent.click(screen.getByRole("button", { name: "Start from the beginning" }));
+		fireEvent.click(screen.getByRole("button", { name: "Start over" }));
 		await flush();
 		expect(tauri.deletePlaybackPosition).toHaveBeenCalledWith(MOVIE_KEY);
 		await setMpv({ state: paused(MOVIE_URL, 600, 3600), loadFailed: true });
@@ -6150,7 +6151,7 @@ describe("Google Cast", () => {
 		const send = vi.mocked(fakeCast.get().send);
 		expect(send).not.toHaveBeenCalled();
 		expect(screen.getByText(/needs this computer to stay on/)).toBeTruthy();
-		fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+		fireEvent.click(screen.getByRole("button", { name: "Play there" }));
 		await flush();
 		expect(send).toHaveBeenCalledTimes(1);
 		expect(send.mock.calls[0][2].startAt).toBeUndefined();
@@ -7186,7 +7187,7 @@ describe("another Cinette device", () => {
 			remember(saved("series:episode 1:s1e1", 600, 3600));
 			await press("n");
 			expect(resumePrompt()).toHaveTextContent("Episode 3");
-			expect(resumePrompt()).toHaveTextContent("Stopped at 1:16 of 1:00:00");
+			expect(resumePrompt()).toHaveTextContent("1:16");
 			expect(send).not.toHaveBeenCalled();
 			fireEvent.click(screen.getByRole("button", { name: "Resume from 1:16" }));
 			await flush();
@@ -7203,7 +7204,7 @@ describe("another Cinette device", () => {
 			const { send } = await playingEpisodeTwo();
 			stoppedThere("series:episode 3:s1e3", 76);
 			await press("n");
-			fireEvent.click(screen.getByRole("button", { name: "Start from the beginning" }));
+			fireEvent.click(screen.getByRole("button", { name: "Start over" }));
 			await flush();
 			expect(send.mock.calls).toStrictEqual([[{ action: "load", itemId: "e3" }]]);
 			expect(tauri.deletePlaybackPosition).not.toHaveBeenCalled();

@@ -5,6 +5,7 @@ import { describe, it, expect, vi } from "vitest";
 import { platform as osPlatform } from "@tauri-apps/plugin-os";
 import {
 	deviceTypeName,
+	deviceWord,
 	discoveryLimit,
 	LOCAL_NETWORK_DENIED,
 	LOCAL_NETWORK_DENIED_IOS,
@@ -15,6 +16,8 @@ import {
 	isTv,
 	MAX_NAME_BYTES,
 	secondsLeft,
+	thisDevice,
+	thisDeviceType,
 } from "./remote-devices";
 
 vi.mock("@tauri-apps/plugin-os", () => ({ platform: vi.fn() }));
@@ -81,6 +84,46 @@ describe("deviceTypeName", () => {
 	it("calls a type from a newer version a device", () => {
 		expect(deviceTypeName("other")).toBe("Device");
 		expect(deviceTypeName("toString")).toBe("Device");
+	});
+});
+
+describe("deviceWord", () => {
+	it.each([
+		["mac", "Mac"],
+		["linux-pc", "computer"],
+		["windows-pc", "computer"],
+		["iphone", "iPhone"],
+		["ipad", "iPad"],
+		["android-phone", "phone"],
+		["android-tablet", "tablet"],
+		["android-tv", "TV"],
+		["fire-tv", "TV"],
+		["toaster", "device"],
+	])("calls %s a %s", (type, word) => expect(deviceWord(type)).toBe(word));
+});
+
+describe("thisDevice", () => {
+	const screenOf = (width: number, height: number) =>
+		vi.spyOn(window, "screen", "get").mockReturnValue({ width, height } as Screen);
+
+	it.each([
+		["macos", 1512, "mac", "this Mac"],
+		["linux", 1920, "linux-pc", "this computer"],
+		["windows", 1920, "linux-pc", "this computer"],
+		["ios", 390, "iphone", "this iPhone"],
+		["ios", 744, "ipad", "this iPad"],
+		["android", 412, "android-phone", "this phone"],
+		["android", 800, "android-tablet", "this tablet"],
+	])("on %s with a screen %i wide is %s", (platform, width, type, words) => {
+		vi.mocked(osPlatform).mockReturnValue(platform as ReturnType<typeof osPlatform>);
+		const spy = screenOf(width, 2_000);
+		expect(thisDeviceType()).toBe(type);
+		expect(thisDevice()).toBe(words);
+		spy.mockRestore();
+	});
+
+	it("is a TV on a TV", () => {
+		expect(thisDeviceType("tv")).toBe("android-tv");
 	});
 });
 

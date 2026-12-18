@@ -3,7 +3,7 @@
 
 /** How remote control names devices and counts down a request. */
 
-import { getPlatform, isMobilePlatform } from "@/lib/platform";
+import { getPlatform, isMobilePlatform, readViewport, TABLET_MIN_WIDTH } from "@/lib/platform";
 import type { Platform } from "@/lib/types";
 
 const TYPE_NAMES = new Map([
@@ -47,6 +47,35 @@ export const localNetworkDenied = (platform: Platform): string =>
 /** A device type as the protocol spells it, like `fire-tv`, in words. */
 export const deviceTypeName = (deviceType: string): string =>
 	TYPE_NAMES.get(deviceType) ?? "Device";
+
+/** This device's type for the dialogs, as the protocol spells it. A TV has
+ *  no need to tell its make, and a Fire TV's icon is a TV's. */
+export const thisDeviceType = (platform: Platform = getPlatform()): string => {
+	const tablet = readViewport().screenShortSide >= TABLET_MIN_WIDTH;
+	switch (platform) {
+		case "macos":
+			return "mac";
+		case "tv":
+			return "android-tv";
+		case "ios":
+			return tablet ? "ipad" : "iphone";
+		case "android":
+			return tablet ? "android-tablet" : "android-phone";
+		default:
+			return "linux-pc";
+	}
+};
+
+/** A short word for a device type, as in "the TV" or "your Mac". */
+export const deviceWord = (deviceType: string): string => {
+	if (isTv(deviceType)) return "TV";
+	if (deviceType.endsWith("-pc")) return "computer";
+	if (deviceType.startsWith("android-")) return deviceType.slice("android-".length);
+	return TYPE_NAMES.get(deviceType) ?? "device";
+};
+
+/** This device in words, as in "this iPhone". */
+export const thisDevice = (): string => `this ${deviceWord(thisDeviceType())}`;
 
 /** Whether a device of this type is a TV, which the picker lists first. */
 export const isTv = (deviceType: string): boolean =>

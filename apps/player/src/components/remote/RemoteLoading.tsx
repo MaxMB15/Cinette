@@ -3,12 +3,12 @@
 
 import { useId, useState } from "react";
 import { Check, Circle, LoaderCircle } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { DeviceIcon } from "@/components/remote/DevicePicker";
-import { TOUCH } from "@/components/remote/RemoteControls";
+import { DeviceLink } from "@/components/remote/device-parts";
+import { DIALOG_MUTED, DialogButton } from "@/components/ui/dialog-card";
 import { useTauriEvent } from "@/hooks/useRemoteTarget";
 import { downloadPercent } from "@/lib/download-progress";
 import type { Link } from "@/lib/remote-control";
+import { thisDeviceType } from "@/lib/remote-devices";
 import {
 	LOAD_STEPS,
 	loadStep,
@@ -49,15 +49,19 @@ export const RemoteLoading = ({ link, onLeave }: { link: Link; onLeave: () => vo
 			<section
 				aria-labelledby={titleId}
 				aria-busy
-				className="flex w-full max-w-xs flex-col gap-5 rounded-lg border border-border bg-card p-5"
+				className="flex w-full max-w-md flex-col gap-6 rounded-[1.25rem] border border-border bg-card p-6"
 			>
-				<div className="flex items-center gap-3">
-					<span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-						<DeviceIcon deviceType={link.deviceType} className="h-5 w-5" />
-					</span>
-					<h2 id={titleId} className="min-w-0 break-words text-base font-semibold">
-						<bdi>{link.name}</bdi>
+				<DeviceLink from={thisDeviceType()} to={link.deviceType} />
+				<div className="space-y-1.5">
+					<h2
+						id={titleId}
+						className="text-xl font-semibold tracking-tight text-balance wrap-break-word"
+					>
+						Opening <bdi>{link.name}</bdi>
 					</h2>
+					<p className={cn("text-sm", DIALOG_MUTED)}>
+						You'll see its channels here, and what you pick plays there.
+					</p>
 				</div>
 				<ol className="flex flex-col gap-3">
 					{LOAD_STEPS.map((step) => {
@@ -69,7 +73,7 @@ export const RemoteLoading = ({ link, onLeave }: { link: Link; onLeave: () => vo
 								aria-current={state === "active" ? "step" : undefined}
 								className={cn(
 									"flex gap-3 text-sm",
-									state === "waiting" && "text-muted-foreground"
+									state === "waiting" && "text-foreground/50"
 								)}
 							>
 								<Icon
@@ -96,7 +100,7 @@ export const RemoteLoading = ({ link, onLeave }: { link: Link; onLeave: () => vo
 												aria-valuemin={0}
 												aria-valuemax={100}
 												aria-valuenow={percent ?? undefined}
-												className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
+												className="mt-2 h-[5px] overflow-hidden rounded-full bg-accent"
 											>
 												<div
 													className={cn(
@@ -108,7 +112,12 @@ export const RemoteLoading = ({ link, onLeave }: { link: Link; onLeave: () => vo
 												/>
 											</div>
 											{progress?.total != null && (
-												<p className="mt-1 text-xs tabular-nums text-muted-foreground">
+												<p
+													className={cn(
+														"mt-1.5 text-xs tabular-nums",
+														DIALOG_MUTED
+													)}
+												>
 													{loadedText(progress.received, progress.total)}
 												</p>
 											)}
@@ -119,14 +128,9 @@ export const RemoteLoading = ({ link, onLeave }: { link: Link; onLeave: () => vo
 						);
 					})}
 				</ol>
-				<Button
-					variant="outline"
-					size="sm"
-					className={cn("self-end", TOUCH)}
-					onClick={onLeave}
-				>
+				<DialogButton className="sm:self-end" onClick={onLeave}>
 					Disconnect
-				</Button>
+				</DialogButton>
 			</section>
 		</div>
 	);

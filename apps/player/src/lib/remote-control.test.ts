@@ -158,9 +158,11 @@ describe("createRemoteControl", () => {
 			expiresInMs: 30_000,
 		});
 		expect(rc.getState().link!.code, "the code outlives the phase").toBe("123456");
+		expect(rc.getState().link!.expiresAt).toBe(35_000);
 		emit("remote://controller", { deviceId: "tv1", link: id, phase: "connected" });
 		expect(link.destination.getState().connection).toBe("connected");
 		expect(rc.getState().link!.phase).toStrictEqual({ phase: "connected" });
+		expect(rc.getState().link!.expiresAt).toBeUndefined();
 		expect(rc.getState().link!.name).toBe("Lounge TV");
 
 		emit("remote://state", {

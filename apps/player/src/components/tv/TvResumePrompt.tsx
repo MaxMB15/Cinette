@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { Play, RotateCcw } from "lucide-react";
+import type { ResumePromptProps } from "@/components/player/ResumePrompt";
 import { formatTime } from "@/lib/format";
 import { TvPrompt } from "./TvPrompt";
 import { TvButton } from "./ui";
@@ -17,14 +18,7 @@ export const TvResumePrompt = ({
 	onResume,
 	onStartOver,
 	onCancel,
-}: {
-	title: string;
-	position: number;
-	duration: number;
-	onResume: () => void;
-	onStartOver: () => void;
-	onCancel: () => void;
-}) => (
+}: Omit<ResumePromptProps, "poster" | "stoppedAt">) => (
 	<TvPrompt
 		title={title}
 		label={`Resume ${title}`}

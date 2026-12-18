@@ -4,7 +4,7 @@
 import type { ReactNode } from "react";
 import { Dialog } from "@/components/ui/dialog";
 
-/** A question over the screen with buttons in a row. Back closes it. */
+/** A question on a card over the screen, with buttons in a row. Back closes it. */
 export const TvPrompt = ({
 	title,
 	text,
@@ -22,11 +22,11 @@ export const TvPrompt = ({
 	<Dialog
 		label={label}
 		onClose={onClose}
-		overlayClassName="bg-black/95"
-		className="w-[34rem] text-white"
+		overlayClassName="bg-black/80"
+		className="w-[35rem] rounded-[1.2rem] border border-border bg-card p-[2rem] text-white"
 	>
-		<h2 className="truncate text-[2rem] leading-[2.5rem] font-semibold">{title}</h2>
-		<p className="mt-[0.5rem] text-base opacity-70">{text}</p>
-		<div className="mt-[1.5rem] flex gap-[0.75rem]">{children}</div>
+		<h2 className="line-clamp-2 text-[1.75rem] leading-[2.25rem] font-semibold">{title}</h2>
+		<div className="mt-[0.5rem] text-base opacity-70">{text}</div>
+		<div className="mt-[1.75rem] flex gap-[0.75rem]">{children}</div>
 	</Dialog>
 );

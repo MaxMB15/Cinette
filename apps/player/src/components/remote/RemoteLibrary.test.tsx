@@ -338,7 +338,7 @@ describe("RemoteLibrary", () => {
 	describe("a movie that device stopped partway through", () => {
 		const heat = channel("m1", "Heat", { contentType: "movie" });
 		const item = { kind: "remote", itemId: "m1", title: "Heat" };
-		const prompt = () => screen.queryByRole("dialog", { name: "Resume watching?" });
+		const prompt = () => screen.queryByRole("dialog", { name: "Heat" });
 
 		/** Picks Heat, which the other device stopped at 1:16. */
 		const pickHeat = async () => {
@@ -359,7 +359,7 @@ describe("RemoteLibrary", () => {
 
 		it("asks where to start, then resumes there", async () => {
 			await pickHeat();
-			expect(await screen.findByText("Stopped at 1:16 of 2:00:00")).toBeInTheDocument();
+			expect(await screen.findByText("1:16")).toBeInTheDocument();
 			expect(within(prompt()!).getByText("Heat")).toBeInTheDocument();
 			expect(remoteLibrary).toHaveBeenLastCalledWith(9, {
 				name: "playbackPosition",
@@ -374,9 +374,7 @@ describe("RemoteLibrary", () => {
 
 		it("starts it from the beginning", async () => {
 			await pickHeat();
-			fireEvent.click(
-				await screen.findByRole("button", { name: "Start from the beginning" })
-			);
+			fireEvent.click(await screen.findByRole("button", { name: "Start over" }));
 			expect(load).toHaveBeenCalledExactlyOnceWith(item, { startAt: undefined });
 		});
 

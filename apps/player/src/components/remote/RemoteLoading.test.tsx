@@ -50,7 +50,7 @@ beforeEach(() => {
 describe("RemoteLoading", () => {
 	it("names the device and gets its library once connected", () => {
 		render(<RemoteLoading link={link()} onLeave={leave} />);
-		expect(screen.getByRole("heading", { name: "Max's iPhone" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Opening Max's iPhone" })).toBeInTheDocument();
 		expect(steps()).toEqual(["Connected, done", "> Getting its library", "Opening it"]);
 		// Nothing came yet, so there's nothing to measure.
 		const bar = screen.getByRole("progressbar", { name: "Library from Max's iPhone" });
@@ -97,15 +97,18 @@ describe("RemoteLoading", () => {
 		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 	});
 
-	it("shows a TV as one", () => {
+	it("draws this device and the one it opens", () => {
 		const { container, rerender } = render(<RemoteLoading link={link()} onLeave={leave} />);
-		expect(container.querySelector("h2")!.previousElementSibling!.innerHTML).not.toMatch(
-			/lucide-tv/
-		);
+		const tiles = () =>
+			[...container.querySelectorAll("[aria-hidden] > span > svg")].map((icon) =>
+				icon.getAttribute("class")
+			);
+		expect(tiles()).toEqual([
+			expect.stringContaining("lucide-laptop"),
+			expect.stringContaining("lucide-smartphone"),
+		]);
 		rerender(<RemoteLoading link={link("connected", "fire-tv")} onLeave={leave} />);
-		expect(container.querySelector("h2")!.previousElementSibling!.innerHTML).toMatch(
-			/lucide-tv/
-		);
+		expect(tiles()[1]).toContain("lucide-tv");
 	});
 
 	it("disconnects", () => {

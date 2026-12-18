@@ -1,19 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Dialog } from "@/components/ui/dialog";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeftRight, Check, Heart, History, Lock, Pin, type LucideIcon } from "lucide-react";
+import {
+	Bar,
+	DeviceLink,
+	DeviceTile,
+	PANEL,
+	PickRow,
+	SmallPrint,
+	Stats,
+	WaitingCard,
+} from "@/components/remote/device-parts";
+import { DIALOG_MUTED, DialogButton, DialogCard } from "@/components/ui/dialog-card";
 import { useTauriEvent } from "@/hooks/useRemoteTarget";
+import { formatCount } from "@/lib/format";
 import { saveProgressNow } from "@/lib/player-progress";
 import type { Link } from "@/lib/remote-control";
-import { formatCode, secondsLeft } from "@/lib/remote-devices";
+import { deviceWord, thisDevice, thisDeviceType } from "@/lib/remote-devices";
 import {
-	countsText,
-	historyPrivacy,
+	countStats,
 	nextHistoryState,
-	reportLines,
+	reportStats,
 	stayOpenNote,
+	unchangedText,
 	unmatchedLines,
 	type HistoryState,
 } from "@/lib/remote-transfer";
@@ -28,45 +39,67 @@ import {
 } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
-const BUTTON = cn(
-	"px-3 py-1.5 text-sm rounded-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-);
-const PRIMARY = `${BUTTON} bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50`;
-const PLAIN = `${BUTTON} hover:bg-accent`;
-
-const PARTS: { key: keyof TransferWhat; label: string }[] = [
-	{ key: "history", label: "Watch history and saved places" },
-	{ key: "favorites", label: "Favorites" },
-	{ key: "pins", label: "Pinned groups" },
+const PARTS: {
+	key: keyof TransferWhat;
+	label: string;
+	icon: LucideIcon;
+	count: (counts: TransferCounts) => string;
+}[] = [
+	{
+		key: "history",
+		label: "History",
+		icon: History,
+		count: (c) => `${formatCount(c.history, "title")}, ${formatCount(c.positions, "place")}`,
+	},
+	{
+		key: "favorites",
+		label: "Favorites",
+		icon: Heart,
+		count: (c) => c.favorites.toLocaleString(),
+	},
+	{ key: "pins", label: "Pinned groups", icon: Pin, count: (c) => c.pins.toLocaleString() },
 ];
 
-/** What the dialog says while the history moves or is written. */
-const progressText = (state: HistoryState, sending: boolean): string => {
-	switch (state.step) {
-		case "saving":
-			return "Saving…";
-		case "moving":
-			if (!sending) return "Receiving…";
-			return state.total === null ? "Sending…" : `Sending… ${state.done} of ${state.total}`;
-		default:
-			// "starting" is an import's step.
-			return "Receiving…";
-	}
+/** How far the history has come, as words and as a share of the whole. */
+const progressOf = (state: HistoryState, sending: boolean): { text: string; share?: number } => {
+	if (state.step === "saving") return { text: "Saving…" };
+	if (state.step !== "moving" || !sending) return { text: "Receiving…" };
+	if (state.total === null) return { text: "Sending…" };
+	return {
+		text: `Sending… ${state.done.toLocaleString()} of ${state.total.toLocaleString()}`,
+		share: state.done / state.total,
+	};
 };
 
+/** One end of the copy: the device and whether it gives or gets. */
+const End = ({ way, type, name }: { way: string; type: string; name: string }) => (
+	<div
+		className={cn(
+			PANEL,
+			"flex min-w-0 flex-1 flex-col gap-2 p-3.5 sm:flex-row sm:items-center sm:gap-3"
+		)}
+	>
+		<DeviceTile type={type} active={way === "From"} className="size-11 rounded-xl" />
+		<div className="min-w-0">
+			<p className={cn("text-xs", DIALOG_MUTED)}>{way}</p>
+			<p className="truncate text-sm font-semibold" title={name}>
+				<bdi>{name}</bdi>
+			</p>
+		</div>
+	</div>
+);
+
 /**
- * "Transfer history and favorites": sends this device's history to the one
- * it controls, or imports that device's. The other device always asks its
+ * "Copy history and favorites": sends this device's history to the one it
+ * controls, or imports that device's. The other device always asks its
  * own user first. An import shows what that device has before anything
  * comes. Nothing is deleted on either device.
  */
 export const TransferHistoryDialog = ({ link, onClose }: { link: Link; onClose: () => void }) => {
-	const titleId = useId();
 	const [direction, setDirection] = useState<"send" | "import">("send");
 	const [what, setWhat] = useState<TransferWhat>({ history: true, favorites: true, pins: true });
 	const [counts, setCounts] = useState<TransferCounts | null>(null);
 	const [state, setState] = useState<HistoryState>({ step: "choosing" });
-	const [now, setNow] = useState(() => performance.now());
 	useTauriEvent<RemoteTransferNotice>("remote://transfer", (notice) => {
 		if (notice.link !== link.id) return;
 		setState((current) => nextHistoryState(current, notice, link.name, performance.now()));
@@ -86,14 +119,8 @@ export const TransferHistoryDialog = ({ link, onClose }: { link: Link; onClose: 
 			current = false;
 		};
 	}, [sending, what]);
-	const waiting = state.step === "waiting";
 	// On a phone, tablet or TV, leaving the app can stop a transfer.
 	const stayOpen = stayOpenNote();
-	useEffect(() => {
-		if (!waiting) return;
-		const timer = setInterval(() => setNow(performance.now()), 250);
-		return () => clearInterval(timer);
-	}, [waiting]);
 
 	// Set once the dialog is closed, so an ask still being set up then
 	// doesn't go out after all. The effect sets it on mount.
@@ -140,191 +167,198 @@ export const TransferHistoryDialog = ({ link, onClose }: { link: Link; onClose: 
 			setState({ step: "failed", message: String(e) })
 		);
 	};
-	const nameOf = <bdi className="font-medium">{link.name}</bdi>;
+	const there = `the ${deviceWord(link.deviceType)}`;
+	const here = { type: thisDeviceType(), name: capitalized(thisDevice()) };
+	const other = { type: link.deviceType, name: link.name };
+	const [from, to] = sending ? [here, other] : [other, here];
 
-	return createPortal(
-		<Dialog
-			onClose={close}
-			labelledBy={titleId}
-			overlayClassName="z-10000"
-			className="bg-card border border-border rounded-lg p-5 w-[400px] max-w-[calc(100vw-2rem)] shadow-xl"
-		>
-			<h2 id={titleId} className="text-base font-semibold mb-3 break-words">
-				Transfer history and favorites
-			</h2>
-			{state.step === "choosing" && (
-				<>
-					<fieldset className="mb-3 space-y-1 text-sm">
-						<legend className="sr-only">Direction</legend>
-						<label className="flex items-center gap-2">
-							<input
-								type="radio"
-								name="direction"
-								checked={sending}
-								onChange={() => setDirection("send")}
-							/>
-							<span>Send to {nameOf}</span>
-						</label>
-						<label className="flex items-center gap-2">
-							<input
-								type="radio"
-								name="direction"
-								checked={!sending}
-								onChange={() => setDirection("import")}
-							/>
-							<span>Import from {nameOf}</span>
-						</label>
-					</fieldset>
-					<fieldset className="mb-3 space-y-1 text-sm">
-						<legend className="text-xs text-muted-foreground mb-1">What to copy</legend>
-						{PARTS.map(({ key, label }) => (
-							<label key={key} className="flex items-center gap-2">
-								<input
-									type="checkbox"
-									checked={what[key]}
-									onChange={() => setWhat({ ...what, [key]: !what[key] })}
-								/>
-								<span>{label}</span>
-							</label>
-						))}
-					</fieldset>
-					<p className="text-sm mb-2" role="status">
-						{nothing
-							? "Pick something to copy."
-							: sending
-								? `This device has ${countsText(what, counts ?? undefined)}.`
-								: `${link.name} shows what it has once you allow it there.`}
-					</p>
-					<p className="text-xs text-muted-foreground mb-4">
-						{historyPrivacy(direction, link.name)}
-					</p>
-					<div className="flex justify-end gap-2">
-						<button type="button" className={PLAIN} onClick={close}>
-							Cancel
-						</button>
-						<button type="button" disabled={nothing} className={PRIMARY} onClick={ask}>
-							{sending ? "Send" : "Ask"}
-						</button>
-					</div>
-				</>
-			)}
-			{(state.step === "asking" || waiting) && (
-				<>
-					<p className="text-sm mb-3" role="status">
-						Waiting for {nameOf} to allow it
-					</p>
-					{link.code && (
+	switch (state.step) {
+		case "choosing":
+			return (
+				<DialogCard
+					onClose={close}
+					className="sm:w-[30rem]"
+					title="Copy history and favorites"
+					buttons={
 						<>
-							<p className="text-xs text-muted-foreground mb-2">
-								Check that this code matches the one on that device.
-							</p>
-							<p className="text-3xl font-mono font-semibold tracking-widest text-center mb-1">
-								<span aria-hidden>{formatCode(link.code)}</span>
-								<span className="sr-only">
-									Code {link.code.split("").join(" ")}
-								</span>
-							</p>
+							<DialogButton onClick={close}>Cancel</DialogButton>
+							<DialogButton kind="main" disabled={nothing} onClick={ask}>
+								{sending ? `Copy to ${there}` : `Ask ${there}`}
+							</DialogButton>
 						</>
-					)}
-					{waiting && (
-						<p className="text-xs text-muted-foreground text-center mb-3">
-							Expires in {secondsLeft(state.expiresAt, now)} s
-						</p>
-					)}
-					{stayOpen && <p className="text-xs text-muted-foreground mb-3">{stayOpen}</p>}
-					<div className="flex justify-end">
-						<button type="button" className={PLAIN} onClick={close}>
-							Cancel
-						</button>
-					</div>
-				</>
-			)}
-			{state.step === "preview" && (
-				<>
-					<p className="text-sm mb-4" role="status">
-						{link.name} has {countsText(what, state.counts)}. Import it to this device?
-					</p>
-					<div className="flex justify-end gap-2">
-						<button type="button" className={PLAIN} onClick={close}>
-							Cancel
-						</button>
+					}
+				>
+					<div className="flex items-center gap-2.5">
+						<End way="From" {...from} />
 						<button
 							type="button"
-							className={PRIMARY}
-							onClick={() => start(state.transfer)}
+							aria-label="Swap direction"
+							className="flex size-11 shrink-0 items-center justify-center rounded-full border border-white/12 bg-accent text-primary hover:bg-accent/70 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+							onClick={() => setDirection(sending ? "import" : "send")}
 						>
-							Import
+							<ArrowLeftRight className="size-5" aria-hidden />
 						</button>
+						<End way="To" {...to} />
 					</div>
-				</>
-			)}
-			{(state.step === "starting" || state.step === "moving" || state.step === "saving") && (
-				<>
-					<p className="text-sm mb-3" role="status">
-						{progressText(state, sending)}
-					</p>
+					<fieldset className="space-y-2">
+						<legend className="sr-only">What to copy</legend>
+						{PARTS.map(({ key, label, icon, count }) => (
+							<PickRow
+								key={key}
+								icon={icon}
+								label={label}
+								value={sending && what[key] && counts ? count(counts) : undefined}
+								checked={what[key]}
+								onChange={() => setWhat({ ...what, [key]: !what[key] })}
+							/>
+						))}
+					</fieldset>
+					{!sending && (
+						<p className={cn("text-sm", DIALOG_MUTED)}>
+							{capitalized(there)} shows what it has once you allow it there.
+						</p>
+					)}
+					<SmallPrint icon={Lock}>
+						Nothing is deleted on either device. Logins, passwords and API keys aren't
+						copied.
+					</SmallPrint>
+				</DialogCard>
+			);
+		case "asking":
+		case "waiting":
+			return (
+				<WaitingCard
+					link={link}
+					expiresAt={state.step === "waiting" ? state.expiresAt : undefined}
+					onCancel={close}
+				>
+					{stayOpen && <p className={cn("text-sm", DIALOG_MUTED)}>{stayOpen}</p>}
+				</WaitingCard>
+			);
+		case "preview":
+			return (
+				<DialogCard
+					onClose={close}
+					top={<DeviceLink from={other.type} to={here.type} />}
+					title={
+						<>
+							Copy from <bdi>{link.name}</bdi>?
+						</>
+					}
+					text={<span role="status">It has this to copy.</span>}
+					buttons={
+						<>
+							<DialogButton onClick={close}>Cancel</DialogButton>
+							<DialogButton kind="main" onClick={() => start(state.transfer)}>
+								Copy
+							</DialogButton>
+						</>
+					}
+				>
+					<Stats label="What it has" stats={countStats(state.counts)} />
+				</DialogCard>
+			);
+		case "starting":
+		case "moving":
+		case "saving": {
+			const { text, share } = progressOf(state, sending);
+			return (
+				<DialogCard
+					onClose={close}
+					top={<DeviceLink from={from.type} to={to.type} />}
+					title={
+						<>
+							Copying {sending ? "to" : "from"} <bdi>{link.name}</bdi>
+						</>
+					}
+					text={<span role="status">{text}</span>}
+					buttons={
+						<DialogButton onClick={close}>{tooLate ? "Close" : "Cancel"}</DialogButton>
+					}
+				>
+					{share !== undefined && <Bar share={share} />}
 					{tooLate ? (
-						<p className="text-xs text-muted-foreground mb-3">
+						<p className={cn("text-sm", DIALOG_MUTED)}>
 							It's too late to stop it now. Closing this doesn't undo it.
 						</p>
 					) : (
-						stayOpen && <p className="text-xs text-muted-foreground mb-3">{stayOpen}</p>
+						stayOpen && <p className={cn("text-sm", DIALOG_MUTED)}>{stayOpen}</p>
 					)}
-					<div className="flex justify-end">
-						<button type="button" className={PLAIN} onClick={close}>
-							{tooLate ? "Close" : "Cancel"}
-						</button>
-					</div>
-				</>
-			)}
-			{state.step === "done" && <Result report={state.report} onClose={onClose} />}
-			{state.step === "failed" && (
-				<>
-					<p className="text-sm mb-4" role="alert">
-						{state.message}
-					</p>
-					<div className="flex justify-end gap-2">
-						<button type="button" className={PLAIN} onClick={onClose}>
-							Close
-						</button>
-						<button
-							type="button"
-							className={PRIMARY}
-							onClick={() => setState({ step: "choosing" })}
-						>
-							Try again
-						</button>
-					</div>
-				</>
-			)}
-		</Dialog>,
-		document.body
-	);
+				</DialogCard>
+			);
+		}
+		case "done":
+			return (
+				<Result
+					name={capitalized(sending ? there : here.name)}
+					report={state.report}
+					onClose={onClose}
+				/>
+			);
+		case "failed":
+			return (
+				<DialogCard
+					onClose={onClose}
+					title="Nothing was copied"
+					text={<span role="alert">{state.message}</span>}
+					buttons={
+						<>
+							<DialogButton onClick={onClose}>Close</DialogButton>
+							<DialogButton
+								kind="main"
+								onClick={() => setState({ step: "choosing" })}
+							>
+								Try again
+							</DialogButton>
+						</>
+					}
+				/>
+			);
+	}
 };
 
+const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
+
 const Result = ({
+	name,
 	report,
 	onClose,
 }: {
+	/** The device the history went to. */
+	name: string;
 	report: Extract<HistoryState, { step: "done" }>["report"];
 	onClose: () => void;
 }) => {
 	const { items, more } = unmatchedLines(report);
 	return (
-		<>
-			<ul className="text-sm mb-3 space-y-0.5" aria-label="Copied">
-				{reportLines(report).map((line) => (
-					<li key={line}>{line}</li>
-				))}
-			</ul>
+		<DialogCard
+			onClose={onClose}
+			className="sm:w-[30rem]"
+			icon={
+				<span className="flex size-[3.25rem] shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300">
+					<Check className="size-7" aria-hidden />
+				</span>
+			}
+			title={`${name} is up to date`}
+			text={unchangedText(report)}
+			buttons={
+				<DialogButton kind="main" onClick={onClose}>
+					Done
+				</DialogButton>
+			}
+		>
+			<Stats label="Copied" stats={reportStats(report)} />
 			{items.length > 0 && (
-				<>
-					<p className="text-xs text-muted-foreground mb-1">
-						These didn't match anything on the device they went to, so they weren't
-						copied:
+				<details className="rounded-2xl bg-white/4 px-4 py-3 text-sm">
+					<summary className="cursor-pointer font-semibold">
+						{formatCount(report.unmatchedTotal, "title")}{" "}
+						{report.unmatchedTotal === 1 ? "wasn't" : "weren't"} copied
+					</summary>
+					<p className={cn("mt-2", DIALOG_MUTED)}>
+						Nothing on the device they went to matches them.
 					</p>
 					<ul
-						className="text-xs mb-3 max-h-32 overflow-y-auto"
+						className={cn("mt-2 max-h-40 overflow-y-auto", DIALOG_MUTED)}
 						aria-label="Couldn't match"
 					>
 						{items.map((item, i) => (
@@ -332,15 +366,10 @@ const Result = ({
 								<bdi>{item}</bdi>
 							</li>
 						))}
-						{more && <li className="text-muted-foreground">{more}</li>}
+						{more && <li>{more}</li>}
 					</ul>
-				</>
+				</details>
 			)}
-			<div className="flex justify-end">
-				<button type="button" className={PLAIN} onClick={onClose}>
-					Done
-				</button>
-			</div>
-		</>
+		</DialogCard>
 	);
 };

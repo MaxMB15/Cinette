@@ -62,6 +62,13 @@ export const placeToResume = async (
 	return saved && shouldOfferResume(saved.positionSeconds, saved.durationSeconds) ? saved : null;
 };
 
+/** A saved place, as the resume prompts take it. */
+export const resumePlace = (saved: PlaybackPosition) => ({
+	position: saved.positionSeconds,
+	duration: saved.durationSeconds,
+	stoppedAt: saved.updatedAt,
+});
+
 /** How often (ms) watch progress is persisted while playing. */
 export const PROGRESS_SAVE_INTERVAL = 5000;
 

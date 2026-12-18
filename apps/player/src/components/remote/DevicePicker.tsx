@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useEffect, useId, useState } from "react";
-import { createPortal } from "react-dom";
-import { Airplay, Cast, Check, Laptop, Loader2, MonitorSmartphone, Tv } from "lucide-react";
-import { Dialog } from "@/components/ui/dialog";
+import { useEffect, useState } from "react";
+import { Airplay, Cast, Check, Loader2 } from "lucide-react";
+import { DeviceIcon } from "@/components/remote/device-parts";
+import { DIALOG_MUTED, DialogButton, DialogCard } from "@/components/ui/dialog-card";
 import { useChanged } from "@/hooks/useChanged";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import {
@@ -15,7 +15,7 @@ import {
 	statusText,
 	type PickerEntry,
 } from "@/lib/device-picker";
-import { isTv } from "@/lib/remote-devices";
+import { thisDeviceType } from "@/lib/remote-devices";
 import { cn } from "@/lib/utils";
 
 interface DevicePickerProps {
@@ -35,31 +35,12 @@ interface DevicePickerProps {
 	notice?: string | null;
 }
 
-const BUTTON = cn(
-	"px-3 py-1.5 text-xs rounded-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-);
-
-/** Another Cinette device: a TV, or a phone or computer. */
-export const DeviceIcon = ({
-	deviceType,
-	className,
-}: {
-	deviceType?: string;
-	className: string;
-}) =>
-	deviceType && isTv(deviceType) ? (
-		<Tv className={className} aria-hidden />
-	) : (
-		<MonitorSmartphone className={className} aria-hidden />
-	);
-
-const EntryIcon = ({ entry }: { entry: PickerEntry }) => {
-	const className = cn("h-5 w-5 shrink-0");
+const EntryIcon = ({ entry, className }: { entry: PickerEntry; className: string }) => {
 	switch (entry.kind) {
 		case "local":
-			return <Laptop className={className} aria-hidden />;
+			return <DeviceIcon type={thisDeviceType()} className={className} />;
 		case "cinette":
-			return <DeviceIcon deviceType={entry.deviceType} className={className} />;
+			return <DeviceIcon type={entry.deviceType} className={className} />;
 		case "cast":
 			return <Cast className={className} aria-hidden />;
 		case "airplay":
@@ -83,7 +64,6 @@ export const DevicePicker = ({
 	onOpen,
 	notice,
 }: DevicePickerProps) => {
-	const titleId = useId();
 	const [confirming, setConfirming] = useState<PickerEntry | null>(null);
 	// The rows' order when the pointer came over the list, kept while it's
 	// there so a device that appears can't move another under it.
@@ -116,122 +96,131 @@ export const DevicePicker = ({
 	const warning = confirming && keepWarning(confirming);
 	const grouped = groupEntries(entries);
 	const groups = held ? keepOrder(grouped, held) : grouped;
-	return createPortal(
-		<Dialog
-			onClose={() => (confirming ? setConfirming(null) : onClose())}
-			labelledBy={titleId}
-			// Above the full screen player, which sits at z-9999.
-			overlayClassName="z-10000"
-			className="bg-card border border-border rounded-lg p-4 w-[360px] max-w-[calc(100vw-2rem)] max-h-[80vh] overflow-y-auto shadow-xl"
-		>
-			<h2 id={titleId} className="text-sm font-semibold mb-3">
-				{confirming ? (
+	if (confirming)
+		return (
+			<DialogCard
+				onClose={() => setConfirming(null)}
+				icon={
+					<span className="flex size-[3.25rem] shrink-0 items-center justify-center rounded-2xl bg-primary/20 text-primary">
+						<EntryIcon entry={confirming} className="size-1/2" />
+					</span>
+				}
+				title={
 					<>
 						Play on <bdi>{confirming.name}</bdi>?
 					</>
-				) : (
-					"Play on"
-				)}
-			</h2>
-			{confirming ? (
-				<div>
-					<p className="text-xs text-muted-foreground mb-4">{warning}</p>
-					<div className="flex justify-end gap-2">
-						<button
-							type="button"
-							className={`${BUTTON} hover:bg-accent`}
-							onClick={() => setConfirming(null)}
-						>
-							Cancel
-						</button>
-						<button
-							type="button"
-							className={`${BUTTON} bg-primary text-primary-foreground hover:bg-primary/90`}
+				}
+				text={warning}
+				buttons={
+					<>
+						<DialogButton onClick={() => setConfirming(null)}>Cancel</DialogButton>
+						<DialogButton
+							kind="main"
 							onClick={() => {
 								setConfirming(null);
 								onSelect(confirming.id);
 							}}
 						>
-							Confirm
-						</button>
-					</div>
-				</div>
-			) : (
-				<div
-					className="space-y-3"
-					onPointerEnter={() =>
-						setHeld(grouped.flatMap((g) => g.entries.map((e) => e.id)))
-					}
-					onPointerLeave={() => setHeld(null)}
-				>
-					{notice && (
-						<p role="status" className="text-xs text-muted-foreground">
-							{notice}
-						</p>
-					)}
-					{groups.map((group) => (
-						<section key={group.kind} aria-label={group.heading ?? "This device"}>
-							{group.heading && (
-								<h3 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground mb-1">
-									{group.heading}
-								</h3>
-							)}
-							<ul>
-								{group.entries.map((entry) => {
-									const active = entry.id === activeId;
-									const disabled = isDisabled(entry);
-									const line = statusText(entry);
-									return (
-										<li key={entry.id}>
-											<button
-												type="button"
-												aria-disabled={disabled ? "true" : undefined}
-												aria-current={active ? "true" : undefined}
-												onClick={() => choose(entry)}
+							Play there
+						</DialogButton>
+					</>
+				}
+			/>
+		);
+	return (
+		<DialogCard
+			onClose={onClose}
+			title="Play on"
+			buttons={<DialogButton onClick={onClose}>Cancel</DialogButton>}
+		>
+			<div
+				className="space-y-4"
+				onPointerEnter={() => setHeld(grouped.flatMap((g) => g.entries.map((e) => e.id)))}
+				onPointerLeave={() => setHeld(null)}
+			>
+				{notice && (
+					<p role="status" className={cn("text-sm", DIALOG_MUTED)}>
+						{notice}
+					</p>
+				)}
+				{groups.map((group) => (
+					<section key={group.kind} aria-label={group.heading ?? "This device"}>
+						{group.heading && (
+							<h3 className={cn("mb-1.5 text-xs font-medium", DIALOG_MUTED)}>
+								{group.heading}
+							</h3>
+						)}
+						<ul className="space-y-1.5">
+							{group.entries.map((entry) => {
+								const active = entry.id === activeId;
+								const disabled = isDisabled(entry);
+								const line = statusText(entry);
+								return (
+									<li key={entry.id}>
+										<button
+											type="button"
+											aria-disabled={disabled ? "true" : undefined}
+											aria-current={active ? "true" : undefined}
+											onClick={() => choose(entry)}
+											className={cn(
+												"flex w-full items-center gap-3 rounded-2xl bg-white/4 p-2.5 text-left transition-colors",
+												"focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+												active ? "bg-primary/15" : "hover:bg-white/8",
+												disabled &&
+													"cursor-default opacity-50 hover:bg-white/4"
+											)}
+										>
+											<span
 												className={cn(
-													"w-full flex items-center gap-3 rounded-md px-2 py-2 text-left",
-													"focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-													active ? "text-primary" : "hover:bg-accent",
-													disabled &&
-														"opacity-50 cursor-default hover:bg-transparent"
+													"flex size-11 shrink-0 items-center justify-center rounded-xl",
+													active
+														? "bg-primary/20 text-primary"
+														: "bg-accent text-foreground/80"
 												)}
 											>
-												<EntryIcon entry={entry} />
-												<span className="flex-1 min-w-0">
-													<span
-														className="block text-sm truncate"
-														title={entry.name}
-													>
-														{entry.name}
-													</span>
-													{line && (
-														<span className="block text-xs text-muted-foreground truncate">
-															{line}
-														</span>
-													)}
+												<EntryIcon
+													entry={entry}
+													className="size-[1.375rem]"
+												/>
+											</span>
+											<span className="flex-1 min-w-0">
+												<span
+													className="block truncate text-[0.9375rem] font-medium sm:text-sm"
+													title={entry.name}
+												>
+													{entry.name}
 												</span>
-												{entry.status === "checking" && (
-													<Loader2
-														className="h-4 w-4 animate-spin text-muted-foreground"
-														aria-hidden
-													/>
+												{line && (
+													<span
+														className={cn(
+															"block truncate text-xs",
+															DIALOG_MUTED
+														)}
+													>
+														{line}
+													</span>
 												)}
-												{active && (
-													<Check
-														className="h-4 w-4"
-														aria-label="Playing here"
-													/>
-												)}
-											</button>
-										</li>
-									);
-								})}
-							</ul>
-						</section>
-					))}
-				</div>
-			)}
-		</Dialog>,
-		document.body
+											</span>
+											{entry.status === "checking" && (
+												<Loader2
+													className="mr-1 size-5 animate-spin text-foreground/60"
+													aria-hidden
+												/>
+											)}
+											{active && (
+												<Check
+													className="mr-1 size-5 text-primary"
+													aria-label="Playing here"
+												/>
+											)}
+										</button>
+									</li>
+								);
+							})}
+						</ul>
+					</section>
+				))}
+			</div>
+		</DialogCard>
 	);
 };

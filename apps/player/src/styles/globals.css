@@ -219,6 +219,19 @@ html.tv [class*="backdrop-blur"] {
 /* The bar that fills the Next episode button during its countdown. The
    component sets the duration, pauses it with the video, and goes on to the
    next episode when it ends. Scaling keeps it off the layout and paint work. */
+/* A dialog comes up a little as it opens. A TV shows it at once. */
+@keyframes dialog-card {
+	from {
+		opacity: 0;
+		translate: 0 0.75rem;
+	}
+}
+@media (prefers-reduced-motion: no-preference) {
+	html:not(.tv) .dialog-card {
+		animation: dialog-card 0.18s ease-out;
+	}
+}
+
 @keyframes countdown-fill {
 	from {
 		transform: scaleX(0);

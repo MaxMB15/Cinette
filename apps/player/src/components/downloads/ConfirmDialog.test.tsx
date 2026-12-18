@@ -201,16 +201,16 @@ describe("ConfirmDialog", () => {
 		);
 		const go = () => screen.getByRole("button", { name: "Go" });
 		const { rerender } = render(dialog({ onCancel: vi.fn() }));
-		expect(go()).toHaveClass("bg-red-600");
+		expect(go()).toHaveClass("text-red-300");
 
 		rerender(dialog({ onCancel: vi.fn(), destructive: false }));
-		expect(go()).not.toHaveClass("bg-red-600");
+		expect(go()).not.toHaveClass("text-red-300");
 
 		rerender(dialog({}));
-		expect(go()).not.toHaveClass("bg-red-600");
+		expect(go()).not.toHaveClass("text-red-300");
 
 		rerender(dialog({ destructive: true }));
-		expect(go()).toHaveClass("bg-red-600");
+		expect(go()).toHaveClass("text-red-300");
 	});
 
 	it("renders nothing while closed", () => {

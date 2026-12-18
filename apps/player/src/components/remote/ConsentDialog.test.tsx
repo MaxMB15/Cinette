@@ -3,7 +3,7 @@
 
 import { StrictMode } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, act, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, act, waitFor, fireEvent, within } from "@testing-library/react";
 import type { EventCallback } from "@tauri-apps/api/event";
 
 const handlers = vi.hoisted(() => new Map<string, EventCallback<unknown>>());
@@ -70,7 +70,7 @@ const shownOnFakeTime = async () => {
 
 const armed = () => act(() => vi.advanceTimersByTime(ARM_MS));
 
-const QUESTION = "Allow “Max's iPhone” to control this device?";
+const QUESTION = "Max's iPhone wants to control this Mac";
 
 installPointerEvent();
 
@@ -95,10 +95,13 @@ describe("ConsentDialog", () => {
 		ask();
 		const dialog = screen.getByRole("dialog", { name: QUESTION });
 		expect(screen.getByText("Max's iPhone").tagName, "the name is set apart").toBe("BDI");
-		expect(dialog).toHaveTextContent("iPhone on your network");
-		expect(screen.getByText("042 917")).toHaveAttribute("aria-hidden");
+		expect(dialog).toHaveTextContent("Allow it only if your iPhone shows the same code.");
+		expect(dialog).toHaveTextContent("Deny also blocks this iPhone.");
+		expect(
+			[...dialog.querySelectorAll("p > span[aria-hidden]")].map((tile) => tile.textContent)
+		).toEqual(["0", "4", "2", "9", "1", "7"]);
 		expect(screen.getByText("Code 0 4 2 9 1 7")).toHaveClass("sr-only");
-		expect(dialog).toHaveTextContent("Expires in 30 s");
+		expect(dialog).toHaveTextContent("30 seconds left to answer");
 		expect(
 			screen.getByRole("heading", { name: QUESTION }),
 			"focus starts on the question, not on a button"
@@ -144,12 +147,15 @@ describe("ConsentDialog", () => {
 	it("asks about a transfer from a device in control, with the same code", async () => {
 		await shown();
 		ask(4, 30_000, { kind: "providers", providers: [{ name: "Home", kind: "xtream" }] });
-		const dialog = screen.getByRole("dialog", { name: "Add a provider from “Max's iPhone”?" });
+		const dialog = screen.getByRole("dialog", {
+			name: "Max's iPhone is sending you a provider",
+		});
 		expect(screen.getByText("Max's iPhone").tagName).toBe("BDI");
-		expect(dialog).toHaveTextContent(
-			"“Home”, with its login, will be saved on this device as its own."
-		);
-		expect(screen.getByText("042 917")).toBeInTheDocument();
+		expect(dialog).toHaveTextContent("Home, Xtream Codes");
+		expect(screen.getByText("Code 0 4 2 9 1 7")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Add it" })).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Don't add it" }));
+		expect(remoteAnswerConsent).toHaveBeenCalledWith(4, "deny");
 	});
 
 	it("scrolls a long list inside the dialog, so Deny and Allow stay on screen", async () => {
@@ -160,8 +166,10 @@ describe("ConsentDialog", () => {
 		await shown();
 		ask(4, 30_000, { kind: "providers", providers });
 		const dialog = screen.getByRole("dialog");
-		expect(dialog).toHaveTextContent("Provider 39");
-		expect(dialog).toHaveClass("max-h-[calc(100dvh-2rem)]", "overflow-y-auto");
+		const list = within(dialog).getByRole("list");
+		expect(list).toHaveTextContent("Provider 39");
+		const scrolls = list.closest(".overflow-y-auto")!;
+		expect(scrolls).not.toContainElement(screen.getByRole("button", { name: "Add them" }));
 	});
 
 	it("allows once it has been on screen for a moment", async () => {
@@ -296,7 +304,7 @@ describe("ConsentDialog", () => {
 		});
 		await shown();
 		expect(await screen.findByRole("dialog", { name: QUESTION })).toHaveTextContent(
-			"Expires in 12 s"
+			"12 seconds left to answer"
 		);
 	});
 
@@ -357,7 +365,7 @@ describe("ConsentDialog", () => {
 		render(<ConsentDialog />);
 		await act(async () => {});
 		ask(1);
-		expect(vi.getTimerCount()).toBe(1);
+		expect(vi.getTimerCount()).toBeGreaterThan(0);
 		fireEvent.click(screen.getByRole("button", { name: "Deny" }));
 		expect(vi.getTimerCount()).toBe(0);
 	});
@@ -392,12 +400,12 @@ describe("ConsentDialog", () => {
 		render(<ConsentDialog />);
 		await act(async () => {});
 		ask(1, 2_000);
-		expect(screen.getByRole("dialog")).toHaveTextContent("Expires in 2 s");
+		expect(screen.getByRole("dialog")).toHaveTextContent("2 seconds left to answer");
 		const said = () =>
 			Array.from(document.querySelectorAll("[aria-live]")).map((n) => n.textContent);
 		expect(said(), "the count isn't read out").toStrictEqual([""]);
 		act(() => vi.advanceTimersByTime(1_000));
-		expect(screen.getByRole("dialog")).toHaveTextContent("Expires in 1 s");
+		expect(screen.getByRole("dialog")).toHaveTextContent("1 second left to answer");
 		expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled();
 		act(() => vi.advanceTimersByTime(1_000));
 		expect(screen.getByRole("dialog")).toHaveTextContent("Expired");

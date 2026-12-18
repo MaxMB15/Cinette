@@ -429,13 +429,16 @@ describe("ConnectStatusDialog", () => {
 	it("shows the code to compare while the other device decides", () => {
 		control.state = {
 			...control.state,
-			link: link({ phase: "pending", expiresInMs: 30_000 }, "042917"),
+			link: {
+				...link({ phase: "pending", expiresInMs: 30_000 }, "042917"),
+				expiresAt: performance.now() + 30_000,
+			},
 		};
 		render(<ConnectStatusDialog />);
-		const dialog = screen.getByRole("dialog", { name: "Waiting for Living Room to allow it" });
-		expect(dialog).toHaveTextContent("Check that this code matches the one on that device.");
+		const dialog = screen.getByRole("dialog", { name: "Choose Allow on Living Room" });
+		expect(dialog).toHaveTextContent("The code there should be the same as this one.");
 		expect(screen.getByText("Code 0 4 2 9 1 7")).toHaveClass("sr-only");
-		expect(screen.getByText("042 917")).toHaveAttribute("aria-hidden");
+		expect(dialog).toHaveTextContent("30 seconds left to answer");
 	});
 
 	it("shows the code as soon as the handshake gives it", () => {
@@ -444,8 +447,11 @@ describe("ConnectStatusDialog", () => {
 			link: link({ phase: "verifying", code: "123456", name: "Living Room" }, "123456"),
 		};
 		render(<ConnectStatusDialog />);
-		screen.getByRole("dialog", { name: "Connecting to Living Room" });
+		const dialog = screen.getByRole("dialog", { name: "Connecting to Living Room" });
+		expect(dialog).toHaveTextContent("The code there should be the same as this one.");
+		expect(dialog).not.toHaveTextContent("It's showing a question");
 		expect(screen.getByText("Code 1 2 3 4 5 6")).toBeInTheDocument();
+		expect(screen.queryByText(/left to answer/)).toBeNull();
 	});
 
 	it("cancels with the button or Escape", () => {
@@ -454,7 +460,7 @@ describe("ConnectStatusDialog", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 		fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
 		expect(control.leave).toHaveBeenCalledTimes(2);
-		expect(screen.queryByRole("status")).toBeNull();
+		expect(screen.getByRole("status")).toHaveTextContent("Looking for it on the network…");
 	});
 
 	it("says so when cancelling fails, after the dialog has gone", async () => {

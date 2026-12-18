@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router";
 import {
 	Airplay,
@@ -19,9 +18,9 @@ import {
 	X,
 	type LucideIcon,
 } from "lucide-react";
-import { Dialog } from "@/components/ui/dialog";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { DevicePicker } from "@/components/remote/DevicePicker";
+import { WaitingCard } from "@/components/remote/device-parts";
 import { SendProvidersDialog } from "@/components/remote/SendProvidersDialog";
 import { TransferHistoryDialog } from "@/components/remote/TransferHistoryDialog";
 import { NoticePanel } from "@/components/remote/NoticePanel";
@@ -43,7 +42,7 @@ import { VPN_HINT } from "@/lib/cast";
 import { cinetteEntries, cinetteId, LOCAL_ENTRY } from "@/lib/device-picker";
 import { destinationStatus, type PlaybackDestination } from "@/lib/destination";
 import { nowPlaying } from "@/lib/now-playing";
-import { endedText, formatCode, localNetworkDenied } from "@/lib/remote-devices";
+import { endedText, localNetworkDenied } from "@/lib/remote-devices";
 import { getPlatform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
@@ -237,50 +236,33 @@ export const Notice = ({
  */
 export const ConnectStatusDialog = () => {
 	const { link } = useRemoteControl();
-	const titleId = useId();
 	const { leave: cancel, failed } = useLeave();
 	const phase = link?.phase.phase;
 	if (!link || (phase !== "connecting" && phase !== "verifying" && phase !== "pending"))
 		return failed || null;
-	const code = link.code;
+	const asking = phase === "pending";
 	return (
 		<>
 			{failed}
-			{createPortal(
-				<Dialog
-					onClose={cancel}
-					labelledBy={titleId}
-					overlayClassName="z-10000"
-					className="bg-card border border-border rounded-lg p-5 w-[320px] max-w-[calc(100vw-2rem)] shadow-xl"
-				>
-					<h2 id={titleId} className="text-base font-semibold mb-1 break-words">
-						{phase === "pending" ? "Waiting for " : "Connecting to "}
-						<bdi className="font-bold">{link.name}</bdi>
-						{phase === "pending" ? " to allow it" : ""}
-					</h2>
-					<p className="text-xs text-muted-foreground mb-4">
-						{code
-							? "Check that this code matches the one on that device."
-							: "Looking for it on the network…"}
-					</p>
-					{code && (
-						<p className="text-3xl font-mono font-semibold tracking-widest text-center mb-5">
-							<span aria-hidden>{formatCode(code)}</span>
-							<span className="sr-only">Code {code.split("").join(" ")}</span>
-						</p>
-					)}
-					<div className="flex justify-end">
-						<button
-							type="button"
-							className={`${BUTTON} hover:bg-accent`}
-							onClick={cancel}
-						>
-							Cancel
-						</button>
-					</div>
-				</Dialog>,
-				document.body
-			)}
+			<WaitingCard
+				link={link}
+				expiresAt={link.expiresAt}
+				title={
+					asking ? undefined : (
+						<>
+							Connecting to <bdi>{link.name}</bdi>
+						</>
+					)
+				}
+				text={
+					asking
+						? undefined
+						: link.code
+							? "The code there should be the same as this one."
+							: "Looking for it on the network…"
+				}
+				onCancel={cancel}
+			/>
 		</>
 	);
 };

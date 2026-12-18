@@ -10,61 +10,17 @@ import { getPlatform, isMobilePlatform } from "@/lib/platform";
 import type { Platform, Provider } from "@/lib/types";
 import type {
 	ProviderResult,
-	RemoteAsked,
 	RemoteProvidersAdded,
 	TransferCounts,
 	TransferReport,
-	TransferTally,
-	TransferWhat,
 	RemoteErrorCode,
 	RemoteTransferNotice,
 } from "@/lib/tauri";
-
-/** The consent dialog's title, as the words before and after the asking
- *  device's name, which the dialog shows apart so it reads right in any
- *  script. */
-export const consentTitle = (asked: RemoteAsked | undefined): [string, string] => {
-	if (!asked) return ["Allow “", "” to control this device?"];
-	if (asked.kind === "providers") {
-		return asked.providers.length === 1
-			? ["Add a provider from “", "”?"]
-			: [`Add ${asked.providers.length} providers from “`, "”?"];
-	}
-	return asked.direction === "send"
-		? ["Add history from “", "” to this device?"]
-		: ["Let “", "” copy this device's history?"];
-};
 
 /** "a, b and c". */
 export const listOf = (items: string[]): string => {
 	if (items.length <= 1) return items[0] ?? "";
 	return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
-};
-
-/** What a history request covers, as words. */
-const parts = (asked: Extract<RemoteAsked, { kind: "history" }>): string => {
-	const counted = (label: string, n: number | undefined) =>
-		n === undefined ? label : `${label} (${n})`;
-	const c = asked.counts;
-	const list: string[] = [];
-	if (asked.what.history) list.push(counted("watch history", c?.history));
-	if (asked.what.favorites) list.push(counted("favorites", c?.favorites));
-	if (asked.what.pins) list.push(counted("pinned groups", c?.pins));
-	return listOf(list);
-};
-
-/** The consent dialog's explanation, under the title. */
-export const consentBody = (deviceType: string, asked: RemoteAsked | undefined): string => {
-	if (!asked) {
-		return `${deviceType} on your network. It will be able to play, pause and choose what plays here, and see what this device can play. Only allow it if the code matches the one on that device. Deny blocks it until you unblock it in Settings.`;
-	}
-	if (asked.kind === "providers") {
-		const names = listOf(asked.providers.map((p) => `“${p.name}”`));
-		return `${names}, with ${asked.providers.length === 1 ? "its login" : "their logins"}, will be saved on this device as its own. Only allow it if the code matches the one on that device.`;
-	}
-	return asked.direction === "send"
-		? `Its ${parts(asked)} will be added to this device's own. Nothing here is deleted. Only allow it if the code matches the one on that device.`
-		: `It will get a copy of this device's ${parts(asked)}. Provider logins aren't part of it. Only allow it if the code matches the one on that device.`;
 };
 
 /**
@@ -164,46 +120,38 @@ export const providersAddedText = ({ from, names }: RemoteProvidersAdded): strin
 		: `Added ${names.length} providers from ${from}: ${listOf(quoted)}.`;
 };
 
-/** What a history transfer would copy, with how many of each when known. */
-export const countsText = (what: TransferWhat, counts?: TransferCounts): string => {
-	const counted = (label: string, n: number | undefined) =>
-		n === undefined ? label : `${label} (${n})`;
-	const list: string[] = [];
-	if (what.history) {
-		list.push(counted("watch history", counts?.history));
-		list.push(counted("saved places", counts?.positions));
-	}
-	if (what.favorites) list.push(counted("favorites", counts?.favorites));
-	if (what.pins) list.push(counted("pinned groups", counts?.pins));
-	return listOf(list);
-};
+/** A number and what it counts, as "12" and "favorites". */
+export interface Stat {
+	count: number;
+	what: string;
+}
 
-/** Shown before a history transfer, on the device that asks. It names the
- *  device the history goes to. */
-export const historyPrivacy = (direction: "send" | "import", device: string): string => {
-	const to = direction === "send" ? device : "this device";
-	const from = direction === "send" ? "this device" : device;
-	return `Watch history, playback positions, favorites and pinned groups are copied between your devices over the encrypted connection. Provider logins, API keys and passwords aren't part of it. Copied history becomes part of ${to}'s own history. Cinette has no accounts, so it stays on ${to} and doesn't sync anywhere else. Nothing is deleted on ${from}.`;
-};
+const KINDS = [
+	{ key: "history", one: "title" },
+	{ key: "positions", one: "place" },
+	{ key: "favorites", one: "favorite" },
+	{ key: "pins", one: "pinned group" },
+] as const;
 
-/** One line of a history transfer's result, or null when nothing happened. */
-const tallyLine = (label: string, t: TransferTally): string | null => {
-	const parts: string[] = [];
-	if (t.added) parts.push(`${t.added} added`);
-	if (t.updated) parts.push(`${t.updated} updated`);
-	if (t.unchanged) parts.push(`${t.unchanged} already there`);
-	return parts.length ? `${label}: ${parts.join(", ")}` : null;
-};
+/** A number for each kind of which there are any. */
+const statsOf = (count: (key: (typeof KINDS)[number]["key"]) => number, after = ""): Stat[] =>
+	KINDS.map(({ key, one }) => {
+		const n = count(key);
+		return { count: n, what: `${n === 1 ? one : `${one}s`}${after}` };
+	}).filter((stat) => stat.count > 0);
 
-/** What a history transfer did, a line for each kind it changed or checked. */
-export const reportLines = (report: TransferReport): string[] => {
-	const lines = [
-		tallyLine("Watch history", report.history),
-		tallyLine("Saved places", report.positions),
-		tallyLine("Favorites", report.favorites),
-		tallyLine("Pinned groups", report.pins),
-	].filter((line): line is string => line !== null);
-	return lines.length ? lines : ["Nothing to copy."];
+/** What another device has to copy. */
+export const countStats = (counts: TransferCounts): Stat[] => statsOf((key) => counts[key]);
+
+/** What a history transfer wrote, new and newer alike. */
+export const reportStats = (report: TransferReport): Stat[] =>
+	statsOf((key) => report[key].added + report[key].updated, " copied");
+
+/** What a history transfer left as it was, or null when there was nothing. */
+export const unchangedText = (report: TransferReport): string | null => {
+	const n = KINDS.reduce((sum, { key }) => sum + report[key].unchanged, 0);
+	if (n > 0) return `${n.toLocaleString()} ${n === 1 ? "was" : "were"} there already.`;
+	return reportStats(report).length > 0 ? null : "There was nothing to copy.";
 };
 
 /** How many unmatched items the result lists. */
