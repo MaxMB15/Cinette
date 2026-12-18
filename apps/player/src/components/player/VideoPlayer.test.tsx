@@ -381,6 +381,7 @@ const fakeRemote = vi.hoisted(() => {
 	const listeners = new Set<() => void>();
 	return {
 		get: () => link,
+		leave: vi.fn<() => Promise<void>>(() => Promise.resolve()),
 		subscribe: (listener: () => void) => {
 			listeners.add(listener);
 			return () => {
@@ -399,6 +400,7 @@ vi.mock("@/hooks/useRemoteControl", async () => {
 	return {
 		useRemoteControl: () => ({
 			link: useSyncExternalStore(fakeRemote.subscribe, fakeRemote.get),
+			leave: fakeRemote.leave,
 		}),
 	};
 });
@@ -7221,6 +7223,7 @@ describe("another Cinette device", () => {
 			phase,
 			code: null,
 			features: [],
+			away: false,
 			destination,
 		};
 		return { link, send };
@@ -7246,6 +7249,37 @@ describe("another Cinette device", () => {
 		// A rename there shows here.
 		act(() => fakeRemote.set(linkTo(undefined, "Study Mac").link));
 		expect(panel()).toHaveTextContent("Playing on Study Mac");
+	});
+
+	it("says when Cinette isn't open there in place of the controls, until it is again", async () => {
+		renderPlayer(null);
+		await flush();
+		const movie: CatalogItem = {
+			id: "m1",
+			name: "Dune: Part Two",
+			contentType: "movie",
+			group: "Films",
+		};
+		const { link } = linkTo(undefined, undefined, movie, { status: "paused" });
+		act(() => fakeRemote.set({ ...link, away: true }));
+		expect(panel()).toBeNull();
+		const heading = { name: "Someone left Cinette on the Mac" };
+		expect(screen.getByRole("heading", heading)).toBeInTheDocument();
+		act(() => fakeRemote.set(link));
+		expect(screen.queryByRole("heading", heading)).toBeNull();
+		expect(panel()).toHaveTextContent("Dune: Part Two");
+	});
+
+	it("disconnects from a device Cinette isn't open on, and says when that didn't work", async () => {
+		renderPlayer(null);
+		await flush();
+		const { link } = linkTo(undefined, undefined, undefined, { status: "paused" });
+		act(() => fakeRemote.set({ ...link, away: true }));
+		fakeRemote.leave.mockRejectedValueOnce("unavailable");
+		fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+		await flush();
+		expect(fakeRemote.leave).toHaveBeenCalledOnce();
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't end the session.");
 	});
 
 	it("stops what played here when it starts controlling another device", async () => {

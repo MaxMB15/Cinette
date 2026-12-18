@@ -55,7 +55,7 @@ describe("useRemoteControl", () => {
 		const a = renderHook(() => useRemoteControl());
 		const b = renderHook(() => useRemoteControl());
 		await waitFor(() => expect(handlers.has("remote://devices")).toBe(true));
-		expect(vi.mocked(listen)).toHaveBeenCalledTimes(5);
+		expect(vi.mocked(listen)).toHaveBeenCalledTimes(6);
 		expect(handlers.has("remote://sessions")).toBe(true);
 		expect(bridge.remoteSessions).toHaveBeenCalledTimes(1);
 		act(() => handlers.get("remote://devices")!({ event: "", id: 0, payload: [tv] }));
@@ -177,7 +177,7 @@ describe("useRemoteControl", () => {
 		first.unmount();
 		const again = renderHook(() => useRemoteControl());
 		await act(async () => {});
-		expect(vi.mocked(listen), "the same listeners go on").toHaveBeenCalledTimes(5);
+		expect(vi.mocked(listen), "the same listeners go on").toHaveBeenCalledTimes(6);
 		await act(() => again.result.current.leave());
 		await act(async () => {});
 		expect(

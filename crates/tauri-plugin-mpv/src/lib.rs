@@ -30,6 +30,8 @@ mod android_surface;
 mod ios;
 #[cfg(target_os = "ios")]
 pub use ios::{keep_running, watch_background};
+#[cfg(target_os = "android")]
+pub use android::watch_stop;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

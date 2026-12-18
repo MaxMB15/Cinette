@@ -45,14 +45,17 @@ pub(crate) fn hello(key: &DeviceKey, name: &str, device_type: DeviceType) -> Hel
             Feature::Providers,
             Feature::ApiKeys,
             Feature::Rename,
+            Feature::AppOpen,
         ],
     }
 }
 
-/// A hello from a Cinette that came before renames.
+/// A hello from a Cinette that came before renames and [`Feature::AppOpen`].
 pub(crate) fn older_hello(key: &DeviceKey, name: &str, device_type: DeviceType) -> Hello {
     let mut hello = hello(key, name, device_type);
-    hello.features.retain(|f| *f != Feature::Rename);
+    hello
+        .features
+        .retain(|f| !matches!(f, Feature::Rename | Feature::AppOpen));
     hello
 }
 
@@ -234,7 +237,7 @@ impl Net {
         self.connect_saying(key, hello, resume)
     }
 
-    /// Connects a controller from a Cinette that came before renames.
+    /// Connects a controller with an [`older_hello`].
     pub fn connect_older(&mut self, name: &str) -> usize {
         let key = DeviceKey::generate();
         let hello = older_hello(&key, name, DeviceType::Iphone);
@@ -411,6 +414,13 @@ impl Net {
 
     pub fn change_settings(&mut self, settings: RemoteSettings) {
         let actions = self.target.update_settings(settings, self.now);
+        self.handle(actions);
+        self.pump();
+    }
+
+    /// Cinette left the target's screen, or is back on it.
+    pub fn set_open(&mut self, open: bool) {
+        let actions = self.target.set_open(open);
         self.handle(actions);
         self.pump();
     }
@@ -1924,4 +1934,124 @@ fn a_session_resumed_under_a_new_name_shows_it() {
         Some(session.as_str())
     );
     assert_eq!(session_names(&net), ["Kitchen"]);
+}
+
+// Cinette off the target's screen
+
+/// Whether the target was open, each time the controller heard.
+fn opens(client: &Client) -> Vec<bool> {
+    client
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            Event::AppOpen(open) => Some(*open),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn leaving_the_screen_and_coming_back_reach_the_controllers_that_read_it() {
+    let mut net = Net::with_mode(ControlMode::Always);
+    let phone = net.connect("Phone");
+    let older = net.connect_older("Old phone");
+    // A session starts with it open.
+    assert!(opens(&net.clients[phone]).is_empty());
+    net.set_open(false);
+    net.set_open(false);
+    assert_eq!(opens(&net.clients[phone]), [false]);
+    net.set_open(true);
+    net.set_open(true);
+    assert_eq!(opens(&net.clients[phone]), [false, true]);
+    // An older Cinette never hears it, and both sessions go on.
+    assert!(!net.clients[older]
+        .controller
+        .heard
+        .iter()
+        .any(|m| matches!(m, Message::AppOpen { .. })));
+    assert!(net.clients[phone].connected() && net.clients[older].connected());
+}
+
+#[test]
+fn a_controller_let_in_while_cinette_is_away_hears_so() {
+    let mut net = Net::with_mode(ControlMode::Always);
+    let key = DeviceKey::generate();
+    let phone = net.connect_with(key.clone(), "Phone", None);
+    let session = net.clients[phone].controller.session_id().unwrap().to_owned();
+    net.drop_link(phone);
+    net.set_open(false);
+    let back = net.connect_with(key, "Phone", Some(session));
+    let new = net.connect("Tablet");
+    for client in [back, new] {
+        assert_eq!(opens(&net.clients[client]), [false]);
+    }
+    // After the session started, so the controller doesn't take it as open.
+    let events = &net.clients[new].events;
+    let at = |wanted: fn(&Event) -> bool| events.iter().position(wanted).unwrap();
+    assert!(
+        at(|e| matches!(e, Event::Connected { .. })) < at(|e| matches!(e, Event::AppOpen(_)))
+    );
+}
+
+/// The commands that reached the player, by [`Command::name`].
+fn applied(net: &Net) -> Vec<&'static str> {
+    net.applied.iter().map(|(_, _, c)| c.name()).collect()
+}
+
+/// A load, a play, a pause and a stop from one controller, with the answer
+/// each got without the player.
+fn press_each(net: &mut Net, client: usize) -> Vec<Option<Result<u64, ErrorCode>>> {
+    let item_id = || "m".to_owned();
+    let load = Command::Load {
+        item_id: "n".into(),
+        start_at: None,
+        source: None,
+    };
+    let commands = [
+        load,
+        Command::Play { item_id: item_id() },
+        Command::Pause { item_id: item_id() },
+        Command::Stop,
+    ];
+    commands
+        .into_iter()
+        .map(|command| {
+            let id = net.command(client, command);
+            net.clients[client].events.iter().find_map(|e| match e {
+                Event::Reply { request, result } if *request == id => Some(*result),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn an_android_tv_starts_nothing_while_cinette_is_away_and_says_so_at_once() {
+    let mut net = Net::with_mode(ControlMode::Always);
+    let phone = net.connect("Phone");
+    net.set_state(playing("m", 67.0));
+    net.set_open(false);
+    let refused = Some(Err(ErrorCode::Unsupported));
+    assert_eq!(press_each(&mut net, phone), [refused, refused, None, None]);
+    assert_eq!(applied(&net), ["pause", "stop"]);
+
+    net.applied.clear();
+    net.set_open(true);
+    assert_eq!(press_each(&mut net, phone), [None; 4]);
+    assert_eq!(applied(&net), ["load", "play", "pause", "stop"]);
+}
+
+#[test]
+fn an_iphone_carries_out_every_command_in_the_background() {
+    let settings = RemoteSettings {
+        remote_control: ControlMode::Always,
+        ..RemoteSettings::default()
+    };
+    let mut net = Net::new(settings.clone());
+    net.target = Target::new(DeviceKey::generate(), DeviceType::Iphone, settings);
+    let phone = net.connect("Phone");
+    net.set_state(playing("m", 67.0));
+    net.set_open(false);
+    assert_eq!(press_each(&mut net, phone), [None; 4]);
+    assert_eq!(applied(&net), ["load", "play", "pause", "stop"]);
 }

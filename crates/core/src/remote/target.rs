@@ -281,6 +281,8 @@ pub struct Target {
     epoch: String,
     version: u64,
     state: PlaybackSnapshot,
+    /// Whether Cinette is on this device's screen. See [`Target::set_open`].
+    open: bool,
     /// When the last state went out, and the position it gave.
     last_sent: Option<(Instant, f64)>,
     conns: BTreeMap<ConnId, Conn>,
@@ -310,6 +312,7 @@ impl Target {
             epoch: super::to_hex(&super::random_bytes::<8>()),
             version: 0,
             state: PlaybackSnapshot::default(),
+            open: true,
             last_sent: None,
             conns: BTreeMap::new(),
             next_conn: 0,
@@ -666,10 +669,17 @@ impl Target {
                 };
                 match message {
                     Message::Command { id, command } => {
-                        let checked = if allowed {
-                            validate(&command, &self.state)
-                        } else {
+                        // With Cinette off the screen, only sound would
+                        // play, with nothing there to stop it, or the load
+                        // would wait for a video surface that never comes.
+                        let starts =
+                            matches!(command, Command::Load { .. } | Command::Play { .. });
+                        let checked = if !allowed {
                             Err(ErrorCode::RateLimited)
+                        } else if starts && !self.open && !self.device_type.plays_in_background() {
+                            Err(ErrorCode::Unsupported)
+                        } else {
+                            validate(&command, &self.state)
                         };
                         match checked {
                             Err(code) => {
@@ -837,18 +847,7 @@ impl Target {
             if let Some(old) = old {
                 self.close(old, Some(CloseReason::Cancelled), actions);
             }
-            let state = self.versioned();
-            send(
-                &mut auth,
-                conn,
-                &Message::Accepted {
-                    session_id: id,
-                    state,
-                },
-                actions,
-            );
-            self.set_stage(conn, Stage::InSession(auth));
-            actions.push(self.sessions_changed());
+            self.let_in(conn, auth, id, actions);
             return;
         }
         let decision = if blocked {
@@ -902,7 +901,7 @@ impl Target {
     fn start_session(
         &mut self,
         conn: ConnId,
-        mut auth: Authenticated,
+        auth: Authenticated,
         now: Instant,
         actions: &mut Vec<Action>,
     ) {
@@ -917,20 +916,33 @@ impl Target {
                 if let Some(old) = old {
                     self.close(old, Some(CloseReason::Cancelled), actions);
                 }
-                let state = self.versioned();
-                send(
-                    &mut auth,
-                    conn,
-                    &Message::Accepted {
-                        session_id: session.id,
-                        state,
-                    },
-                    actions,
-                );
-                self.set_stage(conn, Stage::InSession(auth));
-                actions.push(self.sessions_changed());
+                self.let_in(conn, auth, session.id, actions);
             }
         }
+    }
+
+    /// Lets the controller on `conn` into session `session_id`, a new one or
+    /// one it resumes, and says where this device is.
+    fn let_in(
+        &mut self,
+        conn: ConnId,
+        mut auth: Authenticated,
+        session_id: String,
+        actions: &mut Vec<Action>,
+    ) {
+        let state = self.versioned();
+        send(
+            &mut auth,
+            conn,
+            &Message::Accepted { session_id, state },
+            actions,
+        );
+        // A session starts with it open.
+        if !self.open {
+            send_open(&mut auth, conn, false, actions);
+        }
+        self.set_stage(conn, Stage::InSession(auth));
+        actions.push(self.sessions_changed());
     }
 
     /// The user answered the dialog. Deny on a request for control blocks
@@ -1125,6 +1137,22 @@ impl Target {
         self.last_sent = Some((now, self.state.position));
         let message = Message::State(self.versioned());
         self.send_to_sessions(&message)
+    }
+
+    /// Cinette left this device's screen, or is back on it. The controllers
+    /// in a session hear it, and the sessions go on.
+    pub fn set_open(&mut self, open: bool) -> Vec<Action> {
+        let mut actions = Vec::new();
+        if open == self.open {
+            return actions;
+        }
+        self.open = open;
+        for (&conn, c) in &mut self.conns {
+            if let Stage::InSession(auth) = &mut c.stage {
+                send_open(auth, conn, open, &mut actions);
+            }
+        }
+        actions
     }
 
     /// Tells every controller in a session that `change` happened to this
@@ -1783,6 +1811,14 @@ fn send(auth: &mut Authenticated, conn: ConnId, message: &Message, actions: &mut
     // cut to fit before they get here.
     if let Ok(bytes) = auth.channel.seal(message) {
         actions.push(Action::Send { conn, bytes });
+    }
+}
+
+/// Tells the controller on `conn` whether Cinette is on this device's
+/// screen, if its hello offers [`Feature::AppOpen`].
+fn send_open(auth: &mut Authenticated, conn: ConnId, open: bool, actions: &mut Vec<Action>) {
+    if auth.peer.features.contains(&Feature::AppOpen) {
+        send(auth, conn, &Message::AppOpen { open }, actions);
     }
 }
 

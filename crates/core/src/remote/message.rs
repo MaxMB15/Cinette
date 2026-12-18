@@ -50,6 +50,12 @@ pub enum DeviceType {
 }
 
 impl DeviceType {
+    /// Whether it plays on once Cinette leaves the screen, as iPhones and
+    /// iPads do. An Android device pauses, with nothing to control it from.
+    pub fn plays_in_background(self) -> bool {
+        matches!(self, DeviceType::Iphone | DeviceType::Ipad)
+    }
+
     pub const ALL: [DeviceType; 9] = [
         DeviceType::Mac,
         DeviceType::LinuxPc,
@@ -97,6 +103,9 @@ pub enum Feature {
     ApiKeys,
     /// Reading [`Message::Renamed`], so a new name reaches an open session.
     Rename,
+    /// Reading [`Message::AppOpen`], so a controller can say when someone
+    /// left Cinette on the target.
+    AppOpen,
     /// Reading and editing the target's library with [`Message::Library`].
     Library,
     /// A feature from a newer version of Cinette, which this one ignores.
@@ -541,6 +550,13 @@ pub enum Message {
     Renamed {
         name: String,
     },
+    /// Whether Cinette is on the target's screen. Only a phone, tablet or TV
+    /// leaves it, and the session goes on meanwhile. A session starts with it
+    /// open. The target sends it only to a controller whose hello offers
+    /// [`Feature::AppOpen`].
+    AppOpen {
+        open: bool,
+    },
     /// The target's library changed, so a controller showing it reloads
     /// that part. An older controller skips a type it doesn't know.
     LibraryChanged {
@@ -594,6 +610,7 @@ pub(crate) const KNOWN_TYPES: &[&str] = &[
     "providersSend",
     "providersAdded",
     "renamed",
+    "appOpen",
     "libraryChanged",
 ];
 

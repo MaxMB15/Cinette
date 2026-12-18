@@ -21,6 +21,7 @@ import {
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { DevicePicker } from "@/components/remote/DevicePicker";
 import { WaitingCard } from "@/components/remote/device-parts";
+import { AwayPill, useAway } from "@/components/remote/RemoteAway";
 import { SendProvidersDialog } from "@/components/remote/SendProvidersDialog";
 import { TransferHistoryDialog } from "@/components/remote/TransferHistoryDialog";
 import { NoticePanel } from "@/components/remote/NoticePanel";
@@ -350,7 +351,8 @@ export const ControllersBar = () => {
 /**
  * A bar at the top of every page while another device is controlled: which
  * device receives commands, what plays there, and the way back to
- * independent playback. When a link ends by itself, it says why once.
+ * independent playback. It says when Cinette isn't open there. When a link
+ * ends by itself, it says why once.
  */
 export const RemoteBar = () => {
 	// The store keeps a dismissed notice gone, though the bar isn't shown
@@ -363,16 +365,20 @@ export const RemoteBar = () => {
 	const [transferringFor, setTransferringFor] = useState<number | null>(null);
 	// The link the menu was opened for, so it doesn't open by itself on the next.
 	const [menuFor, setMenuFor] = useState<number | null>(null);
+	const away = useAway(link);
+	const { pathname } = useLocation();
 	if (link && (link.phase.phase === "connected" || link.phase.phase === "reconnecting")) {
 		const connected = link.phase.phase === "connected";
-		// Transfers need the session up, and a device that offers them.
+		// Transfers need the session up, someone there to allow them, and a
+		// device that offers them.
+		const canAsk = connected && !link.away;
 		const actions = [
-			connected &&
+			canAsk &&
 				link.features.includes("history") && {
 					label: "Transfer history",
 					run: () => setTransferringFor(link.id),
 				},
-			connected &&
+			canAsk &&
 				link.features.includes("providers") && {
 					label: SEND_LABEL,
 					run: () => setSendingFor(link.id),
@@ -388,18 +394,25 @@ export const RemoteBar = () => {
 				destination={link.destination}
 				heading={
 					<>
-						{connected ? "Playing on " : "Reconnecting to "}
+						{away ? "" : connected ? "Playing on " : "Reconnecting to "}
 						<bdi>{link.name}</bdi>
 						{connected ? "" : "…"}
 					</>
 				}
 				title={link.name}
+				note={link.away && <AwayPill />}
+				headingOnly={away}
 				onStop={link.destination.stop}
-				menu={{
-					actions,
-					open: menuFor === link.id,
-					onOpenChange: (open) => setMenuFor(open ? link.id : null),
-				}}
+				menu={
+					// The page has its own Disconnect then.
+					away && (pathname === "/" || pathname === "/player")
+						? undefined
+						: {
+								actions,
+								open: menuFor === link.id,
+								onOpenChange: (open) => setMenuFor(open ? link.id : null),
+							}
+				}
 			>
 				{sendingFor === link.id && (
 					<SendProvidersDialog link={link} onClose={() => setSendingFor(null)} />
@@ -438,6 +451,8 @@ const DestinationBar = ({
 	destination,
 	heading,
 	title,
+	note,
+	headingOnly = false,
 	onStop,
 	menu,
 	children,
@@ -449,6 +464,10 @@ const DestinationBar = ({
 	heading: ReactNode;
 	/** The device's name in full, for when the heading is cut short. */
 	title: string;
+	/** Beside the heading, such as that Cinette isn't open there. */
+	note?: ReactNode;
+	/** Leaves out what plays there and its buttons, where nothing does. */
+	headingOnly?: boolean;
 	/** Stops it there, and whatever else stopping means for this bar. */
 	onStop: () => Promise<void>;
 	/** What else it can do, inline from `sm` up and in a menu below. */
@@ -462,16 +481,27 @@ const DestinationBar = ({
 			<Link
 				to="/player"
 				className={cn(
-					"min-w-0 flex-1 rounded focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+					"flex min-w-0 flex-1 flex-col justify-center rounded focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
 					TOUCH
 				)}
 			>
-				<span className="block truncate text-xs text-muted-foreground" title={title}>
-					{heading}
+				<span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+					<span
+						className={cn(
+							"max-w-full truncate",
+							headingOnly
+								? "text-[0.9375rem] font-semibold"
+								: "text-xs text-muted-foreground"
+						)}
+						title={title}
+					>
+						{heading}
+					</span>
+					{note}
 				</span>
-				<Title destination={destination} />
+				{!headingOnly && <Title destination={destination} />}
 			</Link>
-			{!onPlayer && <PlayStop destination={destination} onStop={onStop} />}
+			{!onPlayer && !headingOnly && <PlayStop destination={destination} onStop={onStop} />}
 			{!onPlayer && menu && (
 				<span className="hidden sm:flex shrink-0 gap-1">
 					{menu.actions.map((action) => (

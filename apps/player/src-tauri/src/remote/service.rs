@@ -190,6 +190,7 @@ impl RemoteService {
                 Feature::Providers,
                 Feature::ApiKeys,
                 Feature::Rename,
+                Feature::AppOpen,
             ],
         };
         let devices = self.devices.clone();
@@ -1101,6 +1102,16 @@ pub struct RenamedEvent<'a> {
     pub name: &'a str,
 }
 
+/// What `remote://app-open` carries: whether Cinette is on the screen of the
+/// device a link controls.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppOpenEvent {
+    pub device_id: String,
+    pub link: u64,
+    pub open: bool,
+}
+
 /// What `remote://state` carries.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1272,6 +1283,19 @@ impl<R: Runtime> LinkHost for TauriLinkHost<R> {
                 name,
             },
         );
+    }
+
+    fn app_open(&self, link: u64, device: &DeviceId, open: bool) {
+        if self.current(link) {
+            let _ = self.app.emit(
+                "remote://app-open",
+                AppOpenEvent {
+                    device_id: device.to_string(),
+                    link,
+                    open,
+                },
+            );
+        }
     }
 
     fn library_changed(&self, link: u64, change: LibraryChange) {
@@ -1807,8 +1831,12 @@ fn start_on<R: Runtime>(
 pub enum Lifecycle {
     /// Android's onResume, iOS's willEnterForeground.
     Foreground,
-    /// Android's onPause, which also comes while a system panel or a share
-    /// sheet covers part of the app, and iOS's didEnterBackground.
+    /// Android's onPause. Cinette still shows while a system panel or a
+    /// share sheet covers part of it, and Background follows if it left.
+    // Only Android says so.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    Covered,
+    /// Android's onStop, iOS's didEnterBackground: it left the screen.
     Background,
 }
 
@@ -1830,7 +1858,7 @@ impl Lifecycle {
 
 /// Tells remote control that the app went to the background or came back.
 /// On a phone, tablet or TV, the device can only be found while the app is
-/// in the foreground.
+/// in the foreground. The devices controlling it hear when it left the screen.
 // Only the mobile apps go to the background.
 #[cfg_attr(not(mobile), allow(dead_code))]
 pub fn set_foreground<R: Runtime>(app: &AppHandle<R>, state: Lifecycle) {
@@ -1854,6 +1882,14 @@ fn set_foreground_with<R: Runtime>(
     let Some(service) = app.try_state::<RemoteService>() else {
         return;
     };
+    // First, and without a wait, since the system may stop the app soon.
+    // Android's onPause comes by a slower way than its onStop, so a late one
+    // mustn't say it's open.
+    match state {
+        Lifecycle::Foreground => service.handle.set_open(true),
+        Lifecycle::Covered => {}
+        Lifecycle::Background => service.handle.set_open(false),
+    }
     let foreground = state == Lifecycle::Foreground;
     multicast(foreground);
     service.set_foreground(foreground);
