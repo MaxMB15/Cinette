@@ -403,6 +403,8 @@ pub fn run() {
 
             app.manage(AppState {
                 cache: Mutex::new(cache),
+                #[cfg(remote)]
+                shared: Default::default(),
             });
 
             let downloads_root = app_dir.join("downloads");

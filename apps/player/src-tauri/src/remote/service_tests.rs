@@ -2402,6 +2402,20 @@ async fn history_sent_to_another_instance_resumes_there() {
     until_kept(&tv, &[true, false]).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_library_is_read_while_the_user_decides() {
+    let (mut running, ..) = with_series().await;
+    let mut phone = running.phone().await;
+    phone.pending().await;
+    running.event("remote://consent").await;
+    let state = running.app.state();
+    let deadline = std::time::Instant::now() + WAIT;
+    while !state.shared.is_kept() {
+        assert!(std::time::Instant::now() < deadline, "never read");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 /// Waits until `running` asked the system exactly `asked`, in order.
 async fn until_kept(running: &Running, asked: &[bool]) {
     let deadline = tokio::time::Instant::now() + WAIT;

@@ -485,10 +485,12 @@ impl CacheStore {
         }
 
         for channel_id in &plan.favorites {
-            let changed = tx.execute(
-                "UPDATE channels SET is_favorite = 1 WHERE id = ?1 AND is_favorite = 0",
-                params![channel_id],
-            )?;
+            let changed = self.only_favorites(|| {
+                tx.execute(
+                    "UPDATE channels SET is_favorite = 1 WHERE id = ?1 AND is_favorite = 0",
+                    params![channel_id],
+                )
+            })?;
             report.favorites.count(if changed > 0 {
                 Outcome::Added
             } else {

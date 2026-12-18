@@ -20,7 +20,7 @@ use crate::discovery::{Registration, Txt};
 use mvp_core::remote::catalog::{CatalogItem, CatalogQuery};
 use mvp_core::remote::consent::{Answer, RequestId};
 use mvp_core::remote::identity::{DeviceId, DeviceKey};
-use mvp_core::remote::library::{self, LibraryCall, LibraryChange};
+use mvp_core::remote::library::{LibraryCall, LibraryChange, Packed};
 use mvp_core::remote::message::{Command, DeviceType, ErrorCode, PlaybackSnapshot, RequestKind};
 use mvp_core::remote::settings::RemoteSettings;
 use mvp_core::remote::target::{
@@ -84,10 +84,10 @@ pub trait TargetHost: Send + Sync + 'static {
     fn apply(&self, token: u64, command: &Command);
     /// Answer a catalog query. Runs on a blocking thread.
     fn catalog(&self, query: CatalogQuery) -> CatalogPage;
-    /// Answer a library call with the JSON this device's own screens get.
-    /// Runs on a blocking thread. A host without a library answers
+    /// Answer a library call with the JSON this device's own screens get,
+    /// packed. Runs on a blocking thread. A host without a library answers
     /// `unsupported`.
-    fn library(&self, _call: LibraryCall) -> Result<Vec<u8>, ErrorCode> {
+    fn library(&self, _call: LibraryCall) -> Result<Packed, ErrorCode> {
         Err(ErrorCode::Unsupported)
     }
     /// Advertise this, in place of anything advertised before, or stop.
@@ -148,7 +148,7 @@ enum Input {
     LibraryChanged(LibraryChange),
     Finished(u64, Result<(), ErrorCode>),
     CatalogDone(Epoch, ConnId, u64, CatalogPage),
-    LibraryDone(Epoch, ConnId, u64, Result<Vec<u8>, ErrorCode>),
+    LibraryDone(Epoch, ConnId, u64, Result<Packed, ErrorCode>),
     ProvidersSaved(Epoch, ConnId, String, Vec<ProviderResult>),
     Exported(Epoch, ConnId, String, Box<Result<Export, ErrorCode>>),
     Imported(Epoch, ConnId, String, Box<Result<Report, ErrorCode>>),
@@ -745,7 +745,7 @@ impl Task {
                     let inbox = self.inbox.clone();
                     let epoch = self.epoch;
                     tokio::task::spawn_blocking(move || {
-                        let answer = host.library(call).map(|json| library::pack(&json));
+                        let answer = host.library(call);
                         let _ = inbox.send(Input::LibraryDone(epoch, conn, request, answer));
                     });
                 }

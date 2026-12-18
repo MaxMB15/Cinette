@@ -422,7 +422,7 @@ fn calls_run_one_at_a_time_in_the_order_they_came() {
     assert_eq!(library.ask(2, LibraryCall::Providers), Ok(None));
     assert_eq!(library.ask(3, guide(0, 1, None)), Ok(None));
     // A result for a call that isn't running is dropped.
-    assert_eq!(library.finished(2, Ok(vec![1])), (vec![], None));
+    assert_eq!(library.finished(2, Ok(vec![1].into())), (vec![], None));
     let (messages, next) = library.finished(1, Err(ErrorCode::Failed));
     assert_eq!(
         messages,
@@ -432,7 +432,7 @@ fn calls_run_one_at_a_time_in_the_order_they_came() {
         }]
     );
     assert_eq!(next, Some((2, LibraryCall::Providers)));
-    let (messages, next) = library.finished(2, Ok(vec![7]));
+    let (messages, next) = library.finished(2, Ok(vec![7].into()));
     assert_eq!(pieces(&messages), [(2, 0, true, vec![7])]);
     assert_eq!(next, Some((3, guide(0, 1, None))));
 }
@@ -455,7 +455,7 @@ fn an_answer_goes_out_a_window_at_a_time() {
     let mut library = TargetLibrary::default();
     library.ask(1, LibraryCall::Channels).unwrap();
     let packed = data(WINDOW * PIECE_BYTES + 10);
-    let (messages, _) = library.finished(1, Ok(packed.clone()));
+    let (messages, _) = library.finished(1, Ok(packed.clone().into()));
     let first = pieces(&messages);
     assert_eq!(first.len(), WINDOW);
     // Only the first piece says how big the whole answer is.
@@ -495,11 +495,11 @@ fn answers_go_out_in_the_order_they_finished() {
     let mut library = TargetLibrary::default();
     library.ask(1, LibraryCall::Channels).unwrap();
     library.ask(2, LibraryCall::Providers).unwrap();
-    let (messages, next) = library.finished(1, Ok(data(WINDOW * PIECE_BYTES + 1)));
+    let (messages, next) = library.finished(1, Ok(data(WINDOW * PIECE_BYTES + 1).into()));
     assert_eq!(messages.len(), WINDOW);
     assert_eq!(next, Some((2, LibraryCall::Providers)));
     // The window is full, so the second answer waits.
-    assert_eq!(library.finished(2, Ok(vec![9])), (vec![], None));
+    assert_eq!(library.finished(2, Ok(vec![9].into())), (vec![], None));
     let last = (WINDOW * PIECE_BYTES % 251) as u8;
     assert_eq!(
         pieces(&library.acked(1, 0).unwrap()),
@@ -520,7 +520,7 @@ fn an_answer_over_the_limits_is_refused() {
     library.ask(4, LibraryCall::Channels).unwrap();
     library.ask(5, LibraryCall::Channels).unwrap();
     // Zeroed memory isn't touched until it's read, so these cost little.
-    let (messages, next) = library.finished(1, Ok(vec![0; MAX_PACKED + 1]));
+    let (messages, next) = library.finished(1, Ok(vec![0; MAX_PACKED + 1].into()));
     assert_eq!(
         messages,
         [Message::Error {
@@ -529,14 +529,14 @@ fn an_answer_over_the_limits_is_refused() {
         }]
     );
     assert_eq!(next.map(|n| n.0), Some(2));
-    let (messages, _) = library.finished(2, Ok(vec![0; MAX_PACKED]));
+    let (messages, _) = library.finished(2, Ok(vec![0; MAX_PACKED].into()));
     assert_eq!(messages.len(), WINDOW);
     // What waits to go out may come to MAX_QUEUED, and no more.
-    let (messages, _) = library.finished(3, Ok(vec![0; MAX_PACKED]));
+    let (messages, _) = library.finished(3, Ok(vec![0; MAX_PACKED].into()));
     assert!(messages.is_empty());
-    let (messages, _) = library.finished(4, Ok(vec![0; WINDOW * PIECE_BYTES]));
+    let (messages, _) = library.finished(4, Ok(vec![0; WINDOW * PIECE_BYTES].into()));
     assert!(messages.is_empty());
-    let (messages, next) = library.finished(5, Ok(vec![0]));
+    let (messages, next) = library.finished(5, Ok(vec![0].into()));
     assert_eq!(
         messages,
         [Message::Error {
@@ -633,7 +633,9 @@ fn call(net: &mut Net, client: usize, call: LibraryCall) -> u64 {
 }
 
 fn finish(net: &mut Net, conn: ConnId, request: u64, result: Result<Vec<u8>, ErrorCode>) {
-    let actions = net.target.finish_library(conn, request, result);
+    let actions = net
+        .target
+        .finish_library(conn, request, result.map(Packed::new));
     net.handle(actions);
     net.pump();
 }
@@ -697,7 +699,7 @@ fn the_next_call_starts_when_one_finishes() {
     // A connection that isn't there gets nothing.
     assert!(net
         .target
-        .finish_library(ConnId(99), second, Ok(vec![1]))
+        .finish_library(ConnId(99), second, Ok(vec![1].into()))
         .is_empty());
 }
 

@@ -10,7 +10,7 @@ use crate::remote::target::{self, CatalogPage, TargetHandle, TargetHost};
 use crate::remote::test_client::WAIT;
 use mvp_core::remote::consent::{Answer, RequestId};
 use mvp_core::remote::controller::GIVE_UP_AFTER;
-use mvp_core::remote::library::{unpack, MAX_UNPACKED, PIECE_BYTES};
+use mvp_core::remote::library::{pack, unpack, Packed, MAX_UNPACKED, PIECE_BYTES};
 use mvp_core::remote::message::{DeviceType, Feature, PlaybackSnapshot, PROTOCOL_VERSION};
 use mvp_core::remote::settings::{ControlMode, RemoteSettings};
 use mvp_core::remote::target::{ConsentPrompt, SessionInfo};
@@ -95,13 +95,13 @@ impl TargetHost for Player {
             None,
         ))
     }
-    fn library(&self, call: LibraryCall) -> Result<Vec<u8>, ErrorCode> {
+    fn library(&self, call: LibraryCall) -> Result<Packed, ErrorCode> {
         let number = self.gate.asked.fetch_add(1, Ordering::SeqCst);
         while number >= self.gate.allowed.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(1));
         }
         match call {
-            LibraryCall::Channels => Ok(library_answer()),
+            LibraryCall::Channels => Ok(pack(&library_answer()).into()),
             _ => Err(ErrorCode::Failed),
         }
     }

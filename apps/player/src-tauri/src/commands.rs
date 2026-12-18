@@ -28,6 +28,9 @@ use tauri_plugin_store::StoreExt;
 
 pub struct AppState {
     pub cache: Mutex<CacheStore>,
+    /// The library as controllers get it, once one asked for it.
+    #[cfg(remote)]
+    pub shared: crate::remote::library::Kept,
 }
 
 fn prefix_channel_ids(provider_id: &str, channels: &mut [Channel]) {

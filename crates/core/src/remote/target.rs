@@ -34,7 +34,7 @@
 //!   so where the user picks it.
 
 use super::catalog::{CatalogItem, CatalogQuery};
-use super::library::{LibraryCall, LibraryChange, TargetLibrary};
+use super::library::{LibraryCall, LibraryChange, Packed, TargetLibrary};
 use super::channel::Channel;
 use super::consent::{Answer, ConsentQueue, Outcome, RequestId, Resolved};
 use super::handshake::{Established, Next, Peer, TargetHandshake, VerificationCode};
@@ -1212,7 +1212,7 @@ impl Target {
         &mut self,
         conn: ConnId,
         request: u64,
-        result: Result<Vec<u8>, ErrorCode>,
+        result: Result<Packed, ErrorCode>,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
         if let Some(Conn {

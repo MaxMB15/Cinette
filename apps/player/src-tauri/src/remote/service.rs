@@ -19,7 +19,7 @@ use mvp_core::remote::catalog::CatalogQuery;
 use mvp_core::remote::consent::RequestId;
 use mvp_core::remote::controller::AskError;
 use mvp_core::remote::identity::{DeviceId, DeviceKey};
-use mvp_core::remote::library::{LibraryCall, LibraryChange};
+use mvp_core::remote::library::{unpack, LibraryCall, LibraryChange, Packed, MAX_UNPACKED};
 use mvp_core::remote::message::ErrorCode;
 use mvp_core::remote::message::{
     Command, DeviceType, Feature, Hello, VersionedState, PROTOCOL_VERSION,
@@ -809,6 +809,13 @@ impl<R: Runtime> TargetHost for TauriHost<R> {
             *raised = Some(now);
             ask_for_attention(&self.app);
         }
+        // A controller asks for the library as soon as it's let in, so it's
+        // read while the user reads the dialog.
+        let app = self.app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = app.state::<AppState>();
+            let _ = state.shared.now(&state.cache, |_| ());
+        });
     }
 
     fn hide_consent(&self, request: RequestId) {
@@ -874,12 +881,15 @@ impl<R: Runtime> TargetHost for TauriHost<R> {
         super::catalog::answer(&state.cache, query)
     }
 
-    fn library(&self, call: LibraryCall) -> Result<Vec<u8>, ErrorCode> {
+    fn library(&self, call: LibraryCall) -> Result<Packed, ErrorCode> {
         let edit = call.edits().then(|| call.clone());
         let answer = super::library::answer(&self.app, call, |id| self.series_episodes(id))?;
         // This device's own screens show the change too.
         if let Some(call) = edit {
-            let answer: serde_json::Value = serde_json::from_slice(&answer).unwrap_or_default();
+            let answer: serde_json::Value = unpack(&answer, MAX_UNPACKED)
+                .ok()
+                .and_then(|json| serde_json::from_slice(&json).ok())
+                .unwrap_or_default();
             let _ = self.app.emit(
                 "remote://library-changed",
                 serde_json::json!({ "call": call, "answer": answer }),

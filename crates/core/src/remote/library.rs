@@ -20,6 +20,12 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
+use std::sync::Arc;
+
+mod shared;
+
+pub(crate) use shared::Row;
+pub use shared::{pack_channels, Rows, SharedLibrary, SERIES_URL};
 
 /// Packed answer bytes in one piece. In base64 with the message around it,
 /// that's under the frame's limit.
@@ -226,6 +232,10 @@ pub enum LibraryChange {
     Unknown,
 }
 
+/// An answer's deflated JSON. Connections can share one, so the whole
+/// library isn't copied for each controller.
+pub type Packed = Arc<Vec<u8>>;
+
 /// Deflates an answer's JSON.
 pub fn pack(json: &[u8]) -> Vec<u8> {
     let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
@@ -253,7 +263,7 @@ const BASE64: base64::engine::GeneralPurpose = base64::engine::general_purpose::
 /// An answer on its way out.
 struct Outgoing {
     re: u64,
-    packed: Vec<u8>,
+    packed: Packed,
     /// How many of its bytes went out.
     sent: usize,
     /// The next piece's number.
@@ -301,7 +311,7 @@ impl TargetLibrary {
     pub(crate) fn finished(
         &mut self,
         re: u64,
-        result: Result<Vec<u8>, ErrorCode>,
+        result: Result<Packed, ErrorCode>,
     ) -> (Vec<Message>, Option<(u64, LibraryCall)>) {
         if self.running != Some(re) {
             return (Vec::new(), None);
