@@ -288,6 +288,7 @@ describe("useTvProviderSections", () => {
 			"auto",
 			"guide-url",
 			"guide-find",
+			"show-address",
 			"guide-auto",
 			"guide-every",
 			"remove",
@@ -296,13 +297,13 @@ describe("useTvProviderSections", () => {
 			"Refresh now",
 			"Refresh guide now",
 			`Name${M3U.name}`,
-			`Playlist URL${M3U.url}`,
+			"Playlist URLexample.test",
 			"Refresh automaticallyOff",
 			"Guide URLNot set",
 			"Find the guide URL",
+			"Show addressOff",
 			"Refresh guide automaticallyOn",
 			"Refresh guide everyEvery day",
-			"Remove provider",
 		]);
 	});
 
@@ -319,11 +320,12 @@ describe("useTvProviderSections", () => {
 			"auto",
 			"guide-url",
 			"guide-find",
+			"show-address",
 			"guide-auto",
 			"guide-every",
 			"remove",
 		]);
-		expect(cursorTo("Live", "Server URL")).toHaveTextContent(XTREAM.url);
+		expect(cursorTo("Live", "Server URL")).toHaveTextContent("Server URLxtream.test");
 		expect(cursorTo("Live", "Username")).toHaveTextContent("max");
 		expect(cursorTo("Live", "Password")).toHaveTextContent("PasswordSet");
 	});
@@ -559,12 +561,11 @@ describe("useTvProviderSections", () => {
 	});
 
 	describe("URL", () => {
-		it("shows the whole address beside the row", () => {
-			show(M3U);
+		it("only says the server's name, with nothing beside the row", () => {
+			show(makeProvider({ ...M3U, url: "http://example.test/get.php?u=USER&p=SECRET" }));
 
-			cursorTo("Home", "Playlist URL");
-
-			expect(screen.getAllByText(M3U.url).map((el) => el.tagName)).toContain("P");
+			expect(cursorTo("Home", "Playlist URL")).toHaveTextContent("Playlist URLexample.test");
+			expect(beside("Home")).toBeEmptyDOMElement();
 		});
 
 		it("opens on the saved address", () => {
@@ -737,12 +738,12 @@ describe("useTvProviderSections", () => {
 			expect(setEpgUrl).toHaveBeenCalledExactlyOnceWith("m3u", null);
 		});
 
-		it("shows the saved address and opens on it", () => {
-			const epgUrl = "http://guide.test/epg.xml";
+		it("names the saved address's server and opens on the whole address", () => {
+			const epgUrl = "http://guide.test/epg.xml?username=USER&password=SECRET";
 			show(makeProvider({ ...M3U, epgUrl }));
 
-			expect(cursorTo("Home", "Guide URL")).toHaveTextContent(epgUrl);
-			expect(screen.getAllByText(epgUrl).map((el) => el.tagName)).toContain("P");
+			expect(cursorTo("Home", "Guide URL").textContent).toBe("Guide URLguide.test");
+			expect(screen.getByText("Guide from guide.test").tagName).toBe("P");
 
 			pressOk("Home", "Guide URL");
 
@@ -794,7 +795,7 @@ describe("useTvProviderSections", () => {
 
 			expect(cursorTo("Home", "Guide URL")).toBeInTheDocument();
 			expect(screen.getByText("Bad address")).toBeInTheDocument();
-			expect(beside("Home")).not.toHaveTextContent(epgUrl);
+			expect(beside("Home")).not.toHaveTextContent("g.test");
 		});
 	});
 
@@ -820,15 +821,80 @@ describe("useTvProviderSections", () => {
 		});
 
 		it("saves what it found and says what that is", async () => {
-			vi.mocked(detectEpgUrl).mockResolvedValue("http://found.test");
+			const found = "http://found.test/xmltv.php?username=USER&password=SECRET";
+			vi.mocked(detectEpgUrl).mockResolvedValue(found);
 			show(M3U);
 
 			pressOk("Home", "Find the guide URL");
 			await settle();
 
-			expect(setEpgUrl).toHaveBeenCalledExactlyOnceWith("m3u", "http://found.test");
+			expect(setEpgUrl).toHaveBeenCalledExactlyOnceWith("m3u", found);
 			expect(channels.refreshProviders).toHaveBeenCalledOnce();
-			expect(screen.getByText("Found http://found.test")).toBeInTheDocument();
+			expect(screen.getByText("Found the guide on found.test")).toBeInTheDocument();
+		});
+	});
+
+	describe("Show address", () => {
+		const SECRETS = /USER|SECRET/;
+		const url = "http://list.test/get.php?username=USER&password=SECRET";
+		const epgUrl = "http://guide.test/live/USER/SECRET/epg.xml";
+
+		it("keeps the login off the screen, whatever row the cursor is on", () => {
+			show(makeProvider({ ...M3U, url, epgUrl }));
+
+			for (const label of [
+				"Playlist URL",
+				"Guide URL",
+				"Find the guide URL",
+				"Show address",
+			]) {
+				cursorTo("Home", label);
+				expect(document.body).not.toHaveTextContent(SECRETS);
+			}
+			expect(screen.getByText(/so it stays hidden/)).toBeInTheDocument();
+		});
+
+		it("shows both whole addresses beside the row once it's on, and hides them again", () => {
+			show(makeProvider({ ...M3U, url, epgUrl }));
+
+			pressOk("Home", "Show address");
+			expect(activeRow("Home")).toHaveTextContent("Show addressOn");
+			expect([...beside("Home")!.querySelectorAll("p")].map((p) => p.textContent)).toEqual([
+				url,
+				epgUrl,
+			]);
+
+			pressOk("Home", "Show address");
+			expect(activeRow("Home")).toHaveTextContent("Show addressOff");
+			expect(document.body).not.toHaveTextContent(SECRETS);
+		});
+
+		it("is off again each time the page opens", () => {
+			const { unmount } = show(makeProvider({ ...M3U, url }));
+			pressOk("Home", "Show address");
+			unmount();
+
+			show(makeProvider({ ...M3U, url }));
+
+			expect(cursorTo("Home", "Show address")).toHaveTextContent("Off");
+			expect(document.body).not.toHaveTextContent(SECRETS);
+		});
+
+		it("shows one provider's addresses, not every provider's", () => {
+			show(makeProvider({ ...M3U, url }), OTHER);
+			pressOk("Home", "Show address");
+
+			cursorTo("Sections", "Other");
+
+			expect(cursorTo("Other", "Show address")).toHaveTextContent("Off");
+		});
+
+		it("shows only the guide's address for a file", () => {
+			show(makeProvider({ ...FILE, epgUrl }));
+
+			pressOk("Local", "Show address");
+
+			expect(beside("Local")!.textContent).toBe(epgUrl);
 		});
 	});
 
@@ -849,6 +915,7 @@ describe("useTvProviderSections", () => {
 				"auto",
 				"guide-url",
 				"guide-find",
+				"show-address",
 				"guide-auto",
 				"remove",
 			]);
@@ -1044,7 +1111,7 @@ describe("useTvProviderSections", () => {
 			typeInto(ADD, "Playlist URL", " http://list.test ");
 
 			expect(cursorTo(ADD, "Name")).toHaveTextContent("NameMine");
-			expect(cursorTo(ADD, "Playlist URL")).toHaveTextContent("http://list.test");
+			expect(cursorTo(ADD, "Playlist URL")).toHaveTextContent("Playlist URLlist.test");
 
 			addProvider();
 			await settle();
@@ -1153,7 +1220,7 @@ describe("useTvProviderSections", () => {
 			await settle();
 
 			expect(screen.getByText("Not a playlist")).toBeInTheDocument();
-			expect(cursorTo(ADD, "Playlist URL")).toHaveTextContent("http://list.test");
+			expect(cursorTo(ADD, "Playlist URL")).toHaveTextContent("Playlist URLlist.test");
 		});
 	});
 });

@@ -63,7 +63,7 @@ vi.mock("@/lib/tauri", () => ({
 import { getVpnActive, remoteDisconnect, remoteLocalNetworkDenied, remoteOpen } from "@/lib/tauri";
 import { LOCAL_NETWORK_DENIED, LOCAL_NETWORK_DENIED_IOS } from "@/lib/remote-devices";
 import { VPN_HINT } from "@/lib/cast";
-import { NOTICE_FADE, NOTICE_LIFE } from "@/components/remote/NoticePanel";
+import { NOTICE_FADE, NOTICE_LIFE, NOTICE_LIFE_NEAR } from "@/components/remote/NoticePanel";
 import {
 	ConnectStatusDialog,
 	ControllersBar,
@@ -307,7 +307,6 @@ describe("DevicesButton", () => {
 		fireEvent.click(screen.getByRole("button", { name: /This device/ }));
 		rerender(<DevicesButton />);
 		expect(await screen.findByRole("status")).toHaveTextContent(LEAVE_FAILED);
-		expect(screen.getByRole("status")).toHaveClass("bottom-20");
 		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
 		expect(screen.queryByRole("status")).toBeNull();
 	});
@@ -759,7 +758,6 @@ describe("RemoteBar", () => {
 		expect(screen.queryByRole("region"), "the link is gone here at once").toBeNull();
 		expect(LEAVE_FAILED).toMatch(/disconnect it there/);
 		expect(await screen.findByRole("status")).toHaveTextContent(LEAVE_FAILED);
-		expect(screen.getByRole("status")).toHaveClass("bottom-20");
 		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
 		expect(screen.queryByRole("status")).toBeNull();
 	});
@@ -1073,6 +1071,16 @@ describe("ProvidersAddedNotice", () => {
 		expect(page).toHaveFocus();
 		expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
 		act(() => vi.advanceTimersByTime(NOTICE_LIFE + NOTICE_FADE));
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("goes by itself on a phone, where it used to stay over a movie's Play button", () => {
+		vi.useFakeTimers();
+		os.platform = "ios";
+		render(<ProvidersAddedNotice />, { wrapper: wrapperFor() });
+		act(() => tauriEvents.get("remote://providers-added")!({ from: "Mac", names: ["Home"] }));
+		expect(screen.getByRole("status")).toBeInTheDocument();
+		act(() => vi.advanceTimersByTime(NOTICE_LIFE_NEAR + NOTICE_FADE));
 		expect(screen.queryByRole("status")).toBeNull();
 	});
 

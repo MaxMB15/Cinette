@@ -10,12 +10,15 @@ vi.mock("@/lib/platform", async (importOriginal) => ({
 	getPlatform: () => os.platform,
 }));
 
+import { TV_FLOATING_ATTRIBUTE } from "@/lib/tv-focus";
 import {
+	NEAR_STACK_ID,
 	NOTICE_AWAY,
 	NOTICE_ENTER_GUARD,
 	NOTICE_FADE,
 	NOTICE_LIFE,
 	NOTICE_LIFE_AFTER_KEY,
+	NOTICE_LIFE_NEAR,
 	NoticePanel,
 	TV_STACK_ID,
 } from "./NoticePanel";
@@ -33,11 +36,22 @@ const Page = ({
 	<>
 		<button type="button">Page</button>
 		{message && (
-			<NoticePanel shown={message} onDismiss={onDismiss} action={action} className="off-tv">
+			<NoticePanel shown={message} onDismiss={onDismiss} action={action}>
 				<span>{message}</span>
 				{action && <button type="button">Continue</button>}
 			</NoticePanel>
 		)}
+	</>
+);
+
+/** A page button, and a notice with only an X, as off a TV. */
+const PageWithDismiss = ({ onDismiss }: { onDismiss: () => void }) => (
+	<>
+		<button type="button">Page</button>
+		<NoticePanel shown="Added" onDismiss={onDismiss}>
+			<span>Added</span>
+			<button type="button">Dismiss</button>
+		</NoticePanel>
 	</>
 );
 
@@ -57,6 +71,7 @@ afterEach(() => {
 	os.platform = "tv";
 	// Each test makes its own column.
 	document.getElementById(TV_STACK_ID)?.remove();
+	document.getElementById(NEAR_STACK_ID)?.remove();
 });
 
 describe("NoticePanel on a TV, without a button", () => {
@@ -302,10 +317,10 @@ describe("NoticePanel", () => {
 	it("stacks on a TV in one column at the top right, the newest on top", () => {
 		render(
 			<>
-				<NoticePanel shown="One" onDismiss={() => {}} className="off-tv">
+				<NoticePanel shown="One" onDismiss={() => {}}>
 					One
 				</NoticePanel>
-				<NoticePanel shown="Two" onDismiss={() => {}} className="off-tv">
+				<NoticePanel shown="Two" onDismiss={() => {}}>
 					Two
 				</NoticePanel>
 			</>
@@ -318,7 +333,8 @@ describe("NoticePanel", () => {
 		expect(one.nextElementSibling).toBe(two);
 		expect(stack).toHaveClass("fixed", "top-[3.5rem]", "right-[2rem]", "flex-col-reverse");
 		expect(stack.parentElement).toBe(document.body);
-		expect(one).not.toHaveClass("off-tv");
+		// So the D-pad goes from it to the lists under it.
+		expect(stack).toHaveAttribute(TV_FLOATING_ATTRIBUTE);
 		expect(one).toHaveClass("rounded-[0.875rem]", "bg-card/90", "backdrop-blur-md");
 	});
 
@@ -336,15 +352,37 @@ describe("NoticePanel", () => {
 			os.platform = "android";
 		});
 
-		it("shows where its class puts it, and leaves the focus alone", () => {
+		it("shows at the top, clear of a sheet's buttons, and leaves the focus alone", () => {
 			const { rerender } = render(<Page message={null} action />);
 			page().focus();
 			rerender(<Page message="Added" action />);
 			expect(page()).toHaveFocus();
 			expect(notice()).not.toHaveAttribute("tabindex");
-			expect(notice()).toHaveClass("off-tv");
-			expect(notice().parentElement).toBe(document.body);
 			expect(notice().querySelector("svg")).toBeNull();
+			const stack = document.getElementById(NEAR_STACK_ID)!;
+			expect(notice().parentElement).toBe(stack);
+			expect(stack.parentElement).toBe(document.body);
+			expect(stack).toHaveClass("fixed", "top-[calc(0.5rem+env(safe-area-inset-top))]");
+			expect(stack).not.toHaveAttribute(TV_FLOATING_ATTRIBUTE);
+			// Beside the notice, clicks go to the page.
+			expect(stack).toHaveClass("pointer-events-none");
+			expect(notice()).toHaveClass("pointer-events-auto");
+		});
+
+		it("puts a second notice under the first, without moving it", () => {
+			render(
+				<>
+					<NoticePanel shown="One" onDismiss={() => {}}>
+						One
+					</NoticePanel>
+					<NoticePanel shown="Two" onDismiss={() => {}}>
+						Two
+					</NoticePanel>
+				</>
+			);
+			const [one, two] = screen.getAllByRole("status");
+			expect(one.nextElementSibling).toBe(two);
+			expect(one.parentElement).toHaveClass("flex-col");
 		});
 
 		it("lets OK through at once", () => {
@@ -353,7 +391,7 @@ describe("NoticePanel", () => {
 			expect(fireEvent.keyDown(play, { key: "Enter" })).toBe(true);
 		});
 
-		it("never goes by itself", () => {
+		it("stays with a button, whatever else is done", () => {
 			const onDismiss = vi.fn();
 			render(<Page message="Added" onDismiss={onDismiss} action />);
 			focus(screen.getByRole("button", { name: "Continue" }));
@@ -361,13 +399,61 @@ describe("NoticePanel", () => {
 			fireEvent.keyDown(document.body, { key: "ArrowDown" });
 			advance(NOTICE_LIFE * 2);
 			expect(onDismiss).not.toHaveBeenCalled();
+			expect(notice()).not.toHaveClass("opacity-0");
 			expect(screen.queryByTestId("notice-life")).toBeNull();
 		});
 
-		it("never goes by itself without a button either", () => {
+		it("fades and goes after 8 s without a button", () => {
 			const onDismiss = vi.fn();
 			render(<Page message="Added" onDismiss={onDismiss} />);
-			advance(NOTICE_LIFE * 2);
+			// Only a TV's keys cut it short.
+			fireEvent.keyDown(document.body, { key: "ArrowDown" });
+			advance(NOTICE_LIFE_NEAR - 1);
+			expect(notice()).not.toHaveClass("opacity-0");
+			advance(1);
+			expect(notice()).toHaveClass("opacity-0");
+			expect(onDismiss).not.toHaveBeenCalled();
+			advance(NOTICE_FADE);
+			expect(onDismiss).toHaveBeenCalledOnce();
+		});
+
+		it("waits while a pointer is on it, then starts over", () => {
+			const onDismiss = vi.fn();
+			render(<Page message="Added" onDismiss={onDismiss} />);
+			advance(NOTICE_LIFE_NEAR);
+			expect(notice()).toHaveClass("opacity-0");
+			fireEvent.pointerEnter(notice());
+			expect(notice()).not.toHaveClass("opacity-0");
+			advance(NOTICE_LIFE_NEAR * 3);
+			expect(notice()).not.toHaveClass("opacity-0");
+
+			fireEvent.pointerLeave(notice());
+			advance(NOTICE_LIFE_NEAR - 1);
+			expect(notice()).not.toHaveClass("opacity-0");
+			advance(1 + NOTICE_FADE);
+			expect(onDismiss).toHaveBeenCalledOnce();
+		});
+
+		it("waits while the focus is in it, also once the pointer leaves", () => {
+			const onDismiss = vi.fn();
+			render(<PageWithDismiss onDismiss={onDismiss} />);
+			fireEvent.pointerEnter(notice());
+			focus(screen.getByRole("button", { name: "Dismiss" }));
+			fireEvent.pointerLeave(notice());
+			advance(NOTICE_LIFE_NEAR * 3);
+			expect(notice()).not.toHaveClass("opacity-0");
+
+			focus(page());
+			advance(NOTICE_LIFE_NEAR + NOTICE_FADE);
+			expect(onDismiss).toHaveBeenCalledOnce();
+		});
+
+		it("waits for the pointer when it shows something new under it", () => {
+			const onDismiss = vi.fn();
+			const { rerender } = render(<Page message="One" onDismiss={onDismiss} />);
+			fireEvent.pointerEnter(notice());
+			rerender(<Page message="Two" onDismiss={onDismiss} />);
+			advance(NOTICE_LIFE_NEAR * 3);
 			expect(onDismiss).not.toHaveBeenCalled();
 		});
 	});

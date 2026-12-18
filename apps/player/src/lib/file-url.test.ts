@@ -82,9 +82,27 @@ describe("displayUrl", () => {
 		expect(displayUrl("file:///Users/me/lists/sports.m3u")).toBe("sports.m3u");
 	});
 
-	it("shows a remote URL in full", () => {
-		expect(displayUrl("http://example.com/get.php?type=m3u")).toBe(
-			"http://example.com/get.php?type=m3u"
-		);
+	it.each([
+		["in the query", "http://example.com:8080/get.php?username=USER&password=SECRET&type=m3u"],
+		["under any name", "https://example.com/epg.xml?k=SECRET"],
+		["in the path", "http://example.com/live/USER/SECRET/12.ts"],
+		["before the host", "http://USER:SECRET@example.com/list.m3u"],
+		["after a hash", "http://example.com#SECRET"],
+		["with another scheme", "rtsp://USER:SECRET@example.com:554/stream"],
+		["with no scheme", "example.com:8080/live/USER/SECRET/12.ts"],
+		["with no scheme, before the host", "USER:SECRET@example.com/list.m3u"],
+		["with spaces around it", "  http://example.com/SECRET "],
+		["with no login at all", "http://example.com"],
+	])("shows only the server of an address with the login %s", (_, url) => {
+		expect(displayUrl(url)).toBe("example.com");
+	});
+
+	it("leaves another address in the query out", () => {
+		expect(displayUrl("http://example.com/?to=https://other.test/SECRET")).toBe("example.com");
+	});
+
+	it("says nothing of an address it can't read", () => {
+		expect(displayUrl("http://USER SECRET/list.m3u")).toBe("Hidden address");
+		expect(displayUrl("")).toBe("Hidden address");
 	});
 });

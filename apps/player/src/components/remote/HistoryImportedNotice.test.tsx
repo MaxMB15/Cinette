@@ -63,6 +63,7 @@ import {
 	NOTICE_ENTER_GUARD,
 	NOTICE_FADE,
 	NOTICE_LIFE,
+	NOTICE_LIFE_NEAR,
 } from "@/components/remote/NoticePanel";
 import { createTestQueryClient, wrapperFor } from "@/test/query";
 import { HistoryImportedNotice } from "./HistoryImportedNotice";
@@ -181,6 +182,20 @@ describe("HistoryImportedNotice", () => {
 		show(imported({ channel: undefined }));
 		expect(screen.getByRole("status")).not.toHaveFocus();
 		act(() => vi.advanceTimersByTime(NOTICE_LIFE + NOTICE_FADE));
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("stays off a TV while it offers to continue, and goes by itself once it doesn't", () => {
+		vi.useFakeTimers();
+		render(<HistoryImportedNotice />, { wrapper: wrapperFor() });
+		show(imported());
+		act(() => vi.advanceTimersByTime(NOTICE_LIFE_NEAR * 10));
+		expect(screen.getByRole("button", { name: /Continue watching/ })).toBeInTheDocument();
+
+		act(() => remote.set({ phase: { phase: "connected" } }));
+		act(() => vi.advanceTimersByTime(NOTICE_LIFE_NEAR + NOTICE_FADE - 1));
+		expect(screen.getByRole("status")).toBeInTheDocument();
+		act(() => vi.advanceTimersByTime(1));
 		expect(screen.queryByRole("status")).toBeNull();
 	});
 

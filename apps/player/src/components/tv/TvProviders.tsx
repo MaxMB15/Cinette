@@ -8,6 +8,7 @@ import {
 	EMPTY_GUIDE_MESSAGE,
 	EPG_INTERVAL_OPTIONS,
 	INTERVAL_OPTIONS,
+	guideFoundMessage,
 } from "@/components/playlist/ProviderSettingsModal";
 import { M3U_DEFAULT_NAME, XTREAM_DEFAULT_NAME } from "@/components/playlist/AddProvider";
 import { DISCLAIMER_TEXT } from "@/components/playlist/ContentDisclaimer";
@@ -155,6 +156,10 @@ const textRow = (
 	},
 });
 
+/** A row with an address, which only says the server's name, since a login can be in the rest. */
+const addressRow = (id: string, label: string, url: string, onDone: (url: string) => void) =>
+	textRow(id, label, url, onDone, url ? displayUrl(url) : undefined);
+
 /**
  * Settings' sections for providers: one for each, with every setting as a row
  * that applies when it's chosen, then one to add a provider. A file can't be
@@ -175,6 +180,8 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 	// What this screen changed, over what storage says.
 	const [changed, setChanged] = useState<Record<string, ProviderSettings>>({});
 	const [form, setForm] = useState(NO_FORM);
+	// The provider whose whole addresses show, until the page closes.
+	const [addressesOf, setAddressesOf] = useState<string | null>(null);
 
 	const section = (p: Provider, index: number): TvSettingsSection => {
 		const key = (row: string) => `${p.id}/${row}`;
@@ -202,6 +209,8 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 			await refreshProviders();
 		};
 		const detailsHint = tasks.message(key("details"));
+		const addresses = [isFile ? "" : p.url, p.epgUrl].filter((url) => !!url);
+		const showsAddresses = addressesOf === p.id;
 		const updated =
 			p.lastUpdated &&
 			`Updated ${new Date(p.lastUpdated).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`;
@@ -243,7 +252,7 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 			isFile
 				? { id: "file", label: "File", value: displayUrl(p.url) }
 				: {
-						...textRow(
+						...addressRow(
 							"url",
 							isXtream ? "Server URL" : "Playlist URL",
 							p.url,
@@ -251,7 +260,7 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 								if (text.trim()) edit({ url: text.trim() });
 							}
 						),
-						hint: detailsHint ?? <p className="break-all">{p.url}</p>,
+						hint: detailsHint,
 					},
 			...(isXtream
 				? [
@@ -292,13 +301,13 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 							: []),
 					]),
 			{
-				...textRow("guide-url", "Guide URL", p.epgUrl ?? "", (text) =>
+				...addressRow("guide-url", "Guide URL", p.epgUrl ?? "", (text) =>
 					tasks.run(key("guide-url"), () => setGuideUrl(text.trim() || null))
 				),
 				busy: tasks.busy(key("guide-url")),
 				hint:
 					tasks.message(key("guide-url")) ??
-					(p.epgUrl && <p className="break-all">{p.epgUrl}</p>),
+					(p.epgUrl && <p>Guide from {displayUrl(p.epgUrl)}</p>),
 			},
 			{
 				id: "guide-find",
@@ -310,9 +319,26 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 						const detected = await detectEpgUrl(p.id);
 						if (!detected) return "No EPG URL detected";
 						await setGuideUrl(detected);
-						return `Found ${detected}`;
+						return guideFoundMessage(detected);
 					}),
 			},
+			...(addresses.length > 0
+				? [
+						toggleRow(
+							"show-address",
+							"Show address",
+							showsAddresses,
+							(on) => setAddressesOf(on ? p.id : null),
+							showsAddresses
+								? addresses.map((url) => (
+										<p key={url} className="break-all">
+											{url}
+										</p>
+									))
+								: "The whole address can have your login in it, so it stays hidden."
+						),
+					]
+				: []),
 			toggleRow("guide-auto", "Refresh guide automatically", prefs.epgAutoRefresh, (on) =>
 				setPrefs({ epgAutoRefresh: on })
 			),
@@ -384,7 +410,7 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 			},
 			choiceRow("type", "Type", TYPES, form.type, (type) => setForm({ ...form, type })),
 			textRow("name", "Name", form.name, (name) => setForm({ ...form, name: name.trim() })),
-			textRow("url", isXtream ? "Server URL" : "Playlist URL", form.url, (url) =>
+			addressRow("url", isXtream ? "Server URL" : "Playlist URL", form.url, (url) =>
 				setForm({ ...form, url: url.trim() })
 			),
 			...(isXtream

@@ -40,6 +40,8 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - Play on the player page did nothing once playback had stopped, as after Stop. It now starts the same movie or episode again from where it stopped, or the channel live.
 - The player's controls no longer hide while you drag the seek bar, or while you skip with the arrow keys several times in a row. They hide a few seconds after you stop.
 - The player's controls no longer hide while you drag the seek bar or the volume, while a menu such as the sources is open, or while you skip with the arrow keys several times in a row. They hide a few seconds after you stop.
+- A playlist's address on its card, and in its settings, could show your provider login to anyone looking at the screen. The card now shows only the server's name, and the address fields in a playlist's settings stay hidden until you press the eye button.
+- The player's controls no longer hide while you drag the seek bar, or while you skip with the arrow keys several times in a row. They also no longer flicker while the mouse moves over the seek bar. They hide a few seconds after you stop.
 
 ## [0.8.0] - 2026-10-17
 

@@ -1150,6 +1150,29 @@ describe("Controls seek bar", () => {
 		});
 	});
 
+	it("says when the pointer it follows moves over the bar", () => {
+		const onSeekMove = vi.fn();
+		render(
+			<Controls
+				state={playing}
+				visible
+				onPlay={noop}
+				onStop={noop}
+				onSeek={noop}
+				onSeekMove={onSeekMove}
+			/>
+		);
+		const track = screen.getByRole("slider", { name: "Seek" }).parentElement!
+			.previousElementSibling!;
+		fireEvent.pointerMove(track, { pointerId: 1, clientX: 350 });
+		expect(onSeekMove).toHaveBeenCalledOnce();
+
+		// A second finger doesn't move the bar, so it doesn't count either.
+		fireEvent.pointerDown(track, { pointerId: 1, button: 0, pointerType: "touch" });
+		fireEvent.pointerMove(track, { pointerId: 2, pointerType: "touch" });
+		expect(onSeekMove).toHaveBeenCalledOnce();
+	});
+
 	describe("time over the pointer", () => {
 		/** A bar 1000px wide, 100px from the left, so clientX 350 is a quarter of the way. */
 		const renderWideBar = (overrides: Partial<PlayerState> = {}) => {

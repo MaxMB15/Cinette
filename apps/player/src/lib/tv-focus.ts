@@ -2,13 +2,16 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { FOCUSABLE, topFocusTrap } from "@/hooks/useFocusTrap";
-import { entryEdge, pickNext, type Direction } from "./spatial-nav";
+import { entryEdge, partPast, pickNext, type Direction } from "./spatial-nav";
 
 /** Marks the row that takes focus when a TV screen opens. */
 export const TV_START_ATTRIBUTE = "data-tv-start";
 
 /** Marks a list whose one active row stands for all of it when the D-pad moves. */
 export const TV_LIST_ATTRIBUTE = "data-tv-list";
+
+/** Marks what floats over the page, such as the column of notices. */
+export const TV_FLOATING_ATTRIBUTE = "data-tv-floating";
 
 /** Whether the caret can still move this way. An email or number field has no selection to say. */
 const caretCanMove = (
@@ -63,14 +66,30 @@ const focusables = (doc: Document): HTMLElement[] => {
 	});
 };
 
+const listOf = (el: HTMLElement) => el.closest(`[${TV_LIST_ATTRIBUTE}]`);
+
 /**
  * Where the D-pad sees an element. A row of a list counts as the whole list,
  * so a press sideways reaches the column beside it wherever its cursor is.
  */
-const boxOf = (el: HTMLElement) =>
-	(el.closest(`[${TV_LIST_ATTRIBUTE}]`) ?? el).getBoundingClientRect();
+const boxOf = (el: HTMLElement) => (listOf(el) ?? el).getBoundingClientRect();
 
 const withBoxes = (items: HTMLElement[]) => items.map((el) => ({ item: el, box: boxOf(el) }));
+
+/**
+ * The boxes as they look from `active`. From a notice, which floats over the
+ * page, a list counts by the part that shows past the notice. The whole list
+ * starts beside the notice or above it, so it would never be below.
+ */
+const withBoxesFrom = (active: HTMLElement, items: HTMLElement[], direction: Direction) => {
+	const floating = active.closest(`[${TV_FLOATING_ATTRIBUTE}]`)?.getBoundingClientRect();
+	const boxes = withBoxes(items);
+	if (!floating) return boxes;
+	return boxes.map(({ item, box }) => ({
+		item,
+		box: listOf(item) ? partPast(box, floating, direction) : box,
+	}));
+};
 
 const isStart = (el: HTMLElement) => el.hasAttribute(TV_START_ATTRIBUTE);
 
@@ -109,7 +128,7 @@ export const moveFocus = (direction: Direction, doc: Document = document): boole
 		const outside = items.filter((el) => !el.contains(active));
 		next =
 			pickNext(entryEdge(box, direction), withBoxes(inside), direction) ??
-			pickNext(box, withBoxes(outside), direction);
+			pickNext(box, withBoxesFrom(active, outside, direction), direction);
 	} else {
 		next = items.find((el) => el.hasAttribute(TV_START_ATTRIBUTE)) ?? items[0] ?? null;
 	}

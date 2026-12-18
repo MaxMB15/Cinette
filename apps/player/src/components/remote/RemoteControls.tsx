@@ -153,7 +153,7 @@ export const DevicesButton = ({ className }: { className?: string }) => {
 								: LOOKING
 				}
 			/>
-			{error && <Notice message={error} onDismiss={() => setError(null)} raised />}
+			{error && <Notice message={error} onDismiss={() => setError(null)} />}
 			{failed}
 		</>
 	);
@@ -186,36 +186,23 @@ export const useLeave = () => {
 			setFailed(false);
 			leave().catch(() => setFailed(true));
 		},
-		failed: failed && (
-			<Notice message={LEAVE_FAILED} onDismiss={() => setFailed(false)} raised />
-		),
+		failed: failed && <Notice message={LEAVE_FAILED} onDismiss={() => setFailed(false)} />,
 	};
 };
 
-/** A note at the bottom of the screen. A `raised` one sits above the
- *  others, so two don't cover each other. On a TV it joins the notices at
- *  the top right and goes by itself, so it has no Dismiss there. */
+/** A notice that only says something, and goes by itself. A TV has no pointer
+ *  to dismiss it with sooner. */
 export const Notice = ({
 	message,
 	onDismiss,
-	raised = false,
 	icon,
 }: {
 	message: string;
 	onDismiss: () => void;
-	raised?: boolean;
 	/** Beside it on a TV. */
 	icon?: LucideIcon;
 }) => (
-	<NoticePanel
-		shown={message}
-		onDismiss={onDismiss}
-		icon={icon}
-		className={cn(
-			"fixed left-1/2 -translate-x-1/2 z-10000 flex items-center gap-3 rounded-md border border-border bg-card px-4 py-2 text-sm shadow-xl max-w-[calc(100vw-2rem)] break-words",
-			raised ? "bottom-20" : "bottom-4"
-		)}
-	>
+	<NoticePanel shown={message} onDismiss={onDismiss} icon={icon}>
 		<span>{message}</span>
 		{getPlatform() !== "tv" && (
 			<button

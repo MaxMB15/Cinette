@@ -2666,6 +2666,70 @@ describe("showing and hiding the controls", () => {
 		expect(document.activeElement).toBe(stop);
 	});
 
+	/** The seek bar's track, 1000px wide, so clientX 500 is the middle. */
+	const seekTrack = () => {
+		const root = screen.getByRole("slider", { name: "Seek" }).parentElement!.parentElement!;
+		vi.spyOn(root, "getBoundingClientRect").mockReturnValue(box(1000, 16));
+		return root.firstElementChild!;
+	};
+
+	describe("while the mouse moves over the seek bar", () => {
+		beforeEach(() => {
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		});
+
+		/** Moves the mouse along the bar for `ms`, up to the last move at the end of it. */
+		const moveOver = (ms: number) => {
+			const track = seekTrack();
+			const move = (clientX: number) => {
+				fireEvent.pointerMove(track, { pointerType: "mouse", clientX });
+				fireEvent.mouseMove(track, { clientX });
+			};
+			move(100);
+			for (let at = 20; at <= ms; at += 20) {
+				act(() => vi.advanceTimersByTime(20));
+				// Before the next move, which would bring hidden controls back.
+				expect(controlBar()).toHaveClass("opacity-100");
+				move(100 + at / 20);
+			}
+		};
+
+		it("keeps them up, and hides them a few seconds after it rests there", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			act(() => vi.advanceTimersByTime(3000));
+			moveOver(9000);
+			act(() => vi.advanceTimersByTime(3999));
+			expect(controlBar()).toHaveClass("opacity-100");
+			act(() => vi.advanceTimersByTime(1));
+			expect(controlBar()).toHaveClass("opacity-0");
+		});
+
+		it("hides them a few seconds after it leaves the bar", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			act(() => vi.advanceTimersByTime(3000));
+			moveOver(6000);
+			fireEvent.mouseMove(playerArea());
+			act(() => vi.advanceTimersByTime(3999));
+			expect(controlBar()).toHaveClass("opacity-100");
+			act(() => vi.advanceTimersByTime(1));
+			expect(controlBar()).toHaveClass("opacity-0");
+		});
+
+		it("doesn't render the player for each move", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			act(() => vi.advanceTimersByTime(3000));
+			moveOver(480);
+			// Only the first move of those counted.
+			act(() => vi.advanceTimersByTime(3519));
+			expect(controlBar()).toHaveClass("opacity-100");
+			act(() => vi.advanceTimersByTime(1));
+			expect(controlBar()).toHaveClass("opacity-0");
+		});
+	});
+
 	describe("while the seek bar is pressed", () => {
 		// jsdom has no pointer capture, which the seek bar takes on a press.
 		const captured = new Set<number>();
@@ -2683,13 +2747,6 @@ describe("showing and hiding the controls", () => {
 			captured.clear();
 			Object.assign(Element.prototype, saved);
 		});
-
-		/** The seek bar's track, 1000px wide, so clientX 500 is the middle. */
-		const seekTrack = () => {
-			const root = screen.getByRole("slider", { name: "Seek" }).parentElement!.parentElement!;
-			vi.spyOn(root, "getBoundingClientRect").mockReturnValue(box(1000, 16));
-			return root.firstElementChild!;
-		};
 
 		it("keeps them up through a long drag and hides them a few seconds after release", async () => {
 			await openItem(lanternKeeper());

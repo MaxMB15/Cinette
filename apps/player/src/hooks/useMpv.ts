@@ -21,6 +21,7 @@ import {
 	readVolumePreference,
 	writeVolumePreference,
 } from "@/lib/player-prefs";
+import { displayUrl } from "@/lib/file-url";
 import { isOpeningStream } from "@/lib/stream-opening";
 import { createChangeTracker } from "@/lib/change-tracker";
 import { useLatestRef } from "@/hooks/useLatestRef";
@@ -125,7 +126,12 @@ export const useMpv = () => {
 		const sent = ++pollsSentRef.current;
 		return mpvGetState()
 			.then((s) => {
-				console.debug("[useMpv] poll state:", JSON.stringify(s));
+				// A stream's address has the provider's login in it, so logs only
+				// name its server.
+				console.debug(
+					"[useMpv] poll state:",
+					JSON.stringify({ ...s, currentUrl: s.currentUrl && displayUrl(s.currentUrl) })
+				);
 				// A poll that lands mid-load may describe the previous stream (or
 				// none at all). Keep the reset state until the load returns.
 				if (loadingRef.current) return;
@@ -194,14 +200,14 @@ export const useMpv = () => {
 			(event) => {
 				console.warn(
 					`[useMpv] reconnecting (attempt #${event.payload.attempt}):`,
-					event.payload.url
+					displayUrl(event.payload.url)
 				);
 				setReconnecting(true);
 				setReconnectAttempt(event.payload.attempt);
 			}
 		);
 		const reconnectedP = listen<{ url: string }>("mpv://reconnected", (event) => {
-			console.info("[useMpv] reconnected:", event.payload.url);
+			console.info("[useMpv] reconnected:", displayUrl(event.payload.url));
 			setReconnecting(false);
 			setReconnectAttempt(0);
 			// Defensive: if our `eof-reached` path drove the retry, the
@@ -240,7 +246,10 @@ export const useMpv = () => {
 			setBuffering(false);
 		});
 		const loadFailedP = listen<{ url: string }>("mpv://load-failed", (event) => {
-			console.error("[useMpv] load failed (retries exhausted):", event.payload.url);
+			console.error(
+				"[useMpv] load failed (retries exhausted):",
+				displayUrl(event.payload.url)
+			);
 			setLoadFailed(true);
 			setReconnecting(false);
 			setReconnectAttempt(0);
@@ -331,7 +340,7 @@ export const useMpv = () => {
 			if (loadingRef.current) return;
 			const expected = requestedUrlRef.current ?? lastUrlRef.current;
 			if (expected !== null && event.payload.url !== expected) return;
-			console.info("[useMpv] mpv window closed:", event.payload.url);
+			console.info("[useMpv] mpv window closed:", displayUrl(event.payload.url));
 			setWindowClosedId((id) => id + 1);
 		});
 		return () => {
