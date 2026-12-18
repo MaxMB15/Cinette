@@ -12,7 +12,9 @@ use super::catalog::{CatalogItem, CatalogQuery};
 use super::library::{LibraryCall, LibraryChange};
 use super::identity::DeviceId;
 use super::transfer::chunks::Chunk;
-use super::transfer::flow::{Direction, ProviderName, ProviderResult, ProviderSettings};
+use super::transfer::flow::{
+    Direction, KeyResult, KeyService, ProviderName, ProviderResult, ProviderSettings, ServiceKey,
+};
 use super::transfer::merge::Report;
 use super::transfer::{Counts, What};
 use serde::{Deserialize, Serialize};
@@ -91,6 +93,8 @@ pub enum Feature {
     History,
     /// Sending providers to the target, answer 4 to spec 5.
     Providers,
+    /// Sending API keys along with providers, or on their own.
+    ApiKeys,
     /// Reading [`Message::Renamed`], so a new name reaches an open session.
     Rename,
     /// Reading and editing the target's library with [`Message::Library`].
@@ -130,8 +134,9 @@ pub enum RequestKind {
     /// Copying history one way or the other, spec 5, inside a session. It
     /// always needs its own consent, whatever the control setting.
     History,
-    /// Sending providers, with their logins, to the target, inside a
-    /// session. It always needs its own consent, separate from history.
+    /// Sending providers, with their logins, and API keys to the target,
+    /// inside a session. It always needs its own consent, separate from
+    /// history.
     Providers,
 }
 
@@ -376,7 +381,8 @@ pub enum Message {
     /// Asks for control, or to resume the session with this id. Inside a
     /// session, asks for a transfer: history with `direction` and `what`
     /// (and the controller's `counts` when it sends), or the `providers`
-    /// named. A transfer request has an `id` its answers name.
+    /// named and the services whose `keys` will come. A transfer request
+    /// has an `id` its answers name.
     Request {
         kind: RequestKind,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -391,6 +397,8 @@ pub enum Message {
         counts: Option<Counts>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         providers: Option<Vec<ProviderName>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keys: Option<Vec<KeyService>>,
     },
     /// The target is asking its user. The request ends after this many
     /// seconds. `re` names a transfer request.
@@ -494,17 +502,22 @@ pub enum Message {
     TransferCancel {
         transfer: String,
     },
-    /// The settings of the providers a grant named, logins included.
+    /// The settings of the providers a grant named, logins included, and
+    /// the API keys of the services it named.
     ProvidersSend {
         grant: String,
         part: u32,
         #[serde(default)]
         last: bool,
         providers: Vec<ProviderSettings>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keys: Vec<ServiceKey>,
     },
     ProvidersAdded {
         grant: String,
         results: Vec<ProviderResult>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keys: Vec<KeyResult>,
     },
     /// The sender's name changed. Either side sends it in a session, and
     /// only to a device whose hello offers [`Feature::Rename`].
@@ -529,6 +542,7 @@ impl Message {
             what: None,
             counts: None,
             providers: None,
+            keys: None,
         }
     }
 }

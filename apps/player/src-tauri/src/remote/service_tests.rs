@@ -2032,7 +2032,7 @@ async fn every_controller_loads_the_providers_a_controller_sends() {
             crate::test_support::invoke_on(
                 &handle,
                 "remote_send_providers",
-                json!({ "link": 1, "providerIds": ["m3u-home"] }),
+                json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
             )
         })
     };
@@ -2079,7 +2079,7 @@ async fn one_instance_sends_a_provider_to_another_after_its_own_allow() {
             crate::test_support::invoke_on(
                 &handle,
                 "remote_send_providers",
-                json!({ "link": 1, "providerIds": ["m3u-home"] }),
+                json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
             )
         })
     };
@@ -2104,7 +2104,7 @@ async fn one_instance_sends_a_provider_to_another_after_its_own_allow() {
         if done["progress"]["state"] == json!("providersDone") {
             assert_eq!(
                 done["progress"]["data"],
-                json!([{ "name": "Home", "outcome": "added" }])
+                json!({ "providers": [{ "name": "Home", "outcome": "added" }], "keys": [] })
             );
             break;
         }
@@ -2147,7 +2147,7 @@ async fn one_instance_sends_a_provider_to_another_after_its_own_allow() {
         crate::test_support::invoke_on(
             &handle,
             "remote_send_providers",
-            json!({ "link": 1, "providerIds": ["m3u-home"] }),
+            json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
         )
     })
     .await
@@ -2162,7 +2162,10 @@ async fn one_instance_sends_a_provider_to_another_after_its_own_allow() {
     loop {
         let done = transfer_step(&mut mac, "progress").await;
         if done["progress"]["state"] == json!("providersDone") {
-            assert_eq!(done["progress"]["data"][0]["outcome"], json!("exists"));
+            assert_eq!(
+                done["progress"]["data"]["providers"][0]["outcome"],
+                json!("exists")
+            );
             break;
         }
     }
@@ -2187,7 +2190,7 @@ async fn a_denied_provider_request_sends_no_login() {
         crate::test_support::invoke_on(
             &handle,
             "remote_send_providers",
-            json!({ "link": 1, "providerIds": ["m3u-home"] }),
+            json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
         )
     })
     .await
@@ -2214,22 +2217,180 @@ async fn a_denied_provider_request_sends_no_login() {
     assert_eq!(mac.invoke("remote_link", json!({})).unwrap(), json!(1));
 }
 
+/// Waits for the results the Mac gets, and says what became of each key.
+async fn key_results(mac: &mut Running) -> Value {
+    loop {
+        let done = transfer_step(mac, "progress").await;
+        if done["progress"]["state"] == json!("providersDone") {
+            return done["progress"]["data"]["keys"].clone();
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn sending_providers_needs_a_link_and_a_provider() {
+async fn one_instance_sends_its_keys_to_another_after_its_own_allow() {
+    let (mut mac, mut tv, _) = mac_controls_tv_with_a_provider().await;
+    for (command, key) in [
+        ("set_omdb_api_key", "made-up-mac-omdb"),
+        ("set_opensubtitles_api_key", "made-up-mac-subtitles"),
+        ("set_gemini_api_key", "made-up-mac-gemini"),
+    ] {
+        mac.invoke(command, json!({ "key": key })).unwrap();
+    }
+    tv.invoke("set_omdb_api_key", json!({ "key": "made-up-tv-omdb" }))
+        .unwrap();
+    invoke_async(
+        &mac,
+        "remote_send_providers",
+        json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": ["omdb", "gemini"] }),
+    )
+    .await
+    .unwrap();
+
+    // The dialog names the services, and which one it would replace.
+    let consent = tv.event("remote://consent").await;
+    let asked = json!({
+        "kind": "providers",
+        "providers": [{ "name": "Home", "kind": "m3u" }],
+        "keys": [
+            { "service": "omdb", "replaces": true },
+            { "service": "gemini", "replaces": false },
+        ],
+    });
+    assert_eq!(consent["asked"], asked);
+    let pending = tv.invoke("remote_pending_consent", json!({})).unwrap();
+    assert_eq!(pending["asked"], asked, "after a reload too");
+    assert_eq!(
+        tv.invoke("get_gemini_api_key", json!({})).unwrap(),
+        Value::Null,
+        "nothing is saved before Allow"
+    );
+    tv.invoke(
+        "remote_answer_consent",
+        json!({ "request": consent["request"], "answer": "allow" }),
+    )
+    .unwrap();
+
+    assert_eq!(
+        key_results(&mut mac).await,
+        json!([
+            { "service": "omdb", "outcome": "replaced" },
+            { "service": "gemini", "outcome": "added" },
+        ])
+    );
+    let added = tv.event("remote://providers-added").await;
+    assert_eq!(added["names"], json!(["Home"]));
+    assert_eq!(added["keys"], json!(["omdb", "gemini"]));
+    assert!(!added.to_string().contains("made-up"), "{added}");
+    let on_tv = |command| tv.invoke(command, json!({})).unwrap();
+    assert_eq!(on_tv("get_omdb_api_key"), json!("made-up-mac-omdb"));
+    assert_eq!(on_tv("get_gemini_api_key"), json!("made-up-mac-gemini"));
+    assert_eq!(
+        on_tv("get_opensubtitles_api_key"),
+        Value::Null,
+        "the one that wasn't picked stays here"
+    );
+
+    // Sent again on their own, they're the same, and the TV says nothing.
+    tv.unclaimed
+        .retain(|(name, _)| name != "remote://providers-added");
+    invoke_async(
+        &mac,
+        "remote_send_providers",
+        json!({ "link": 1, "providerIds": [], "keyServices": ["omdb"] }),
+    )
+    .await
+    .unwrap();
+    let consent = tv.event("remote://consent").await;
+    assert_eq!(consent["asked"]["providers"], json!([]));
+    tv.invoke(
+        "remote_answer_consent",
+        json!({ "request": consent["request"], "answer": "allow" }),
+    )
+    .unwrap();
+    assert_eq!(
+        key_results(&mut mac).await,
+        json!([{ "service": "omdb", "outcome": "same" }])
+    );
+    assert!(!tv.has_had("remote://providers-added"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_removed_before_the_allow_failed_and_the_rest_go() {
+    let (mut mac, mut tv, _) = mac_controls_tv_with_a_provider().await;
+    mac.invoke("set_omdb_api_key", json!({ "key": "made-up-omdb" }))
+        .unwrap();
+    mac.invoke("set_gemini_api_key", json!({ "key": "made-up-gemini" }))
+        .unwrap();
+    invoke_async(
+        &mac,
+        "remote_send_providers",
+        json!({ "link": 1, "providerIds": [], "keyServices": ["omdb", "gemini"] }),
+    )
+    .await
+    .unwrap();
+    let consent = tv.event("remote://consent").await;
+    mac.invoke("set_omdb_api_key", json!({ "key": "" }))
+        .unwrap();
+    tv.invoke(
+        "remote_answer_consent",
+        json!({ "request": consent["request"], "answer": "allow" }),
+    )
+    .unwrap();
+    assert_eq!(
+        key_results(&mut mac).await,
+        json!([
+            { "service": "omdb", "outcome": "failed" },
+            { "service": "gemini", "outcome": "added" },
+        ])
+    );
+    let added = tv.event("remote://providers-added").await;
+    assert_eq!(added["keys"], json!(["gemini"]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denied_request_saves_no_key() {
+    let (mut mac, mut tv, _) = mac_controls_tv_with_a_provider().await;
+    mac.invoke("set_omdb_api_key", json!({ "key": "made-up-omdb" }))
+        .unwrap();
+    invoke_async(
+        &mac,
+        "remote_send_providers",
+        json!({ "link": 1, "providerIds": [], "keyServices": ["omdb"] }),
+    )
+    .await
+    .unwrap();
+    let consent = tv.event("remote://consent").await;
+    tv.invoke(
+        "remote_answer_consent",
+        json!({ "request": consent["request"], "answer": "deny" }),
+    )
+    .unwrap();
+    let refused = transfer_step(&mut mac, "refused").await;
+    assert_eq!(refused["code"], json!("denied"));
+    assert!(!refused.to_string().contains("made-up"), "{refused}");
+    assert_eq!(
+        tv.invoke("get_omdb_api_key", json!({})).unwrap(),
+        Value::Null
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sending_needs_a_link_and_something_picked() {
     let (mac, _tv, _) = mac_controls_tv_with_a_provider().await;
     assert_eq!(
         mac.invoke(
             "remote_send_providers",
-            json!({ "link": 9, "providerIds": ["m3u-home"] })
+            json!({ "link": 9, "providerIds": ["m3u-home"], "keyServices": [] })
         ),
         Err(json!("Not connected to that device."))
     );
     assert_eq!(
         mac.invoke(
             "remote_send_providers",
-            json!({ "link": 1, "providerIds": [] })
+            json!({ "link": 1, "providerIds": [], "keyServices": [] })
         ),
-        Err(json!("Pick a provider to send."))
+        Err(json!("Pick something to send."))
     );
     mac.invoke("remote_cancel_transfer", json!({ "link": 1 }))
         .unwrap();
@@ -2564,7 +2725,7 @@ async fn a_send_cancelled_while_it_waits_for_the_cache_never_asks() {
         crate::test_support::invoke_on(
             &handle,
             "remote_send_providers",
-            json!({ "link": 1, "providerIds": ["m3u-home"] }),
+            json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
         )
     });
     // The send is waiting on the cache when the user cancels.
@@ -2584,7 +2745,7 @@ async fn cancelling_a_waiting_send_takes_the_dialog_down_and_saves_nothing() {
     invoke_async(
         &mac,
         "remote_send_providers",
-        json!({ "link": 1, "providerIds": ["m3u-home"] }),
+        json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
     )
     .await
     .unwrap();
@@ -2610,7 +2771,7 @@ async fn a_provider_removed_before_the_allow_sends_nothing() {
     invoke_async(
         &mac,
         "remote_send_providers",
-        json!({ "link": 1, "providerIds": ["m3u-home"] }),
+        json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
     )
     .await
     .unwrap();
@@ -2643,7 +2804,7 @@ async fn a_provider_removed_before_the_allow_sends_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn after_a_denial_the_same_providers_can_be_sent_again() {
     let (mut mac, mut tv, _) = mac_controls_tv_with_a_provider().await;
-    let args = || json!({ "link": 1, "providerIds": ["m3u-home"] });
+    let args = || json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] });
     invoke_async(&mac, "remote_send_providers", args())
         .await
         .unwrap();
@@ -2805,7 +2966,7 @@ async fn send_home(mac: &Running) -> Result<Value, Value> {
     invoke_async(
         mac,
         "remote_send_providers",
-        json!({ "link": 1, "providerIds": ["m3u-home"] }),
+        json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
     )
     .await
 }
@@ -2929,7 +3090,7 @@ async fn a_transfer_that_ends_however_it_ends_frees_the_link_for_the_next() {
         progress,
     };
     let waiting = |host: &TauriLinkHost<_>| {
-        *host.sending.lock().unwrap() = Some((2, vec!["p".into()]));
+        *host.sending.lock().unwrap() = Some((2, (vec!["p".into()], vec![])));
         *host.history.lock().unwrap() = Some((2, Some("ch".into())));
     };
     let held = |host: &TauriLinkHost<_>| {
@@ -2947,7 +3108,7 @@ async fn a_transfer_that_ends_however_it_ends_frees_the_link_for_the_next() {
         TransferUpdate::Refused(ErrorCode::Denied),
         progress(Progress::Failed(ErrorCode::Invalid)),
         progress(Progress::Done(Box::default())),
-        progress(Progress::ProvidersDone(Vec::new())),
+        progress(Progress::ProvidersDone(SavedHere::default())),
     ] {
         waiting(&host);
         host.transfer(2, &device, &end);
@@ -2989,7 +3150,7 @@ async fn an_ask_that_fails_to_go_out_leaves_nothing_waiting() {
         let sent = invoke_async(
             &running,
             "remote_send_providers",
-            json!({ "link": 1, "providerIds": ["p1"] }),
+            json!({ "link": 1, "providerIds": ["p1"], "keyServices": [] }),
         )
         .await;
         assert_eq!(sent, gone);

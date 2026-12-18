@@ -1190,9 +1190,10 @@ fn a_host_that_cant_save_providers_answers_that_none_were() {
     fake_host().save_providers(
         "Mac".into(),
         Vec::new(),
-        Box::new(move |results| tx.send(results).unwrap()),
+        Vec::new(),
+        Box::new(move |saved| tx.send(saved).unwrap()),
     );
-    assert_eq!(rx.try_recv(), Ok(Vec::new()));
+    assert_eq!(rx.try_recv(), Ok(Saved::default()));
 }
 
 #[test]

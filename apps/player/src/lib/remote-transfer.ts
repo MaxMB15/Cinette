@@ -18,6 +18,7 @@ import type {
 	TransferWhat,
 	RemoteErrorCode,
 	RemoteTransferNotice,
+	SendResults,
 } from "@/lib/tauri";
 
 /** The consent dialog's title, as the words before and after the asking
@@ -120,7 +121,7 @@ export type SendState =
 	| { step: "asking" }
 	| { step: "waiting"; expiresAt: number }
 	| { step: "saving" }
-	| { step: "done"; results: ProviderResult[] }
+	| { step: "done"; results: SendResults }
 	| { step: "failed"; message: string };
 
 /** The send after a `remote://transfer` notice for its link. `now` is

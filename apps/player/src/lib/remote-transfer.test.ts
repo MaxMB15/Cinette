@@ -21,7 +21,7 @@ import {
 	type SendState,
 	stayOpenNote,
 } from "./remote-transfer";
-import type { RemoteAsked, RemoteTransferNotice, TransferReport } from "./tauri";
+import type { RemoteAsked, RemoteTransferNotice, SendResults, TransferReport } from "./tauri";
 
 const ALL = { history: true, favorites: true, pins: true };
 
@@ -181,7 +181,10 @@ describe("nextSendState", () => {
 			0
 		);
 		expect(saving).toEqual({ step: "saving" });
-		const results = [{ name: "Home", outcome: "added" as const }];
+		const results: SendResults = {
+			providers: [{ name: "Home", outcome: "added" }],
+			keys: [],
+		};
 		expect(
 			nextSendState(
 				saving,
@@ -226,7 +229,7 @@ describe("nextSendState", () => {
 		const pending = notice({ step: "pending", expiresInMs: 1 });
 		for (const state of [
 			{ step: "choosing" },
-			{ step: "done", results: [] },
+			{ step: "done", results: { providers: [], keys: [] } },
 			{ step: "failed", message: "x" },
 		] as SendState[]) {
 			expect(nextSendState(state, pending, "TV", 0)).toBe(state);
@@ -402,7 +405,12 @@ describe("nextHistoryState", () => {
 
 	it("ignores what isn't about history, and anything before asking or after the end", () => {
 		expect(
-			nextHistoryState(running, progress({ state: "providersDone", data: [] }), "TV", 0)
+			nextHistoryState(
+				running,
+				progress({ state: "providersDone", data: { providers: [], keys: [] } }),
+				"TV",
+				0
+			)
 		).toBe(running);
 		for (const state of [
 			{ step: "choosing" },

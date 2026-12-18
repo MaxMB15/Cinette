@@ -61,7 +61,7 @@ export const SendProvidersDialog = ({ link, onClose }: { link: Link; onClose: ()
 		setPicked((list) => (list.includes(id) ? list.filter((p) => p !== id) : [...list, id]));
 	const send = () => {
 		setState({ step: "asking" });
-		remoteSendProviders(link.id, picked).catch((e: unknown) =>
+		remoteSendProviders(link.id, picked, []).catch((e: unknown) =>
 			setState({ step: "failed", message: String(e) })
 		);
 	};
@@ -183,7 +183,7 @@ export const SendProvidersDialog = ({ link, onClose }: { link: Link; onClose: ()
 			{state.step === "done" && (
 				<>
 					<ul className="mb-4 space-y-1 text-sm" aria-label="Results">
-						{state.results.map((r, i) => (
+						{state.results.providers.map((r, i) => (
 							<li key={`${i}-${r.name}`} className="flex justify-between gap-3">
 								<bdi className="truncate">{r.name}</bdi>
 								<span

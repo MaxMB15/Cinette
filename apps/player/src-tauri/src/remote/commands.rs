@@ -398,7 +398,7 @@ pub async fn remote_pending_consent<R: Runtime>(
 ) -> Result<serde_json::Value, String> {
     #[cfg(remote)]
     {
-        serde_json::to_value(imp::service(&app)?.pending_consent()).map_err(|e| e.to_string())
+        serde_json::to_value(imp::service(&app)?.pending_consent(&app)).map_err(|e| e.to_string())
     }
     #[cfg(not(remote))]
     {
@@ -654,23 +654,41 @@ pub async fn remote_library<R: Runtime>(
     }
 }
 
+/// The services that have an API key saved on this device, never the keys.
+#[command]
+pub async fn remote_key_services<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<mvp_core::remote::transfer::flow::KeyService>, String> {
+    #[cfg(remote)]
+    {
+        Ok(super::keys::services(&app))
+    }
+    #[cfg(not(remote))]
+    {
+        let _ = app;
+        Err(UNAVAILABLE.into())
+    }
+}
+
 /// Asks the device link `link` controls to take the providers with these
-/// ids. Only their names go now; how it goes comes as `remote://transfer`.
+/// ids and the API keys of these services. Only their names go now; how it
+/// goes comes as `remote://transfer`.
 #[command]
 pub async fn remote_send_providers<R: Runtime>(
     app: AppHandle<R>,
     link: u64,
     provider_ids: Vec<String>,
+    key_services: Vec<mvp_core::remote::transfer::flow::KeyService>,
 ) -> Result<(), String> {
     #[cfg(remote)]
     {
         imp::service(&app)?
-            .send_providers(app.clone(), link, provider_ids)
+            .send_providers(app.clone(), link, provider_ids, key_services)
             .await
     }
     #[cfg(not(remote))]
     {
-        let _ = (app, link, provider_ids);
+        let _ = (app, link, provider_ids, key_services);
         Err(UNAVAILABLE.into())
     }
 }

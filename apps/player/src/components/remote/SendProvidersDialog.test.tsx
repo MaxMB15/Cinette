@@ -102,7 +102,7 @@ describe("SendProvidersDialog", () => {
 		fireEvent.click(screen.getByRole("checkbox", { name: "Sports" }));
 		expect(screen.getByRole("checkbox", { name: "Sports" })).not.toBeChecked();
 		pickAndSend("Home", "Sports");
-		expect(remoteSendProviders).toHaveBeenCalledWith(3, ["xt-1", "xt-2"]);
+		expect(remoteSendProviders).toHaveBeenCalledWith(3, ["xt-1", "xt-2"], []);
 		expect(screen.getByRole("status")).toHaveTextContent("Waiting for Living Room to allow it");
 	});
 
@@ -136,10 +136,13 @@ describe("SendProvidersDialog", () => {
 			transfer: "t",
 			progress: {
 				state: "providersDone",
-				data: [
-					{ name: "Home", outcome: "added" },
-					{ name: "Sports", outcome: "failed", error: "It didn't load." },
-				],
+				data: {
+					providers: [
+						{ name: "Home", outcome: "added" },
+						{ name: "Sports", outcome: "failed", error: "It didn't load." },
+					],
+					keys: [],
+				},
 			},
 		});
 		const results = screen.getByRole("list", { name: "Results" });
@@ -239,10 +242,13 @@ describe("SendProvidersDialog", () => {
 			transfer: "t",
 			progress: {
 				state: "providersDone",
-				data: [
-					{ name: "Home", outcome: "added" },
-					{ name: "Home", outcome: "exists" },
-				],
+				data: {
+					providers: [
+						{ name: "Home", outcome: "added" },
+						{ name: "Home", outcome: "exists" },
+					],
+					keys: [],
+				},
 			},
 		});
 		expect(screen.getAllByRole("listitem")).toHaveLength(2);
@@ -269,7 +275,7 @@ describe("SendProvidersDialog", () => {
 		fireEvent.click(screen.getByRole("checkbox", { name: "Home" }));
 		expect(screen.getByRole("checkbox", { name: "Sports" })).toBeChecked();
 		fireEvent.click(screen.getByRole("button", { name: "Send" }));
-		expect(remoteSendProviders).toHaveBeenCalledWith(3, ["xt-2"]);
+		expect(remoteSendProviders).toHaveBeenCalledWith(3, ["xt-2"], []);
 	});
 
 	it("runs a timer only while it counts down", () => {

@@ -26,7 +26,7 @@ use mvp_core::remote::settings::RemoteSettings;
 use mvp_core::remote::target::{
     Action, BlockedDevice, ConsentPrompt, DiscoveryRecord, SessionInfo, Target, SERVICE_TYPE,
 };
-use mvp_core::remote::transfer::flow::{Progress, ProviderResult, ProviderSettings};
+use mvp_core::remote::transfer::flow::{Progress, ProviderSettings, Saved, ServiceKey};
 use mvp_core::remote::transfer::merge::Report;
 use mvp_core::remote::transfer::refs::Salt;
 use mvp_core::remote::transfer::{Export, What};
@@ -92,14 +92,19 @@ pub trait TargetHost: Send + Sync + 'static {
     }
     /// Advertise this, in place of anything advertised before, or stop.
     fn advertise(&self, registration: Option<Registration>);
-    /// Save providers the device named `from` sent, as this device's own,
-    /// then call `done` with what became of each. It mustn't block: the
-    /// host does the work on a task of its own. A host that can't save
-    /// providers answers that none were.
-    fn save_providers(&self, from: String, providers: Vec<ProviderSettings>, done: SavedProviders) {
-        drop(providers);
-        let _ = from;
-        done(Vec::new());
+    /// Save providers and API keys the device named `from` sent, as this
+    /// device's own, then call `done` with what became of each. It mustn't
+    /// block: the host does the work on a task of its own. A host that can't
+    /// save them answers that none were.
+    fn save_providers(
+        &self,
+        from: String,
+        providers: Vec<ProviderSettings>,
+        keys: Vec<ServiceKey>,
+        done: SavedProviders,
+    ) {
+        drop((from, providers, keys));
+        done(Saved::default());
     }
     /// A transfer with a controller moved along.
     fn transfer(&self, _event: &TransferEvent) {}
@@ -123,7 +128,7 @@ pub type Exported = Box<dyn FnOnce(Result<Export, ErrorCode>) + Send>;
 pub type Imported = Box<dyn FnOnce(Result<Report, ErrorCode>) + Send>;
 
 /// Hands the results of [`TargetHost::save_providers`] back to the target.
-pub type SavedProviders = Box<dyn FnOnce(Vec<ProviderResult>) + Send>;
+pub type SavedProviders = Box<dyn FnOnce(Saved) + Send>;
 
 /// How a transfer with a controller is going, as `remote://transfer-target`
 /// carries it.
@@ -149,7 +154,7 @@ enum Input {
     Finished(u64, Result<(), ErrorCode>),
     CatalogDone(Epoch, ConnId, u64, CatalogPage),
     LibraryDone(Epoch, ConnId, u64, Result<Vec<u8>, ErrorCode>),
-    ProvidersSaved(Epoch, ConnId, String, Vec<ProviderResult>),
+    ProvidersSaved(Epoch, ConnId, String, Saved),
     Exported(Epoch, ConnId, String, Box<Result<Export, ErrorCode>>),
     Imported(Epoch, ConnId, String, Box<Result<Report, ErrorCode>>),
     Sessions(oneshot::Sender<Vec<SessionInfo>>),
@@ -292,7 +297,7 @@ fn bind_dual_stack(port: u16) -> std::io::Result<std::net::TcpListener> {
 }
 
 /// A target that offers what this device carries out, history transfers
-/// and receiving providers, under this device's default name, with
+/// and receiving providers and API keys, under this device's default name, with
 /// `blocked` refused.
 fn new_target(
     key: DeviceKey,
@@ -593,9 +598,9 @@ impl Task {
                     Vec::new()
                 }
             }
-            Input::ProvidersSaved(epoch, conn, grant, results) => {
+            Input::ProvidersSaved(epoch, conn, grant, saved) => {
                 if epoch == self.epoch {
-                    self.target.providers_saved(conn, &grant, results)
+                    self.target.providers_saved(conn, &grant, saved)
                 } else {
                     Vec::new()
                 }
@@ -754,14 +759,16 @@ impl Task {
                     grant,
                     from,
                     providers,
+                    keys,
                 } => {
                     let inbox = self.inbox.clone();
                     let epoch = self.epoch;
                     self.host.save_providers(
                         from,
                         providers,
-                        Box::new(move |results| {
-                            let _ = inbox.send(Input::ProvidersSaved(epoch, conn, grant, results));
+                        keys,
+                        Box::new(move |saved| {
+                            let _ = inbox.send(Input::ProvidersSaved(epoch, conn, grant, saved));
                         }),
                     );
                 }

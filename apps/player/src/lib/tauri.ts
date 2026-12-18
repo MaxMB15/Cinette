@@ -890,6 +890,9 @@ export interface ProviderName {
 	kind: "m3u" | "xtream";
 }
 
+/** A service whose API key can go to another device. */
+export type KeyService = "omdb" | "openSubtitles" | "gemini";
+
 /** A transfer a controller asks for, as the consent dialog shows it. */
 export type RemoteAsked =
 	| {
@@ -899,7 +902,13 @@ export type RemoteAsked =
 			what: TransferWhat;
 			counts?: TransferCounts;
 	  }
-	| { kind: "providers"; providers: ProviderName[] };
+	| {
+			kind: "providers";
+			providers: ProviderName[];
+			/** The services whose API keys come too, and whether this device has
+			 *  a key for them that they'd replace. Left out when none come. */
+			keys?: { service: KeyService; replaces: boolean }[];
+	  };
 
 /** A device asking to control this one, or, with `asked`, for a transfer,
  *  as `remote://consent` brings it. */
@@ -920,6 +929,18 @@ export interface ProviderResult {
 	error?: string;
 	/** The name it was saved under, when the other device had one like it. */
 	savedAs?: string;
+}
+
+/** What became of one API key sent to another device. */
+export interface KeyResult {
+	service: KeyService;
+	outcome: "added" | "replaced" | "same" | "failed" | "unknown";
+}
+
+/** What became of everything sent to another device. */
+export interface SendResults {
+	providers: ProviderResult[];
+	keys: KeyResult[];
 }
 
 /** An error code as the remote-control protocol spells it. */
@@ -943,7 +964,7 @@ export type TransferProgress =
 	| { state: "receiving"; data: { received: number } }
 	| { state: "saving" }
 	| { state: "done"; data: unknown }
-	| { state: "providersDone"; data: ProviderResult[] }
+	| { state: "providersDone"; data: SendResults }
 	| { state: "failed"; data: RemoteErrorCode };
 
 /** A transfer this device asked for, as `remote://transfer` brings it. */
@@ -1018,16 +1039,26 @@ export interface RemoteTargetTransfer {
 	progress: TransferProgress;
 }
 
-/** Providers another device sent, saved here, as `remote://providers-added` brings them. */
+/** Providers and API keys another device sent, saved here, as
+ *  `remote://providers-added` brings them. */
 export interface RemoteProvidersAdded {
 	from: string;
 	names: string[];
+	/** The services that got a new key. */
+	keys?: KeyService[];
 }
 
-/** Asks the device link `link` controls to take these providers. Only their
- *  names go now; the rest comes as `remote://transfer`. */
-export const remoteSendProviders = (link: number, providerIds: string[]): Promise<void> =>
-	invoke("remote_send_providers", { link, providerIds });
+/** The services that have an API key saved on this device. */
+export const remoteKeyServices = (): Promise<KeyService[]> => invoke("remote_key_services");
+
+/** Asks the device link `link` controls to take these providers and the API
+ *  keys of these services. Only their names go now; the rest comes as
+ *  `remote://transfer`. */
+export const remoteSendProviders = (
+	link: number,
+	providerIds: string[],
+	keyServices: KeyService[]
+): Promise<void> => invoke("remote_send_providers", { link, providerIds, keyServices });
 
 /** Stops the transfer on link `link`, unless one side already has it all and
  *  is writing it, which then goes on. Stopped in time, nothing is written on
