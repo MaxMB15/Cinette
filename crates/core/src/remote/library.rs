@@ -11,8 +11,10 @@
 //! acknowledges each piece, and the target keeps at most [`WINDOW`] pieces
 //! unacknowledged, so a big answer can't fill the connection's queue.
 //!
-//! Each connection runs one call at a time, in the order they came, and
-//! keeps at most [`MAX_CALLS`] waiting.
+//! Each connection runs one read at a time, in the order they came, and one
+//! edit, such as a new favorite, which doesn't wait for a read. It keeps at
+//! most [`MAX_CALLS`] waiting. A short answer goes out ahead of the rest of a
+//! long one.
 
 use super::catalog::{MAX_ID_BYTES, MAX_QUERY_CHARS};
 use super::message::{ErrorCode, Message};
@@ -20,6 +22,12 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
+use std::sync::Arc;
+
+mod shared;
+
+pub(crate) use shared::Row;
+pub use shared::{pack_channels, Rows, SharedLibrary, SERIES_URL};
 
 /// Packed answer bytes in one piece. In base64 with the message around it,
 /// that's under the frame's limit.
@@ -233,6 +241,10 @@ pub enum LibraryChange {
     Unknown,
 }
 
+/// An answer's deflated JSON. Connections can share one, so the whole
+/// library isn't copied for each controller.
+pub type Packed = Arc<Vec<u8>>;
+
 /// Deflates an answer's JSON.
 pub fn pack(json: &[u8]) -> Vec<u8> {
     let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
@@ -260,27 +272,37 @@ const BASE64: base64::engine::GeneralPurpose = base64::engine::general_purpose::
 /// An answer on its way out.
 struct Outgoing {
     re: u64,
-    packed: Vec<u8>,
+    packed: Packed,
     /// How many of its bytes went out.
     sent: usize,
     /// The next piece's number.
     seq: u32,
 }
 
+impl Outgoing {
+    /// How many of its bytes are still to go out.
+    fn left(&self) -> usize {
+        self.packed.len() - self.sent
+    }
+}
+
 /// One connection's calls and answers, on the target.
 #[derive(Default)]
 pub(crate) struct TargetLibrary {
     waiting: VecDeque<(u64, LibraryCall)>,
-    running: Option<u64>,
-    /// Answers waiting to go out, the one going out first.
-    outgoing: VecDeque<Outgoing>,
+    /// The read that's running.
+    reading: Option<u64>,
+    /// The edit that's running.
+    editing: Option<u64>,
+    /// Answers waiting to go out, oldest first.
+    outgoing: Vec<Outgoing>,
     /// The pieces sent and not acknowledged yet, oldest first.
     unacked: VecDeque<(u64, u32)>,
 }
 
 impl TargetLibrary {
-    /// A controller's call. Returns the call to run now, if nothing is
-    /// running, or `Busy` when too many are waiting.
+    /// A controller's call. Returns the call to run now, if one can, or
+    /// `Busy` when too many are waiting.
     pub(crate) fn ask(
         &mut self,
         id: u64,
@@ -293,13 +315,22 @@ impl TargetLibrary {
         Ok(self.next())
     }
 
-    /// The call to run next, when nothing is running.
+    /// The call to run next, if one can. An edit doesn't wait for a read,
+    /// which can take a while. A read waits for the edits, so it shows what
+    /// they changed.
     fn next(&mut self) -> Option<(u64, LibraryCall)> {
-        if self.running.is_some() {
+        if self.editing.is_some() {
             return None;
         }
-        let (id, call) = self.waiting.pop_front()?;
-        self.running = Some(id);
+        let edit = self.waiting.iter().position(|(_, call)| call.edits());
+        if edit.is_none() && self.reading.is_some() {
+            return None;
+        }
+        let (id, call) = self.waiting.remove(edit.unwrap_or(0))?;
+        match edit {
+            Some(_) => self.editing = Some(id),
+            None => self.reading = Some(id),
+        }
         Some((id, call))
     }
 
@@ -308,13 +339,16 @@ impl TargetLibrary {
     pub(crate) fn finished(
         &mut self,
         re: u64,
-        result: Result<Vec<u8>, ErrorCode>,
+        result: Result<Packed, ErrorCode>,
     ) -> (Vec<Message>, Option<(u64, LibraryCall)>) {
-        if self.running != Some(re) {
+        if self.reading == Some(re) {
+            self.reading = None;
+        } else if self.editing == Some(re) {
+            self.editing = None;
+        } else {
             return (Vec::new(), None);
         }
-        self.running = None;
-        let queued: usize = self.outgoing.iter().map(|o| o.packed.len() - o.sent).sum();
+        let queued: usize = self.outgoing.iter().map(Outgoing::left).sum();
         let mut messages = Vec::new();
         match result {
             Ok(packed) if packed.len() > MAX_PACKED => messages.push(Message::Error {
@@ -326,7 +360,7 @@ impl TargetLibrary {
                 code: ErrorCode::Busy,
             }),
             Ok(packed) => {
-                self.outgoing.push_back(Outgoing {
+                self.outgoing.push(Outgoing {
                     re,
                     packed,
                     sent: 0,
@@ -356,12 +390,15 @@ impl TargetLibrary {
         Some(messages)
     }
 
-    /// Sends pieces until [`WINDOW`] are out or nothing is left.
+    /// Sends pieces until [`WINDOW`] are out or nothing is left, of the
+    /// answer with the least to go first.
     fn fill(&mut self, messages: &mut Vec<Message>) {
         while self.unacked.len() < WINDOW {
-            let Some(out) = self.outgoing.front_mut() else {
+            let shortest = (0..self.outgoing.len()).min_by_key(|&i| self.outgoing[i].left());
+            let Some(at) = shortest else {
                 return;
             };
+            let out = &mut self.outgoing[at];
             let end = (out.sent + PIECE_BYTES).min(out.packed.len());
             let last = end == out.packed.len();
             messages.push(Message::LibraryData {
@@ -375,7 +412,7 @@ impl TargetLibrary {
             out.sent = end;
             out.seq += 1;
             if last {
-                self.outgoing.pop_front();
+                self.outgoing.remove(at);
             }
         }
     }

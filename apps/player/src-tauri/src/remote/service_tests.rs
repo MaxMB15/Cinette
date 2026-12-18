@@ -2539,6 +2539,8 @@ async fn history_sent_to_another_instance_resumes_there() {
     let (mut mac, mut tv) = history_pair().await;
     watch(&mac, "xt-mac-movie-8", 1234.0);
     watch_ronin_later(&mac, "xt-mac").await;
+    mac.invoke("toggle_favorite", json!({ "channelId": "xt-mac-movie-9" }))
+        .unwrap();
     invoke_async(
         &mac,
         "remote_ask_history",
@@ -2570,15 +2572,11 @@ async fn history_sent_to_another_instance_resumes_there() {
     assert_eq!(imported["channel"]["id"], json!("xt-tv-movie-8"));
     assert_eq!(imported["report"]["resume"]["position"], json!(1234.0));
     assert_eq!(position_of(&tv), Some(1234.0));
+    assert_eq!(imported["favorites"], json!(["xt-tv-movie-9"]));
     // The Mac shows the TV's library, so it loads what an import adds.
-    let mut parts = Vec::new();
-    for _ in 0..3 {
-        let changed = mac.event("remote://link-library-changed").await;
-        parts.push(changed["change"]["part"].clone());
-    }
     assert_eq!(
-        parts,
-        [json!("history"), json!("channels"), json!("pinnedGroups")]
+        changed_parts(&mut mac, 3).await,
+        ["history", "channels", "pinnedGroups"]
     );
     loop {
         let event = transfer_step(&mut mac, "progress").await;
@@ -2590,6 +2588,91 @@ async fn history_sent_to_another_instance_resumes_there() {
     // Both kept running for it while it ran, and let go once it was done.
     assert_eq!(*lock(&mac.kept), [true, false]);
     until_kept(&tv, &[true, false]).await;
+}
+
+/// The next `count` parts of the controlled device's library that changed.
+async fn changed_parts(running: &mut Running, count: usize) -> Vec<String> {
+    let mut parts = Vec::new();
+    for _ in 0..count {
+        let changed = running.event("remote://link-library-changed").await;
+        parts.push(changed["change"]["part"].as_str().unwrap().to_owned());
+    }
+    parts
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_without_favorites_leaves_the_channels_alone() {
+    let (mut mac, mut tv) = history_pair().await;
+    watch(&mac, "xt-mac-movie-8", 1234.0);
+    ask_all(&mac, "send").await.unwrap();
+    let consent = tv.event("remote://consent").await;
+    tv.invoke(
+        "remote_answer_consent",
+        json!({ "request": consent["request"], "answer": "allow" }),
+    )
+    .unwrap();
+    let imported = tv.event("remote://history-imported").await;
+    assert_eq!(imported["favorites"], json!([]));
+    assert_eq!(
+        changed_parts(&mut mac, 2).await,
+        ["history", "pinnedGroups"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_library_is_read_while_the_user_decides() {
+    let (mut running, ..) = with_series().await;
+    let mut phone = running.phone().await;
+    phone.pending().await;
+    running.event("remote://consent").await;
+    let state = running.app.state();
+    let deadline = std::time::Instant::now() + WAIT;
+    while !state.shared.is_kept() {
+        assert!(std::time::Instant::now() < deadline, "never read");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_downloads_episodes_reach_every_controller() {
+    let running = Running::start(|_| {}).await;
+    let mut phone = connected(&running).await;
+    let episode = |id: &str| {
+        json!({ "id": id, "name": "The Show S01E01", "url": "http://127.0.0.1:9/1.mkv",
+                "logoUrl": null, "groupTitle": "", "tvgId": null, "tvgName": null,
+                "isFavorite": false, "contentType": "series", "sources": [] })
+    };
+    let about = |args: Value| {
+        let mut all = json!({ "seriesChannelId": "s1", "seriesTitle": "The Show" });
+        all.as_object_mut()
+            .unwrap()
+            .extend(args.as_object().unwrap().clone());
+        all
+    };
+    running
+        .invoke(
+            "enqueue_episode_download",
+            about(json!({ "episode": episode("e1") })),
+        )
+        .unwrap();
+    running
+        .invoke(
+            "enqueue_episodes_batch",
+            about(json!({ "episodes": [episode("e2"), episode("e3")] })),
+        )
+        .unwrap();
+    let mut changes = Vec::new();
+    phone
+        .wait_for(|e| {
+            if let Event::LibraryChanged(change) = e {
+                changes.push(change.clone());
+            }
+            (changes.len() == 2).then_some(())
+        })
+        .await;
+    assert_eq!(changes, [LibraryChange::Channels, LibraryChange::Channels]);
+    let channels = ask_library(&mut phone, LibraryCall::Channels).await;
+    assert_eq!(channels.as_array().unwrap().len(), 3);
 }
 
 /// Waits until `running` asked the system exactly `asked`, in order.

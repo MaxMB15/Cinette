@@ -28,6 +28,9 @@ use tauri_plugin_store::StoreExt;
 
 pub struct AppState {
     pub cache: Mutex<CacheStore>,
+    /// The library as controllers get it, once one asked for it.
+    #[cfg(remote)]
+    pub shared: crate::remote::library::Kept,
 }
 
 fn prefix_channel_ids(provider_id: &str, channels: &mut [Channel]) {
@@ -1973,6 +1976,7 @@ pub async fn enqueue_episode_download<R: Runtime>(
         let cache = state.cache.lock().map_err(|e| e.to_string())?;
         cache.upsert_channel("__downloads__", &episode).map_err(|e| e.to_string())?;
     }
+    crate::remote::library_changed(&app, LibraryChange::Channels);
     let id = manager::enqueue_record(
         &app,
         &episode.id,
@@ -2014,6 +2018,7 @@ pub async fn enqueue_episodes_batch<R: Runtime>(
         )?;
         ids.push(id);
     }
+    crate::remote::library_changed(&app, LibraryChange::Channels);
     manager::pump(&app)?;
     Ok(ids)
 }

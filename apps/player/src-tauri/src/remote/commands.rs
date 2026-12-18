@@ -12,6 +12,7 @@
 #![cfg_attr(not(remote), allow(dead_code))]
 
 use mvp_core::models::channel::Channel;
+use mvp_core::remote::catalog::{CatalogItem, ProviderSites};
 use mvp_core::remote::message::{
     Capabilities, ErrorCode, PlaybackError, PlaybackSnapshot, PlaybackStatus, Track,
 };
@@ -119,8 +120,10 @@ impl PlayerState {
     /// can go.
     pub fn into_snapshot(self, provider_hosts: &[String]) -> PlaybackSnapshot {
         let item = self.item.map(|i| {
-            let mut hosts = provider_hosts.to_vec();
-            hosts.extend(i.stream_hosts.iter().map(|h| h.to_ascii_lowercase()));
+            let mut sites = ProviderSites::default();
+            for host in provider_hosts.iter().chain(&i.stream_hosts) {
+                sites.add_host(host);
+            }
             let channel = Channel {
                 id: i.id,
                 name: i.name,
@@ -132,19 +135,12 @@ impl PlayerState {
                 episode: i.episode,
                 ..Channel::default()
             };
-            let mut item = mvp_core::remote::catalog::CatalogItem::from_channel(&channel, &hosts);
+            let mut item = CatalogItem::from_channel(&channel, &sites);
             // Of a series, the player only plays episodes, and a provider's
             // episode id names its series, so a controller can find the
             // episodes around it.
             item.series_id = mvp_core::iptv::xtream::series_card_for_episode(&channel.id);
             item.source = i.source;
-            if item
-                .logo
-                .as_deref()
-                .is_some_and(|logo| super::logos::on_a_provider_site(logo, &hosts))
-            {
-                item.logo = None;
-            }
             item
         });
         PlaybackSnapshot {

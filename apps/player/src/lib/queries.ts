@@ -41,11 +41,35 @@ export const contentCountsQuery = (
 		queryFn: () => getContentCounts(providerId),
 	});
 
+/** New favorite marks by channel id. */
+type Marks = ReadonlyMap<string, boolean>;
+
+const marked = (channels: Channel[], marks: Marks): Channel[] =>
+	channels.map((ch) => {
+		const isFavorite = marks.get(ch.id);
+		return isFavorite === undefined ? ch : { ...ch, isFavorite };
+	});
+
+/** The marks that changed since each source's channels last began to load. */
+const marksSinceLoad = new Map<Source, Map<string, boolean>>();
+
+/**
+ * Loads `source`'s channels. The other side may have read them before a
+ * favorite changed, so the marks that changed meanwhile go on again, which
+ * saves loading a big library twice.
+ */
+const loadChannels = async (source: Source): Promise<Channel[]> => {
+	const marks = new Map<string, boolean>();
+	marksSinceLoad.set(source, marks);
+	const channels = await libraryOf(source).getAllChannels();
+	return marks.size > 0 ? marked(channels, marks) : channels;
+};
+
 /** Every channel, movie and series of every provider. */
 export const channelsQuery = (source: Source = LOCAL) =>
 	queryOptions({
 		queryKey: [source, "channels"] as const,
-		queryFn: () => libraryOf(source).getAllChannels(),
+		queryFn: () => loadChannels(source),
 	});
 
 /**
@@ -61,27 +85,32 @@ export const seriesEpisodesQuery = (seriesId: string, source: Source = LOCAL) =>
 		queryFn: () => libraryOf(source).getXtreamSeriesEpisodes(seriesId),
 	});
 
-/** Shows a channel's new favorite mark in the channel list, which isn't loaded again for it. */
+/**
+ * Shows new favorite marks in the channel list, which isn't loaded again for
+ * them. A list that's still loading gets them when it's there.
+ */
+export const showFavorites = (client: QueryClient, source: Source, marks: Marks) => {
+	marks.forEach((mark, id) => marksSinceLoad.get(source)?.set(id, mark));
+	client.setQueryData(
+		channelsQuery(source).queryKey,
+		(prev: Channel[] | undefined) => prev && marked(prev, marks)
+	);
+};
+
+/** Shows one channel's new favorite mark, as {@link showFavorites} does. */
 export const showFavorite = (
 	client: QueryClient,
 	source: Source,
 	channelId: string,
 	isFavorite: boolean
-) =>
-	client.setQueryData(channelsQuery(source).queryKey, (prev: Channel[] | undefined) =>
-		prev?.map((ch) => (ch.id === channelId ? { ...ch, isFavorite } : ch))
-	);
+) => showFavorites(client, source, new Map([[channelId, isFavorite]]));
 
 /**
  * Stars or unstars a channel in `source`'s library and shows the new mark in
  * its channel list. Every heart changes a favorite this way.
  */
-export const toggleFavoriteIn = async (client: QueryClient, source: Source, channelId: string) => {
+export const toggleFavoriteIn = async (client: QueryClient, source: Source, channelId: string) =>
 	showFavorite(client, source, channelId, await libraryOf(source).toggleFavorite(channelId));
-	// A copy that was loading may have been read before the change.
-	const { queryKey } = channelsQuery(source);
-	if (client.isFetching({ queryKey }) > 0) void client.refetchQueries({ queryKey });
-};
 
 /**
  * How a provider's groups of one content type sort into categories. Empty

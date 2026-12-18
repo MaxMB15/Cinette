@@ -40,6 +40,7 @@ pub mod keys;
 pub mod library;
 #[cfg(remote)]
 mod local;
+#[cfg(remote)]
 pub mod logos;
 #[cfg(remote)]
 pub mod providers;

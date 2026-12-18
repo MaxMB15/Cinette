@@ -4,19 +4,15 @@
 //! Answers a controller's catalog queries from this device's cache, and
 //! loads a series' episodes from its provider.
 //!
-//! Every item goes through [`item`], which has no field for a URL and drops
-//! logos that could point at a provider.
+//! Every answer is made of [`CatalogItem`]s, which have no field for a URL and
+//! no logo that could point at a provider.
 
-use super::logos::{on_a_site, sites};
 use super::target::CatalogPage;
 use mvp_core::cache::store::{CacheError, CacheStore};
 use mvp_core::models::channel::Channel;
 use mvp_core::models::playlist::Provider;
-use mvp_core::remote::catalog::{
-    group_page, provider_host, shareable_logo, CatalogItem, CatalogQuery, MAX_PAGE,
-};
+use mvp_core::remote::catalog::{group_page, CatalogItem, CatalogQuery, ProviderSites, MAX_PAGE};
 use mvp_core::remote::message::ErrorCode;
-use std::collections::HashSet;
 use std::sync::Mutex;
 
 /// Answers `query` from the cache: what this device can play right now.
@@ -37,12 +33,12 @@ pub fn answer(cache: &Mutex<CacheStore>, query: CatalogQuery) -> CatalogPage {
         return episode_page(&providers, &series_id, &episodes, cursor, limit);
     }
     let (channels, providers) = read(cache, |c| Ok((c.get_all_channels()?, c.get_providers()?)))?;
-    let hosts = match query {
-        // mutants: skip MatchArm: groups carry no logo, so hosts would only make them slower.
-        CatalogQuery::Groups { .. } => Vec::new(),
-        _ => hosts(&providers, &channels),
+    let sites = match query {
+        // mutants: skip MatchArm: groups carry no logo, so the sites would only make them slower.
+        CatalogQuery::Groups { .. } => ProviderSites::default(),
+        _ => ProviderSites::of(&providers, &channels),
     };
-    answer_from(&channels, &hosts, query)
+    answer_from(&channels, &sites, query)
 }
 
 /// What `read` gets from the cache, with the lock held only for that.
@@ -55,7 +51,7 @@ pub(crate) fn read<T>(
 }
 
 /// The page of `series_id`'s `episodes` from `cursor`, the id of its first
-/// episode. `providers` are this device's, for [`hosts`]. Each episode names
+/// episode. `providers` are this device's, for [`ProviderSites`]. Each episode names
 /// its series, so a controller can find the ones around it.
 pub fn episode_page(
     providers: &[Provider],
@@ -64,8 +60,7 @@ pub fn episode_page(
     cursor: Option<String>,
     limit: u32,
 ) -> CatalogPage {
-    let list = hosts(providers, episodes);
-    let hosts = Hosts::new(&list);
+    let sites = ProviderSites::of(providers, episodes);
     let start = match cursor {
         None => 0,
         Some(id) => episodes
@@ -78,7 +73,7 @@ pub fn episode_page(
         .iter()
         .map(|c| CatalogItem {
             series_id: Some(series_id.to_owned()),
-            ..item(c, &hosts)
+            ..CatalogItem::from_channel(c, &sites)
         })
         .collect();
     let next = episodes.get(end).map(|e| e.id.clone());
@@ -142,61 +137,12 @@ fn page_size(limit: u32) -> usize {
     (limit as usize).clamp(1, MAX_PAGE)
 }
 
-/// The hosts no logo may be on: those of this device's providers, their
-/// guides, and every stream in `channels`. A provider often keeps its logos
-/// next to its streams, on a host its playlist's address doesn't name.
-pub(crate) fn hosts(providers: &[Provider], channels: &[Channel]) -> Vec<String> {
-    let servers = providers
-        .iter()
-        .flat_map(|p| [Some(p.url.as_str()), p.epg_url.as_deref()])
-        .flatten();
-    let streams = channels
-        .iter()
-        .flat_map(|c| std::iter::once(c.url.as_str()).chain(c.sources.iter().map(String::as_str)));
-    let mut hosts: Vec<String> = servers.chain(streams).filter_map(provider_host).collect();
-    hosts.sort_unstable();
-    hosts.dedup();
-    hosts
-}
-
-/// The [`hosts`] no logo may be on, with their sites, which are worked out
-/// once for a whole answer rather than for each logo.
-pub(crate) struct Hosts<'a> {
-    list: &'a [String],
-    sites: HashSet<&'a str>,
-}
-
-impl<'a> Hosts<'a> {
-    pub(crate) fn new(list: &'a [String]) -> Self {
-        Self {
-            list,
-            sites: sites(list),
-        }
-    }
-
-    /// Whether a logo may go to a controller. The core refuses one on one
-    /// of the hosts; this also refuses one elsewhere on the same site, such
-    /// as `logos.panel.example` next to `panel.example`.
-    pub(crate) fn shareable(&self, logo: &str) -> bool {
-        shareable_logo(logo, self.list) && !on_a_site(logo, &self.sites)
-    }
-}
-
-/// `channel` as a controller sees it, with its logo only if
-/// [`Hosts::shareable`].
-pub(crate) fn item(channel: &Channel, hosts: &Hosts) -> CatalogItem {
-    let mut item = CatalogItem::from_channel(channel, hosts.list);
-    item.logo = item.logo.filter(|logo| hosts.shareable(logo));
-    item
-}
-
 /// The answer from a list of channels, in the order the cache gives them.
 pub(crate) fn answer_from(
     channels: &[Channel],
-    hosts: &[String],
+    sites: &ProviderSites,
     query: CatalogQuery,
 ) -> CatalogPage {
-    let hosts = Hosts::new(hosts);
     let limit = page_size;
     match query {
         CatalogQuery::Groups {
@@ -235,7 +181,7 @@ pub(crate) fn answer_from(
             let end = (start + limit(wanted)).min(in_group.len());
             let page = in_group[start..end]
                 .iter()
-                .map(|c| item(c, &hosts))
+                .map(|c| CatalogItem::from_channel(c, sites))
                 .collect();
             let next = in_group.get(end).map(|c| c.id.clone());
             Ok((page, next))
@@ -252,7 +198,7 @@ pub(crate) fn answer_from(
                 .filter(|c| content_type.as_ref().is_none_or(|t| c.content_type == *t))
                 .filter(|c| c.name.to_lowercase().contains(&query))
                 .take(limit(wanted))
-                .map(|c| item(c, &hosts))
+                .map(|c| CatalogItem::from_channel(c, sites))
                 .collect();
             Ok((page, None))
         }

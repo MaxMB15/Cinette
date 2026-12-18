@@ -4,6 +4,9 @@
 use super::*;
 use crate::test_support::{poison, TestApp};
 use mvp_core::cache::store::StoredEpgProgram;
+use mvp_core::remote::library::{unpack, MAX_UNPACKED};
+use mvp_core::remote::transfer::merge::Plan;
+use std::sync::Arc;
 use mvp_core::models::playlist::ProviderType;
 use serde_json::{json, Value};
 
@@ -72,7 +75,8 @@ fn ask_with(
 ) -> Result<Value, ErrorCode> {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _inside = runtime.enter();
-    answer(&app.handle(), call, episodes).map(|json| serde_json::from_slice(&json).unwrap())
+    answer(&app.handle(), call, episodes)
+        .map(|packed| serde_json::from_slice(&unpack(&packed, MAX_UNPACKED).unwrap()).unwrap())
 }
 
 fn ask(app: &TestApp, call: LibraryCall) -> Result<Value, ErrorCode> {
@@ -111,16 +115,99 @@ fn channels_go_out_with_no_stream_url_source_or_logo_on_the_provider_site() {
     assert_eq!(by_id(&channels, "show").url, SERIES_URL);
 }
 
+/// The packed answer a controller gets now for every channel.
+fn packed(app: &TestApp) -> Packed {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    answer(&app.handle(), LibraryCall::Channels, |_| unreachable!()).unwrap()
+}
+
+/// The id, name and favorite mark of each channel a controller gets now. It
+/// must be what a copy read from scratch says.
+fn shown(app: &TestApp) -> Vec<(String, String, bool)> {
+    let kept = channels_in(ask(app, LibraryCall::Channels).unwrap());
+    let state = app.state();
+    let fresh = Kept::default().now(&state.cache, SharedLibrary::packed).unwrap();
+    let fresh: Vec<Channel> =
+        serde_json::from_slice(&unpack(&fresh, MAX_UNPACKED).unwrap()).unwrap();
+    assert_eq!(kept, fresh);
+    kept.into_iter().map(|c| (c.id, c.name, c.is_favorite)).collect()
+}
+
 #[test]
-fn each_other_source_goes_out_as_one_placeholder() {
-    let with_sources = |url: &str, sources: &[&str]| Channel {
-        url: url.into(),
-        sources: sources.iter().map(|s| s.to_string()).collect(),
-        ..Channel::default()
+fn the_library_is_read_once_while_nothing_in_it_changes() {
+    let app = app();
+    let first = packed(&app);
+    with_history(&app);
+    ask(&app, LibraryCall::Providers).unwrap();
+    ask(&app, LibraryCall::History { limit: 10, content_type: None }).unwrap();
+    assert!(Arc::ptr_eq(&first, &packed(&app)));
+}
+
+#[test]
+fn a_change_to_the_library_shows_in_the_next_answer() {
+    let app = app();
+    let ids = |app: &TestApp| shown(app).into_iter().map(|c| c.0).collect::<Vec<_>>();
+    let cache = |change: &dyn Fn(&CacheStore)| change(&app.state().cache.lock().unwrap());
+    assert_eq!(ids(&app), ["bbc", "cnn", "show"]);
+
+    cache(&|c| {
+        c.upsert_provider(&Provider { id: "p2".into(), ..provider() }).unwrap();
+        c.save_channels("p2", &[channel("added", "live", None)]).unwrap();
+    });
+    assert_eq!(ids(&app), ["added", "bbc", "cnn", "show"], "a provider added");
+    cache(&|c| c.save_channels("p2", &[channel("again", "live", None)]).unwrap());
+    assert_eq!(ids(&app), ["again", "bbc", "cnn", "show"], "a refresh");
+    cache(&|c| {
+        c.upsert_channel("__downloads__", &channel("episode", "series", None)).unwrap();
+    });
+    assert_eq!(ids(&app), ["again", "bbc", "cnn", "episode", "show"], "a download");
+    app.invoke("remove_provider", json!({ "id": "p2" })).unwrap();
+    assert_eq!(ids(&app), ["bbc", "cnn", "episode", "show"], "a provider removed");
+}
+
+#[test]
+fn a_provider_that_moves_next_to_a_logo_keeps_it_here() {
+    let app = app();
+    let logo = |app: &TestApp| {
+        let channels = channels_in(ask(app, LibraryCall::Channels).unwrap());
+        by_id(&channels, "bbc").logo_url.clone()
     };
-    let twice = with_sources("http://a/1", &["http://a/1", "http://b/1", "http://b/1", "http://c/1"]);
-    assert_eq!(source_placeholders(&twice), ["", ""], "each URL counts once");
-    assert!(source_placeholders(&with_sources("http://a/1", &[])).is_empty());
+    assert_eq!(logo(&app).as_deref(), Some(LOGO));
+    app.invoke(
+        "update_provider",
+        json!({ "id": "p1", "name": "Home", "url": "http://panel.example.org",
+                "username": null, "password": null }),
+    )
+    .unwrap();
+    assert_eq!(logo(&app), None);
+}
+
+#[test]
+fn a_favorite_from_either_side_shows_in_the_next_answer() {
+    let app = app();
+    let favorites = |app: &TestApp| {
+        let starred = shown(app).into_iter().filter(|c| c.2);
+        starred.map(|c| c.0).collect::<Vec<_>>()
+    };
+    assert!(favorites(&app).is_empty());
+    let version = || app.state().cache.lock().unwrap().library_version();
+    let before = version();
+    ask(&app, LibraryCall::ToggleFavorite { id: "cnn".into() }).unwrap();
+    assert_eq!(favorites(&app), ["cnn"], "from a controller");
+    app.invoke("toggle_favorite", json!({ "channelId": "show" })).unwrap();
+    assert_eq!(favorites(&app), ["cnn", "show"], "on this device");
+    app.invoke("toggle_favorite", json!({ "channelId": "cnn" })).unwrap();
+    assert_eq!(favorites(&app), ["show"], "and back");
+
+    // An import adds them too.
+    let plan = Plan {
+        favorites: ["bbc".to_owned()].into(),
+        ..Plan::default()
+    };
+    app.state().cache.lock().unwrap().apply_transfer(&plan).unwrap();
+    assert_eq!(favorites(&app), ["bbc", "show"], "with an import");
+    assert_eq!(version(), before, "none of them had the library read again");
 }
 
 #[test]

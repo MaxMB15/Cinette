@@ -16,6 +16,8 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
@@ -131,6 +133,8 @@ const JSON_CACHES: [JsonCache; 5] = [OMDB_CACHE, MDBLIST_CACHE, WHATSON_CACHE, O
 
 pub struct CacheStore {
     conn: Connection,
+    /// See [`CacheStore::library_version`].
+    library_version: Arc<AtomicU64>,
 }
 
 /// A step that rewrites saved rows after a change in what they mean.
@@ -236,19 +240,23 @@ impl CacheStore {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let conn = Connection::open(db_path)?;
-        let store = Self { conn };
+        let store = Self::new(Connection::open(db_path)?)?;
         store.init_tables()?;
         store.migrate()?;
         Ok(store)
     }
 
     pub fn open_in_memory() -> Result<Self, CacheError> {
-        let conn = Connection::open_in_memory()?;
-        let store = Self { conn };
+        let store = Self::new(Connection::open_in_memory()?)?;
         store.init_tables()?;
         store.migrate()?;
         Ok(store)
+    }
+
+    /// A store on `conn`, whose tables may not be there yet.
+    fn new(conn: Connection) -> Result<Self, CacheError> {
+        let library_version = library::count_changes(&conn)?;
+        Ok(Self { conn, library_version })
     }
 
     fn init_tables(&self) -> Result<(), CacheError> {
@@ -1056,10 +1064,12 @@ impl CacheStore {
         Ok(counts)
     }
 
+    /// Every channel, by name. SQLite would sort a big library by writing all
+    /// of it to a temporary file, so it's sorted here.
     pub fn get_all_channels(&self) -> Result<Vec<Channel>, CacheError> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, url, logo_url, group_title, tvg_id, tvg_name, is_favorite, content_type, sources, series_title, season, episode
-             FROM channels ORDER BY name"
+             FROM channels"
         )?;
         let mut channels = stmt.query_map([], |row| {
             let sources_json: String = row.get(9).unwrap_or_else(|_| "[]".to_string());
@@ -1080,6 +1090,7 @@ impl CacheStore {
                 episode: row.get::<_, Option<i64>>(12)?.map(|e| e as u32),
             })
         })?.collect::<SqlResult<Vec<_>>>()?;
+        channels.sort_by(|a, b| a.name.cmp(&b.name));
         enrich_stale_series(&mut channels);
         Ok(channels)
     }
@@ -1152,10 +1163,12 @@ impl CacheStore {
             |row| row.get(0),
         )?;
         let new_val = if current == 0 { 1 } else { 0 };
-        self.conn.execute(
-            "UPDATE channels SET is_favorite = ?1 WHERE id = ?2",
-            params![new_val, channel_id],
-        )?;
+        self.only_favorites(|| {
+            self.conn.execute(
+                "UPDATE channels SET is_favorite = ?1 WHERE id = ?2",
+                params![new_val, channel_id],
+            )
+        })?;
         Ok(new_val == 1)
     }
 
@@ -2307,12 +2320,8 @@ fn normalize_title(title: &str) -> String {
 /// Does not modify the database — the next playlist refresh will persist the correct values.
 fn enrich_stale_series(channels: &mut [Channel]) {
     for ch in channels.iter_mut() {
-        if ch.content_type != "series" {
-            continue;
-        }
-        if (ch.series_title.is_none() || ch.season.is_none() || ch.episode.is_none())
-            && let Some((title, season, episode)) = parse_series_name(&ch.name)
-        {
+        let saved = (ch.series_title.as_deref(), ch.season, ch.episode);
+        if let Some((title, season, episode)) = stale_series(&ch.content_type, &ch.name, saved) {
             ch.series_title = Some(title);
             ch.season = Some(season);
             ch.episode = Some(episode);
@@ -2320,6 +2329,21 @@ fn enrich_stale_series(channels: &mut [Channel]) {
     }
 }
 
+/// The show, season and episode a series channel's name says, unless all
+/// three are `saved`.
+fn stale_series(
+    content_type: &str,
+    name: &str,
+    saved: (Option<&str>, Option<u32>, Option<u32>),
+) -> Option<(String, u32, u32)> {
+    match saved {
+        (Some(_), Some(_), Some(_)) => None,
+        _ if content_type != "series" => None,
+        _ => parse_series_name(name),
+    }
+}
+
+mod library;
 mod transfer;
 
 #[cfg(test)]
@@ -3523,7 +3547,7 @@ mod tests {
             VALUES ('d1', 'c1', 'A Movie', 'movie', 'completed', '/tmp/d1.mkv', 100);",
         )
         .unwrap();
-        let store = CacheStore { conn };
+        let store = CacheStore::new(conn).unwrap();
         store.init_tables().unwrap();
         let got = store.get_download("d1").unwrap().unwrap();
         assert!(!got.keep);
@@ -3557,7 +3581,7 @@ mod tests {
             VALUES ('d1', 'c1', 'A Movie', 'movie', 'completed', '/tmp/d1.mkv', 100);",
         )
         .unwrap();
-        let store = CacheStore { conn };
+        let store = CacheStore::new(conn).unwrap();
         store.init_tables().unwrap();
         let got = store.get_download("d1").unwrap().unwrap();
         assert_eq!(got.source_channel_id, None);
@@ -4898,7 +4922,7 @@ mod tests {
                 "CREATE TABLE clash (x); CREATE INDEX {table} ON clash (x);"
             ))
             .unwrap();
-            let err = CacheStore { conn }.init_tables().unwrap_err();
+            let err = CacheStore::new(conn).unwrap().init_tables().unwrap_err();
             assert!(
                 err.to_string()
                     .contains(&format!("already an index named {table}")),

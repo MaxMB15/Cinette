@@ -4,7 +4,7 @@
 //! Reading a history transfer out of the store, and writing one in. See
 //! [`crate::remote::transfer`].
 
-use super::{enrich_stale_series, history_series_title, playback_key, CacheError, CacheStore};
+use super::{history_series_title, playback_key, stale_series, CacheError, CacheStore};
 use crate::iptv::m3u::parse_series_name;
 use crate::models::channel::Channel;
 use crate::models::playlist::ProviderType;
@@ -485,10 +485,12 @@ impl CacheStore {
         }
 
         for channel_id in &plan.favorites {
-            let changed = tx.execute(
-                "UPDATE channels SET is_favorite = 1 WHERE id = ?1 AND is_favorite = 0",
-                params![channel_id],
-            )?;
+            let changed = self.only_favorites(|| {
+                tx.execute(
+                    "UPDATE channels SET is_favorite = 1 WHERE id = ?1 AND is_favorite = 0",
+                    params![channel_id],
+                )
+            })?;
             report.favorites.count(if changed > 0 {
                 Outcome::Added
             } else {
@@ -562,22 +564,13 @@ impl CacheStore {
 /// Fills in the show, season and episode of series channels saved before
 /// they were stored, as [`CacheStore::get_all_channels`] does.
 fn enrich_names(channels: &mut [DestChannel]) {
-    let mut as_channels: Vec<Channel> = channels
-        .iter()
-        .map(|c| Channel {
-            name: c.name.clone(),
-            content_type: c.content_type.clone(),
-            series_title: c.series_title.clone(),
-            season: c.season,
-            episode: c.episode,
-            ..Channel::default()
-        })
-        .collect();
-    enrich_stale_series(&mut as_channels);
-    for (c, e) in channels.iter_mut().zip(as_channels) {
-        c.series_title = e.series_title;
-        c.season = e.season;
-        c.episode = e.episode;
+    for c in channels {
+        let saved = (c.series_title.as_deref(), c.season, c.episode);
+        if let Some((title, season, episode)) = stale_series(&c.content_type, &c.name, saved) {
+            c.series_title = Some(title);
+            c.season = Some(season);
+            c.episode = Some(episode);
+        }
     }
 }
 

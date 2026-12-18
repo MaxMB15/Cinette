@@ -9,45 +9,74 @@
 //! site. As a controller, [`checked`] goes over an answer before the
 //! webview sees it, since the other device is trusted with nothing.
 
-use super::catalog::{hosts, read, Hosts};
+use super::catalog::read;
 use super::logos::fetchable;
 use crate::commands::{self, AppState, EpgSearchResultDto, WatchHistoryEntryDto};
+use mvp_core::cache::store::CacheStore;
 use mvp_core::iptv::omdb::OmdbData;
 use mvp_core::iptv::whatson::WhatsonData;
 use mvp_core::models::channel::Channel;
 use mvp_core::models::playlist::Provider;
-use mvp_core::remote::library::LibraryCall;
+use mvp_core::remote::catalog::ProviderSites;
+use mvp_core::remote::library::{
+    pack, pack_channels, LibraryCall, Packed, SharedLibrary, SERIES_URL,
+};
 use mvp_core::remote::message::ErrorCode;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use std::collections::HashSet;
 use std::future::Future;
+use std::sync::{Mutex, PoisonError};
 use tauri::{AppHandle, Manager, Runtime};
-
-/// The start of an Xtream series' URL, which is all of it that goes out.
-/// The channel list opens such a series by loading its episodes.
-pub const SERIES_URL: &str = "xtream://series/";
 
 /// What a controller puts in place of the URL of something on the other
 /// device, followed by its id, so a play can name it.
 pub const REMOTE_URL: &str = "cinette-remote:";
 
-/// The JSON answer to `call`, from this device's library. `episodes` loads
+/// This device's library as controllers get it, kept from one call to the
+/// next. Reading a big one takes a while, most of all on a TV stick.
+#[derive(Default)]
+pub struct Kept(Mutex<Option<SharedLibrary>>);
+
+impl Kept {
+    #[cfg(test)]
+    pub(crate) fn is_kept(&self) -> bool {
+        self.0.lock().unwrap().is_some()
+    }
+
+    /// Runs `with` on the library as it is in `cache` now. It's read again
+    /// only if a provider or a channel changed since the last time.
+    pub fn now<T>(
+        &self,
+        cache: &Mutex<CacheStore>,
+        with: impl FnOnce(&SharedLibrary) -> T,
+    ) -> Result<T, ErrorCode> {
+        // Held while it's read, so a second call waits for that copy rather
+        // than reading its own.
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (version, favorites) = read(cache, |c| Ok((c.library_version(), c.favorites()?)))?;
+        // An outdated copy goes before the next one is made.
+        let current = kept
+            .take()
+            .and_then(|mut library| library.update(version, favorites).then_some(library));
+        let library = match current {
+            Some(library) => library,
+            None => read(cache, |c| c.library_rows())?.pack(),
+        };
+        Ok(with(kept.insert(library)))
+    }
+}
+
+/// The packed answer to `call`, from this device's library. `episodes` loads
 /// a series' episodes, the way the catalog does, so they can be played.
 /// This blocks, so it runs on a blocking thread.
 pub fn answer<R: Runtime>(
     app: &AppHandle<R>,
     call: LibraryCall,
     episodes: impl FnOnce(&str) -> Result<Vec<Channel>, ErrorCode>,
-) -> Result<Vec<u8>, ErrorCode> {
+) -> Result<Packed, ErrorCode> {
     let state = || app.state::<AppState>();
     match call {
-        LibraryCall::Channels => {
-            let (channels, providers) =
-                read(&state().cache, |c| Ok((c.get_all_channels()?, c.get_providers()?)))?;
-            let hosts = hosts(&providers, &channels);
-            json(&shared_channels(channels, &Hosts::new(&hosts)))
-        }
+        LibraryCall::Channels => state().shared.now(&state().cache, SharedLibrary::packed),
         LibraryCall::Providers => {
             let providers = run(commands::get_providers(state()))?;
             json(&providers.into_iter().map(shared_provider).collect::<Vec<_>>())
@@ -79,11 +108,7 @@ pub fn answer<R: Runtime>(
         }
         LibraryCall::GuideSearch { query, from } => {
             let mut results = run(commands::search_epg_programmes(state(), query, from))?;
-            let hosts = all_hosts(app)?;
-            let hosts = Hosts::new(&hosts);
-            for result in &mut results {
-                result.channel_logo_url = shared_logo(result.channel_logo_url.take(), &hosts);
-            }
+            keep_shareable(app, results.iter_mut().map(|r| &mut r.channel_logo_url))?;
             json(&results)
         }
         LibraryCall::History {
@@ -95,11 +120,7 @@ pub fn answer<R: Runtime>(
                 i64::from(limit),
                 content_type,
             ))?;
-            let hosts = all_hosts(app)?;
-            let hosts = Hosts::new(&hosts);
-            for entry in &mut entries {
-                entry.channel_logo = shared_logo(entry.channel_logo.take(), &hosts);
-            }
+            keep_shareable(app, entries.iter_mut().map(|e| &mut e.channel_logo))?;
             json(&entries)
         }
         LibraryCall::PlaybackPosition { key } => {
@@ -108,8 +129,7 @@ pub fn answer<R: Runtime>(
         LibraryCall::SeriesEpisodes { series_id } => {
             let episodes = episodes(&series_id)?;
             let providers = read(&state().cache, |c| c.get_providers())?;
-            let hosts = hosts(&providers, &episodes);
-            json(&shared_channels(episodes, &Hosts::new(&hosts)))
+            Ok(pack_channels(&episodes, &ProviderSites::of(&providers, &episodes)))
         }
         LibraryCall::Omdb { id, title, kind } => json(&run(commands::fetch_omdb_data(
             app.clone(),
@@ -180,49 +200,22 @@ fn run<T>(command: impl Future<Output = Result<T, String>>) -> Result<T, ErrorCo
         })
 }
 
-fn json(value: &impl Serialize) -> Result<Vec<u8>, ErrorCode> {
-    serde_json::to_vec(value).map_err(|_| ErrorCode::Failed)
+fn json(value: &impl Serialize) -> Result<Packed, ErrorCode> {
+    let json = serde_json::to_vec(value).map_err(|_| ErrorCode::Failed)?;
+    Ok(pack(&json).into())
 }
 
-/// The hosts no logo may be on, from every provider and channel.
-fn all_hosts<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<String>, ErrorCode> {
-    let (channels, providers) = read(&app.state::<AppState>().cache, |c| {
-        Ok((c.get_all_channels()?, c.get_providers()?))
-    })?;
-    Ok(hosts(&providers, &channels))
-}
-
-fn shared_logo(logo: Option<String>, hosts: &Hosts) -> Option<String> {
-    logo.filter(|logo| hosts.shareable(logo))
-}
-
-/// Channels as a controller gets them: no stream URL but the start of an
-/// Xtream series', an empty placeholder for each other source, and a logo
-/// only if it's [`Hosts::shareable`].
-fn shared_channels(channels: Vec<Channel>, hosts: &Hosts) -> Vec<Channel> {
-    channels
-        .into_iter()
-        .map(|channel| Channel {
-            url: if channel.url.starts_with(SERIES_URL) {
-                SERIES_URL.to_owned()
-            } else {
-                String::new()
-            },
-            sources: source_placeholders(&channel),
-            logo_url: shared_logo(channel.logo_url, hosts),
-            ..channel
-        })
-        .collect()
-}
-
-/// An empty string for each of `channel`'s sources besides the first. The
-/// webview lists each URL once, so a source a controller picks by its place
-/// in that list is the same one here.
-fn source_placeholders(channel: &Channel) -> Vec<String> {
-    let distinct: HashSet<&String> = std::iter::once(&channel.url)
-        .chain(&channel.sources)
-        .collect();
-    vec![String::new(); distinct.len() - 1]
+/// Drops each of `logos` that may not go to another device.
+fn keep_shareable<'a, R: Runtime>(
+    app: &AppHandle<R>,
+    logos: impl Iterator<Item = &'a mut Option<String>>,
+) -> Result<(), ErrorCode> {
+    let state = app.state::<AppState>();
+    state.shared.now(&state.cache, |library| {
+        for logo in logos {
+            logo.take_if(|logo| !library.sites().shareable(logo));
+        }
+    })
 }
 
 /// A provider as a controller gets it: its name and counts, with no server,
