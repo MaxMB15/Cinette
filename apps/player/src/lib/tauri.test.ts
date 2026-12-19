@@ -253,6 +253,12 @@ describe("backend commands", () => {
 			{ delay: -0.5 },
 		],
 		["mpvSetSubPos", () => tauri.mpvSetSubPos(72), "plugin:mpv|mpv_set_sub_pos", { pos: 72 }],
+		[
+			"mpvSetLeveling",
+			() => tauri.mpvSetLeveling("speech"),
+			"plugin:mpv|mpv_set_leveling",
+			{ leveling: "speech" },
+		],
 		// Providers and channels
 		[
 			"loadM3uPlaylist",

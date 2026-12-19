@@ -7,6 +7,7 @@ import type { AirPlayRoute } from "@/lib/airplay";
 import type { Container } from "@/lib/route";
 import type { CatalogItem } from "@/lib/cinette-destination";
 import type { CommandOutcome, RemoteCommand, RemotePlayerState } from "@/lib/remote-target";
+import type { Leveling } from "@/lib/player-prefs";
 import type { ConverterSupport, PlayingInfo, StreamFormats } from "@/lib/route-profiles";
 import type {
 	MpvPlayerState,
@@ -403,6 +404,10 @@ export const mpvSetSubDelay = (delay: number): Promise<void> =>
  */
 export const mpvSetSubPos = (pos: number): Promise<void> =>
 	inOrder(() => invoke("plugin:mpv|mpv_set_sub_pos", { pos }));
+
+/** Evens out the volume, until the next load. */
+export const mpvSetLeveling = (leveling: Leveling): Promise<void> =>
+	inOrder(() => invoke("plugin:mpv|mpv_set_leveling", { leveling }));
 
 // --- Watch History Commands ---
 

@@ -20,6 +20,7 @@ import {
 	readLiveRewind,
 	readSkipIntervals,
 	readSkipSegmentModes,
+	readLeveling,
 } from "@/lib/player-prefs";
 import {
 	clearAllCaches,
@@ -231,6 +232,7 @@ describe("TvSettings", () => {
 				[
 					"hwdec",
 					"volume",
+					"leveling",
 					"skip-back",
 					"skip-forward",
 					"live-rewind",
@@ -327,6 +329,19 @@ describe("TvSettings", () => {
 
 			expect(readSkipIntervals()[direction]).toBe(30);
 			expect(cursorTo("Playback", label)).toHaveTextContent("30 seconds");
+		});
+
+		it("saves how the volume is evened out, off unless changed", async () => {
+			await showSection("Playback");
+
+			expect(cursorTo("Playback", "Volume leveling")).toHaveTextContent("Off");
+			expect(screen.getByText(/makes quiet speech louder/)).toBeInTheDocument();
+			expect(rowLabels("Choices")).toEqual(["Off", "Same volume", "Clear speech"]);
+
+			answer("Playback", "Volume leveling", "Same volume");
+
+			expect(readLeveling()).toBe("same");
+			expect(cursorTo("Playback", "Volume leveling")).toHaveTextContent("Same volume");
 		});
 
 		it("saves how far back a live channel can go, five minutes unless changed", async () => {

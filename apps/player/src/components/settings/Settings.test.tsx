@@ -573,6 +573,22 @@ describe("Settings playback", () => {
 		expect(screen.getByRole("button", { name: "Skip back" })).toHaveTextContent("30 seconds");
 	});
 
+	it("saves how the volume is evened out, off unless changed", async () => {
+		await renderSettings();
+		const leveling = () => screen.getByRole("button", { name: "Volume leveling" });
+		expect(leveling()).toHaveTextContent("Off");
+		await choose("Volume leveling", "Clear speech");
+		expect(localStorage.getItem("mvp_leveling")).toBe("speech");
+		expect(leveling()).toHaveTextContent("Clear speech");
+	});
+
+	it("offers no volume leveling on an iPhone, whose player can't do it", async () => {
+		device.platform = "ios";
+		await renderSettings();
+		expect(screen.getByText("Default volume")).toBeInTheDocument();
+		expect(screen.queryByText("Volume leveling")).not.toBeInTheDocument();
+	});
+
 	it("saves how intros and credits are skipped", async () => {
 		await renderSettings();
 		expect(screen.getByRole("button", { name: "Intros and recaps" })).toHaveTextContent(

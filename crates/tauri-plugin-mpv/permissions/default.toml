@@ -17,6 +17,7 @@ permissions = [
     "allow-mpv-select-audio",
     "allow-mpv-set-sub-delay",
     "allow-mpv-set-sub-pos",
+    "allow-mpv-set-leveling",
     "allow-mpv-set-media-info",
     "allow-mpv-set-skip-intervals",
     "allow-mpv-set-speed",

@@ -59,6 +59,7 @@ import {
 	mpvSubRemove,
 	mpvSetSubDelay,
 	mpvSetSubPos,
+	mpvSetLeveling,
 	mpvGetState,
 	deletePlaybackPosition,
 	handOffProgress,
@@ -116,12 +117,16 @@ import {
 } from "@/lib/subtitle-session";
 import { formatSkip, formatTime } from "@/lib/format";
 import {
+	LEVELING_EVENT,
 	LIVE_REWIND_EVENT,
+	readLeveling,
 	readLiveRewind,
 	readSkipIntervals,
 	readSkipSegmentModes,
 	SKIP_INTERVALS_EVENT,
 	SKIP_SEGMENT_MODES_EVENT,
+	writeLeveling,
+	type Leveling,
 	type SkipSegmentModes,
 } from "@/lib/player-prefs";
 import { nextSkip, videoBounds, type SkipBounds, type SkipRun } from "@/lib/skip";
@@ -129,6 +134,8 @@ import { LIVE_SLACK, liveEdge } from "@/lib/live-seek";
 import {
 	audioPicks,
 	audioTrackName,
+	levelingLabel,
+	levelingPicks,
 	sourcePicks,
 	speedLabel,
 	speedPicks,
@@ -144,6 +151,7 @@ import {
 	controlsOthers,
 	getPlatform,
 	isMobilePlatform,
+	levelsVolume,
 } from "@/lib/platform";
 import { hasFullscreenButton } from "@/lib/fullscreen";
 import { zapListFor } from "@/lib/tv-zap";
@@ -1851,6 +1859,11 @@ export const PlayerView = () => {
 	useEffect(() => {
 		if (remote) mpvSetSubPos(subtitleLimit).catch(() => {});
 	}, [remote, subtitleLimit, mpv.loadId]);
+	const leveling = usePlayerPref(readLeveling, LEVELING_EVENT);
+	const canLevel = levelsVolume(platform);
+	useEffect(() => {
+		if (canLevel) mpvSetLeveling(leveling).catch(() => {});
+	}, [canLevel, leveling, mpv.loadId]);
 
 	// --- A TV's tray ---
 	const liveRewind = usePlayerPref(readLiveRewind, LIVE_REWIND_EVENT);
@@ -1886,6 +1899,13 @@ export const PlayerView = () => {
 					picks: audioPicks(audioTracks),
 					current: String(audioTrack?.id),
 				};
+			case "leveling":
+				return {
+					title: "Volume leveling",
+					label: "Volume leveling",
+					picks: levelingPicks(),
+					current: leveling,
+				};
 			case "speed":
 				return {
 					title: "Speed",
@@ -1902,6 +1922,7 @@ export const PlayerView = () => {
 		setTvPanel(null);
 		if (tvPanel === "sources") switchSource(key);
 		else if (tvPanel === "audio") pickAudio(Number(key));
+		else if (tvPanel === "leveling") writeLeveling(key as Leveling);
 		else pickSpeed(Number(key));
 	};
 	const changeSubtitleDelay = (delay: number) => {
@@ -2401,6 +2422,8 @@ export const PlayerView = () => {
 						onAutoplayChange: setAutoplay,
 						audio: audioTrack && audioTrackName(audioTrack),
 						onAudio: () => setTvPanel("audio"),
+						leveling: levelingLabel(leveling),
+						onLeveling: () => setTvPanel("leveling"),
 						speed: activeIsLive ? undefined : speedLabel(speed),
 						onSpeed: () => setTvPanel("speed"),
 					}}
@@ -2485,6 +2508,8 @@ export const PlayerView = () => {
 					sources={availableSources}
 					currentSource={activeChannel?.url ?? null}
 					onSelectSource={switchSource}
+					leveling={leveling}
+					onSelectLeveling={canLevel ? writeLeveling : undefined}
 					onShortcuts={touchDevice ? undefined : () => setShowShortcuts((v) => !v)}
 					showVolumeSlider={!touchDevice}
 					downloadSlot={downloadSlot}

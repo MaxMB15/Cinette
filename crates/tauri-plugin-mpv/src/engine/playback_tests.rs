@@ -3,7 +3,7 @@
 
 //! The engine against a real, headless mpv playing generated local files.
 
-use super::{ListedTrack, MediaInfo, MpvEngine, PlayerState};
+use super::{Leveling, ListedTrack, MediaInfo, MpvEngine, PlayerState};
 use crate::test_support::{
     after_seconds, headless, wait_for, wait_for_position, wait_until, wav, y4m, Hook, MediaDir,
     Reply, Server, POSITION_SLACK,
@@ -138,6 +138,7 @@ fn every_command_needs_a_player() {
     assert_eq!(engine.restore_subtitles("/subs/en.srt", true, 0.0), missing);
     assert_eq!(engine.set_sub_delay(0.5), missing);
     assert_eq!(engine.set_sub_pos(72.0), missing);
+    assert_eq!(engine.set_leveling(Leveling::Same), missing);
     assert_eq!(engine.select_subtitle(Some(1)), missing);
     assert_eq!(engine.select_audio(1), missing);
     assert_eq!(engine.set_speed(1.5), missing);
@@ -332,6 +333,51 @@ fn moves_the_subtitles_mpv_draws() {
     assert_eq!(pos(), 100.0);
     engine.set_sub_pos(72.0).unwrap();
     assert_eq!(pos(), 72.0);
+}
+
+/// How loud mpv plays a steady tone that is `under` dB under full scale,
+/// in dB, once `leveling` has settled on it.
+fn level_with(leveling: Leveling, under: f64) -> f64 {
+    let media = MediaDir::new();
+    let path = media.file("silence.wav", &wav(20));
+    // It plays as fast as it can, with no sound card to wait for.
+    let mut engine = engine(&[("pause", "yes"), ("ao-null-untimed", "yes")]);
+    start(&mut engine, &path, None);
+    let chain = [
+        format!("lavfi=[aeval=sin(440*2*PI*t),volume=-{under}dB]"),
+        leveling.filters(),
+        "@level:lavfi=[astats=metadata=1:reset=1]".to_string(),
+    ];
+    let chain: Vec<String> = chain.into_iter().filter(|f| !f.is_empty()).collect();
+    mpv(&engine).set_property("af", chain.join(",").as_str()).unwrap();
+    engine.play().unwrap();
+    wait_for("the level to settle", || {
+        let key = "af-metadata/level/lavfi.astats.Overall.RMS_level";
+        let level: String = mpv(&engine).get_property(key).ok()?;
+        (engine.get_state().position > 12.0).then(|| level.parse().unwrap())
+    })
+}
+
+#[test]
+fn evens_out_the_volume() {
+    let apart = |leveling| level_with(leveling, 8.0) - level_with(leveling, 26.0);
+    // Untouched, the louder tone is exactly 18 dB louder.
+    assert!((apart(Leveling::Off) - 18.0).abs() < 0.5);
+    assert!(apart(Leveling::Same) < 6.0);
+    assert!(apart(Leveling::Speech) < 4.0);
+    // The two modes are about as loud, so a switch between them doesn't jump.
+    let middle = |leveling| level_with(leveling, 17.0);
+    assert!((middle(Leveling::Same) - middle(Leveling::Speech)).abs() < 3.0);
+}
+
+#[test]
+fn evens_out_nothing_once_it_is_off() {
+    let engine = engine(&[]);
+    let filters = || mpv(&engine).get_property::<String>("af").unwrap();
+    engine.set_leveling(Leveling::Speech).unwrap();
+    assert!(filters().contains("acompressor"), "{}", filters());
+    engine.set_leveling(Leveling::Off).unwrap();
+    assert_eq!(filters(), "");
 }
 
 #[test]

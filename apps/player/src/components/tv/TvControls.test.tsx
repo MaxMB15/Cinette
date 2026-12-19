@@ -61,6 +61,8 @@ const makeTiles = (): TvTileOptions => ({
 	onSource: vi.fn(),
 	onAutoplayChange: vi.fn(),
 	onAudio: vi.fn(),
+	leveling: "Off",
+	onLeveling: vi.fn(),
 	speed: "Normal",
 	onSpeed: vi.fn(),
 });
@@ -197,7 +199,7 @@ describe("TvControls", () => {
 				within(tray())
 					.getAllByRole("button")
 					.map((b) => b.textContent)
-			).toEqual(["SpeedNormal", "DownloadNeeds storage"]);
+			).toEqual(["Volume levelingOff", "SpeedNormal", "DownloadNeeds storage"]);
 			expect(screen.queryByText("More")).not.toBeInTheDocument();
 			expect(controls().style.background).toContain("rgba(0, 0, 0, 0.78) 36%");
 		});
@@ -438,7 +440,7 @@ describe("TvControls", () => {
 		it("presses an option in the tray, but not one that's faded", () => {
 			const tiles = makeTiles();
 			render(<TvControls {...makeProps({ view: "tray", tiles })} />);
-			const [speed, save] = within(tray()).getAllByRole("button");
+			const [, speed, save] = within(tray()).getAllByRole("button");
 			fireEvent.click(speed);
 			fireEvent.click(save);
 			expect(tiles.onSpeed).toHaveBeenCalledTimes(1);

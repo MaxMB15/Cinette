@@ -18,6 +18,7 @@ const COMMANDS: &[&str] = &[
     "mpv_select_audio",
     "mpv_set_sub_delay",
     "mpv_set_sub_pos",
+    "mpv_set_leveling",
     "mpv_set_media_info",
     "mpv_set_skip_intervals",
     "mpv_set_speed",

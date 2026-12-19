@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Select } from "@/components/ui/select";
 import { usePlatform } from "@/hooks/usePlatform";
-import { castsFrom, isMobilePlatform } from "@/lib/platform";
+import { castsFrom, isMobilePlatform, levelsVolume } from "@/lib/platform";
 import type { UpdateState } from "@/hooks/useUpdateChecker";
 import { getVersion } from "@tauri-apps/api/app";
 import { useQueryClient } from "@tanstack/react-query";
@@ -61,8 +61,12 @@ import {
 	writeSkipSegmentMode,
 	writeStreamThrough,
 	type SkipSegmentMode,
+	LEVELING_EVENT,
+	readLeveling,
+	writeLeveling,
 } from "@/lib/player-prefs";
 import { usePlayerPref } from "@/hooks/usePlayerPref";
+import { LEVELING_CHOICES } from "@/lib/playback-options";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { useScrollToOmdbKey } from "@/hooks/useScrollToOmdbKey";
 import { rememberHasOmdbKey } from "@/hooks/useHasOmdbKey";
@@ -169,6 +173,7 @@ export const Settings = ({ updateState }: SettingsProps) => {
 	};
 
 	const skipIntervals = usePlayerPref(readSkipIntervals, SKIP_INTERVALS_EVENT);
+	const leveling = usePlayerPref(readLeveling, LEVELING_EVENT);
 	const segmentModes = usePlayerPref(readSkipSegmentModes, SKIP_SEGMENT_MODES_EVENT);
 	const streamThrough = usePlayerPref(readStreamThrough, STREAM_THROUGH_EVENT);
 	// Casting runs on macOS and Linux.
@@ -403,6 +408,27 @@ export const Settings = ({ updateState }: SettingsProps) => {
 								until you quit the app.
 							</p>
 						</div>
+
+						{levelsVolume(platform) && (
+							<div className="flex items-center justify-between gap-4">
+								<div>
+									<p className="text-sm font-medium">Volume leveling</p>
+									<p className="text-xs text-muted-foreground">
+										Same volume keeps one channel or video about as loud as the
+										next. Clear speech also makes quiet speech louder and loud
+										effects softer. Neither changes what a TV plays over AirPlay
+										or Cast.
+									</p>
+								</div>
+								<Select
+									value={leveling}
+									onChange={writeLeveling}
+									options={LEVELING_CHOICES}
+									className="w-36 shrink-0"
+									aria-label="Volume leveling"
+								/>
+							</div>
+						)}
 
 						<div className="flex items-center justify-between gap-4">
 							<div>

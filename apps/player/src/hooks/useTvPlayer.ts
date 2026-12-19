@@ -13,7 +13,7 @@ import type { Channel } from "@/lib/types";
 export const ZAP_DELAY_MS = 350;
 
 /** The side panels over the video. */
-export type TvPlayerPanel = "channels" | "sources" | "audio" | "speed";
+export type TvPlayerPanel = "channels" | "sources" | "audio" | "leveling" | "speed";
 
 /**
  * What the bar along the bottom shows: the buttons, the buttons under the

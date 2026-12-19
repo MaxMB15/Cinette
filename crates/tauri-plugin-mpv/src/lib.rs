@@ -7,6 +7,7 @@ mod artwork;
 mod commands;
 mod engine;
 mod idle_inhibit;
+mod leveling;
 mod loadfile;
 mod lock;
 mod log_url;
@@ -80,6 +81,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::mpv_select_audio,
             commands::mpv_set_sub_delay,
             commands::mpv_set_sub_pos,
+            commands::mpv_set_leveling,
             commands::mpv_set_media_info,
             commands::mpv_set_skip_intervals,
             commands::mpv_set_speed,

@@ -9,6 +9,8 @@ import {
 	sourcePicks,
 	speedLabel,
 	speedPicks,
+	levelingLabel,
+	levelingPicks,
 } from "./playback-options";
 import type { MpvTrack } from "./types";
 
@@ -88,6 +90,15 @@ describe("picks", () => {
 			{ key: "3", label: "Original", detail: "EAC3" },
 			{ key: "4", label: "Track 4", detail: undefined },
 		]);
+	});
+
+	it("keys the ways to even out the volume by their mode, each with what it does", () => {
+		expect(levelingPicks()).toEqual([
+			{ key: "off", label: "Off", detail: "The sound as it comes" },
+			{ key: "same", label: "Same volume", detail: "Channels and videos about as loud" },
+			{ key: "speech", label: "Clear speech", detail: "Louder speech, softer effects" },
+		]);
+		expect(levelingLabel("same")).toBe("Same volume");
 	});
 
 	it("keys the speeds by their number", () => {

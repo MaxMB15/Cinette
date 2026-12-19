@@ -19,6 +19,7 @@ import {
 	SKIP_SEGMENT_CHOICES,
 } from "@/components/settings/Settings";
 import { useApiKey, type ApiKeyState } from "@/hooks/useApiKey";
+import { LEVELING_CHOICES } from "@/lib/playback-options";
 import { usePlayerPref } from "@/hooks/usePlayerPref";
 import {
 	ALWAYS_WARNING,
@@ -44,6 +45,9 @@ import {
 	writeLiveRewind,
 	writeSkipInterval,
 	writeSkipSegmentMode,
+	LEVELING_EVENT,
+	readLeveling,
+	writeLeveling,
 } from "@/lib/player-prefs";
 import { clearCacheData, clearHistoryData } from "@/lib/queries";
 import { TvPrompt } from "./TvPrompt";
@@ -129,6 +133,7 @@ export const TvSettings = ({ updateState }: { updateState: UpdateState }) => {
 	const [hwdec, setHwdec] = useState(readHwdecEnabled);
 	const [volume, setVolume] = useState(readDefaultVolume);
 	const skips = usePlayerPref(readSkipIntervals, SKIP_INTERVALS_EVENT);
+	const leveling = usePlayerPref(readLeveling, LEVELING_EVENT);
 	const segments = usePlayerPref(readSkipSegmentModes, SKIP_SEGMENT_MODES_EVENT);
 	const rewind = usePlayerPref(readLiveRewind, LIVE_REWIND_EVENT);
 	const omdb = useApiKey(OMDB_KEY);
@@ -199,6 +204,14 @@ export const TvSettings = ({ updateState }: { updateState: UpdateState }) => {
 					writeDefaultVolume(n);
 				},
 				"Playback starts at this volume."
+			),
+			choiceRow(
+				"leveling",
+				"Volume leveling",
+				LEVELING_CHOICES,
+				leveling,
+				writeLeveling,
+				"Same volume keeps one channel or video about as loud as the next. Clear speech also makes quiet speech louder and loud effects softer."
 			),
 			choiceRow(
 				"skip-back",

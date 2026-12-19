@@ -13,6 +13,7 @@ import {
 	playsOnTvs,
 	castsFrom,
 	airplaysFrom,
+	levelsVolume,
 } from "./platform";
 
 vi.mock("@tauri-apps/plugin-os", () => ({ platform: vi.fn() }));
@@ -155,6 +156,13 @@ describe("playsOnTvs", () => {
 		const all = ["macos", "linux", "ios", "windows", "android", "tv"] as const;
 		expect(all.filter(castsFrom)).toEqual(["macos", "linux"]);
 		expect(all.filter(airplaysFrom)).toEqual(["macos", "ios"]);
+	});
+});
+
+describe("levelsVolume", () => {
+	it("is everywhere but the iPhone and iPad, whose mpv lacks the filters", () => {
+		const all = ["macos", "linux", "ios", "windows", "android", "tv"] as const;
+		expect(all.filter(levelsVolume)).toEqual(["macos", "linux", "windows", "android", "tv"]);
 	});
 });
 

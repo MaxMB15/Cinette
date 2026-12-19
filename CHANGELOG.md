@@ -20,6 +20,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - A movie or episode watched to the end now counts as watched, rather than being forgotten, so a history transfer carries that too. It still isn't offered to resume.
 - Pointing at the seek bar with a mouse or trackpad shows the time at that spot, which is where a click there goes. On a touch screen, the time follows your finger while you drag the bar.
 - The details of a movie or series, and a live channel's info in the player, have a heart that adds the item to favorites or takes it out, as the heart on its card does. While you control another device, the heart changes that device's favorites.
+- Volume leveling evens out the sound, off unless you choose it. Same volume keeps one channel, movie or episode about as loud as the next. Clear speech also makes quiet speech louder and loud effects softer, for when you keep turning the volume up and down. Choose it in the player or in Settings > Playback. It works on macOS, Linux, Android, Fire TV and Google TV. The iPhone and iPad app doesn't have it yet, and it doesn't change what a TV plays over AirPlay or Google Cast.
 
 ### Changed
 
