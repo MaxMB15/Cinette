@@ -337,10 +337,10 @@ describe("App", () => {
 			vi.mocked(osPlatform).mockReturnValue("android");
 			window.__CINETTE_TV__ = true;
 			window.__CINETTE_STORE__ = "github";
-			invoke.mockImplementation(async (command: string) => {
+			invoke.mockImplementation(async (command: string, args = {}) => {
 				if (command === "get_install_info") return { installType: "apk", releaseUrl: "" };
 				if (command === "check_android_update") return { version: "2.1.0", body: null };
-				return backend(command);
+				return backend(command, args);
 			});
 		});
 
