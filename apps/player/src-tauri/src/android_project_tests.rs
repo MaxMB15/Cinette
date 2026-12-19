@@ -62,6 +62,15 @@ fn backups_leave_out_the_remote_control_key() {
     }
 }
 
+/// The page is see-through over the video, so once that's gone the window
+/// shows until the next page covers it.
+#[test]
+fn the_window_behind_the_video_is_black() {
+    let theme = include_str!("../gen/android/app/src/main/res/values/themes.xml");
+    let background = r#"<item name="android:windowBackground">@android:color/black</item>"#;
+    assert!(theme.contains(background), "{theme}");
+}
+
 /// DNS-SD over Wi-Fi needs the multicast lock, which needs this permission.
 #[test]
 fn the_manifest_asks_for_the_multicast_lock() {

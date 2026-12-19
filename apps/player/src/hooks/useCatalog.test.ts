@@ -55,6 +55,17 @@ beforeEach(() => {
 });
 
 describe("useCatalog lists", () => {
+	it("keeps the lists of a library for the next time its page opens", () => {
+		const channels = [live, movie, series("show", "Show")];
+		const first = catalog(channels).current;
+		const again = catalog(channels).current;
+		expect(again.byType).toBe(first.byType);
+		expect(again.movieTitles).toBe(first.movieTitles);
+		expect(again.seriesShows).toBe(first.seriesShows);
+		// A library that changed is another list, and gets its own.
+		expect(catalog([...channels]).current.byType).not.toBe(first.byType);
+	});
+
 	it("sorts the channels by what they are, with anything else among the live ones", () => {
 		const show = series("show", "Show");
 		const { byType } = catalog([live, movie, show, recording]).current;

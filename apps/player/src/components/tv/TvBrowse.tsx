@@ -13,11 +13,37 @@ import type { Channel, WatchHistoryEntry } from "@/lib/types";
 import { TvDetails } from "./TvDetails";
 import { TvFavorites } from "./TvFavorites";
 import { TvHistory } from "./TvHistory";
+import type { TvKind } from "./TvKinds";
 import { TvLive } from "./TvLive";
 import { TvPosters } from "./TvPosters";
 import { TvSearch } from "./TvSearch";
 import { TvButton, TvEmpty } from "./ui";
 import { useRemembered, useTvNav } from "./tv-nav";
+
+/**
+ * The favorites of each kind. Finding them takes a look at the whole library,
+ * so it waits until they're opened.
+ */
+const BrowseFavorites = ({
+	kinds,
+	series,
+	onOpen,
+}: {
+	kinds: readonly TvKind[];
+	series: readonly Channel[];
+	onOpen: (item: Channel, list: readonly Channel[]) => void;
+}) => {
+	const groups = useMemo(() => {
+		const favoriteShows = new Set(
+			series.filter((ch) => ch.isFavorite).map((ch) => titleKey(seriesTitleOf(ch)))
+		);
+		// A show counts if any of its episodes is a favorite.
+		const isFavorite = (ch: Channel) =>
+			ch.contentType === "series" ? favoriteShows.has(titleKey(ch.name)) : ch.isFavorite;
+		return kinds.map((kind) => ({ ...kind, items: kind.items.filter(isFavorite) }));
+	}, [kinds, series]);
+	return <TvFavorites groups={groups} onOpen={onOpen} />;
+};
 
 /** The channels page on a TV: the section the rail has open, and a movie or show opened from it. */
 export const TvBrowse = () => {
@@ -39,16 +65,6 @@ export const TvBrowse = () => {
 		],
 		[byType.live, movieTitles, seriesShows]
 	);
-
-	const favorites = useMemo(() => {
-		const favoriteShows = new Set(
-			byType.series.filter((ch) => ch.isFavorite).map((ch) => titleKey(seriesTitleOf(ch)))
-		);
-		// A show counts if any of its episodes is a favorite.
-		const isFavorite = (ch: Channel) =>
-			ch.contentType === "series" ? favoriteShows.has(titleKey(ch.name)) : ch.isFavorite;
-		return kinds.map((kind) => ({ ...kind, items: kind.items.filter(isFavorite) }));
-	}, [kinds, byType.series]);
 
 	const play = (channel: Channel, episodes?: Channel[]) =>
 		navigate("/player", {
@@ -143,7 +159,9 @@ export const TvBrowse = () => {
 					onOpen={(item) => open(item)}
 				/>
 			)}
-			{section === "favorites" && <TvFavorites groups={favorites} onOpen={open} />}
+			{section === "favorites" && (
+				<BrowseFavorites kinds={kinds} series={byType.series} onOpen={open} />
+			)}
 			{section === "history" && (
 				<TvHistory onOpen={openEntry} opening={opening} missingId={missingId} />
 			)}
