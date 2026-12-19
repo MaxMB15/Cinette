@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useContext, useState } from "react";
-import { Smartphone } from "lucide-react";
+import { DeviceIcon } from "@/components/remote/device-parts";
 import { remoteDisconnect, type RemoteSession } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { TvSessionsContext } from "./tv-nav";
@@ -13,7 +13,7 @@ import { TvButton, TvClock } from "./ui";
 const PILL =
 	"flex h-[2.125rem] items-center gap-[0.5rem] rounded-full border border-white/8 bg-card/72 pr-[0.875rem] pl-[0.75rem] text-[0.8125rem] font-medium whitespace-nowrap backdrop-blur-md";
 
-/** A dot, a phone and the device's name. A pill that can take the focus says what OK does. */
+/** A dot, the device's icon and its name. A pill that can take the focus says what OK does. */
 const PillContent = ({ session, button }: { session: RemoteSession; button: boolean }) => (
 	<>
 		<span
@@ -25,7 +25,7 @@ const PillContent = ({ session, button }: { session: RemoteSession; button: bool
 					: "bg-muted-foreground ring-muted-foreground/25"
 			)}
 		/>
-		<Smartphone aria-hidden className="size-[0.875rem] shrink-0 opacity-80" />
+		<DeviceIcon type={session.deviceType} className="size-[0.875rem] shrink-0 opacity-80" />
 		<span className="max-w-[14rem] truncate">
 			{button && <span className="hidden group-focus/pill:inline">Disconnect </span>}
 			<bdi>{session.name}</bdi>

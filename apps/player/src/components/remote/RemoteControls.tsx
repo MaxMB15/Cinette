@@ -12,7 +12,6 @@ import {
 	MonitorSmartphone,
 	Pause,
 	Play,
-	Smartphone,
 	Square,
 	Tv,
 	X,
@@ -20,7 +19,7 @@ import {
 } from "lucide-react";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { DevicePicker } from "@/components/remote/DevicePicker";
-import { WaitingCard } from "@/components/remote/device-parts";
+import { deviceIcon, WaitingCard } from "@/components/remote/device-parts";
 import { AwayPill, useAway } from "@/components/remote/RemoteAway";
 import { SendProvidersDialog } from "@/components/remote/SendProvidersDialog";
 import { TransferHistoryDialog } from "@/components/remote/TransferHistoryDialog";
@@ -645,15 +644,15 @@ export const ProvidersAddedNotice = () => {
  */
 export const ControllersNotice = ({ sessions }: { sessions: RemoteSession[] }) => {
 	const [seen, setSeen] = useState(sessions);
-	const [message, setMessage] = useState<string | null>(null);
+	const [said, setSaid] = useState<{ message: string; icon: LucideIcon } | null>(null);
+	const say = ({ name, deviceType }: RemoteSession, what: string) =>
+		setSaid({ message: `${name} ${what}`, icon: deviceIcon(deviceType) });
 	if (sessions !== seen) {
 		setSeen(sessions);
 		const added = sessions.find((s) => !seen.some((o) => o.sessionId === s.sessionId));
 		const gone = seen.find((o) => !sessions.some((s) => s.sessionId === o.sessionId));
-		if (added) setMessage(`${added.name} connected`);
-		else if (gone) setMessage(`${gone.name} disconnected`);
+		if (added) say(added, "connected");
+		else if (gone) say(gone, "disconnected");
 	}
-	return message ? (
-		<Notice message={message} icon={Smartphone} onDismiss={() => setMessage(null)} />
-	) : null;
+	return said && <Notice {...said} onDismiss={() => setSaid(null)} />;
 };

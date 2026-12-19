@@ -56,6 +56,15 @@ describe("TvCorner", () => {
 		expect(pills[1].compareDocumentPosition(time)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 	});
 
+	it.each([true, false])("draws each device as what it is (focusable: %s)", (focusable) => {
+		const mac = session({ sessionId: "s2", name: "Max's Mac", deviceType: "mac" });
+		render(withSessions([PHONE, mac], <TvCorner focusable={focusable} />));
+		const pill = (name: string) => screen.getByText(name).closest(".rounded-full")!;
+		expect(pill("Max's iPhone").querySelector(".lucide-smartphone")).toBeInTheDocument();
+		expect(pill("Max's Mac").querySelector(".lucide-laptop")).toBeInTheDocument();
+		expect(pill("Max's Mac").querySelector(".lucide-smartphone")).toBeNull();
+	});
+
 	it("draws a pill as the D-pad cursor's target, saying Disconnect only while focused", () => {
 		render(withSessions([PHONE], <TvCorner />));
 		const pill = screen.getByRole("button", { name: "Disconnect Max's iPhone" });
