@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { describe, it, expect, vi, afterEach, beforeAll, afterAll, onTestFinished } from "vitest";
+import {
+	describe,
+	it,
+	expect,
+	vi,
+	afterEach,
+	beforeEach,
+	beforeAll,
+	afterAll,
+	onTestFinished,
+} from "vitest";
 import type { ComponentProps } from "react";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
 import { platform as osPlatform } from "@tauri-apps/plugin-os";
@@ -440,8 +450,134 @@ describe("Controls audio menu", () => {
 	});
 });
 
+/** An iPhone's width, held upright and on its side. */
+const UPRIGHT = 393;
+const ON_ITS_SIDE = 852;
+const setWidth = (width: number) => {
+	vi.stubGlobal("innerWidth", width);
+	fireEvent(window, new Event("resize"));
+};
+
+describe("Controls on a phone on its side", () => {
+	beforeEach(() => setWidth(ON_ITS_SIDE));
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	const sources = ["http://main.example.com/a.m3u8", "http://backup.example.com/a.ts"];
+	const everything: Partial<ControlsProps> = {
+		touchLayout: true,
+		showVolumeSlider: false,
+		onInfo: noop,
+		onSubtitles: noop,
+		sources,
+		currentSource: sources[1],
+		onSelectSource: noop,
+		audioTracks: [
+			{ id: "a1", label: "English" },
+			{ id: "a2", label: "Commentary" },
+		],
+		audioId: "a1",
+		onSelectAudio: noop,
+		autoplay: true,
+		onAutoplayChange: noop,
+	};
+	const names = (container: HTMLElement) =>
+		[...container.lastElementChild!.querySelectorAll("button")].map((b) =>
+			b.getAttribute("aria-label")
+		);
+
+	it("puts every button on the bar, with no More menu", () => {
+		const view = renderControls(everything);
+		expect(names(view.container)).toEqual([
+			"Channel info",
+			"Stop",
+			"Mute",
+			"Previous episode",
+			"Next episode",
+			"Autoplay on",
+			"Source",
+			"Audio",
+			"Subtitles",
+		]);
+	});
+
+	it("makes every button as big as a finger needs", () => {
+		renderControls(everything);
+		for (const name of ["Stop", "Mute", "Source", "Audio", "Subtitles", "Autoplay on"])
+			expect(screen.getByRole("button", { name })).toHaveClass("h-11");
+	});
+
+	it("opens a list right above its button", () => {
+		const onSelectSource = vi.fn();
+		renderControls({ ...everything, onSelectSource });
+		fireEvent.click(screen.getByRole("button", { name: "Source" }));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /^Source 1/ }));
+		expect(onSelectSource).toHaveBeenCalledExactlyOnceWith(sources[0]);
+	});
+
+	it("sits lower than upright, with the times beside the seek bar", () => {
+		const view = renderControls({ ...everything, state: { ...playing, duration: 600 } });
+		const bar = () => view.container.lastElementChild!;
+		const seek = () =>
+			screen.getByRole("slider", { name: "Seek" }).closest("[class*='@container']")!;
+		expect(bar()).toHaveClass("pb-2", "pt-8");
+		expect(seek()).toHaveClass("col-start-2", "row-start-1");
+		expect(seek().parentElement).toHaveClass("grid-cols-[auto_1fr_auto]");
+		act(() => setWidth(UPRIGHT));
+		expect(bar()).not.toHaveClass("pb-2");
+		expect(bar()).toHaveClass("pt-12");
+		expect(seek()).toHaveClass("col-span-2");
+		expect(seek().parentElement).toHaveClass("grid-cols-2");
+	});
+
+	it("changes at the width where every button fits", () => {
+		renderControls(everything);
+		const more = () => screen.queryByRole("button", { name: "More" });
+		act(() => setWidth(639));
+		expect(more()).not.toBeNull();
+		act(() => setWidth(640));
+		expect(more()).toBeNull();
+	});
+
+	it("closes an open menu when the phone turns, and lets the controls go", () => {
+		const onHold = vi.fn();
+		renderControls({ ...everything, onHold });
+		fireEvent.click(screen.getByRole("button", { name: "Audio" }));
+		expect(onHold.mock.calls).toEqual([[true]]);
+		act(() => setWidth(UPRIGHT));
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(onHold.mock.calls).toEqual([[true], [false]]);
+		fireEvent.click(screen.getByRole("button", { name: "More" }));
+		act(() => setWidth(ON_ITS_SIDE));
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(onHold.mock.calls).toEqual([[true], [false], [true], [false]]);
+	});
+
+	it("leaves the desktop's bar as it is at any width", () => {
+		const view = renderControls({ ...everything, touchLayout: false });
+		const wide = view.container.innerHTML;
+		act(() => setWidth(UPRIGHT));
+		expect(view.container.innerHTML).toBe(wide);
+		expect(view.container.lastElementChild).toHaveClass("pt-12");
+		expect(screen.getByRole("button", { name: "Autoplay on" })).not.toHaveClass("h-11");
+	});
+
+	it("stops listening for the width once it's gone", () => {
+		const removed = vi.spyOn(window, "removeEventListener");
+		renderControls(everything).unmount();
+		expect(removed).toHaveBeenCalledWith("resize", expect.any(Function));
+		removed.mockRestore();
+	});
+});
+
 describe("Controls More menu on touch layouts", () => {
-	afterEach(cleanup);
+	beforeEach(() => setWidth(UPRIGHT));
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
 
 	const sources = ["http://main.example.com/a.m3u8", "http://backup.example.com/a.ts"];
 	const audioTracks = [
@@ -576,7 +712,11 @@ describe("Controls More menu on touch layouts", () => {
 });
 
 describe("Controls that have to stay up", () => {
-	afterEach(cleanup);
+	beforeEach(() => setWidth(UPRIGHT));
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
 
 	it("says so while a menu is open", () => {
 		const onHold = vi.fn();
