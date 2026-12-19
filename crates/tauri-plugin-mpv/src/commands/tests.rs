@@ -58,6 +58,7 @@ fn playback_commands_fail_with_nothing_loaded() {
         not_playing
     );
     assert_eq!(block_on(mpv_set_sub_delay(0.5, s())), failed);
+    assert_eq!(block_on(mpv_set_sub_pos(s(), 72.0)), failed);
     assert_eq!(block_on(mpv_set_speed(s(), 1.5)), failed);
     // Stopping nothing is fine, so the frontend can always call it.
     assert_eq!(block_on(mpv_stop(h(), s())), Ok(()));
@@ -121,6 +122,7 @@ mod with_a_stream {
 
         block_on(mpv_sub_add(h(), s(), subtitles, true, path.clone())).unwrap();
         block_on(mpv_set_sub_delay(-0.5, s())).unwrap();
+        block_on(mpv_set_sub_pos(s(), 72.0)).unwrap();
         block_on(mpv_sub_remove(h(), s(), -1, Some(path.clone()))).unwrap();
         block_on(mpv_select_audio(h(), s(), 1, path.clone())).unwrap();
         block_on(mpv_select_subtitle(h(), s(), None, path.clone())).unwrap();

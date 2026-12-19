@@ -194,6 +194,14 @@ pub async fn mpv_set_sub_delay(
     state.set_sub_delay(delay)
 }
 
+/// Moves the subtitles mpv draws, from 100 at its own place near the bottom
+/// to 0 at the top, until the next load.
+#[command]
+pub async fn mpv_set_sub_pos(state: State<'_, MpvState>, pos: f64) -> Result<(), String> {
+    tracing::debug!("[MPV cmd] set_sub_pos pos={}", pos);
+    state.set_sub_pos(pos)
+}
+
 #[command]
 pub async fn mpv_get_state<R: Runtime>(
     _app: AppHandle<R>,

@@ -373,6 +373,13 @@ export const mpvSelectAudio = (id: number, url: string): Promise<void> =>
 export const mpvSetSubDelay = (delay: number): Promise<void> =>
 	invoke("plugin:mpv|mpv_set_sub_delay", { delay });
 
+/**
+ * Moves the subtitles mpv draws, from 100 at its own place near the bottom to
+ * 0 at the top, until the next load.
+ */
+export const mpvSetSubPos = (pos: number): Promise<void> =>
+	inOrder(() => invoke("plugin:mpv|mpv_set_sub_pos", { pos }));
+
 // --- Watch History Commands ---
 
 export const recordPlayStart = (

@@ -740,6 +740,12 @@ impl MpvState {
         result
     }
 
+    /// Moves the subtitles mpv draws, as `MpvEngine::set_sub_pos` does, until
+    /// the next load.
+    pub fn set_sub_pos(&self, pos: f64) -> Result<(), String> {
+        lock_or_recover(&self.inner).set_sub_pos(pos)
+    }
+
     pub fn media_info(&self) -> MediaInfo {
         lock_or_recover(&self.inner).media_info()
     }
