@@ -334,7 +334,14 @@ key, so a copy from one place can't update a copy from another.
 ## Updates
 
 The GitHub build checks for updates like the desktop app, when it starts and every
-two hours, and shows the same banner and the same button in Settings.
+two hours. A phone or tablet shows the same banner and the same button in Settings.
+
+A TV shows a notice instead (`TvUpdateNotice`), in the column at the top right where
+the remote reaches it. It never shows over the player or in Settings, and waits for the
+user to leave them. Later puts it off until a newer version is out or the app restarts,
+and it goes by itself a few seconds after the focus leaves it. Settings > About has a
+row under Version that checks for updates, or installs the one found. A store build has
+neither.
 
 - `get_install_info` reports `apk` when the store is `github`.
 - `check_android_update` in `commands.rs` reads `latest.json`, and offers the

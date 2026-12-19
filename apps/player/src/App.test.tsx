@@ -13,6 +13,7 @@ import { resetFakeWindow } from "@/test/fake-window";
 import { fakeUpdate, makeProvider } from "@/test/app-fixtures";
 import { makeChannel } from "@/test/channel-fixtures";
 import App from "./App";
+import { TV_SPLASH_HOLD_MS } from "./components/SplashScreen";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -36,7 +37,11 @@ vi.mock("./components/settings/Settings", () => ({
 	),
 }));
 
-vi.mock("./components/tv/TvSettings", () => ({ TvSettings: () => <p>TV settings page</p> }));
+vi.mock("./components/tv/TvSettings", () => ({
+	TvSettings: ({ updateState }: { updateState: UpdateState }) => (
+		<p>TV settings page, update {updateState.update?.version ?? "none"}</p>
+	),
+}));
 
 // The connect dialog has its own tests. Here it only shows that it's mounted.
 vi.mock("./components/remote/RemoteControls", async (importOriginal) => ({
@@ -104,6 +109,7 @@ afterEach(() => {
 	resetFakeWindow();
 	vi.clearAllMocks();
 	delete window.__CINETTE_TV__;
+	delete window.__CINETTE_STORE__;
 });
 
 describe("App", () => {
@@ -259,8 +265,8 @@ describe("App", () => {
 	});
 
 	it.each([
-		["/playlists", "TV settings page"],
-		["/settings", "TV settings page"],
+		["/playlists", "TV settings page, update none"],
+		["/settings", "TV settings page, update none"],
 	])("opens %s on a TV on the TV's own page", (path, page) => {
 		vi.mocked(osPlatform).mockReturnValue("android");
 		window.__CINETTE_TV__ = true;
@@ -316,6 +322,66 @@ describe("App", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Dismiss update" }));
 		expect(screen.queryByText("Update available — v2.1.0")).not.toBeInTheDocument();
 		expect(screen.getByText("Enjoying Cinette?")).toBeInTheDocument();
+	});
+
+	describe("with an update for the Android build from GitHub, on a TV", () => {
+		const UPDATE = "Update available — v2.1.0";
+
+		beforeEach(() => {
+			vi.mocked(osPlatform).mockReturnValue("android");
+			window.__CINETTE_TV__ = true;
+			window.__CINETTE_STORE__ = "github";
+			invoke.mockImplementation(async (command: string) => {
+				if (command === "get_install_info") return { installType: "apk", releaseUrl: "" };
+				if (command === "check_android_update") return { version: "2.1.0", body: null };
+				return backend(command);
+			});
+		});
+
+		it("offers it in a notice once the start screen has gone, not in the banner", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			renderApp();
+			await waitFor(() => expect(screen.getAllByText(UPDATE)).toHaveLength(2));
+			expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+			await act(() => vi.advanceTimersByTimeAsync(TV_SPLASH_HOLD_MS));
+
+			expect(screen.queryByText("IPTV Player")).not.toBeInTheDocument();
+			expect(screen.getByRole("status")).toHaveTextContent(UPDATE);
+			expect(screen.getByRole("status")).toHaveFocus();
+			expect(
+				screen.queryByRole("button", { name: "Dismiss update" })
+			).not.toBeInTheDocument();
+
+			// The page behind gets the focus back.
+			fireEvent.click(screen.getByRole("button", { name: "Later" }));
+			expect(screen.queryByText(UPDATE)).not.toBeInTheDocument();
+			expect(document.body).not.toHaveFocus();
+			vi.useRealTimers();
+		});
+
+		it("keeps it off the player, and offers it when the video closes", async () => {
+			sessionStorage.setItem("splash-shown", "true");
+			renderApp("/player");
+			await waitFor(() => expect(callsTo("check_android_update")).toHaveLength(1));
+			await act(async () => {});
+
+			expect(screen.getByText("Player page")).toBeInTheDocument();
+			expect(screen.queryByText(UPDATE)).not.toBeInTheDocument();
+
+			act(() => void window.__cinetteBack!());
+
+			expect(screen.queryByText("Player page")).not.toBeInTheDocument();
+			expect(screen.getByRole("status")).toHaveTextContent(UPDATE);
+		});
+
+		it("leaves it to the row in Settings there", async () => {
+			sessionStorage.setItem("splash-shown", "true");
+			renderApp("/settings");
+
+			expect(await screen.findByText("TV settings page, update 2.1.0")).toBeInTheDocument();
+			expect(screen.queryByText(UPDATE)).not.toBeInTheDocument();
+		});
 	});
 
 	it("leaves out the update check, the support panel and the donation prompt on iOS", async () => {

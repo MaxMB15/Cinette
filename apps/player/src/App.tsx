@@ -10,6 +10,7 @@ import { ChannelsPage } from "./components/remote/ChannelsPage";
 import { PlaylistManager } from "./components/playlist/PlaylistManager";
 import { Settings } from "./components/settings/Settings";
 import { TvSettings } from "./components/tv/TvSettings";
+import { TvUpdateNotice } from "./components/tv/TvUpdateNotice";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { SplashScreen } from "./components/SplashScreen";
 import { DonationPopup } from "./components/DonationPopup";
@@ -77,7 +78,8 @@ const AppRoutes = ({ updateState }: AppRoutesProps) => {
 
 	// The start screen covers every page, so it goes when the player opens
 	// under it, as when another device plays something here. Its checks go on.
-	const onPlayer = useLocation().pathname === "/player";
+	const { pathname } = useLocation();
+	const onPlayer = pathname === "/player";
 	const { dismiss: leaveStart } = splash;
 	useEffect(() => {
 		if (onPlayer) leaveStart();
@@ -116,14 +118,23 @@ const AppRoutes = ({ updateState }: AppRoutesProps) => {
 							controlsOthers() ? (
 								<Settings updateState={updateState} />
 							) : (
-								<TvSettings />
+								<TvSettings updateState={updateState} />
 							)
 						}
 					/>
 				</Route>
 			</Routes>
 
-			<UpdateBanner state={updateState} hidden={!splash.dismissed} />
+			{controlsOthers() ? (
+				<UpdateBanner state={updateState} hidden={!splash.dismissed} />
+			) : (
+				// It takes the focus, so it waits until the player has closed.
+				// Settings has a row for the update.
+				<TvUpdateNotice
+					state={updateState}
+					hidden={!splash.dismissed || pathname !== "/"}
+				/>
+			)}
 			<ConsentDialog />
 			<PlayingOnTarget />
 			{controlsOthers() && (
