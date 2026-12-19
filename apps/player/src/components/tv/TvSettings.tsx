@@ -27,6 +27,7 @@ import {
 	useRemoteControlSettings,
 } from "@/hooks/useRemoteControlSettings";
 import { useTvTasks } from "@/hooks/useTvTasks";
+import type { UpdateState } from "@/hooks/useUpdateChecker";
 import {
 	LIVE_REWIND_EVENT,
 	LIVE_REWIND_OPTIONS,
@@ -54,6 +55,7 @@ import {
 	type TvSetting,
 	type TvSettingsSection,
 } from "./TvSettingsColumns";
+import { downloadText, updateNote } from "./TvUpdateNotice";
 import { TvButton } from "./ui";
 
 const VOLUME_CHOICES = [25, 50, 75, 100, MAX_VOLUME].map((n) => ({ value: n, label: `${n}%` }));
@@ -93,11 +95,36 @@ const keyRow = (
 	},
 });
 
+/** The row that checks for updates, and installs the one it found. */
+const updateRow = (state: UpdateState): TvSetting => {
+	const { update, checking, checkError, installing } = state;
+	const row = { id: "updates", busy: checking || installing };
+	if (update) {
+		return {
+			...row,
+			label: "Install update",
+			value: installing ? downloadText(state) : `v${update.version}`,
+			hint: updateNote(state),
+			onSelect: () => {
+				if (!installing) void state.install();
+			},
+		};
+	}
+	return {
+		...row,
+		label: "Check for updates",
+		value: checking ? "Checking…" : checkError ? "Failed" : "Up to date",
+		hint: checkError && `Couldn't check for updates: ${checkError}`,
+		onSelect: () => void state.checkForUpdates(),
+	};
+};
+
 /**
  * Settings for the remote, in columns like every other TV screen. It leaves out
- * what a TV has no use for: downloads, updates and Manage Categories' AI key.
+ * what a TV has no use for: downloads and Manage Categories' AI key. Updates
+ * show only where the app updates itself.
  */
-export const TvSettings = () => {
+export const TvSettings = ({ updateState }: { updateState: UpdateState }) => {
 	const queryClient = useQueryClient();
 	const [hwdec, setHwdec] = useState(readHwdecEnabled);
 	const [volume, setVolume] = useState(readDefaultVolume);
@@ -381,6 +408,7 @@ export const TvSettings = () => {
 		),
 		settings: [
 			{ id: "version", label: "Version", value: version },
+			...(updateState.supported ? [updateRow(updateState)] : []),
 			...legalLinks(version || undefined).map(({ label, url }) => ({
 				id: label,
 				label,
