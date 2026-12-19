@@ -347,8 +347,11 @@ describe("App", () => {
 		it("offers it in a notice once the start screen has gone, not in the banner", async () => {
 			vi.useFakeTimers({ shouldAdvanceTime: true });
 			renderApp();
-			await waitFor(() => expect(screen.getAllByText(UPDATE)).toHaveLength(2));
-			expect(screen.queryByRole("status")).not.toBeInTheDocument();
+			await waitFor(() => expect(callsTo("check_android_update")).toHaveLength(1));
+			await act(async () => {});
+			// The start screen would have nothing to press for it.
+			expect(screen.getByText("IPTV Player")).toBeInTheDocument();
+			expect(screen.queryByText(UPDATE)).not.toBeInTheDocument();
 
 			await act(() => vi.advanceTimersByTimeAsync(TV_SPLASH_HOLD_MS));
 
