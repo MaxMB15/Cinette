@@ -4,9 +4,13 @@
 import { describe, it, expect } from "vitest";
 import {
 	dedupeEpisodes,
+	episodeHeading,
+	episodeLabel,
 	episodeNeighbors,
+	episodeTitle,
 	findEpisode,
 	isSameEpisode,
+	playerEpisodes,
 	sortEpisodes,
 } from "./episodes";
 import type { Channel } from "./types";
@@ -153,5 +157,180 @@ describe("episodeNeighbors", () => {
 		]);
 		expect(episodeNeighbors(items, 1)).toEqual({ prev: items[0], next: items[2] });
 		expect(items.map((i) => i.id)).toEqual(["e1", "e2", "e3"]);
+	});
+});
+
+describe("episodeTitle", () => {
+	it("leaves what follows the show and the code", () => {
+		expect(episodeTitle("Harbor Lights S01E03 The Ferry")).toBe("The Ferry");
+	});
+
+	it("goes by the last code when the server repeats it in the title", () => {
+		expect(episodeTitle("Harbor S01E03 Harbor - S01E03 - The Ferry")).toBe("The Ferry");
+	});
+
+	it("reads the code in any case, with a space, and with one to three season digits", () => {
+		expect(episodeTitle("Harbor s1e2 Fog")).toBe("Fog");
+		expect(episodeTitle("Harbor S123E456 Fog")).toBe("Fog");
+		expect(episodeTitle("Harbor S01 E03 Fog")).toBe("Fog");
+		expect(episodeTitle("Harbor S01E1234 Fog")).toBe("Fog");
+	});
+
+	it("drops the separator after the code and the space at the end", () => {
+		expect(episodeTitle("Harbor S01E03 - Fog ")).toBe("Fog");
+		expect(episodeTitle("Harbor S01E03: Fog")).toBe("Fog");
+		expect(episodeTitle("Harbor S01E03_.Fog")).toBe("Fog");
+	});
+
+	it("keeps a code with four season digits, or one inside a word, as part of the name", () => {
+		expect(episodeTitle("Harbor S1234E03 Fog")).toBe("Harbor S1234E03 Fog");
+		expect(episodeTitle("HarborS01E03 Fog")).toBe("HarborS01E03 Fog");
+	});
+
+	it("only looks on the name's first line", () => {
+		expect(episodeTitle("Harbor\nS01E03 Fog")).toBe("Harbor\nS01E03 Fog");
+	});
+
+	it("gives the whole name when nothing follows the code", () => {
+		expect(episodeTitle("Harbor S01E03")).toBe("Harbor S01E03");
+	});
+});
+
+describe("episodeLabel", () => {
+	it("gives the number and the title", () => {
+		expect(episodeLabel({ name: "Harbor S01E03 The Ferry", episode: 3 })).toBe("3 The Ferry");
+	});
+
+	it("says Episode and the number when the name is only the show and the code", () => {
+		expect(episodeLabel({ name: "Harbor S01E03", episode: 3 })).toBe("Episode 3");
+		expect(episodeLabel({ name: "Harbor S00E00", episode: 0 })).toBe("Episode 0");
+	});
+
+	it("doesn't say the number twice when the title is only the number", () => {
+		expect(episodeLabel({ name: "Harbor S01E03 Episode 3", episode: 3 })).toBe("Episode 3");
+		expect(episodeLabel({ name: "Harbor S01E03 Ep3", episode: 3 })).toBe("Episode 3");
+		expect(episodeLabel({ name: "Harbor S01E03 episode  12", episode: 12 })).toBe("Episode 12");
+	});
+
+	it("keeps a title that only starts like a number", () => {
+		expect(episodeLabel({ name: "Harbor S01E03 Episode 3 Part 2", episode: 3 })).toBe(
+			"3 Episode 3 Part 2"
+		);
+		expect(episodeLabel({ name: "Harbor S01E03 The Episode 3", episode: 3 })).toBe(
+			"3 The Episode 3"
+		);
+		expect(episodeLabel({ name: "Harbor S01E03 Epic 3", episode: 3 })).toBe("3 Epic 3");
+		expect(episodeLabel({ name: "Harbor S01E03 Episode", episode: 3 })).toBe("3 Episode");
+	});
+
+	it("gives the title alone, or the whole name, without a number", () => {
+		expect(episodeLabel({ name: "Harbor S01E03 Fog" })).toBe("Fog");
+		expect(episodeLabel({ name: "Harbor S01 Fog" })).toBe("Harbor S01 Fog");
+		expect(episodeLabel({ name: "Harbor S01E03" })).toBe("Harbor S01E03");
+	});
+});
+
+describe("episodeHeading", () => {
+	it("puts the season and episode before the title", () => {
+		expect(episodeHeading("Harbor S02E05 Harbour Lights", 2, 5)).toBe(
+			"S2 E5 \u00b7 Harbour Lights"
+		);
+	});
+
+	it("is the season and episode alone when the episode has no title of its own", () => {
+		expect(episodeHeading("Harbor S02E05", 2, 5)).toBe("S2 E5");
+		expect(episodeHeading("Harbor S02E05 Episode 5", 2, 5)).toBe("S2 E5");
+	});
+
+	it("is the title, or the name, without the numbers", () => {
+		expect(episodeHeading("Harbor S02E05 Harbour Lights", undefined, 5)).toBe("Harbour Lights");
+		expect(episodeHeading("Harbor S02E05 Harbour Lights", 2)).toBe("Harbour Lights");
+		expect(episodeHeading("Pilot")).toBe("Pilot");
+	});
+});
+
+describe("playerEpisodes", () => {
+	const card: Channel = {
+		...ep("card", 0, 0),
+		id: "show-card",
+		season: undefined,
+		episode: undefined,
+	};
+	const movie: Channel = {
+		...ep("heat", 1, 1),
+		contentType: "movie",
+		sources: ["http://b/heat"],
+	};
+
+	it("has nothing while nothing plays", () => {
+		expect(playerEpisodes(null, [ep("a", 1, 1)], [])).toEqual({
+			seriesContainerId: "",
+			sortedEpisodes: [],
+			availableSources: [],
+		});
+	});
+
+	it("gives a movie its own id and sources, and no episodes", () => {
+		// A movie named like an episode of a show in the list isn't one.
+		expect(playerEpisodes(movie, [movie, ep("a", 1, 1)], [])).toEqual({
+			seriesContainerId: "heat",
+			sortedEpisodes: [],
+			availableSources: [movie.url, "http://b/heat"],
+		});
+	});
+
+	it("finds an episode's show in the list, under the show's card", () => {
+		const b = ep("b", 1, 2);
+		const a = ep("a", 1, 1);
+		const other = { ...ep("x", 1, 1), seriesTitle: "Other" };
+		const result = playerEpisodes(b, [card, other, b, a], []);
+		expect(result.seriesContainerId).toBe("show-card");
+		expect(result.sortedEpisodes.map((e) => e.id)).toEqual(["show-card", "a", "b"]);
+		expect(result.availableSources).toEqual([b.url]);
+	});
+
+	it("takes the show's own episodes over the list's, and their copies' sources", () => {
+		const b = { ...ep("b", 1, 2), sources: ["http://m/b"] };
+		const copy = { ...ep("b2", 1, 2), sources: ["http://m/b", "http://n/b"] };
+		const result = playerEpisodes(b, [movie, ep("a", 1, 1)], [ep("c", 1, 3), copy, b]);
+		expect(result.sortedEpisodes.map((e) => e.id)).toEqual(["b2", "b", "c"]);
+		// The first of its show in the list groups its downloads.
+		expect(result.seriesContainerId).toBe("a");
+		expect(result.availableSources).toEqual([b.url, "http://m/b", copy.url, "http://n/b"]);
+	});
+
+	it("leaves out episodes it was given of another show", () => {
+		const b = ep("b", 1, 2);
+		const stale = [
+			{ ...ep("x", 1, 2), seriesTitle: "Other" },
+			{ ...ep("y", 1, 3), seriesTitle: "Other" },
+		];
+		const result = playerEpisodes(b, [card, b], stale);
+		expect(result.sortedEpisodes.map((e) => e.id)).toEqual(["show-card", "b"]);
+		expect(result.availableSources).toEqual([b.url]);
+	});
+
+	it("keeps the episodes it was given of the same show, with other ids", () => {
+		const recent = ep("recent-b", 1, 2);
+		const given = [ep("c", 1, 3), ep("b", 1, 2)];
+		const result = playerEpisodes(recent, [card, recent], given);
+		expect(result.sortedEpisodes.map((e) => e.id)).toEqual(["b", "c"]);
+	});
+
+	it("gives a movie the sources of the movies of its name, after its own", () => {
+		const other = { ...movie, id: "heat-2", url: "http://c/heat", sources: ["http://b/heat"] };
+		const show = { ...ep("s", 1, 1), name: movie.name };
+		const unlike = { ...movie, id: "heat-1995", name: "Heat (1995)", url: "http://d/heat" };
+		const list = [other, show, unlike, movie];
+		expect(playerEpisodes(movie, list, []).availableSources).toEqual([
+			movie.url,
+			"http://b/heat",
+			"http://c/heat",
+		]);
+		expect(playerEpisodes(other, list, []).availableSources).toEqual([
+			"http://c/heat",
+			"http://b/heat",
+			movie.url,
+		]);
 	});
 });

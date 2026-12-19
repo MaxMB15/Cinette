@@ -1,53 +1,58 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router";
 import {
 	Airplay,
 	Cast,
 	Ellipsis,
+	ListPlus,
 	MonitorSmartphone,
 	Pause,
 	Play,
+	Smartphone,
 	Square,
 	Tv,
 	X,
 	type LucideIcon,
 } from "lucide-react";
-import { Dialog } from "@/components/ui/dialog";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { DevicePicker } from "@/components/remote/DevicePicker";
+import { WaitingCard } from "@/components/remote/device-parts";
+import { AwayPill, useAway } from "@/components/remote/RemoteAway";
 import { SendProvidersDialog } from "@/components/remote/SendProvidersDialog";
 import { TransferHistoryDialog } from "@/components/remote/TransferHistoryDialog";
+import { NoticePanel } from "@/components/remote/NoticePanel";
 import { useDestinationState } from "@/hooks/useDestinationState";
+import { rememberHasOmdbKey } from "@/hooks/useHasOmdbKey";
 import { useNowPlaying } from "@/hooks/useNowPlaying";
 import { useRemoteControl } from "@/hooks/useRemoteControl";
-import { useTvNoticeFocus } from "@/hooks/useTvNoticeFocus";
 import { useRemoteSessions, useTauriEvent } from "@/hooks/useRemoteTarget";
-import { channelsQuery, providersQuery } from "@/lib/queries";
-import { providersAddedText } from "@/lib/remote-transfer";
+import { channelsQuery, omdbKey, providersQuery } from "@/lib/queries";
+import { providersAddedText, SEND_LABEL } from "@/lib/remote-transfer";
 import {
 	getVpnActive,
 	remoteDisconnect,
 	remoteLocalNetworkDenied,
 	remoteOpen,
 	type RemoteProvidersAdded,
+	type RemoteSession,
 } from "@/lib/tauri";
 import { VPN_HINT } from "@/lib/cast";
 import { cinetteEntries, cinetteId, LOCAL_ENTRY } from "@/lib/device-picker";
 import { destinationStatus, type PlaybackDestination } from "@/lib/destination";
 import { nowPlaying } from "@/lib/now-playing";
-import { endedText, formatCode, localNetworkDenied } from "@/lib/remote-devices";
+import { endedText, localNetworkDenied } from "@/lib/remote-devices";
 import { getPlatform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 /** At least 44 points each way on a touch screen, as iOS asks. */
 export const TOUCH = "pointer-coarse:min-h-11 pointer-coarse:min-w-11";
 
-const BUTTON = cn(
+/** A button with text, with a focus ring for the keyboard. */
+export const BUTTON = cn(
 	"px-3 py-1.5 text-xs rounded-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
 	TOUCH
 );
@@ -61,15 +66,15 @@ const TINT = "border-b border-border bg-card bg-linear-to-r from-primary/10 to-p
 const BAR = cn("flex min-h-12 items-center gap-2 px-4 py-1.5", TINT);
 
 /** A button with only an icon. */
-const ICON_BUTTON = cn("inline-flex items-center justify-center", TOUCH);
+export const ICON_BUTTON = cn("inline-flex items-center justify-center", TOUCH);
 
 /**
  * Opens the device picker. While another device is controlled, it shows in
  * the primary color, so it's plain which device receives commands.
  */
 export const DevicesButton = ({ className }: { className?: string }) => {
-	const { devices, link, connect, leave } = useRemoteControl();
-	const [leaveFailed, setLeaveFailed] = useState(false);
+	const { devices, link, connect } = useRemoteControl();
+	const { leave, failed } = useLeave();
 	const [open, setOpen] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [denied, setDenied] = useState(false);
@@ -106,8 +111,7 @@ export const DevicesButton = ({ className }: { className?: string }) => {
 		if (id === activeId) return;
 		// Choosing this device is returning to independent playback.
 		if (id === LOCAL_ENTRY.id) {
-			setLeaveFailed(false);
-			leave().catch(() => setLeaveFailed(true));
+			leave();
 			return;
 		}
 		// The picker's rows come from this list, so the device is in it.
@@ -151,10 +155,8 @@ export const DevicesButton = ({ className }: { className?: string }) => {
 								: LOOKING
 				}
 			/>
-			{error && <Notice message={error} onDismiss={() => setError(null)} raised />}
-			{leaveFailed && (
-				<Notice message={LEAVE_FAILED} onDismiss={() => setLeaveFailed(false)} raised />
-			)}
+			{error && <Notice message={error} onDismiss={() => setError(null)} />}
+			{failed}
 		</>
 	);
 };
@@ -173,29 +175,38 @@ export const NONE_FOUND =
 export const LEAVE_FAILED =
 	"Couldn't end the session. If the other device still shows this one, disconnect it there.";
 
-/** A note at the bottom of the screen. A `raised` one sits above the
- *  others, so two don't cover each other. On a TV it takes the focus, so
- *  the remote can reach its Dismiss, and Back closes it. */
-const Notice = ({
+/**
+ * Ends the session, with the note that shows when that didn't work. Leaving
+ * clears the link before the backend answers, so the note belongs to the
+ * component that calls this, which has to stay once the link is gone.
+ */
+export const useLeave = () => {
+	const { leave } = useRemoteControl();
+	const [failed, setFailed] = useState(false);
+	return {
+		leave: () => {
+			setFailed(false);
+			leave().catch(() => setFailed(true));
+		},
+		failed: failed && <Notice message={LEAVE_FAILED} onDismiss={() => setFailed(false)} />,
+	};
+};
+
+/** A notice that only says something, and goes by itself. A TV has no pointer
+ *  to dismiss it with sooner. */
+export const Notice = ({
 	message,
 	onDismiss,
-	raised = false,
+	icon,
 }: {
 	message: string;
 	onDismiss: () => void;
-	raised?: boolean;
-}) => {
-	const tv = useTvNoticeFocus(message, onDismiss);
-	return createPortal(
-		<div
-			role="status"
-			{...tv}
-			className={cn(
-				"fixed left-1/2 -translate-x-1/2 z-10000 flex items-center gap-3 rounded-md border border-border bg-card px-4 py-2 text-sm shadow-xl max-w-[calc(100vw-2rem)] break-words",
-				raised ? "bottom-20" : "bottom-4"
-			)}
-		>
-			<span>{message}</span>
+	/** Beside it on a TV. */
+	icon?: LucideIcon;
+}) => (
+	<NoticePanel shown={message} onDismiss={onDismiss} icon={icon}>
+		<span>{message}</span>
+		{getPlatform() !== "tv" && (
 			<button
 				type="button"
 				aria-label="Dismiss"
@@ -204,68 +215,43 @@ const Notice = ({
 			>
 				<X className="h-4 w-4" aria-hidden />
 			</button>
-		</div>,
-		document.body
-	);
-};
+		)}
+	</NoticePanel>
+);
 
 /**
  * While this device waits for another to let it in: the code to compare
  * with the one on that screen, and Cancel.
  */
 export const ConnectStatusDialog = () => {
-	const { link, leave } = useRemoteControl();
-	const titleId = useId();
-	const [leaveFailed, setLeaveFailed] = useState(false);
-	const cancel = () => {
-		setLeaveFailed(false);
-		leave().catch(() => setLeaveFailed(true));
-	};
-	const failed = leaveFailed && (
-		<Notice message={LEAVE_FAILED} onDismiss={() => setLeaveFailed(false)} raised />
-	);
+	const { link } = useRemoteControl();
+	const { leave: cancel, failed } = useLeave();
 	const phase = link?.phase.phase;
 	if (!link || (phase !== "connecting" && phase !== "verifying" && phase !== "pending"))
 		return failed || null;
-	const code = link.code;
+	const asking = phase === "pending";
 	return (
 		<>
 			{failed}
-			{createPortal(
-				<Dialog
-					onClose={cancel}
-					labelledBy={titleId}
-					overlayClassName="z-10000"
-					className="bg-card border border-border rounded-lg p-5 w-[320px] max-w-[calc(100vw-2rem)] shadow-xl"
-				>
-					<h2 id={titleId} className="text-base font-semibold mb-1 break-words">
-						{phase === "pending" ? "Waiting for " : "Connecting to "}
-						<bdi className="font-bold">{link.name}</bdi>
-						{phase === "pending" ? " to allow it" : ""}
-					</h2>
-					<p className="text-xs text-muted-foreground mb-4">
-						{code
-							? "Check that this code matches the one on that device."
-							: "Looking for it on the network…"}
-					</p>
-					{code && (
-						<p className="text-3xl font-mono font-semibold tracking-widest text-center mb-5">
-							<span aria-hidden>{formatCode(code)}</span>
-							<span className="sr-only">Code {code.split("").join(" ")}</span>
-						</p>
-					)}
-					<div className="flex justify-end">
-						<button
-							type="button"
-							className={`${BUTTON} hover:bg-accent`}
-							onClick={cancel}
-						>
-							Cancel
-						</button>
-					</div>
-				</Dialog>,
-				document.body
-			)}
+			<WaitingCard
+				link={link}
+				expiresAt={link.expiresAt}
+				title={
+					asking ? undefined : (
+						<>
+							Connecting to <bdi>{link.name}</bdi>
+						</>
+					)
+				}
+				text={
+					asking
+						? undefined
+						: link.code
+							? "The code there should be the same as this one."
+							: "Looking for it on the network…"
+				}
+				onCancel={cancel}
+			/>
 		</>
 	);
 };
@@ -365,43 +351,41 @@ export const ControllersBar = () => {
 /**
  * A bar at the top of every page while another device is controlled: which
  * device receives commands, what plays there, and the way back to
- * independent playback. When a link ends by itself, it says why once.
+ * independent playback. It says when Cinette isn't open there. When a link
+ * ends by itself, it says why once.
  */
 export const RemoteBar = () => {
-	const { link, ended, leave } = useRemoteControl();
-	const [dismissed, setDismissed] = useState<typeof ended>(null);
-	const [leaveFailed, setLeaveFailed] = useState(false);
+	// The store keeps a dismissed notice gone, though the bar isn't shown
+	// over a full screen player.
+	const { link, ended, dismiss } = useRemoteControl();
+	const { leave, failed } = useLeave();
 	// The link each dialog was opened for, so neither comes back by itself
 	// on the next link.
 	const [sendingFor, setSendingFor] = useState<number | null>(null);
 	const [transferringFor, setTransferringFor] = useState<number | null>(null);
 	// The link the menu was opened for, so it doesn't open by itself on the next.
 	const [menuFor, setMenuFor] = useState<number | null>(null);
-	// Leaving clears the link here before the backend answers, so this
-	// shows whatever the bar shows by then.
-	const failed = leaveFailed && (
-		<Notice message={LEAVE_FAILED} onDismiss={() => setLeaveFailed(false)} raised />
-	);
+	const away = useAway(link);
+	const { pathname } = useLocation();
 	if (link && (link.phase.phase === "connected" || link.phase.phase === "reconnecting")) {
 		const connected = link.phase.phase === "connected";
-		// Transfers need the session up, and a device that offers them.
+		// Transfers need the session up, someone there to allow them, and a
+		// device that offers them.
+		const canAsk = connected && !link.away;
 		const actions = [
-			connected &&
+			canAsk &&
 				link.features.includes("history") && {
 					label: "Transfer history",
 					run: () => setTransferringFor(link.id),
 				},
-			connected &&
+			canAsk &&
 				link.features.includes("providers") && {
-					label: "Send providers",
+					label: SEND_LABEL,
 					run: () => setSendingFor(link.id),
 				},
 			{
 				label: "Return to independent playback",
-				run: () => {
-					setLeaveFailed(false);
-					leave().catch(() => setLeaveFailed(true));
-				},
+				run: leave,
 			},
 		].filter((action) => action !== false);
 		return (
@@ -410,18 +394,25 @@ export const RemoteBar = () => {
 				destination={link.destination}
 				heading={
 					<>
-						{connected ? "Playing on " : "Reconnecting to "}
+						{away ? "" : connected ? "Playing on " : "Reconnecting to "}
 						<bdi>{link.name}</bdi>
 						{connected ? "" : "…"}
 					</>
 				}
 				title={link.name}
+				note={link.away && <AwayPill />}
+				headingOnly={away}
 				onStop={link.destination.stop}
-				menu={{
-					actions,
-					open: menuFor === link.id,
-					onOpenChange: (open) => setMenuFor(open ? link.id : null),
-				}}
+				menu={
+					// The page has its own Disconnect then.
+					away && (pathname === "/" || pathname === "/player")
+						? undefined
+						: {
+								actions,
+								open: menuFor === link.id,
+								onOpenChange: (open) => setMenuFor(open ? link.id : null),
+							}
+				}
 			>
 				{sendingFor === link.id && (
 					<SendProvidersDialog link={link} onClose={() => setSendingFor(null)} />
@@ -433,17 +424,11 @@ export const RemoteBar = () => {
 			</DestinationBar>
 		);
 	}
-	const text = ended && ended !== dismissed ? endedText(ended.name, ended.reason) : null;
+	const text = ended ? endedText(ended.name, ended.reason) : null;
 	return (
 		<>
 			{failed}
-			{text && (
-				<EndedRow
-					icon={MonitorSmartphone}
-					text={text}
-					onDismiss={() => setDismissed(ended)}
-				/>
-			)}
+			{text && <EndedRow icon={MonitorSmartphone} text={text} onDismiss={dismiss} />}
 		</>
 	);
 };
@@ -466,6 +451,8 @@ const DestinationBar = ({
 	destination,
 	heading,
 	title,
+	note,
+	headingOnly = false,
 	onStop,
 	menu,
 	children,
@@ -477,6 +464,10 @@ const DestinationBar = ({
 	heading: ReactNode;
 	/** The device's name in full, for when the heading is cut short. */
 	title: string;
+	/** Beside the heading, such as that Cinette isn't open there. */
+	note?: ReactNode;
+	/** Leaves out what plays there and its buttons, where nothing does. */
+	headingOnly?: boolean;
 	/** Stops it there, and whatever else stopping means for this bar. */
 	onStop: () => Promise<void>;
 	/** What else it can do, inline from `sm` up and in a menu below. */
@@ -490,16 +481,27 @@ const DestinationBar = ({
 			<Link
 				to="/player"
 				className={cn(
-					"min-w-0 flex-1 rounded focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+					"flex min-w-0 flex-1 flex-col justify-center rounded focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
 					TOUCH
 				)}
 			>
-				<span className="block truncate text-xs text-muted-foreground" title={title}>
-					{heading}
+				<span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+					<span
+						className={cn(
+							"max-w-full truncate",
+							headingOnly
+								? "text-[0.9375rem] font-semibold"
+								: "text-xs text-muted-foreground"
+						)}
+						title={title}
+					>
+						{heading}
+					</span>
+					{note}
 				</span>
-				<Title destination={destination} />
+				{!headingOnly && <Title destination={destination} />}
 			</Link>
-			{!onPlayer && <PlayStop destination={destination} onStop={onStop} />}
+			{!onPlayer && !headingOnly && <PlayStop destination={destination} onStop={onStop} />}
 			{!onPlayer && menu && (
 				<span className="hidden sm:flex shrink-0 gap-1">
 					{menu.actions.map((action) => (
@@ -611,8 +613,8 @@ export const TvBar = () => {
 };
 
 /**
- * Says which providers another device sent were saved here, and loads the
- * provider and channel lists again, so they show without a restart.
+ * Says which providers and API keys another device sent were saved here, and
+ * loads what they change again, so it shows without a restart.
  */
 export const ProvidersAddedNotice = () => {
 	const queryClient = useQueryClient();
@@ -620,9 +622,38 @@ export const ProvidersAddedNotice = () => {
 	useTauriEvent<RemoteProvidersAdded>("remote://providers-added", (event) => {
 		void queryClient.invalidateQueries({ queryKey: providersQuery().queryKey });
 		void queryClient.invalidateQueries({ queryKey: channelsQuery().queryKey });
+		// A sheet that's open asks OMDb again now, and one that opens later
+		// doesn't ask for a key first.
+		if (event.keys?.includes("omdb")) {
+			rememberHasOmdbKey(true);
+			void queryClient.invalidateQueries({ queryKey: omdbKey() });
+		}
 		setAdded(event);
 	});
 	return added ? (
-		<Notice message={providersAddedText(added)} onDismiss={() => setAdded(null)} />
+		<Notice
+			message={providersAddedText(added)}
+			icon={ListPlus}
+			onDismiss={() => setAdded(null)}
+		/>
+	) : null;
+};
+
+/**
+ * Says when a device starts or stops controlling this one. The TV shows it,
+ * since the corner of its screen is all that says so otherwise.
+ */
+export const ControllersNotice = ({ sessions }: { sessions: RemoteSession[] }) => {
+	const [seen, setSeen] = useState(sessions);
+	const [message, setMessage] = useState<string | null>(null);
+	if (sessions !== seen) {
+		setSeen(sessions);
+		const added = sessions.find((s) => !seen.some((o) => o.sessionId === s.sessionId));
+		const gone = seen.find((o) => !sessions.some((s) => s.sessionId === o.sessionId));
+		if (added) setMessage(`${added.name} connected`);
+		else if (gone) setMessage(`${gone.name} disconnected`);
+	}
+	return message ? (
+		<Notice message={message} icon={Smartphone} onDismiss={() => setMessage(null)} />
 	) : null;
 };

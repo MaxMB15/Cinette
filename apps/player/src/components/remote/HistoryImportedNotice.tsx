@@ -2,18 +2,23 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useState } from "react";
-import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { X } from "lucide-react";
+import { HistoryIcon, X } from "lucide-react";
+import { NoticePanel, TV_NOTICE_BUTTON } from "@/components/remote/NoticePanel";
+import { BUTTON, ICON_BUTTON } from "@/components/remote/RemoteControls";
+import { DIALOG_MUTED } from "@/components/ui/dialog-card";
+import { useRemoteControl } from "@/hooks/useRemoteControl";
 import { useTauriEvent } from "@/hooks/useRemoteTarget";
-import { useTvNoticeFocus } from "@/hooks/useTvNoticeFocus";
 import { formatTime } from "@/lib/format";
 import { playbackKey } from "@/lib/playback";
-import { channelsQuery, historyKey } from "@/lib/queries";
+import { controlsOthers, getPlatform } from "@/lib/platform";
+import { LOCAL, historyKey, showFavorites } from "@/lib/queries";
+import { writtenText } from "@/lib/remote-transfer";
 import { applyRemoteCommand, getMountedPlayer, waitForMountedPlayer } from "@/lib/remote-target";
 import { getPlaybackPosition, mpvStop, type RemoteHistoryImported } from "@/lib/tauri";
 import type { Channel } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 /** Where `channel` would continue here: the place saved for it now, or
  *  undefined to start from the beginning. */
@@ -26,11 +31,27 @@ const savedPlace = async (channel: Channel): Promise<number | undefined> => {
 /**
  * Says history from another device was added here, and loads the history,
  * favorites and pinned groups again, so they show without a restart. When
- * the other device's last item matched one here, it offers to continue it
- * at the place saved here, which the button names. Nothing plays until
- * that's chosen, and then it starts from the place saved by then.
+ * the other device's last item matched one here, it names the item and the
+ * place saved here, and offers to continue it. Nothing plays until that's
+ * chosen, and then it starts from the place saved by then. While this
+ * device controls another, Continue would play here, not there, so the
+ * item isn't offered.
  */
-export const HistoryImportedNotice = () => {
+export const HistoryImportedNotice = () =>
+	controlsOthers() ? <ControllerNotice /> : <ImportedNotice controlling={false} />;
+
+/** On a device that can control others: the notice, told whether it does
+ *  now. A TV controls none, so it doesn't follow links. */
+const ControllerNotice = () => {
+	const { link } = useRemoteControl();
+	return (
+		<ImportedNotice
+			controlling={link?.phase.phase === "connected" || link?.phase.phase === "reconnecting"}
+		/>
+	);
+};
+
+const ImportedNotice = ({ controlling }: { controlling: boolean }) => {
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	// The import shown, and the place its button names, read as Continue
@@ -40,7 +61,9 @@ export const HistoryImportedNotice = () => {
 	);
 	useTauriEvent<RemoteHistoryImported>("remote://history-imported", (event) => {
 		void queryClient.invalidateQueries({ queryKey: historyKey() });
-		void queryClient.invalidateQueries({ queryKey: channelsQuery().queryKey });
+		// Nothing else about the channels changed, and a big library takes a
+		// TV a while to load.
+		showFavorites(queryClient, LOCAL, new Map(event.favorites.map((id) => [id, true])));
 		void queryClient.invalidateQueries({ queryKey: ["local", "pinnedGroups"] });
 		setShown({ imported: event });
 		if (!event.channel) return;
@@ -49,11 +72,11 @@ export const HistoryImportedNotice = () => {
 			setShown((current) => (current?.imported === event ? { imported: event, at } : current))
 		);
 	});
-	// On a TV the focus goes to the notice, and the D-pad on to its buttons.
-	const tv = useTvNoticeFocus(shown?.imported, () => setShown(null));
 	if (!shown) return null;
 	const { imported, at } = shown;
-	const channel = imported.channel;
+	const channel = controlling ? undefined : imported.channel;
+	const place = at ? ` at ${formatTime(at)}` : "";
+	const written = writtenText(imported.report);
 	const resume = async (channel: Channel) => {
 		setShown(null);
 		// It may have been watched here since the button showed.
@@ -69,34 +92,55 @@ export const HistoryImportedNotice = () => {
 			}
 		).catch(() => {});
 	};
-	return createPortal(
-		<div
-			role="status"
-			{...tv}
-			className="fixed left-1/2 -translate-x-1/2 bottom-4 z-10000 flex flex-wrap items-center gap-3 rounded-md border border-border bg-card px-4 py-2 text-sm shadow-xl max-w-[calc(100vw-2rem)] break-words"
+	// With Continue, it takes the focus on a TV, so the D-pad can reach it.
+	return (
+		<NoticePanel
+			shown={imported}
+			onDismiss={() => setShown(null)}
+			action={!!channel}
+			icon={HistoryIcon}
 		>
-			<span>
-				Added history from <bdi>{imported.from || "another device"}</bdi>.
-			</span>
+			<div className="min-w-0 flex-1">
+				<p className="text-sm font-semibold leading-tight">
+					History added from <bdi>{imported.from || "another device"}</bdi>
+				</p>
+				{written && <p className={cn("mt-0.5 text-xs", DIALOG_MUTED)}>{written}</p>}
+				{channel && (
+					<p className={cn("mt-0.5 text-xs", DIALOG_MUTED)}>
+						<bdi>{channel.name}</bdi>
+						{place}
+					</p>
+				)}
+			</div>
 			{channel && (
 				<button
 					type="button"
-					className="px-3 py-1 text-xs rounded-md bg-primary text-primary-foreground hover:bg-primary/90"
+					aria-label={`Continue watching ${channel.name}${place}`}
+					className={cn(
+						BUTTON,
+						"shrink-0 font-semibold bg-primary text-primary-foreground hover:bg-primary/90",
+						TV_NOTICE_BUTTON,
+						"tv:bg-white/10 tv:px-[1rem]"
+					)}
 					onClick={() => void resume(channel)}
 				>
-					Continue watching <bdi>{channel.name}</bdi>
-					{at ? ` at ${formatTime(at)}` : ""}
+					Continue
 				</button>
 			)}
-			<button
-				type="button"
-				aria-label="Dismiss"
-				className="text-muted-foreground hover:text-foreground"
-				onClick={() => setShown(null)}
-			>
-				<X className="h-4 w-4" aria-hidden />
-			</button>
-		</div>,
-		document.body
+			{/* On a TV it goes by itself, or with Back while it has the focus. */}
+			{getPlatform() !== "tv" && (
+				<button
+					type="button"
+					aria-label="Dismiss"
+					className={cn(
+						ICON_BUTTON,
+						"shrink-0 rounded-md text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+					)}
+					onClick={() => setShown(null)}
+				>
+					<X className="h-4 w-4" aria-hidden />
+				</button>
+			)}
+		</NoticePanel>
 	);
 };

@@ -20,8 +20,9 @@ rayon = "1.10"
 memmap2 = "0.9"
 quick-xml = "0.42"
 # fallible_uint reads and writes usize and u64, with an error when a value
-# doesn't fit, as rusqlite did by default before 0.38.
-rusqlite = { version = "0.40", features = ["bundled", "fallible_uint"] }
+# doesn't fit, as rusqlite did by default before 0.38. hooks reports changed
+# rows, which tells when a kept copy of the library is out of date.
+rusqlite = { version = "0.40", features = ["bundled", "fallible_uint", "hooks"] }
 chrono = { version = "0.4", features = ["serde"] }
 url = { version = "2", features = ["serde"] }
 percent-encoding = "2"
@@ -37,6 +38,12 @@ getrandom = "0.3"
 # Clears the logins of providers sent to another device from memory once
 # they're saved. Already in the build through the Noise crates.
 zeroize = "1"
+# Packs a library sent to a controller, and reads it there.
+flate2 = "1.1"
+base64 = "0.22"
+# Asks for a panel's categories a few at a time. Already in the build through
+# reqwest.
+futures-util = "0.3"
 
 # reqwest 0.13 switched its default TLS to rustls with aws-lc. Desktop and iOS
 # keep 0.12's default, the system's TLS: Security.framework on Apple platforms

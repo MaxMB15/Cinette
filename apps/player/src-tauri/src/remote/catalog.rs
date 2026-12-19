@@ -4,17 +4,14 @@
 //! Answers a controller's catalog queries from this device's cache, and
 //! loads a series' episodes from its provider.
 //!
-//! Every item goes through [`item`], which has no field for a URL and drops
-//! logos that could point at a provider.
+//! Every answer is made of [`CatalogItem`]s, which have no field for a URL and
+//! no logo that could point at a provider.
 
-use super::logos::on_a_provider_site;
 use super::target::CatalogPage;
 use mvp_core::cache::store::{CacheError, CacheStore};
 use mvp_core::models::channel::Channel;
 use mvp_core::models::playlist::Provider;
-use mvp_core::remote::catalog::{
-    group_page, provider_host, CatalogItem, CatalogQuery, MAX_PAGE,
-};
+use mvp_core::remote::catalog::{group_page, CatalogItem, CatalogQuery, ProviderSites, MAX_PAGE};
 use mvp_core::remote::message::ErrorCode;
 use std::sync::Mutex;
 
@@ -36,12 +33,12 @@ pub fn answer(cache: &Mutex<CacheStore>, query: CatalogQuery) -> CatalogPage {
         return episode_page(&providers, &series_id, &episodes, cursor, limit);
     }
     let (channels, providers) = read(cache, |c| Ok((c.get_all_channels()?, c.get_providers()?)))?;
-    let hosts = match query {
-        // mutants: skip MatchArm: groups carry no logo, so hosts would only make them slower.
-        CatalogQuery::Groups { .. } => Vec::new(),
-        _ => hosts(&providers, &channels),
+    let sites = match query {
+        // mutants: skip MatchArm: groups carry no logo, so the sites would only make them slower.
+        CatalogQuery::Groups { .. } => ProviderSites::default(),
+        _ => ProviderSites::of(&providers, &channels),
     };
-    answer_from(&channels, &hosts, query)
+    answer_from(&channels, &sites, query)
 }
 
 /// What `read` gets from the cache, with the lock held only for that.
@@ -54,7 +51,7 @@ pub(crate) fn read<T>(
 }
 
 /// The page of `series_id`'s `episodes` from `cursor`, the id of its first
-/// episode. `providers` are this device's, for [`hosts`]. Each episode names
+/// episode. `providers` are this device's, for [`ProviderSites`]. Each episode names
 /// its series, so a controller can find the ones around it.
 pub fn episode_page(
     providers: &[Provider],
@@ -63,7 +60,7 @@ pub fn episode_page(
     cursor: Option<String>,
     limit: u32,
 ) -> CatalogPage {
-    let hosts = hosts(providers, episodes);
+    let sites = ProviderSites::of(providers, episodes);
     let start = match cursor {
         None => 0,
         Some(id) => episodes
@@ -76,7 +73,7 @@ pub fn episode_page(
         .iter()
         .map(|c| CatalogItem {
             series_id: Some(series_id.to_owned()),
-            ..item(c, &hosts)
+            ..CatalogItem::from_channel(c, &sites)
         })
         .collect();
     let next = episodes.get(end).map(|e| e.id.clone());
@@ -140,42 +137,10 @@ fn page_size(limit: u32) -> usize {
     (limit as usize).clamp(1, MAX_PAGE)
 }
 
-/// The hosts no logo may be on: those of this device's providers, their
-/// guides, and every stream in `channels`. A provider often keeps its logos
-/// next to its streams, on a host its playlist's address doesn't name.
-pub(crate) fn hosts(providers: &[Provider], channels: &[Channel]) -> Vec<String> {
-    let servers = providers
-        .iter()
-        .flat_map(|p| [Some(p.url.as_str()), p.epg_url.as_deref()])
-        .flatten();
-    let streams = channels
-        .iter()
-        .flat_map(|c| std::iter::once(c.url.as_str()).chain(c.sources.iter().map(String::as_str)));
-    let mut hosts: Vec<String> = servers.chain(streams).filter_map(provider_host).collect();
-    hosts.sort_unstable();
-    hosts.dedup();
-    hosts
-}
-
-/// `channel` as a controller sees it. The core drops a logo on one of
-/// `hosts`; this also drops one elsewhere on the same site, such as
-/// `logos.panel.example` next to `panel.example`.
-pub(crate) fn item(channel: &Channel, hosts: &[String]) -> CatalogItem {
-    let mut item = CatalogItem::from_channel(channel, hosts);
-    if item
-        .logo
-        .as_deref()
-        .is_some_and(|logo| on_a_provider_site(logo, hosts))
-    {
-        item.logo = None;
-    }
-    item
-}
-
 /// The answer from a list of channels, in the order the cache gives them.
 pub(crate) fn answer_from(
     channels: &[Channel],
-    hosts: &[String],
+    sites: &ProviderSites,
     query: CatalogQuery,
 ) -> CatalogPage {
     let limit = page_size;
@@ -216,7 +181,7 @@ pub(crate) fn answer_from(
             let end = (start + limit(wanted)).min(in_group.len());
             let page = in_group[start..end]
                 .iter()
-                .map(|c| item(c, hosts))
+                .map(|c| CatalogItem::from_channel(c, sites))
                 .collect();
             let next = in_group.get(end).map(|c| c.id.clone());
             Ok((page, next))
@@ -233,7 +198,7 @@ pub(crate) fn answer_from(
                 .filter(|c| content_type.as_ref().is_none_or(|t| c.content_type == *t))
                 .filter(|c| c.name.to_lowercase().contains(&query))
                 .take(limit(wanted))
-                .map(|c| item(c, hosts))
+                .map(|c| CatalogItem::from_channel(c, sites))
                 .collect();
             Ok((page, None))
         }

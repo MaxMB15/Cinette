@@ -4,6 +4,7 @@
 import { useRef } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DIALOG_MUTED } from "@/components/ui/dialog-card";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { playerShortcuts } from "@/lib/hotkeys";
 import type { SkipIntervals } from "@/lib/player-prefs";
@@ -31,32 +32,32 @@ export const ShortcutsOverlay = ({ skip, onClose }: ShortcutsOverlayProps) => {
 				aria-modal="true"
 				aria-label="Keyboard shortcuts"
 				tabIndex={-1}
-				className="w-full max-w-md mx-4 rounded-xl border border-white/10 bg-neutral-900/95 p-5 text-white shadow-2xl"
+				className="dialog-card mx-4 w-full max-w-md rounded-[1.25rem] border border-border bg-card p-6 text-foreground shadow-2xl"
 			>
-				<div className="flex items-center justify-between mb-3">
-					<h2 className="text-base font-semibold">Keyboard shortcuts</h2>
+				<div className="mb-4 flex items-center justify-between">
+					<h2 className="text-xl font-semibold tracking-tight">Keyboard shortcuts</h2>
 					<Button
 						variant="ghost"
 						size="icon"
 						onClick={onClose}
-						className="h-7 w-7 text-white hover:bg-white/20"
+						className="h-9 w-9 rounded-full bg-accent hover:bg-accent/70"
 						aria-label="Close"
 					>
 						<X className="h-4 w-4" />
 					</Button>
 				</div>
-				<ul className="space-y-1.5">
+				<ul className="space-y-2">
 					{playerShortcuts(skip).map(({ keys, label }) => (
 						<li
 							key={label + keys.join()}
 							className="flex items-center justify-between gap-4 text-sm"
 						>
-							<span className="text-white/70">{label}</span>
+							<span className={DIALOG_MUTED}>{label}</span>
 							<span className="flex gap-1 shrink-0">
 								{keys.map((k) => (
 									<kbd
 										key={k}
-										className="min-w-7 rounded border border-white/20 bg-white/10 px-1.5 py-0.5 text-center text-xs font-mono text-white"
+										className="min-w-7 rounded-lg border border-white/12 bg-white/4 px-2 py-0.5 text-center text-xs font-medium"
 									>
 										{k}
 									</kbd>

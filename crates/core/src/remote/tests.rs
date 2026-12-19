@@ -7,7 +7,7 @@
 
 use super::catalog::{CatalogItem, CatalogQuery};
 use super::channel::{Channel, FrameReader};
-use super::consent::{Answer, CONSENT_TIMEOUT, DENIAL_COOLDOWN};
+use super::consent::{Answer, CONSENT_TIMEOUT, DENIAL_BACKOFF};
 use super::controller::{Controller, Event, Output, GIVE_UP_AFTER};
 use super::handshake::{Next, Peer, TargetHandshake};
 use super::identity::DeviceKey;
@@ -43,15 +43,19 @@ pub(crate) fn hello(key: &DeviceKey, name: &str, device_type: DeviceType) -> Hel
             Feature::Catalog,
             Feature::History,
             Feature::Providers,
+            Feature::ApiKeys,
             Feature::Rename,
+            Feature::AppOpen,
         ],
     }
 }
 
-/// A hello from a Cinette that came before renames.
+/// A hello from a Cinette that came before renames and [`Feature::AppOpen`].
 pub(crate) fn older_hello(key: &DeviceKey, name: &str, device_type: DeviceType) -> Hello {
     let mut hello = hello(key, name, device_type);
-    hello.features.retain(|f| *f != Feature::Rename);
+    hello
+        .features
+        .retain(|f| !matches!(f, Feature::Rename | Feature::AppOpen));
     hello
 }
 
@@ -90,13 +94,14 @@ pub(crate) fn playing(id: &str, position: f64) -> PlaybackSnapshot {
             subtitles: true,
             audio_tracks: true,
             resume_at: true,
+            external_subtitles: true,
         },
         ..PlaybackSnapshot::default()
     }
 }
 
 /// The contents of the one frame in `bytes`.
-fn unframe(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn unframe(bytes: &[u8]) -> Vec<u8> {
     let mut reader = FrameReader::new();
     reader.push(bytes);
     let frame = reader.next_frame().unwrap().unwrap();
@@ -106,14 +111,14 @@ fn unframe(bytes: &[u8]) -> Vec<u8> {
 
 /// A controller let through by a bare target handshake, for tests that
 /// play the target by hand. Returns the target's side of the channel.
-fn controller_and_bare_target(now: Instant) -> (Controller, Channel) {
+pub(crate) fn controller_and_bare_target(now: Instant) -> (Controller, Channel) {
     let target_key = DeviceKey::generate();
     let target_hello = hello(&target_key, "TV", DeviceType::FireTv);
     controller_and_bare_target_saying(target_key, target_hello, now)
 }
 
 /// [`controller_and_bare_target`] with the target's key and hello.
-fn controller_and_bare_target_saying(
+pub(crate) fn controller_and_bare_target_saying(
     target_key: DeviceKey,
     target_hello: Hello,
     now: Instant,
@@ -232,7 +237,7 @@ impl Net {
         self.connect_saying(key, hello, resume)
     }
 
-    /// Connects a controller from a Cinette that came before renames.
+    /// Connects a controller with an [`older_hello`].
     pub fn connect_older(&mut self, name: &str) -> usize {
         let key = DeviceKey::generate();
         let hello = older_hello(&key, name, DeviceType::Iphone);
@@ -409,6 +414,13 @@ impl Net {
 
     pub fn change_settings(&mut self, settings: RemoteSettings) {
         let actions = self.target.update_settings(settings, self.now);
+        self.handle(actions);
+        self.pump();
+    }
+
+    /// Cinette left the target's screen, or is back on it.
+    pub fn set_open(&mut self, open: bool) {
+        let actions = self.target.set_open(open);
         self.handle(actions);
         self.pump();
     }
@@ -686,8 +698,8 @@ fn a_denied_device_is_blocked_until_the_user_unblocks_it() {
     }];
     assert_eq!(net.last_blocked(), Some(&blocked));
     assert_eq!(net.target.blocked(), blocked);
-    // After a denial's minute, and under Always allow too.
-    net.advance(DENIAL_COOLDOWN);
+    // Once the pause after the denial ends, and under Always allow too.
+    net.advance(DENIAL_BACKOFF);
     net.set_mode(ControlMode::Always);
     let again = net.connect_with(key.clone(), "Neighbor", None);
     assert_eq!(
@@ -707,19 +719,6 @@ fn a_denied_device_is_blocked_until_the_user_unblocks_it() {
     net.set_mode(ControlMode::Ask);
     net.connect_with(key, "Neighbor", None);
     assert!(net.prompt().is_some());
-}
-
-#[test]
-fn unblocking_lets_a_device_ask_within_its_denials_minute() {
-    let mut net = Net::new(RemoteSettings::default());
-    let key = DeviceKey::generate();
-    net.connect_with(key.clone(), "Neighbor", None);
-    net.answer(Answer::Deny);
-    net.advance(super::consent::DENIAL_BACKOFF);
-    let actions = net.target.unblock(&key.device_id());
-    net.handle(actions);
-    net.connect_with(key, "Neighbor", None);
-    assert_eq!(net.prompt().unwrap().name, "Neighbor");
 }
 
 #[test]
@@ -1041,6 +1040,79 @@ fn a_quiet_connection_times_out_and_can_resume() {
     assert!(net.clients[back].connected());
 }
 
+/// How a target app that was suspended finds out its connection dropped.
+#[derive(Debug, Clone, Copy)]
+enum Wake {
+    /// Its timer fires.
+    Tick,
+    /// It reads a ping the controller sent before it gave up.
+    Ping,
+    /// It reads that the connection closed.
+    Close,
+}
+
+/// A controller the user let in, then a target suspended for `asleep` that
+/// wakes as `wake` says. Also returns the controller, its key and its session.
+fn suspended(asleep: Duration, wake: Wake) -> (Net, usize, DeviceKey, String) {
+    let mut net = Net::new(RemoteSettings::default());
+    let key = DeviceKey::generate();
+    let phone = net.connect_with(key.clone(), "Phone", None);
+    net.answer(Answer::Allow);
+    let session = net.clients[phone]
+        .controller
+        .session_id()
+        .unwrap()
+        .to_owned();
+    let ping = net.clients[phone].controller.ping().unwrap();
+    // A suspended app runs no timer and reads nothing.
+    net.now += asleep;
+    match wake {
+        Wake::Tick => net.advance(Duration::ZERO),
+        Wake::Ping => net.send(phone, ping),
+        Wake::Close => net.drop_link(phone),
+    }
+    (net, phone, key, session)
+}
+
+#[test]
+fn a_target_asleep_until_the_controller_gave_up_ends_the_session_as_it_wakes() {
+    // The controller gives up once it heard nothing for IDLE_TIMEOUT and
+    // then couldn't resume for RESUME_GRACE.
+    for wake in [Wake::Tick, Wake::Ping, Wake::Close] {
+        let (mut net, _, key, session) = suspended(IDLE_TIMEOUT + RESUME_GRACE, wake);
+        assert!(net.target.sessions().is_empty(), "{wake:?}");
+        assert_eq!(net.last_sessions().map(Vec::len), Some(0), "{wake:?}");
+        let back = net.connect_with(key, "Phone", Some(session));
+        assert!(!net.clients[back].connected(), "{wake:?}");
+        assert!(net.prompt().is_some(), "{wake:?} asks again");
+    }
+}
+
+#[test]
+fn a_target_asleep_for_a_moment_keeps_its_session() {
+    for wake in [Wake::Tick, Wake::Ping] {
+        let (net, phone, _, _) = suspended(Duration::from_secs(10), wake);
+        assert!(net.clients[phone].connected(), "{wake:?}");
+        assert!(net.target.sessions()[0].connected, "{wake:?}");
+    }
+}
+
+#[test]
+fn a_target_asleep_for_less_than_the_controller_waits_can_still_resume() {
+    // The link went quiet 25 s in, so the session resumes for 30 s from then.
+    let asleep = Duration::from_secs(40);
+    let left = IDLE_TIMEOUT + RESUME_GRACE - asleep;
+    for wake in [Wake::Tick, Wake::Ping, Wake::Close] {
+        let (mut net, _, key, session) = suspended(asleep, wake);
+        assert!(!net.target.sessions()[0].connected, "{wake:?}");
+        assert_eq!(net.target.next_deadline(), Some(net.now + left), "{wake:?}");
+        net.advance(left - Duration::from_secs(1));
+        let back = net.connect_with(key, "Phone", Some(session));
+        assert!(net.clients[back].connected(), "{wake:?}");
+        assert_eq!(net.prompt(), None, "{wake:?}");
+    }
+}
+
 #[test]
 fn pings_keep_a_quiet_connection_open() {
     let mut net = Net::with_mode(ControlMode::Always);
@@ -1305,6 +1377,7 @@ fn a_command_for_an_item_no_longer_playing_is_stale() {
         Command::Load {
             item_id: "movie-2".into(),
             start_at: None,
+            source: None,
         },
     );
     let (conn, request, _) = net.applied[0].clone();
@@ -1736,7 +1809,7 @@ fn a_controllers_new_name_reaches_the_targets_list() {
 }
 
 /// The bare target lets the controller in.
-fn let_in(controller: &mut Controller, target: &mut Channel, now: Instant) {
+pub(crate) fn let_in(controller: &mut Controller, target: &mut Channel, now: Instant) {
     let accepted = target
         .seal(&Message::Accepted {
             session_id: "s".into(),
@@ -1861,4 +1934,124 @@ fn a_session_resumed_under_a_new_name_shows_it() {
         Some(session.as_str())
     );
     assert_eq!(session_names(&net), ["Kitchen"]);
+}
+
+// Cinette off the target's screen
+
+/// Whether the target was open, each time the controller heard.
+fn opens(client: &Client) -> Vec<bool> {
+    client
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            Event::AppOpen(open) => Some(*open),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn leaving_the_screen_and_coming_back_reach_the_controllers_that_read_it() {
+    let mut net = Net::with_mode(ControlMode::Always);
+    let phone = net.connect("Phone");
+    let older = net.connect_older("Old phone");
+    // A session starts with it open.
+    assert!(opens(&net.clients[phone]).is_empty());
+    net.set_open(false);
+    net.set_open(false);
+    assert_eq!(opens(&net.clients[phone]), [false]);
+    net.set_open(true);
+    net.set_open(true);
+    assert_eq!(opens(&net.clients[phone]), [false, true]);
+    // An older Cinette never hears it, and both sessions go on.
+    assert!(!net.clients[older]
+        .controller
+        .heard
+        .iter()
+        .any(|m| matches!(m, Message::AppOpen { .. })));
+    assert!(net.clients[phone].connected() && net.clients[older].connected());
+}
+
+#[test]
+fn a_controller_let_in_while_cinette_is_away_hears_so() {
+    let mut net = Net::with_mode(ControlMode::Always);
+    let key = DeviceKey::generate();
+    let phone = net.connect_with(key.clone(), "Phone", None);
+    let session = net.clients[phone].controller.session_id().unwrap().to_owned();
+    net.drop_link(phone);
+    net.set_open(false);
+    let back = net.connect_with(key, "Phone", Some(session));
+    let new = net.connect("Tablet");
+    for client in [back, new] {
+        assert_eq!(opens(&net.clients[client]), [false]);
+    }
+    // After the session started, so the controller doesn't take it as open.
+    let events = &net.clients[new].events;
+    let at = |wanted: fn(&Event) -> bool| events.iter().position(wanted).unwrap();
+    assert!(
+        at(|e| matches!(e, Event::Connected { .. })) < at(|e| matches!(e, Event::AppOpen(_)))
+    );
+}
+
+/// The commands that reached the player, by [`Command::name`].
+fn applied(net: &Net) -> Vec<&'static str> {
+    net.applied.iter().map(|(_, _, c)| c.name()).collect()
+}
+
+/// A load, a play, a pause and a stop from one controller, with the answer
+/// each got without the player.
+fn press_each(net: &mut Net, client: usize) -> Vec<Option<Result<u64, ErrorCode>>> {
+    let item_id = || "m".to_owned();
+    let load = Command::Load {
+        item_id: "n".into(),
+        start_at: None,
+        source: None,
+    };
+    let commands = [
+        load,
+        Command::Play { item_id: item_id() },
+        Command::Pause { item_id: item_id() },
+        Command::Stop,
+    ];
+    commands
+        .into_iter()
+        .map(|command| {
+            let id = net.command(client, command);
+            net.clients[client].events.iter().find_map(|e| match e {
+                Event::Reply { request, result } if *request == id => Some(*result),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn an_android_tv_starts_nothing_while_cinette_is_away_and_says_so_at_once() {
+    let mut net = Net::with_mode(ControlMode::Always);
+    let phone = net.connect("Phone");
+    net.set_state(playing("m", 67.0));
+    net.set_open(false);
+    let refused = Some(Err(ErrorCode::Unsupported));
+    assert_eq!(press_each(&mut net, phone), [refused, refused, None, None]);
+    assert_eq!(applied(&net), ["pause", "stop"]);
+
+    net.applied.clear();
+    net.set_open(true);
+    assert_eq!(press_each(&mut net, phone), [None; 4]);
+    assert_eq!(applied(&net), ["load", "play", "pause", "stop"]);
+}
+
+#[test]
+fn an_iphone_carries_out_every_command_in_the_background() {
+    let settings = RemoteSettings {
+        remote_control: ControlMode::Always,
+        ..RemoteSettings::default()
+    };
+    let mut net = Net::new(settings.clone());
+    net.target = Target::new(DeviceKey::generate(), DeviceType::Iphone, settings);
+    let phone = net.connect("Phone");
+    net.set_state(playing("m", 67.0));
+    net.set_open(false);
+    assert_eq!(press_each(&mut net, phone), [None; 4]);
+    assert_eq!(applied(&net), ["load", "play", "pause", "stop"]);
 }

@@ -6,12 +6,15 @@ import { render, screen, cleanup, fireEvent, within } from "@testing-library/rea
 import { useEffect } from "react";
 import { MemoryRouter, Routes, Route } from "react-router";
 import type { LayoutMode, Platform } from "@/lib/types";
+import type { RemoteSession } from "@/lib/tauri";
 
 const platform = vi.hoisted(() => ({
 	os: "ios" as Platform,
 	layoutMode: "desktop" as LayoutMode,
 	controller: true,
 }));
+
+const remote = vi.hoisted(() => ({ sessions: [] as RemoteSession[] }));
 
 vi.mock("@/lib/platform", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/platform")>()),
@@ -26,12 +29,17 @@ vi.mock("@/lib/tauri", () => ({
 	mpvSetVisible: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("@/hooks/useRemoteTarget", () => ({
+	useRemoteSessions: () => remote.sessions,
+}));
+
 // Remote control has tests of its own. These show where the layout puts it.
 vi.mock("@/components/remote/RemoteControls", () => ({
 	DevicesButton: () => <button type="button">Devices</button>,
 	RemoteBar: () => <p>Remote bar</p>,
 	TvBar: () => <p>TV bar</p>,
 	ControllersBar: () => <p>Controllers bar</p>,
+	ControllersNotice: () => <p>Controllers notice</p>,
 	ProvidersAddedNotice: () => <p>Providers added</p>,
 }));
 vi.mock("@/components/remote/HistoryImportedNotice", () => ({
@@ -61,11 +69,18 @@ const tree = (path: string) => (
 	</MemoryRouter>
 );
 
+const fullscreen = (path: string) => (
+	<FullscreenContext.Provider value={{ isFullscreen: true, setFullscreen: () => {} }}>
+		{tree(path)}
+	</FullscreenContext.Provider>
+);
+
 describe("AppLayout", () => {
 	afterEach(() => {
 		cleanup();
 		mounts.mockClear();
 		vi.mocked(mpvSetVisible).mockClear();
+		platform.os = "ios";
 		platform.layoutMode = "desktop";
 	});
 
@@ -93,13 +108,36 @@ describe("AppLayout", () => {
 		expect(screen.getByRole("navigation").className).toContain("hidden");
 	});
 
+	it("keeps a phone's pages clear of the notch, and an iPhone's top only upright", () => {
+		platform.layoutMode = "mobile";
+		const { unmount } = render(tree("/"));
+		// Sideways, an iPhone's notch is at a side and the status bar is hidden.
+		expect(screen.getByRole("main")).toHaveClass("portrait:pt-safe", "pl-safe", "pr-safe");
+		expect(screen.getByRole("main")).not.toHaveClass("pt-safe");
+		unmount();
+		// An Android phone shows its status bar sideways too.
+		platform.os = "android";
+		render(tree("/"));
+		expect(screen.getByRole("main")).toHaveClass("pt-safe", "pl-safe", "pr-safe");
+		expect(screen.getByRole("main")).not.toHaveClass("portrait:pt-safe");
+	});
+
+	it("leaves the insets of the page to the sidebar layout and a phone's player", () => {
+		for (const [layoutMode, path] of [
+			["desktop", "/"],
+			["tablet", "/"],
+			["mobile", "/player"],
+		] as const) {
+			platform.layoutMode = layoutMode;
+			const { unmount } = render(tree(path));
+			for (const inset of ["pt-safe", "portrait:pt-safe", "pl-safe", "pr-safe"])
+				expect(screen.getByRole("main")).not.toHaveClass(inset);
+			unmount();
+		}
+	});
+
 	it("hides the sidebar for a full screen player only", () => {
 		platform.layoutMode = "tablet";
-		const fullscreen = (path: string) => (
-			<FullscreenContext.Provider value={{ isFullscreen: true, setFullscreen: () => {} }}>
-				{tree(path)}
-			</FullscreenContext.Provider>
-		);
 		render(fullscreen("/player"));
 		expect(screen.getByRole("complementary").className).toContain("hidden");
 		cleanup();
@@ -119,37 +157,6 @@ describe("AppLayout", () => {
 		expect(mounts).toHaveBeenCalledTimes(1);
 	});
 
-	it("gives a TV a side menu that marks the open page", () => {
-		platform.layoutMode = "tv";
-		render(tree("/playlists"));
-
-		expect(screen.getByText("page")).toBeInTheDocument();
-		const links = screen.getAllByRole("link");
-		expect(links.map((link) => link.textContent)).toEqual([
-			"Channels",
-			"Player",
-			"Playlists",
-			"Settings",
-		]);
-		// A remote moves focus from link to link.
-		for (const link of links) expect(link).toHaveAttribute("tabindex", "0");
-
-		const playlists = screen.getByRole("link", { name: "Playlists" });
-		expect(playlists).toHaveAttribute("aria-current", "page");
-		expect(playlists).toHaveClass("bg-primary/10", "text-primary");
-		expect(screen.getByRole("link", { name: "Channels" })).not.toHaveClass("bg-primary/10");
-		expect(screen.queryByRole("navigation")).toBeNull();
-	});
-
-	it("shows the video view on a TV only on the player page", () => {
-		platform.layoutMode = "tv";
-		render(tree("/player"));
-		expect(mpvSetVisible).toHaveBeenLastCalledWith(true);
-
-		fireEvent.click(screen.getByRole("link", { name: "Channels" }));
-		expect(mpvSetVisible).toHaveBeenLastCalledWith(false);
-	});
-
 	it("gives the page the TV sizes while the TV layout shows", () => {
 		platform.layoutMode = "tv";
 		const { unmount } = render(tree("/"));
@@ -166,22 +173,9 @@ describe("AppLayout", () => {
 		expect(window.__cinetteBack).toBeUndefined();
 	});
 
-	it("moves the TV menu's highlight to the page it opens", () => {
-		platform.layoutMode = "tv";
-		render(tree("/"));
-
-		fireEvent.click(screen.getByRole("link", { name: "Settings" }));
-
-		expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
-			"aria-current",
-			"page"
-		);
-		expect(screen.getByRole("link", { name: "Channels" })).not.toHaveAttribute("aria-current");
-		expect(mounts).toHaveBeenCalledTimes(1);
-	});
-
 	describe("remote control", () => {
 		afterEach(() => {
+			remote.sessions = [];
 			platform.os = "ios";
 			platform.controller = true;
 			platform.layoutMode = "desktop";
@@ -238,6 +232,33 @@ describe("AppLayout", () => {
 			expect(screen.getByText("History imported")).toBeInTheDocument();
 		});
 
+		it("leaves the bars off a full screen player, on a Mac and an iPad", () => {
+			for (const [os, layoutMode] of [
+				["macos", "desktop"],
+				["ios", "tablet"],
+			] as const) {
+				platform.os = os;
+				platform.layoutMode = layoutMode;
+				const { unmount } = render(fullscreen("/player"));
+				expect(screen.queryByText("Remote bar")).toBeNull();
+				expect(screen.queryByText("TV bar")).toBeNull();
+				expect(screen.queryByText("Controllers bar")).toBeNull();
+				// What another device sent floats over the video, and comes
+				// only when that device sends it.
+				expect(screen.getByText("Providers added")).toBeInTheDocument();
+				expect(screen.getByText("History imported")).toBeInTheDocument();
+				expect(screen.getByText("page")).toBeInTheDocument();
+				unmount();
+			}
+		});
+
+		it("keeps the bars on the other pages while the window is full screen", () => {
+			render(fullscreen("/"));
+			expect(screen.getByText("Remote bar")).toBeInTheDocument();
+			expect(screen.getByText("TV bar")).toBeInTheDocument();
+			expect(screen.getByText("Controllers bar")).toBeInTheDocument();
+		});
+
 		it("shows a device that's only controlled who controls it, and nothing to control others with", () => {
 			platform.controller = false;
 			render(tree("/"));
@@ -248,30 +269,30 @@ describe("AppLayout", () => {
 			expect(screen.getByText("Controllers bar")).toBeInTheDocument();
 		});
 
-		it("shows a TV's controllers above every page but the player", () => {
+		it("names a TV's controllers in the corner of every page but the player, not in a bar", () => {
 			platform.layoutMode = "tv";
 			platform.controller = false;
+			remote.sessions = [
+				{
+					sessionId: "s1",
+					deviceId: "d1",
+					name: "Max's iPhone",
+					deviceType: "phone",
+					connected: true,
+				},
+			];
 			const { unmount } = render(tree("/settings"));
-			expect(screen.getByText("Controllers bar")).toBeInTheDocument();
+			expect(
+				screen.getByRole("button", { name: "Disconnect Max's iPhone" })
+			).toBeInTheDocument();
+			expect(screen.queryByText("Controllers bar")).toBeNull();
 			expect(screen.getByText("page")).toBeInTheDocument();
 			expect(screen.queryByRole("button", { name: "Devices" })).toBeNull();
 			unmount();
 			render(tree("/player"));
+			expect(screen.queryByRole("button", { name: /Disconnect/ })).toBeNull();
 			expect(screen.queryByText("Controllers bar")).toBeNull();
 			expect(screen.getByText("page")).toBeInTheDocument();
-		});
-
-		it("shows what another device sent on every TV page, the player included", () => {
-			// They also load the lists again, which mustn't wait for the
-			// player to close.
-			platform.layoutMode = "tv";
-			platform.controller = false;
-			for (const path of ["/", "/player"]) {
-				const { unmount } = render(tree(path));
-				expect(screen.getByText("Providers added")).toBeInTheDocument();
-				expect(screen.getByText("History imported")).toBeInTheDocument();
-				unmount();
-			}
 		});
 	});
 });

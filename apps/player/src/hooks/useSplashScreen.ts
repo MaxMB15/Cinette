@@ -2,13 +2,8 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useState, useEffect, useCallback } from "react";
-import { refreshProvider, refreshEpg } from "@/lib/tauri";
-import {
-	loadProviderSettings,
-	getEpgLastRefresh,
-	setEpgLastRefresh,
-	useChannels,
-} from "@/hooks/useChannels";
+import { refreshProvider } from "@/lib/tauri";
+import { refreshLookups, refreshProviderGuide, useChannels } from "@/hooks/useChannels";
 import { findDueRefreshes, refreshKeys } from "@/lib/refresh-schedule";
 import type { AvailableUpdate, UpdateState } from "@/hooks/useUpdateChecker";
 import { readStorage, SPLASH_SHOWN_KEY, writeStorage } from "@/lib/storage";
@@ -111,7 +106,7 @@ export const useSplashScreen = (options: UseSplashScreenOptions): SplashScreenSt
 
 			const { playlistIds: providerRefreshIds, epgIds: epgRefreshIds } = findDueRefreshes(
 				loaded,
-				{ settingsFor: loadProviderSettings, epgLastRefreshFor: getEpgLastRefresh }
+				refreshLookups
 			);
 
 			const didRefreshProviders = providerRefreshIds.length > 0;
@@ -173,10 +168,7 @@ export const useSplashScreen = (options: UseSplashScreenOptions): SplashScreenSt
 			const epgFinished = await runRefreshStep({
 				id: "epg",
 				ids: epgRefreshIds,
-				refresh: (id) =>
-					tracked(refreshKeys.epg(id), () =>
-						refreshEpg(id).then(() => setEpgLastRefresh(id))
-					),
+				refresh: (id) => tracked(refreshKeys.epg(id), () => refreshProviderGuide(id)),
 				labels: {
 					active: "Checking EPG…",
 					failed: "Failed to refresh EPG",

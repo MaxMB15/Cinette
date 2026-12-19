@@ -10,12 +10,14 @@ use crate::iptv::skip_segments::SourceTimes;
 use crate::iptv::whatson::WhatsonData;
 use crate::iptv::xtream;
 use crate::models::channel::Channel;
-use crate::models::playlist::{Provider, ProviderType};
+use crate::models::playlist::{ContentCounts, Provider, ProviderType};
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Result as SqlResult};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
@@ -131,6 +133,8 @@ const JSON_CACHES: [JsonCache; 5] = [OMDB_CACHE, MDBLIST_CACHE, WHATSON_CACHE, O
 
 pub struct CacheStore {
     conn: Connection,
+    /// See [`CacheStore::library_version`].
+    library_version: Arc<AtomicU64>,
 }
 
 /// A step that rewrites saved rows after a change in what they mean.
@@ -236,19 +240,23 @@ impl CacheStore {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let conn = Connection::open(db_path)?;
-        let store = Self { conn };
+        let store = Self::new(Connection::open(db_path)?)?;
         store.init_tables()?;
         store.migrate()?;
         Ok(store)
     }
 
     pub fn open_in_memory() -> Result<Self, CacheError> {
-        let conn = Connection::open_in_memory()?;
-        let store = Self { conn };
+        let store = Self::new(Connection::open_in_memory()?)?;
         store.init_tables()?;
         store.migrate()?;
         Ok(store)
+    }
+
+    /// A store on `conn`, whose tables may not be there yet.
+    fn new(conn: Connection) -> Result<Self, CacheError> {
+        let library_version = library::count_changes(&conn)?;
+        Ok(Self { conn, library_version })
     }
 
     fn init_tables(&self) -> Result<(), CacheError> {
@@ -756,9 +764,13 @@ impl CacheStore {
         Ok(())
     }
 
+    /// The providers the user added. The placeholder row that
+    /// [`upsert_channel`](Self::upsert_channel) makes for downloaded episodes
+    /// is left out, since it's no provider of theirs.
     pub fn get_providers(&self) -> Result<Vec<Provider>, CacheError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, provider_type, url, username, password, last_updated, channel_count, epg_url FROM providers"
+            "SELECT id, name, provider_type, url, username, password, last_updated, channel_count, epg_url FROM providers
+             WHERE provider_type <> 'sentinel'"
         )?;
         let providers = stmt.query_map([], |row| {
             let ptype: String = row.get(2)?;
@@ -1032,10 +1044,32 @@ impl CacheStore {
         Ok(channels)
     }
 
+    /// How many live channels, movies and shows a provider has. A show counts
+    /// once, however many of its episodes the playlist lists.
+    pub fn content_counts(&self, provider_id: &str) -> Result<ContentCounts, CacheError> {
+        let counts = self.conn.query_row(
+            "SELECT COUNT(*) FILTER (WHERE content_type = 'live'),
+                    COUNT(*) FILTER (WHERE content_type = 'movie'),
+                    COUNT(DISTINCT COALESCE(series_title, name)) FILTER (WHERE content_type = 'series')
+             FROM channels WHERE provider_id = ?1",
+            params![provider_id],
+            |row| {
+                Ok(ContentCounts {
+                    live: row.get(0)?,
+                    movies: row.get(1)?,
+                    series: row.get(2)?,
+                })
+            },
+        )?;
+        Ok(counts)
+    }
+
+    /// Every channel, by name. SQLite would sort a big library by writing all
+    /// of it to a temporary file, so it's sorted here.
     pub fn get_all_channels(&self) -> Result<Vec<Channel>, CacheError> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, url, logo_url, group_title, tvg_id, tvg_name, is_favorite, content_type, sources, series_title, season, episode
-             FROM channels ORDER BY name"
+             FROM channels"
         )?;
         let mut channels = stmt.query_map([], |row| {
             let sources_json: String = row.get(9).unwrap_or_else(|_| "[]".to_string());
@@ -1056,6 +1090,7 @@ impl CacheStore {
                 episode: row.get::<_, Option<i64>>(12)?.map(|e| e as u32),
             })
         })?.collect::<SqlResult<Vec<_>>>()?;
+        channels.sort_by(|a, b| a.name.cmp(&b.name));
         enrich_stale_series(&mut channels);
         Ok(channels)
     }
@@ -1128,16 +1163,19 @@ impl CacheStore {
             |row| row.get(0),
         )?;
         let new_val = if current == 0 { 1 } else { 0 };
-        self.conn.execute(
-            "UPDATE channels SET is_favorite = ?1 WHERE id = ?2",
-            params![new_val, channel_id],
-        )?;
+        self.only_favorites(|| {
+            self.conn.execute(
+                "UPDATE channels SET is_favorite = ?1 WHERE id = ?2",
+                params![new_val, channel_id],
+            )
+        })?;
         Ok(new_val == 1)
     }
 
     /// Insert or update a single channel row, keyed on `channel.id`.
     /// On conflict, mutable fields are updated but `is_favorite` and `provider_id` are preserved.
     /// Ensures the `provider_id` row exists in the `providers` table (idempotent INSERT OR IGNORE).
+    /// A row made here has the type `sentinel`, which `get_providers` leaves out.
     pub fn upsert_channel(&self, provider_id: &str, ch: &Channel) -> Result<(), CacheError> {
         // Satisfy the FK constraint: ensure the provider row exists.
         self.conn.execute(
@@ -1241,6 +1279,26 @@ impl CacheStore {
             )?;
         }
         Ok(())
+    }
+
+    /// When the provider's saved guide runs out, in seconds since the epoch:
+    /// the time by which half of its guide channels have no programs left.
+    /// None when it has no programs.
+    ///
+    /// Many providers send only the next few hours, so the app downloads the
+    /// guide again before this time rather than waiting a full interval.
+    pub fn epg_runs_out(&self, provider_id: &str) -> Result<Option<i64>, CacheError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT MAX(end_time) AS last_end FROM epg_programmes
+             WHERE provider_id = ?1
+             GROUP BY channel_id
+             ORDER BY last_end",
+        )?;
+        let ends = stmt
+            .query_map(params![provider_id], |row| row.get::<_, i64>(0))?
+            .collect::<SqlResult<Vec<_>>>()?;
+        // The lower middle, so with an even count exactly half have run out.
+        Ok(ends.get(ends.len().saturating_sub(1) / 2).copied())
     }
 
     pub fn get_epg_programmes(
@@ -1661,6 +1719,10 @@ impl CacheStore {
         self.write_position(content_key, duration_seconds, duration_seconds, true)
     }
 
+    /// Saves the position, stamped with the time now. The same place saved
+    /// again keeps its time, so a paused item that's saved again, as before
+    /// an export, doesn't look newer than a later viewing on another device
+    /// when history is merged.
     fn write_position(
         &self,
         content_key: &str,
@@ -1679,7 +1741,10 @@ impl CacheStore {
                 position_seconds = excluded.position_seconds,
                 duration_seconds = excluded.duration_seconds,
                 updated_at       = excluded.updated_at,
-                finished         = excluded.finished",
+                finished         = excluded.finished
+             WHERE position_seconds <> excluded.position_seconds
+                OR duration_seconds <> excluded.duration_seconds
+                OR finished <> excluded.finished",
             params![content_key, position_seconds, duration_seconds, now, finished],
         )?;
         Ok(())
@@ -2255,12 +2320,8 @@ fn normalize_title(title: &str) -> String {
 /// Does not modify the database — the next playlist refresh will persist the correct values.
 fn enrich_stale_series(channels: &mut [Channel]) {
     for ch in channels.iter_mut() {
-        if ch.content_type != "series" {
-            continue;
-        }
-        if (ch.series_title.is_none() || ch.season.is_none() || ch.episode.is_none())
-            && let Some((title, season, episode)) = parse_series_name(&ch.name)
-        {
+        let saved = (ch.series_title.as_deref(), ch.season, ch.episode);
+        if let Some((title, season, episode)) = stale_series(&ch.content_type, &ch.name, saved) {
             ch.series_title = Some(title);
             ch.season = Some(season);
             ch.episode = Some(episode);
@@ -2268,6 +2329,21 @@ fn enrich_stale_series(channels: &mut [Channel]) {
     }
 }
 
+/// The show, season and episode a series channel's name says, unless all
+/// three are `saved`.
+fn stale_series(
+    content_type: &str,
+    name: &str,
+    saved: (Option<&str>, Option<u32>, Option<u32>),
+) -> Option<(String, u32, u32)> {
+    match saved {
+        (Some(_), Some(_), Some(_)) => None,
+        _ if content_type != "series" => None,
+        _ => parse_series_name(name),
+    }
+}
+
+mod library;
 mod transfer;
 
 #[cfg(test)]
@@ -2447,6 +2523,39 @@ mod tests {
         let p1_channels = store.get_channels("p1").unwrap();
         assert_eq!(p1_channels.len(), 1);
         assert_eq!(p1_channels[0].id, "ch1");
+    }
+
+    #[test]
+    fn content_counts_counts_each_kind_and_each_show_once() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "P1")).unwrap();
+        store.upsert_provider(&make_provider("p2", "P2")).unwrap();
+        let of_kind = |id: &str, name: &str, kind: &str, show: Option<&str>| Channel {
+            content_type: kind.into(),
+            series_title: show.map(Into::into),
+            ..make_channel(id, name, "G")
+        };
+        store
+            .save_channels(
+                "p1",
+                &[
+                    of_kind("live1", "News", "live", None),
+                    of_kind("live2", "Sport", "live", None),
+                    of_kind("live3", "Music", "live", None),
+                    of_kind("film1", "Sintel", "movie", None),
+                    of_kind("film2", "Tears of Steel", "movie", None),
+                    of_kind("ep1", "Ice Road S01E01", "series", Some("Ice Road")),
+                    of_kind("ep2", "Ice Road S01E02", "series", Some("Ice Road")),
+                    of_kind("show", "Thaw", "series", None),
+                    of_kind("rec", "News 18:00", "recording", None),
+                ],
+            )
+            .unwrap();
+        store.save_channels("p2", &[of_kind("other", "Other", "live", None)]).unwrap();
+
+        let counts = store.content_counts("p1").unwrap();
+        assert_eq!(counts, ContentCounts { live: 3, movies: 2, series: 2 });
+        assert_eq!(store.content_counts("none").unwrap(), ContentCounts::default());
     }
 
     #[test]
@@ -3287,6 +3396,43 @@ mod tests {
     }
 
     #[test]
+    fn the_same_place_saved_again_keeps_its_time() {
+        let store = CacheStore::open_in_memory().unwrap();
+        let updated_at = |store: &CacheStore| {
+            store
+                .get_playback_position("movie:heat")
+                .unwrap()
+                .unwrap()
+                .updated_at
+        };
+        let set_old = |store: &CacheStore| {
+            store
+                .conn
+                .execute("UPDATE playback_positions SET updated_at = 5", [])
+                .unwrap();
+        };
+        store.save_playback_position("movie:heat", 960.0, 6000.0).unwrap();
+        set_old(&store);
+        // Paused, and saved again before an export.
+        store.save_playback_position("movie:heat", 960.0, 6000.0).unwrap();
+        assert_eq!(updated_at(&store), 5);
+        // Watched on: a new place, a new length or the end is a new time.
+        store.save_playback_position("movie:heat", 1500.0, 6000.0).unwrap();
+        assert!(updated_at(&store) > 5);
+        set_old(&store);
+        store.save_playback_position("movie:heat", 1500.0, 6010.0).unwrap();
+        assert!(updated_at(&store) > 5);
+        set_old(&store);
+        store.mark_position_finished("movie:heat", 6010.0).unwrap();
+        assert!(updated_at(&store) > 5);
+        set_old(&store);
+        store.save_playback_position("movie:heat", 6010.0, 6010.0).unwrap();
+        let pos = store.get_playback_position("movie:heat").unwrap().unwrap();
+        assert!(pos.updated_at > 5);
+        assert!(!pos.finished);
+    }
+
+    #[test]
     fn test_delete_playback_position() {
         let store = CacheStore::open_in_memory().unwrap();
         store.save_playback_position("a", 10.0, 100.0).unwrap();
@@ -3401,7 +3547,7 @@ mod tests {
             VALUES ('d1', 'c1', 'A Movie', 'movie', 'completed', '/tmp/d1.mkv', 100);",
         )
         .unwrap();
-        let store = CacheStore { conn };
+        let store = CacheStore::new(conn).unwrap();
         store.init_tables().unwrap();
         let got = store.get_download("d1").unwrap().unwrap();
         assert!(!got.keep);
@@ -3435,7 +3581,7 @@ mod tests {
             VALUES ('d1', 'c1', 'A Movie', 'movie', 'completed', '/tmp/d1.mkv', 100);",
         )
         .unwrap();
-        let store = CacheStore { conn };
+        let store = CacheStore::new(conn).unwrap();
         store.init_tables().unwrap();
         let got = store.get_download("d1").unwrap().unwrap();
         assert_eq!(got.source_channel_id, None);
@@ -3752,6 +3898,20 @@ mod tests {
         assert_eq!(updated.url, "http://stream.example.com/ep001v2");
         // is_favorite must be preserved (not overwritten).
         assert!(!updated.is_favorite);
+    }
+
+    #[test]
+    fn get_providers_leaves_out_the_downloads_placeholder() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "Home")).unwrap();
+        store
+            .upsert_channel("__downloads__", &make_channel("ep-1", "Episode 1", "Drama"))
+            .unwrap();
+
+        let ids: Vec<_> = store.get_providers().unwrap().into_iter().map(|p| p.id).collect();
+        assert_eq!(ids, ["p1"]);
+        // The placeholder row stays, so the downloaded episode keeps its channel.
+        assert_eq!(store.get_channels("__downloads__").unwrap().len(), 1);
     }
 
     #[test]
@@ -4762,7 +4922,7 @@ mod tests {
                 "CREATE TABLE clash (x); CREATE INDEX {table} ON clash (x);"
             ))
             .unwrap();
-            let err = CacheStore { conn }.init_tables().unwrap_err();
+            let err = CacheStore::new(conn).unwrap().init_tables().unwrap_err();
             assert!(
                 err.to_string()
                     .contains(&format!("already an index named {table}")),
@@ -5005,6 +5165,47 @@ mod tests {
         // An id without programmes, or no id at all, finds nothing.
         assert!(window(&["abc.au"]).is_empty());
         assert!(window(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_guide_runs_out_when_half_of_its_channels_have_no_programs_left() {
+        let store = CacheStore::open_in_memory().unwrap();
+        assert_eq!(store.epg_runs_out("p1").unwrap(), None);
+
+        // Each channel counts once, at the end of its last program.
+        store
+            .save_epg_programmes(
+                "p1",
+                &[
+                    timed("sky.uk", "Film", 400, 900),
+                    timed("bbc.uk", "Evening", 100, 200),
+                    timed("cnn.us", "Early", 0, 300),
+                    timed("bbc.uk", "Later", 200, 500),
+                ],
+            )
+            .unwrap();
+        assert_eq!(store.epg_runs_out("p1").unwrap(), Some(500));
+
+        // With an even count, it's when exactly half have run out.
+        store
+            .save_epg_programmes(
+                "p1",
+                &[
+                    timed("itv.uk", "Quiz", 0, 400),
+                    timed("bbc.uk", "News", 0, 100),
+                    timed("sky.uk", "Film", 0, 300),
+                    timed("cnn.us", "Early", 0, 200),
+                ],
+            )
+            .unwrap();
+        assert_eq!(store.epg_runs_out("p1").unwrap(), Some(200));
+
+        // Another provider's guide doesn't count.
+        let mut other = timed("bbc.uk", "Elsewhere", 0, 50);
+        other.provider_id = "p2".into();
+        store.save_epg_programmes("p2", &[other]).unwrap();
+        assert_eq!(store.epg_runs_out("p1").unwrap(), Some(200));
+        assert_eq!(store.epg_runs_out("p2").unwrap(), Some(50));
     }
 
     #[test]
@@ -5415,6 +5616,7 @@ mod tests {
             store.get_epg_programmes("bbc.uk", 0, 100),
             store.get_epg_all_channels(0, 100),
             store.get_epg_for_channels(&["bbc.uk".to_string()], 0, 100),
+            store.epg_runs_out("p1"),
             store.search_epg_programmes("news", 0),
             store.get_omdb_cache("p1-ch-1", 3600),
             store.get_watch_history(10),

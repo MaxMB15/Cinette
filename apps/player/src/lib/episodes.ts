@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import type { Channel } from "./types";
-import { withSource } from "./sources";
+import { seriesTitleOf } from "./channels";
+import { channelSources, withSource } from "./sources";
 
 /** What an episode is told apart by, in this device's list or another's. */
 interface Numbered {
@@ -81,4 +82,87 @@ export const findEpisode = (episodes: Channel[], id: string, name: string): Chan
 	);
 	if (!merged) return exact ?? null;
 	return exact ? withSource(merged, exact.url) : merged;
+};
+
+/**
+ * What follows the show and the S01E01 in an episode's name. Xtream servers often
+ * repeat both in the title, as in "Show S01E03 Show - S01E03 - Title", so this
+ * goes by the last code.
+ */
+const afterCode = (name: string): string =>
+	name.replace(/^.*\bS\d{1,3}\s*E\d+[\s:._-]*/i, "").trim();
+
+/** An episode's name without the show and the S01E01 before it. */
+export const episodeTitle = (name: string): string => afterCode(name) || name;
+
+/** The episode's own title, or "" when it has none past a name like "Episode 3". */
+const ownTitle = (name: string): string => {
+	const title = afterCode(name);
+	return /^ep(isode)?\s*\d+$/i.test(title) ? "" : title;
+};
+
+/** An episode's row in a list: "3 Title", or "Episode 3" when it has no title of its own. */
+export const episodeLabel = ({ name, episode }: Pick<Channel, "name" | "episode">): string => {
+	if (episode == null) return afterCode(name) || name;
+	const title = ownTitle(name);
+	return title ? `${episode} ${title}` : `Episode ${episode}`;
+};
+
+/**
+ * An episode's heading: "S2 E5 · Title", or "S2 E5" when it has no title of
+ * its own. Without the numbers, it's the title, or the whole name.
+ */
+export const episodeHeading = (name: string, season?: number, episode?: number): string => {
+	if (season == null || episode == null) return afterCode(name) || name;
+	const title = ownTitle(name);
+	const code = `S${season} E${episode}`;
+	return title ? `${code} \u00b7 ${title}` : code;
+};
+
+/** The episodes of `channel`'s show that `channels` lists, as an M3U
+ *  playlist does. None for anything but an episode. */
+const showEpisodes = (channel: Channel, channels: Channel[]): Channel[] => {
+	if (channel.contentType !== "series") return [];
+	const title = seriesTitleOf(channel);
+	return channels.filter((ch) => ch.contentType === "series" && seriesTitleOf(ch) === title);
+};
+
+/** What the player shows about the episodes and sources of what plays. */
+export interface PlayerEpisodes {
+	/** The id download records group a show's episodes under: the show's
+	 *  card in the channel list. The item's own id for anything else. */
+	seriesContainerId: string;
+	/** The episodes of its show, in order: `seriesEpisodes` where they
+	 *  have it, as for an Xtream series, otherwise the ones `channels` lists. */
+	sortedEpisodes: Channel[];
+	/** Every stream URL for it: its own sources first, then for an episode
+	 *  those of its duplicates in the episode list, and for a movie those of
+	 *  the movies of the same name, which the channel list shows as one. */
+	availableSources: string[];
+}
+
+/** The episodes and sources of `channel`, which plays from a library of
+ *  `channels`. */
+export const playerEpisodes = (
+	channel: Channel | null,
+	channels: Channel[],
+	seriesEpisodes: Channel[]
+): PlayerEpisodes => {
+	if (!channel) return { seriesContainerId: "", sortedEpisodes: [], availableSources: [] };
+	const libraryEpisodes = showEpisodes(channel, channels);
+	// The episodes the player was given can be another show's, as after a
+	// movie, or a play from another device.
+	const title = seriesTitleOf(channel);
+	const sortedEpisodes = sortEpisodes(
+		seriesEpisodes.some((ep) => seriesTitleOf(ep) === title) ? seriesEpisodes : libraryEpisodes
+	);
+	const copies =
+		channel.contentType === "movie"
+			? channels.filter((ch) => ch.contentType === "movie" && ch.name === channel.name)
+			: sortedEpisodes.filter((ep) => isSameEpisode(ep, channel));
+	return {
+		seriesContainerId: libraryEpisodes[0]?.id ?? channel.id,
+		sortedEpisodes,
+		availableSources: [...new Set([channel, ...copies].flatMap(channelSources))],
+	};
 };

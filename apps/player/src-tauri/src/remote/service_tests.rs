@@ -13,6 +13,7 @@ use mvp_core::models::channel::Channel;
 use mvp_core::models::playlist::{Provider, ProviderType};
 use mvp_core::remote::catalog::CatalogItem;
 use mvp_core::remote::controller::Event;
+use mvp_core::remote::library::{unpack, LibraryCall, LibraryChange, MAX_UNPACKED};
 use mvp_core::remote::message::{CloseReason, ErrorCode};
 use mvp_core::remote::settings::ControlMode;
 use serde_json::{json, Value};
@@ -34,8 +35,9 @@ struct Running {
     kept: Arc<Mutex<Vec<bool>>>,
 }
 
-const EVENTS: [&str; 14] = [
+const EVENTS: [&str; 18] = [
     "remote://save-progress",
+    "remote://library-changed",
     "remote://history-imported",
     "remote://consent",
     "remote://consent-hidden",
@@ -48,7 +50,10 @@ const EVENTS: [&str; 14] = [
     "remote://transfer-target",
     "remote://providers-added",
     "remote://renamed",
+    "remote://app-open",
     "remote://blocked",
+    "remote://library-progress",
+    "remote://link-library-changed",
 ];
 
 impl Running {
@@ -560,14 +565,15 @@ async fn ask_for_episodes(phone: &mut Client, series_id: &str) -> Vec<CatalogIte
         .unwrap()
 }
 
-/// The channel the webview gets with a load of `item_id`, if any. The load
-/// is finished, so the next can come.
-async fn channel_with_load(running: &mut Running, phone: &mut Client, item_id: &str) -> Value {
+/// The `remote://command` the webview gets with a load of `item_id`. The
+/// load is finished, so the next can come.
+async fn load_event(running: &mut Running, phone: &mut Client, item_id: &str) -> Value {
     let (id, bytes) = phone
         .controller
         .command(Command::Load {
             item_id: item_id.into(),
             start_at: None,
+            source: None,
         })
         .unwrap();
     phone.write(&bytes).await;
@@ -582,18 +588,25 @@ async fn channel_with_load(running: &mut Running, phone: &mut Client, item_id: &
         .wait_for(|e| matches!(e, Event::Reply { request, .. } if *request == id).then_some(()))
         .await
         .unwrap();
+    event
+}
+
+/// The channel the webview gets with a load of `item_id`, if any.
+async fn channel_with_load(running: &mut Running, phone: &mut Client, item_id: &str) -> Value {
+    let event = load_event(running, phone, item_id).await;
     event.get("channel").cloned().unwrap_or(Value::Null)
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn episodes_are_loaded_from_the_provider_and_a_load_carries_the_episode() {
+/// A provider on a loopback panel with one series, `p1-series-7`, of one
+/// episode. The panel's URL and the requests it got come back too.
+async fn with_series() -> (Running, String, std::sync::mpsc::Receiver<String>) {
     let (url, requests) = serve_routes(vec![route(
         "action=get_series_info",
         "200 OK",
         r#"{"info":{"name":"The Show"},"episodes":{"1":[
             {"id":"9001","episode_num":1,"title":"First"}]}}"#,
     )]);
-    let mut running = Running::start(|app| {
+    let running = Running::start(|app| {
         let state = app.state();
         let cache = state.cache.lock().unwrap();
         cache
@@ -620,6 +633,12 @@ async fn episodes_are_loaded_from_the_provider_and_a_load_carries_the_episode() 
         cache.save_channels("p1", &[series]).unwrap();
     })
     .await;
+    (running, url, requests)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn episodes_are_loaded_from_the_provider_and_a_load_carries_the_episode() {
+    let (mut running, url, requests) = with_series().await;
     let mut phone = connected(&running).await;
     let items = ask_for_episodes(&mut phone, "p1-series-7").await;
     assert_eq!(items.len(), 1);
@@ -634,12 +653,171 @@ async fn episodes_are_loaded_from_the_provider_and_a_load_carries_the_episode() 
         .count();
     assert_eq!(asked, 1, "the provider is asked once");
 
-    let channel = channel_with_load(&mut running, &mut phone, "p1-xt-ep-7-s1-0").await;
+    let event = load_event(&mut running, &mut phone, "p1-xt-ep-7-s1-0").await;
+    let channel = &event["channel"];
     assert_eq!(channel["id"], "p1-xt-ep-7-s1-0");
     assert_eq!(channel["name"], "The Show S01E01 First");
     assert!(channel["url"].as_str().unwrap().starts_with(&url));
-    let other = channel_with_load(&mut running, &mut phone, "p1-live-1").await;
-    assert_eq!(other, Value::Null, "only episodes come with a channel");
+    assert_eq!(
+        event["episodes"],
+        json!([channel]),
+        "the series comes along"
+    );
+    let other = load_event(&mut running, &mut phone, "p1-live-1").await;
+    assert_eq!(
+        other.get("channel"),
+        None,
+        "only episodes come with a channel"
+    );
+    assert_eq!(other.get("episodes"), None);
+}
+
+/// The JSON answer to `call`, as the phone gets it.
+async fn ask_library(phone: &mut Client, call: LibraryCall) -> Value {
+    let (id, bytes) = phone.controller.library(call).unwrap();
+    phone.write(&bytes).await;
+    let packed = phone
+        .wait_for(|e| match e {
+            Event::Library { request, packed } if *request == id => Some(packed.clone()),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    serde_json::from_slice(&unpack(&packed, MAX_UNPACKED).unwrap()).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn library_episodes_can_be_played_and_an_edit_shows_on_this_device_too() {
+    let (mut running, _, _) = with_series().await;
+    let mut phone = connected(&running).await;
+    let episodes = ask_library(
+        &mut phone,
+        LibraryCall::SeriesEpisodes {
+            series_id: "p1-series-7".into(),
+        },
+    )
+    .await;
+    assert_eq!(episodes[0]["id"], "p1-xt-ep-7-s1-0");
+    assert_eq!(episodes[0]["url"], "");
+    let channel = channel_with_load(&mut running, &mut phone, "p1-xt-ep-7-s1-0").await;
+    assert_eq!(channel["id"], "p1-xt-ep-7-s1-0");
+
+    let call = LibraryCall::ToggleFavorite {
+        id: "p1-series-7".into(),
+    };
+    assert_eq!(ask_library(&mut phone, call.clone()).await, json!(true));
+    let changed = running.event("remote://library-changed").await;
+    assert_eq!(changed["call"], serde_json::to_value(&call).unwrap());
+    assert_eq!(changed["answer"], json!(true));
+    // Reading changes nothing, so nothing is said.
+    ask_library(&mut phone, LibraryCall::Providers).await;
+    ask_library(&mut phone, call).await;
+    assert_eq!(
+        running.event("remote://library-changed").await["answer"],
+        json!(false)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn edits_on_this_device_and_by_a_controller_reach_every_controller() {
+    let (running, _, _) = with_series().await;
+    let mut phone = connected(&running).await;
+    running
+        .invoke(
+            "record_play_start",
+            json!({ "channelId": "p1-series-7", "channelName": "The Show",
+                    "channelLogo": null, "contentType": "series" }),
+        )
+        .unwrap();
+    running
+        .invoke(
+            "pin_group",
+            json!({ "providerId": "p1", "contentType": "series",
+                    "groupName": "Drama", "sortOrder": 0 }),
+        )
+        .unwrap();
+    let call = LibraryCall::ToggleFavorite {
+        id: "p1-series-7".into(),
+    };
+    assert_eq!(ask_library(&mut phone, call).await, json!(true));
+    let mut changes = Vec::new();
+    phone
+        .wait_for(|e| {
+            if let Event::LibraryChanged(change) = e {
+                changes.push(change.clone());
+            }
+            (changes.len() == 3).then_some(())
+        })
+        .await;
+    assert_eq!(
+        changes,
+        [
+            LibraryChange::History,
+            LibraryChange::PinnedGroups,
+            LibraryChange::Favorite {
+                id: "p1-series-7".into(),
+                favorite: true,
+            },
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn provider_changes_on_this_device_reach_every_controller() {
+    let running = Running::start(|_| {}).await;
+    let mut phone = connected(&running).await;
+    let list = running.app.app_dir().join("list.m3u");
+    std::fs::write(&list, "#EXTM3U\n#EXTINF:-1,News\nhttp://127.0.0.1:9/1.ts\n").unwrap();
+    running
+        .invoke(
+            "load_m3u_file",
+            json!({ "name": "Home", "path": list.to_str().unwrap() }),
+        )
+        .unwrap();
+    let id = {
+        let state = running.app.state();
+        let providers = state.cache.lock().unwrap().get_providers().unwrap();
+        providers[0].id.clone()
+    };
+    running
+        .invoke("refresh_provider", json!({ "id": id }))
+        .unwrap();
+    running
+        .invoke(
+            "update_provider",
+            json!({ "id": id, "name": "Den", "url": "http://example.test/list.m3u",
+                    "username": null, "password": null }),
+        )
+        .unwrap();
+    running
+        .invoke("remove_provider", json!({ "id": id }))
+        .unwrap();
+
+    let mut changes = Vec::new();
+    phone
+        .wait_for(|e| {
+            if let Event::LibraryChanged(change) = e {
+                changes.push(change.clone());
+            }
+            (changes.len() == 10).then_some(())
+        })
+        .await;
+    let with_lists = [
+        LibraryChange::Providers,
+        LibraryChange::Channels,
+        LibraryChange::History,
+    ];
+    let expected = [
+        // Added, then refreshed.
+        &with_lists[..],
+        &with_lists[..],
+        // A new name or login leaves the channels as they were.
+        &[LibraryChange::Providers],
+        // Removed.
+        &with_lists[..],
+    ]
+    .concat();
+    assert_eq!(changes, expected);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -669,8 +847,15 @@ async fn loads_find_the_episodes_of_the_last_four_series_asked_for() {
         ask_for_episodes(&mut phone, &series(n)).await;
     }
     for n in [2, 3, 4, 1] {
-        let channel = channel_with_load(&mut running, &mut phone, &episode(n)).await;
-        assert_eq!(channel["id"], episode(n), "series {n} is kept");
+        let event = load_event(&mut running, &mut phone, &episode(n)).await;
+        assert_eq!(event["channel"]["id"], episode(n), "series {n} is kept");
+        let ids: Vec<&Value> = event["episodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| &e["id"])
+            .collect();
+        assert_eq!(ids, [&json!(episode(n))], "with its own series");
     }
     ask_for_episodes(&mut phone, &series(5)).await;
     let oldest = channel_with_load(&mut running, &mut phone, &episode(2)).await;
@@ -848,6 +1033,17 @@ async fn one_instance_controls_another() {
         .unwrap();
     assert_eq!(page, json!({ "items": [], "next": null }));
 
+    // And a library call, answered from the TV's cache. The JSON comes as
+    // bytes, which the mock webview shows as an array of numbers.
+    let bytes = mac
+        .invoke(
+            "remote_library",
+            json!({ "call": { "name": "channels" }, "link": 1 }),
+        )
+        .unwrap();
+    let bytes: Vec<u8> = serde_json::from_value(bytes).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), json!([]));
+
     // Leaving ends the session on both sides. The webview asked, so no
     // event tells it.
     mac.invoke("remote_leave", json!({ "link": 1 })).unwrap();
@@ -906,6 +1102,47 @@ async fn a_new_name_reaches_an_open_session_both_ways() {
     rename(&tv, "ask", "Den");
     rename(&tv, "ask", "Attic");
     assert_eq!(mac.event("remote://renamed").await["name"], json!("Attic"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_the_tvs_screen_and_coming_back_reach_the_controllers_webview() {
+    let (mut mac, tv) = pair("always").await;
+    let tv_id = tv.device_id().to_string();
+    mac.event("remote://devices").await;
+    mac.invoke("remote_connect", json!({ "deviceId": tv_id, "link": 1 }))
+        .unwrap();
+    phase(&mut mac, "connected").await;
+
+    let handle = tv.app.handle();
+    // A panel over part of Cinette isn't leaving it.
+    set_foreground(&handle, Lifecycle::Covered);
+    set_foreground(&handle, Lifecycle::Background);
+    assert_eq!(
+        mac.event("remote://app-open").await,
+        json!({ "deviceId": tv_id, "link": 1, "open": false })
+    );
+    // Nor is one that Android reports late coming back.
+    set_foreground(&handle, Lifecycle::Covered);
+    rename(&tv, "always", "Den");
+    mac.event("remote://renamed").await;
+    assert!(mac.unclaimed.iter().all(|(name, _)| name != "remote://app-open"));
+    set_foreground(&handle, Lifecycle::Foreground);
+    assert_eq!(mac.event("remote://app-open").await["open"], json!(true));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_to_the_controlled_devices_library_reaches_the_webview() {
+    let (mut mac, tv) = pair("always").await;
+    let tv_id = tv.device_id().to_string();
+    mac.event("remote://devices").await;
+    mac.invoke("remote_connect", json!({ "deviceId": tv_id, "link": 1 }))
+        .unwrap();
+    phase(&mut mac, "connected").await;
+    tv.invoke("clear_watch_history", json!({})).unwrap();
+    assert_eq!(
+        mac.event("remote://link-library-changed").await,
+        json!({ "link": 1, "change": { "part": "history" } })
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1118,6 +1355,37 @@ async fn only_the_current_link_reaches_the_webview() {
     assert_eq!(controller["phase"], json!("connected"));
     let shown = running.event("remote://state").await;
     assert_eq!(shown["state"]["version"], json!(2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn library_progress_and_changes_reach_the_webview_for_the_current_link_only() {
+    let mut running = Running::start(|_| {}).await;
+    let own = DeviceKey::generate().device_id();
+    let device = DeviceKey::generate().device_id();
+    let host = TauriLinkHost {
+        transfers: Arc::new(Transfers::untracked()),
+        app: running.app.handle(),
+        devices: Arc::new(Mutex::new(Devices::new(own))),
+        link: Arc::new(Mutex::new(Some(LinkHandle::detached(2, device.clone())))),
+        throttle: Arc::new(Mutex::new(Throttle::default())),
+        sending: Arc::new(Mutex::new(None)),
+        history: Arc::new(Mutex::new(None)),
+    };
+    // Link 1 was replaced by link 2.
+    host.library_progress(1, &device, 7, Some(9));
+    host.library_progress(2, &device, 3, Some(8));
+    host.library_progress(2, &device, 5, None);
+    let first = running.event("remote://library-progress").await;
+    assert_eq!(first, json!({ "link": 2, "received": 3, "total": 8 }));
+    let second = running.event("remote://library-progress").await;
+    assert_eq!(second, json!({ "link": 2, "received": 5, "total": null }));
+
+    host.library_changed(1, LibraryChange::History);
+    host.library_changed(2, LibraryChange::PinnedGroups);
+    assert_eq!(
+        running.event("remote://link-library-changed").await,
+        json!({ "link": 2, "change": { "part": "pinnedGroups" } })
+    );
 }
 
 #[test]
@@ -1460,9 +1728,11 @@ async fn only_the_last_word_on_the_foreground_counts() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_app_going_to_the_background_reaches_the_service() {
-    let running = Running::start(|_| {}).await;
-    set_foreground(&running.app.handle(), Lifecycle::Background);
-    until_refused(running.port).await;
+    for state in [Lifecycle::Background, Lifecycle::Covered] {
+        let running = Running::start(|_| {}).await;
+        set_foreground(&running.app.handle(), state);
+        until_refused(running.port).await;
+    }
 }
 
 #[test]
@@ -1781,6 +2051,54 @@ async fn transfer_step(mac: &mut Running, step: &str) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn every_controller_loads_the_providers_a_controller_sends() {
+    let (mut mac, mut tv, _) = mac_controls_tv_with_a_provider().await;
+    let mut phone = tv.phone().await;
+    phone.connected().await;
+    let send = {
+        let handle = mac.app.handle();
+        tokio::task::spawn_blocking(move || {
+            crate::test_support::invoke_on(
+                &handle,
+                "remote_send_providers",
+                json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
+            )
+        })
+    };
+    let consent = tv.event("remote://consent").await;
+    send.await.unwrap().unwrap();
+    tv.invoke(
+        "remote_answer_consent",
+        json!({ "request": consent["request"], "answer": "allow" }),
+    )
+    .unwrap();
+
+    let mut changes = Vec::new();
+    phone
+        .wait_for(|e| {
+            if let Event::LibraryChanged(change) = e {
+                changes.push(change.clone());
+            }
+            (changes.len() == 3).then_some(())
+        })
+        .await;
+    assert_eq!(
+        changes,
+        [
+            LibraryChange::Providers,
+            LibraryChange::Channels,
+            LibraryChange::History,
+        ]
+    );
+    // The Mac that sent it shows the TV's library too.
+    let changed = mac.event("remote://link-library-changed").await;
+    assert_eq!(
+        changed,
+        json!({ "link": 1, "change": { "part": "providers" } })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn one_instance_sends_a_provider_to_another_after_its_own_allow() {
     let (mut mac, mut tv, list) = mac_controls_tv_with_a_provider().await;
     // Always allow let the Mac in without a dialog; providers still ask.
@@ -1790,7 +2108,7 @@ async fn one_instance_sends_a_provider_to_another_after_its_own_allow() {
             crate::test_support::invoke_on(
                 &handle,
                 "remote_send_providers",
-                json!({ "link": 1, "providerIds": ["m3u-home"] }),
+                json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
             )
         })
     };
@@ -1815,7 +2133,7 @@ async fn one_instance_sends_a_provider_to_another_after_its_own_allow() {
         if done["progress"]["state"] == json!("providersDone") {
             assert_eq!(
                 done["progress"]["data"],
-                json!([{ "name": "Home", "outcome": "added" }])
+                json!({ "providers": [{ "name": "Home", "outcome": "added" }], "keys": [] })
             );
             break;
         }
@@ -1858,7 +2176,7 @@ async fn one_instance_sends_a_provider_to_another_after_its_own_allow() {
         crate::test_support::invoke_on(
             &handle,
             "remote_send_providers",
-            json!({ "link": 1, "providerIds": ["m3u-home"] }),
+            json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
         )
     })
     .await
@@ -1873,7 +2191,10 @@ async fn one_instance_sends_a_provider_to_another_after_its_own_allow() {
     loop {
         let done = transfer_step(&mut mac, "progress").await;
         if done["progress"]["state"] == json!("providersDone") {
-            assert_eq!(done["progress"]["data"][0]["outcome"], json!("exists"));
+            assert_eq!(
+                done["progress"]["data"]["providers"][0]["outcome"],
+                json!("exists")
+            );
             break;
         }
     }
@@ -1898,7 +2219,7 @@ async fn a_denied_provider_request_sends_no_login() {
         crate::test_support::invoke_on(
             &handle,
             "remote_send_providers",
-            json!({ "link": 1, "providerIds": ["m3u-home"] }),
+            json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
         )
     })
     .await
@@ -1925,22 +2246,180 @@ async fn a_denied_provider_request_sends_no_login() {
     assert_eq!(mac.invoke("remote_link", json!({})).unwrap(), json!(1));
 }
 
+/// Waits for the results the Mac gets, and says what became of each key.
+async fn key_results(mac: &mut Running) -> Value {
+    loop {
+        let done = transfer_step(mac, "progress").await;
+        if done["progress"]["state"] == json!("providersDone") {
+            return done["progress"]["data"]["keys"].clone();
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn sending_providers_needs_a_link_and_a_provider() {
+async fn one_instance_sends_its_keys_to_another_after_its_own_allow() {
+    let (mut mac, mut tv, _) = mac_controls_tv_with_a_provider().await;
+    for (command, key) in [
+        ("set_omdb_api_key", "made-up-mac-omdb"),
+        ("set_opensubtitles_api_key", "made-up-mac-subtitles"),
+        ("set_gemini_api_key", "made-up-mac-gemini"),
+    ] {
+        mac.invoke(command, json!({ "key": key })).unwrap();
+    }
+    tv.invoke("set_omdb_api_key", json!({ "key": "made-up-tv-omdb" }))
+        .unwrap();
+    invoke_async(
+        &mac,
+        "remote_send_providers",
+        json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": ["omdb", "gemini"] }),
+    )
+    .await
+    .unwrap();
+
+    // The dialog names the services, and which one it would replace.
+    let consent = tv.event("remote://consent").await;
+    let asked = json!({
+        "kind": "providers",
+        "providers": [{ "name": "Home", "kind": "m3u" }],
+        "keys": [
+            { "service": "omdb", "replaces": true },
+            { "service": "gemini", "replaces": false },
+        ],
+    });
+    assert_eq!(consent["asked"], asked);
+    let pending = tv.invoke("remote_pending_consent", json!({})).unwrap();
+    assert_eq!(pending["asked"], asked, "after a reload too");
+    assert_eq!(
+        tv.invoke("get_gemini_api_key", json!({})).unwrap(),
+        Value::Null,
+        "nothing is saved before Allow"
+    );
+    tv.invoke(
+        "remote_answer_consent",
+        json!({ "request": consent["request"], "answer": "allow" }),
+    )
+    .unwrap();
+
+    assert_eq!(
+        key_results(&mut mac).await,
+        json!([
+            { "service": "omdb", "outcome": "replaced" },
+            { "service": "gemini", "outcome": "added" },
+        ])
+    );
+    let added = tv.event("remote://providers-added").await;
+    assert_eq!(added["names"], json!(["Home"]));
+    assert_eq!(added["keys"], json!(["omdb", "gemini"]));
+    assert!(!added.to_string().contains("made-up"), "{added}");
+    let on_tv = |command| tv.invoke(command, json!({})).unwrap();
+    assert_eq!(on_tv("get_omdb_api_key"), json!("made-up-mac-omdb"));
+    assert_eq!(on_tv("get_gemini_api_key"), json!("made-up-mac-gemini"));
+    assert_eq!(
+        on_tv("get_opensubtitles_api_key"),
+        Value::Null,
+        "the one that wasn't picked stays here"
+    );
+
+    // Sent again on their own, they're the same, and the TV says nothing.
+    tv.unclaimed
+        .retain(|(name, _)| name != "remote://providers-added");
+    invoke_async(
+        &mac,
+        "remote_send_providers",
+        json!({ "link": 1, "providerIds": [], "keyServices": ["omdb"] }),
+    )
+    .await
+    .unwrap();
+    let consent = tv.event("remote://consent").await;
+    assert_eq!(consent["asked"]["providers"], json!([]));
+    tv.invoke(
+        "remote_answer_consent",
+        json!({ "request": consent["request"], "answer": "allow" }),
+    )
+    .unwrap();
+    assert_eq!(
+        key_results(&mut mac).await,
+        json!([{ "service": "omdb", "outcome": "same" }])
+    );
+    assert!(!tv.has_had("remote://providers-added"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_removed_before_the_allow_failed_and_the_rest_go() {
+    let (mut mac, mut tv, _) = mac_controls_tv_with_a_provider().await;
+    mac.invoke("set_omdb_api_key", json!({ "key": "made-up-omdb" }))
+        .unwrap();
+    mac.invoke("set_gemini_api_key", json!({ "key": "made-up-gemini" }))
+        .unwrap();
+    invoke_async(
+        &mac,
+        "remote_send_providers",
+        json!({ "link": 1, "providerIds": [], "keyServices": ["omdb", "gemini"] }),
+    )
+    .await
+    .unwrap();
+    let consent = tv.event("remote://consent").await;
+    mac.invoke("set_omdb_api_key", json!({ "key": "" }))
+        .unwrap();
+    tv.invoke(
+        "remote_answer_consent",
+        json!({ "request": consent["request"], "answer": "allow" }),
+    )
+    .unwrap();
+    assert_eq!(
+        key_results(&mut mac).await,
+        json!([
+            { "service": "omdb", "outcome": "failed" },
+            { "service": "gemini", "outcome": "added" },
+        ])
+    );
+    let added = tv.event("remote://providers-added").await;
+    assert_eq!(added["keys"], json!(["gemini"]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denied_request_saves_no_key() {
+    let (mut mac, mut tv, _) = mac_controls_tv_with_a_provider().await;
+    mac.invoke("set_omdb_api_key", json!({ "key": "made-up-omdb" }))
+        .unwrap();
+    invoke_async(
+        &mac,
+        "remote_send_providers",
+        json!({ "link": 1, "providerIds": [], "keyServices": ["omdb"] }),
+    )
+    .await
+    .unwrap();
+    let consent = tv.event("remote://consent").await;
+    tv.invoke(
+        "remote_answer_consent",
+        json!({ "request": consent["request"], "answer": "deny" }),
+    )
+    .unwrap();
+    let refused = transfer_step(&mut mac, "refused").await;
+    assert_eq!(refused["code"], json!("denied"));
+    assert!(!refused.to_string().contains("made-up"), "{refused}");
+    assert_eq!(
+        tv.invoke("get_omdb_api_key", json!({})).unwrap(),
+        Value::Null
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sending_needs_a_link_and_something_picked() {
     let (mac, _tv, _) = mac_controls_tv_with_a_provider().await;
     assert_eq!(
         mac.invoke(
             "remote_send_providers",
-            json!({ "link": 9, "providerIds": ["m3u-home"] })
+            json!({ "link": 9, "providerIds": ["m3u-home"], "keyServices": [] })
         ),
         Err(json!("Not connected to that device."))
     );
     assert_eq!(
         mac.invoke(
             "remote_send_providers",
-            json!({ "link": 1, "providerIds": [] })
+            json!({ "link": 1, "providerIds": [], "keyServices": [] })
         ),
-        Err(json!("Pick a provider to send."))
+        Err(json!("Pick something to send."))
     );
     mac.invoke("remote_cancel_transfer", json!({ "link": 1 }))
         .unwrap();
@@ -2060,6 +2539,8 @@ async fn history_sent_to_another_instance_resumes_there() {
     let (mut mac, mut tv) = history_pair().await;
     watch(&mac, "xt-mac-movie-8", 1234.0);
     watch_ronin_later(&mac, "xt-mac").await;
+    mac.invoke("toggle_favorite", json!({ "channelId": "xt-mac-movie-9" }))
+        .unwrap();
     invoke_async(
         &mac,
         "remote_ask_history",
@@ -2091,6 +2572,12 @@ async fn history_sent_to_another_instance_resumes_there() {
     assert_eq!(imported["channel"]["id"], json!("xt-tv-movie-8"));
     assert_eq!(imported["report"]["resume"]["position"], json!(1234.0));
     assert_eq!(position_of(&tv), Some(1234.0));
+    assert_eq!(imported["favorites"], json!(["xt-tv-movie-9"]));
+    // The Mac shows the TV's library, so it loads what an import adds.
+    assert_eq!(
+        changed_parts(&mut mac, 3).await,
+        ["history", "channels", "pinnedGroups"]
+    );
     loop {
         let event = transfer_step(&mut mac, "progress").await;
         if event["progress"]["state"] == json!("done") {
@@ -2101,6 +2588,91 @@ async fn history_sent_to_another_instance_resumes_there() {
     // Both kept running for it while it ran, and let go once it was done.
     assert_eq!(*lock(&mac.kept), [true, false]);
     until_kept(&tv, &[true, false]).await;
+}
+
+/// The next `count` parts of the controlled device's library that changed.
+async fn changed_parts(running: &mut Running, count: usize) -> Vec<String> {
+    let mut parts = Vec::new();
+    for _ in 0..count {
+        let changed = running.event("remote://link-library-changed").await;
+        parts.push(changed["change"]["part"].as_str().unwrap().to_owned());
+    }
+    parts
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_without_favorites_leaves_the_channels_alone() {
+    let (mut mac, mut tv) = history_pair().await;
+    watch(&mac, "xt-mac-movie-8", 1234.0);
+    ask_all(&mac, "send").await.unwrap();
+    let consent = tv.event("remote://consent").await;
+    tv.invoke(
+        "remote_answer_consent",
+        json!({ "request": consent["request"], "answer": "allow" }),
+    )
+    .unwrap();
+    let imported = tv.event("remote://history-imported").await;
+    assert_eq!(imported["favorites"], json!([]));
+    assert_eq!(
+        changed_parts(&mut mac, 2).await,
+        ["history", "pinnedGroups"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_library_is_read_while_the_user_decides() {
+    let (mut running, ..) = with_series().await;
+    let mut phone = running.phone().await;
+    phone.pending().await;
+    running.event("remote://consent").await;
+    let state = running.app.state();
+    let deadline = std::time::Instant::now() + WAIT;
+    while !state.shared.is_kept() {
+        assert!(std::time::Instant::now() < deadline, "never read");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_downloads_episodes_reach_every_controller() {
+    let running = Running::start(|_| {}).await;
+    let mut phone = connected(&running).await;
+    let episode = |id: &str| {
+        json!({ "id": id, "name": "The Show S01E01", "url": "http://127.0.0.1:9/1.mkv",
+                "logoUrl": null, "groupTitle": "", "tvgId": null, "tvgName": null,
+                "isFavorite": false, "contentType": "series", "sources": [] })
+    };
+    let about = |args: Value| {
+        let mut all = json!({ "seriesChannelId": "s1", "seriesTitle": "The Show" });
+        all.as_object_mut()
+            .unwrap()
+            .extend(args.as_object().unwrap().clone());
+        all
+    };
+    running
+        .invoke(
+            "enqueue_episode_download",
+            about(json!({ "episode": episode("e1") })),
+        )
+        .unwrap();
+    running
+        .invoke(
+            "enqueue_episodes_batch",
+            about(json!({ "episodes": [episode("e2"), episode("e3")] })),
+        )
+        .unwrap();
+    let mut changes = Vec::new();
+    phone
+        .wait_for(|e| {
+            if let Event::LibraryChanged(change) = e {
+                changes.push(change.clone());
+            }
+            (changes.len() == 2).then_some(())
+        })
+        .await;
+    assert_eq!(changes, [LibraryChange::Channels, LibraryChange::Channels]);
+    let channels = ask_library(&mut phone, LibraryCall::Channels).await;
+    assert_eq!(channels.as_array().unwrap().len(), 3);
 }
 
 /// Waits until `running` asked the system exactly `asked`, in order.
@@ -2196,7 +2768,7 @@ async fn a_denied_history_transfer_writes_nothing() {
     // never started one.
     assert_eq!(*lock(&mac.kept), [true, false]);
     assert!(lock(&tv.kept).is_empty());
-    // The denial's cooldown may turn the next one away on the TV, but this
+    // The pause after the denial may turn the next one away on the TV, but this
     // device no longer thinks one is waiting.
     assert_ne!(
         ask_all(&mac, "send").await,
@@ -2265,7 +2837,7 @@ async fn a_send_cancelled_while_it_waits_for_the_cache_never_asks() {
         crate::test_support::invoke_on(
             &handle,
             "remote_send_providers",
-            json!({ "link": 1, "providerIds": ["m3u-home"] }),
+            json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
         )
     });
     // The send is waiting on the cache when the user cancels.
@@ -2285,7 +2857,7 @@ async fn cancelling_a_waiting_send_takes_the_dialog_down_and_saves_nothing() {
     invoke_async(
         &mac,
         "remote_send_providers",
-        json!({ "link": 1, "providerIds": ["m3u-home"] }),
+        json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
     )
     .await
     .unwrap();
@@ -2311,7 +2883,7 @@ async fn a_provider_removed_before_the_allow_sends_nothing() {
     invoke_async(
         &mac,
         "remote_send_providers",
-        json!({ "link": 1, "providerIds": ["m3u-home"] }),
+        json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
     )
     .await
     .unwrap();
@@ -2344,7 +2916,7 @@ async fn a_provider_removed_before_the_allow_sends_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn after_a_denial_the_same_providers_can_be_sent_again() {
     let (mut mac, mut tv, _) = mac_controls_tv_with_a_provider().await;
-    let args = || json!({ "link": 1, "providerIds": ["m3u-home"] });
+    let args = || json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] });
     invoke_async(&mac, "remote_send_providers", args())
         .await
         .unwrap();
@@ -2360,7 +2932,7 @@ async fn after_a_denial_the_same_providers_can_be_sent_again() {
     )
     .unwrap();
     transfer_step(&mut mac, "refused").await;
-    // The denial's cooldown turns the next one away on the TV, but this
+    // The pause after the denial turns the next one away on the TV, but this
     // device no longer thinks one is waiting.
     let again = invoke_async(&mac, "remote_send_providers", args()).await;
     assert_ne!(
@@ -2506,7 +3078,7 @@ async fn send_home(mac: &Running) -> Result<Value, Value> {
     invoke_async(
         mac,
         "remote_send_providers",
-        json!({ "link": 1, "providerIds": ["m3u-home"] }),
+        json!({ "link": 1, "providerIds": ["m3u-home"], "keyServices": [] }),
     )
     .await
 }
@@ -2630,7 +3202,7 @@ async fn a_transfer_that_ends_however_it_ends_frees_the_link_for_the_next() {
         progress,
     };
     let waiting = |host: &TauriLinkHost<_>| {
-        *host.sending.lock().unwrap() = Some((2, vec!["p".into()]));
+        *host.sending.lock().unwrap() = Some((2, (vec!["p".into()], vec![])));
         *host.history.lock().unwrap() = Some((2, Some("ch".into())));
     };
     let held = |host: &TauriLinkHost<_>| {
@@ -2648,7 +3220,7 @@ async fn a_transfer_that_ends_however_it_ends_frees_the_link_for_the_next() {
         TransferUpdate::Refused(ErrorCode::Denied),
         progress(Progress::Failed(ErrorCode::Invalid)),
         progress(Progress::Done(Box::default())),
-        progress(Progress::ProvidersDone(Vec::new())),
+        progress(Progress::ProvidersDone(SavedHere::default())),
     ] {
         waiting(&host);
         host.transfer(2, &device, &end);
@@ -2690,7 +3262,7 @@ async fn an_ask_that_fails_to_go_out_leaves_nothing_waiting() {
         let sent = invoke_async(
             &running,
             "remote_send_providers",
-            json!({ "link": 1, "providerIds": ["p1"] }),
+            json!({ "link": 1, "providerIds": ["p1"], "keyServices": [] }),
         )
         .await;
         assert_eq!(sent, gone);

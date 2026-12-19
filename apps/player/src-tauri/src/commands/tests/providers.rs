@@ -12,11 +12,16 @@ const NOON: i64 = 1_772_625_600;
 const HOUR: i64 = 3600;
 
 /// Two programs on `news.test` and one on `film.test`, from noon to 15:00.
+/// It runs out at [`GUIDE_RUNS_OUT`].
 const GUIDE: &str = r#"<tv>
 <programme start="20260304120000 +0000" stop="20260304130000 +0000" channel="news.test"><title>Noon News</title><desc>The day so far</desc><category>News</category></programme>
 <programme start="20260304130000 +0000" stop="20260304140000 +0000" channel="news.test"><title>Weather</title></programme>
 <programme start="20260304140000 +0000" stop="20260304150000 +0000" channel="film.test"><title>Evening News Film</title></programme>
 </tv>"#;
+
+/// When [`GUIDE`] runs out: 14:00, when `news.test`'s last program ends,
+/// so that half of its two channels have no programs left.
+const GUIDE_RUNS_OUT: i64 = NOON + 2 * HOUR;
 
 /// What many Xtream panels send when they have no guide.
 const GUIDE_WITHOUT_PROGRAMS: &str =
@@ -145,6 +150,7 @@ async fn favorite_ids(app: &TestApp) -> Vec<String> {
 /// `password`.
 async fn load_panel(app: &TestApp, url: &str, password: &str) -> Result<Vec<Channel>, String> {
     load_xtream_provider(
+        app.handle(),
         app.state(),
         "Panel".into(),
         url.into(),
@@ -168,7 +174,13 @@ async fn add_provider_with_guide(app: &TestApp) {
         ..provider("p", ProviderType::M3u, "http://example.test/list.m3u")
     };
     add_provider(app, &with_guide, &[news]);
-    assert_eq!(refresh_epg(app.handle(), "p".into()).await, Ok(3));
+    assert_eq!(
+        refresh_epg(app.handle(), "p".into()).await,
+        Ok(EpgRefresh {
+            saved: 3,
+            runs_out: Some(GUIDE_RUNS_OUT),
+        })
+    );
 }
 
 /// Checks that `provider` was last updated at a time from `since` to now. The
@@ -180,6 +192,37 @@ fn assert_updated_since(provider: &Provider, since: chrono::DateTime<chrono::Utc
     assert!(since <= updated && updated <= chrono::Utc::now(), "{saved}");
 }
 
+/// Settings shows how much each provider has, counted from its own channels.
+#[tokio::test]
+async fn content_counts_are_each_providers_own() {
+    let app = TestApp::new();
+    let film = Channel {
+        content_type: "movie".into(),
+        ..channel("f1", "Sintel", "http://example.test/f1")
+    };
+    let home = provider("p1", ProviderType::M3u, "http://example.test/home.m3u");
+    let work = provider("p2", ProviderType::M3u, "http://example.test/work.m3u");
+    add_provider(
+        &app,
+        &home,
+        &[channel("a", "News", "http://example.test/a"), film],
+    );
+    add_provider(
+        &app,
+        &work,
+        &[channel("b", "Sport", "http://example.test/b")],
+    );
+
+    let counts = get_content_counts(app.state(), "p1".into()).await.unwrap();
+
+    let expected = ContentCounts {
+        live: 1,
+        movies: 1,
+        series: 0,
+    };
+    assert_eq!(counts, expected);
+}
+
 #[tokio::test]
 async fn a_playlist_from_a_url_is_saved_with_its_guide_address() {
     let app = TestApp::new();
@@ -187,7 +230,7 @@ async fn a_playlist_from_a_url_is_saved_with_its_guide_address() {
     let url = test_server::serve_once("200 OK", body);
     let before = chrono::Utc::now();
 
-    let channels = load_m3u_playlist(app.state(), "Home".into(), url.clone())
+    let channels = load_m3u_playlist(app.handle(), app.state(), "Home".into(), url.clone())
         .await
         .unwrap();
 
@@ -214,7 +257,7 @@ async fn a_playlist_that_fails_to_download_saves_nothing() {
     let app = TestApp::new();
     let url = test_server::serve_once("404 Not Found", "");
 
-    let err = load_m3u_playlist(app.state(), "Home".into(), url)
+    let err = load_m3u_playlist(app.handle(), app.state(), "Home".into(), url)
         .await
         .unwrap_err();
 
@@ -231,7 +274,7 @@ async fn a_playlist_file_is_saved_with_a_file_address_and_no_guide() {
     std::fs::write(&path, body).unwrap();
     let path = path.to_string_lossy().into_owned();
 
-    let channels = load_m3u_file(app.state(), "Local".into(), path.clone())
+    let channels = load_m3u_file(app.handle(), app.state(), "Local".into(), path.clone())
         .await
         .unwrap();
 
@@ -259,7 +302,9 @@ async fn each_playlist_loaded_is_saved_as_a_provider_of_its_own() {
         let path = dir.path().join(file);
         std::fs::write(&path, playlist(None, names)).unwrap();
         let path = path.to_string_lossy().into_owned();
-        load_m3u_file(app.state(), file.into(), path).await.unwrap();
+        load_m3u_file(app.handle(), app.state(), file.into(), path)
+            .await
+            .unwrap();
     }
 
     let providers = get_providers(app.state()).await.unwrap();
@@ -276,6 +321,7 @@ async fn a_file_that_is_not_a_playlist_is_rejected() {
     std::fs::write(&path, "just some notes\n").unwrap();
 
     let err = load_m3u_file(
+        app.handle(),
         app.state(),
         "Local".into(),
         path.to_string_lossy().into_owned(),
@@ -297,8 +343,9 @@ async fn a_playlist_that_cannot_be_saved_is_an_error() {
     let file = file.to_string_lossy().into_owned();
     let load_both = || async {
         let url = test_server::serve_once("200 OK", playlist(None, &["Alpha"]));
-        let from_url = load_m3u_playlist(app.state(), "Home".into(), url).await;
-        let from_file = load_m3u_file(app.state(), "Local".into(), file.clone()).await;
+        let from_url = load_m3u_playlist(app.handle(), app.state(), "Home".into(), url).await;
+        let from_file =
+            load_m3u_file(app.handle(), app.state(), "Local".into(), file.clone()).await;
         (from_url.map(|_| ()), from_file.map(|_| ()))
     };
     let refused = || Err(SAVE_REFUSED.to_string());
@@ -399,7 +446,7 @@ async fn loading_a_provider_logs_where_it_is_without_its_login() {
     let list_login = format!("list-{}", std::process::id());
 
     let link = format!("{list}/get.php?username=user&password={list_login}");
-    load_m3u_playlist(app.state(), "Home".into(), link)
+    load_m3u_playlist(app.handle(), app.state(), "Home".into(), link)
         .await
         .unwrap();
     let channels = load_panel(&app, &panel, &password).await.unwrap();
@@ -463,7 +510,7 @@ async fn refreshing_a_file_provider_reads_the_file_again() {
     let path = dir.path().join("list.m3u");
     std::fs::write(&path, playlist(None, &["Alpha"])).unwrap();
     let path_text = path.to_string_lossy().into_owned();
-    load_m3u_file(app.state(), "Local".into(), path_text)
+    load_m3u_file(app.handle(), app.state(), "Local".into(), path_text)
         .await
         .unwrap();
     let id = only_provider(&app).await.id;
@@ -472,7 +519,9 @@ async fn refreshing_a_file_provider_reads_the_file_again() {
     let logged = Logged::default();
     let _logging = logged.start();
 
-    refresh_provider(app.state(), id.clone()).await.unwrap();
+    refresh_provider(app.handle(), app.state(), id.clone())
+        .await
+        .unwrap();
 
     let refreshed = only_provider(&app).await;
     assert_eq!(refreshed.channel_count, 3);
@@ -494,12 +543,14 @@ async fn refreshing_a_url_provider_keeps_its_guide_address_unless_the_playlist_h
     let third = playlist(None, &["Alpha", "Beta", "Gamma"]);
     let (url, _requests) =
         test_server::serve_in_order(&[("200 OK", &first), ("200 OK", &second), ("200 OK", &third)]);
-    load_m3u_playlist(app.state(), "Home".into(), url)
+    load_m3u_playlist(app.handle(), app.state(), "Home".into(), url)
         .await
         .unwrap();
     let id = only_provider(&app).await.id;
 
-    refresh_provider(app.state(), id.clone()).await.unwrap();
+    refresh_provider(app.handle(), app.state(), id.clone())
+        .await
+        .unwrap();
     let saved = only_provider(&app).await;
     assert_eq!(
         saved.epg_url.as_deref(),
@@ -507,7 +558,9 @@ async fn refreshing_a_url_provider_keeps_its_guide_address_unless_the_playlist_h
     );
     assert_eq!(saved.channel_count, 2);
 
-    refresh_provider(app.state(), id).await.unwrap();
+    refresh_provider(app.handle(), app.state(), id)
+        .await
+        .unwrap();
     let saved = only_provider(&app).await;
     assert_eq!(
         saved.epg_url.as_deref(),
@@ -530,7 +583,7 @@ async fn refreshing_an_xtream_provider_restores_its_guide_address() {
         .unwrap();
     assert_eq!(only_provider(&app).await.epg_url, None);
 
-    refresh_provider(app.state(), saved.id.clone())
+    refresh_provider(app.handle(), app.state(), saved.id.clone())
         .await
         .unwrap();
 
@@ -554,13 +607,15 @@ async fn refreshing_an_xtream_provider_keeps_the_movies_its_panel_failed_to_list
         ..channel(&movie_id, "Heat", "http://example.test/movie/5.mkv")
     });
     cache(&app).save_channels(&id, &channels).unwrap();
-    toggle_favorite(app.state(), movie_id.clone())
+    toggle_favorite(app.handle(), app.state(), movie_id.clone())
         .await
         .unwrap();
     let logged = Logged::default();
     let _logging = logged.start();
 
-    refresh_provider(app.state(), id.clone()).await.unwrap();
+    refresh_provider(app.handle(), app.state(), id.clone())
+        .await
+        .unwrap();
 
     let log = logged.text();
     let kept = format!("provider={id} keeps its saved movie channels");
@@ -574,7 +629,7 @@ async fn refreshing_an_xtream_provider_keeps_the_movies_its_panel_failed_to_list
 async fn refreshing_a_missing_provider_is_an_error() {
     let app = TestApp::new();
     assert_eq!(
-        refresh_provider(app.state(), "gone".into()).await,
+        refresh_provider(app.handle(), app.state(), "gone".into()).await,
         Err("Provider not found: gone".into())
     );
 }
@@ -611,7 +666,7 @@ async fn a_failed_refresh_keeps_the_saved_channels() {
         );
         add_provider(&app, &source, &[kept]);
 
-        let err = refresh_provider(app.state(), source.id.clone())
+        let err = refresh_provider(app.handle(), app.state(), source.id.clone())
             .await
             .unwrap_err();
 
@@ -627,6 +682,7 @@ async fn updating_a_provider_changes_its_name_address_and_login() {
     add_provider(&app, &xtream_provider("xt", "http://example.test/old"), &[]);
 
     update_provider(
+        app.handle(),
         app.state(),
         "xt".into(),
         "Renamed".into(),
@@ -660,7 +716,9 @@ async fn removing_a_provider_removes_its_channels() {
         &[channel("two-ch-0", "Beta", "http://example.test/b")],
     );
 
-    remove_provider(app.state(), "one".into()).await.unwrap();
+    remove_provider(app.handle(), app.state(), "one".into())
+        .await
+        .unwrap();
 
     assert_eq!(only_provider(&app).await.id, "two");
     assert_eq!(channel_names(&app).await, ["Beta"]);
@@ -677,16 +735,16 @@ async fn a_favorite_toggles_on_and_off() {
     add_provider(&app, &list, &channels);
 
     assert_eq!(
-        toggle_favorite(app.state(), "p-ch-1".into()).await,
+        toggle_favorite(app.handle(), app.state(), "p-ch-1".into()).await,
         Ok(true)
     );
     assert_eq!(favorite_ids(&app).await, ["p-ch-1"]);
     assert_eq!(
-        toggle_favorite(app.state(), "p-ch-1".into()).await,
+        toggle_favorite(app.handle(), app.state(), "p-ch-1".into()).await,
         Ok(false)
     );
     assert!(favorite_ids(&app).await.is_empty());
-    assert!(toggle_favorite(app.state(), "missing".into())
+    assert!(toggle_favorite(app.handle(), app.state(), "missing".into())
         .await
         .is_err());
 }
@@ -818,14 +876,45 @@ async fn a_guide_without_programs_keeps_the_saved_one() {
         ..provider("p", ProviderType::M3u, "http://example.test/list.m3u")
     };
     add_provider(&app, &with_guide, &[]);
-    assert_eq!(refresh_epg(app.handle(), "p".into()).await, Ok(3));
+    assert_eq!(
+        refresh_epg(app.handle(), "p".into()).await,
+        Ok(EpgRefresh {
+            saved: 3,
+            runs_out: Some(GUIDE_RUNS_OUT),
+        })
+    );
 
-    assert_eq!(refresh_epg(app.handle(), "p".into()).await, Ok(0));
+    // The kept guide still runs out when it did.
+    assert_eq!(
+        refresh_epg(app.handle(), "p".into()).await,
+        Ok(EpgRefresh {
+            saved: 0,
+            runs_out: Some(GUIDE_RUNS_OUT),
+        })
+    );
 
     let kept = get_epg_for_live_channels(app.state(), NOON, NOON + 3 * HOUR, None)
         .await
         .unwrap();
     assert_eq!(kept.len(), 3);
+}
+
+#[tokio::test]
+async fn a_provider_without_a_guide_has_none_to_run_out() {
+    let app = TestApp::new();
+    let without_programs = Provider {
+        epg_url: Some(test_server::serve_once("200 OK", GUIDE_WITHOUT_PROGRAMS)),
+        ..provider("p", ProviderType::M3u, "http://example.test/list.m3u")
+    };
+    add_provider(&app, &without_programs, &[]);
+
+    assert_eq!(
+        refresh_epg(app.handle(), "p".into()).await,
+        Ok(EpgRefresh {
+            saved: 0,
+            runs_out: None,
+        })
+    );
 }
 
 #[tokio::test]
@@ -895,6 +984,7 @@ async fn playing_counts_plays_and_adds_up_the_time_watched() {
     let logo = Some("http://example.test/logo.png".to_string());
     for _ in 0..2 {
         record_play_start(
+            app.handle(),
             app.state(),
             "ch-1".into(),
             "News One".into(),
@@ -904,14 +994,14 @@ async fn playing_counts_plays_and_adds_up_the_time_watched() {
         .await
         .unwrap();
     }
-    record_play_end(app.state(), "ch-1".into(), 30)
+    record_play_end(app.handle(), app.state(), "ch-1".into(), 30)
         .await
         .unwrap();
-    record_play_end(app.state(), "ch-1".into(), 15)
+    record_play_end(app.handle(), app.state(), "ch-1".into(), 15)
         .await
         .unwrap();
     // A negative length, as from a clock that went backwards, adds nothing.
-    record_play_end(app.state(), "ch-1".into(), -10)
+    record_play_end(app.handle(), app.state(), "ch-1".into(), -10)
         .await
         .unwrap();
 
@@ -937,6 +1027,7 @@ async fn play_one_of_each(app: &TestApp) {
         ("ep-2", "Show S01E02", "series"),
     ] {
         record_play_start(
+            app.handle(),
             app.state(),
             id.into(),
             name.into(),
@@ -977,6 +1068,7 @@ async fn series_history_is_grouped_and_deleted_by_show() {
     let app = TestApp::new();
     play_one_of_each(&app).await;
     record_play_start(
+        app.handle(),
         app.state(),
         "other-1".into(),
         "Other S02E05".into(),
@@ -996,7 +1088,7 @@ async fn series_history_is_grouped_and_deleted_by_show() {
     assert_eq!(show_of("ep-1").as_deref(), Some("Show"));
     assert_eq!(show_of("other-1").as_deref(), Some("Other"));
 
-    delete_history_series(app.state(), "Show".into())
+    delete_history_series(app.handle(), app.state(), "Show".into())
         .await
         .unwrap();
 
@@ -1013,18 +1105,18 @@ async fn history_is_cleared_by_entry_by_type_or_all_at_once() {
         .unwrap();
     let position = || get_playback_position(app.state(), "movie:A Film".into());
 
-    delete_history_entry(app.state(), "live-1".into())
+    delete_history_entry(app.handle(), app.state(), "live-1".into())
         .await
         .unwrap();
     assert_eq!(history_ids(&app, None).await, ["ep-1", "ep-2", "movie-1"]);
 
-    clear_watch_history_of_type(app.state(), "series".into())
+    clear_watch_history_of_type(app.handle(), app.state(), "series".into())
         .await
         .unwrap();
     assert_eq!(history_ids(&app, None).await, ["movie-1"]);
     assert!(position().await.unwrap().is_some());
 
-    clear_watch_history(app.state()).await.unwrap();
+    clear_watch_history(app.handle(), app.state()).await.unwrap();
     assert!(history_ids(&app, None).await.is_empty());
     assert_eq!(position().await, Ok(None));
 }
@@ -1129,7 +1221,7 @@ async fn a_category_is_renamed_or_removed_in_all_its_groups() {
 async fn groups_are_pinned_in_order_and_unpinned() {
     let app = TestApp::new();
     let pin = |group: &str, order: i64| {
-        pin_group(app.state(), "p".into(), "live".into(), group.into(), order)
+        pin_group(app.handle(), app.state(), "p".into(), "live".into(), group.into(), order)
     };
     let pinned =
         |content_type: &str| get_pinned_groups(app.state(), "p".into(), content_type.into());
@@ -1138,7 +1230,7 @@ async fn groups_are_pinned_in_order_and_unpinned() {
     let names = |pins: Vec<PinnedGroup>| pins.into_iter().map(|g| g.group_name).collect::<Vec<_>>();
     assert_eq!(names(pinned("live").await.unwrap()), ["News", "Sport"]);
 
-    unpin_group(app.state(), "p".into(), "live".into(), "News".into())
+    unpin_group(app.handle(), app.state(), "p".into(), "live".into(), "News".into())
         .await
         .unwrap();
 
@@ -1224,7 +1316,7 @@ async fn a_playlist_whose_channels_cant_be_saved_leaves_no_provider() {
     let db = cache_on_disk(&app);
     refuse_saves(&db, "channels");
     let url = test_server::serve_once("200 OK", playlist(None, &["Alpha"]));
-    let err = load_m3u_playlist(app.state(), "Home".into(), url)
+    let err = load_m3u_playlist(app.handle(), app.state(), "Home".into(), url)
         .await
         .unwrap_err();
     assert_eq!(err, SAVE_REFUSED);

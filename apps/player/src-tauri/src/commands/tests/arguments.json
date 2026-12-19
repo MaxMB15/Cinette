@@ -3,6 +3,7 @@
 	"load_m3u_file": { "required": ["name", "path"] },
 	"load_xtream_provider": { "required": ["name", "url", "username", "password"] },
 	"get_providers": {},
+	"get_content_counts": { "required": ["providerId"] },
 	"get_converter_support": {},
 	"get_stream_formats": { "required": ["channel"] },
 	"warm_stream_formats": { "required": ["channel"] },
@@ -145,10 +146,12 @@
 	"remote_leave": { "required": ["link"] },
 	"remote_command": { "required": ["command", "link"] },
 	"remote_catalog": { "required": ["catalogQuery", "link"] },
-	"remote_send_providers": { "required": ["link", "providerIds"] },
+	"remote_key_services": {},
+	"remote_send_providers": { "required": ["link", "providerIds", "keyServices"] },
 	"remote_cancel_transfer": { "required": ["link"] },
 	"remote_ask_history": { "required": ["link", "direction", "what"], "optional": ["playing"] },
 	"remote_start_import": { "required": ["link", "transfer"] },
 	"remote_history_counts": { "required": ["what"] },
-	"remote_progress_saved": { "optional": ["playing"] }
+	"remote_progress_saved": { "optional": ["playing"] },
+	"remote_library": { "required": ["link", "call"] }
 }

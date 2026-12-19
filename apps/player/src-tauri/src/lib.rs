@@ -177,6 +177,8 @@ register_commands![
     remote_commands::remote_leave,
     remote_commands::remote_command,
     remote_commands::remote_catalog,
+    remote_commands::remote_library,
+    remote_commands::remote_key_services,
     remote_commands::remote_send_providers,
     remote_commands::remote_cancel_transfer,
     remote_commands::remote_ask_history,
@@ -187,6 +189,7 @@ register_commands![
     commands::load_m3u_file,
     commands::load_xtream_provider,
     commands::get_providers,
+    commands::get_content_counts,
     commands::remove_provider,
     commands::get_all_channels,
     commands::toggle_favorite,
@@ -401,6 +404,8 @@ pub fn run() {
 
             app.manage(AppState {
                 cache: Mutex::new(cache),
+                #[cfg(remote)]
+                shared: Default::default(),
             });
 
             let downloads_root = app_dir.join("downloads");
@@ -435,6 +440,15 @@ pub fn run() {
                 tauri_plugin_mpv::watch_background(move |background| {
                     let state = crate::remote::Lifecycle::from_background(background);
                     crate::remote::set_foreground(&handle, state)
+                });
+            }
+            // Tauri has no event for Android's onStop, which says the app left
+            // the screen, so the mpv plugin, which pauses then, passes it on.
+            #[cfg(target_os = "android")]
+            {
+                let handle = app.handle().clone();
+                tauri_plugin_mpv::watch_stop(move || {
+                    crate::remote::set_foreground(&handle, crate::remote::Lifecycle::Background)
                 });
             }
             #[cfg(all(remote, not(target_os = "android")))]
@@ -503,7 +517,7 @@ pub fn run() {
             if let tauri::RunEvent::WindowEvent { event, .. } = &event {
                 match event {
                     tauri::WindowEvent::Suspended => {
-                        crate::remote::set_foreground(app, crate::remote::Lifecycle::Background)
+                        crate::remote::set_foreground(app, crate::remote::Lifecycle::Covered)
                     }
                     tauri::WindowEvent::Resumed => {
                         crate::remote::set_foreground(app, crate::remote::Lifecycle::Foreground)

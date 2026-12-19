@@ -26,11 +26,11 @@ const provider: Provider = {
 	channelCount: 12,
 };
 
-const renderModal = (onRefreshNow = vi.fn()) => {
+const renderModal = (onRefreshNow = vi.fn(), overrides: Partial<Provider> = {}) => {
 	const onClose = vi.fn();
 	render(
 		<ProviderSettingsModal
-			provider={provider}
+			provider={{ ...provider, ...overrides }}
 			onClose={onClose}
 			onRefreshNow={onRefreshNow}
 			onUpdateProvider={vi.fn()}
@@ -46,10 +46,18 @@ describe("ProviderSettingsModal", () => {
 		cleanup();
 	});
 
-	it("is a dialog named by its title that takes focus", () => {
+	it("is a dialog that starts on its title, since a field would bring up a phone's keyboard", () => {
 		renderModal();
-		const dialog = screen.getByRole("dialog", { name: "Playlist Settings" });
-		expect(dialog.contains(document.activeElement)).toBe(true);
+		expect(screen.getByRole("dialog", { name: "Playlist Settings" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Playlist Settings" })).toHaveFocus();
+	});
+
+	it.each([
+		["xtream", "Xtream Codes"],
+		["m3u", "M3U playlist"],
+	] as const)("says what kind a provider of type %s is", (type, kind) => {
+		renderModal(undefined, { type });
+		expect(screen.getByText(kind)).toBeInTheDocument();
 	});
 
 	it("reads the saved settings once, not on every render", () => {
@@ -108,6 +116,32 @@ describe("ProviderSettingsModal", () => {
 		expect(await screen.findByText("No EPG URL detected")).toBeTruthy();
 	});
 
+	it("names only the server of the guide it found", async () => {
+		const found = "http://example.com/xmltv.php?username=USER&password=SECRET";
+		vi.mocked(detectEpgUrl).mockResolvedValue(found);
+		renderModal();
+		fireEvent.click(screen.getByRole("button", { name: "Auto-detect" }));
+		expect(await screen.findByText("Found the guide on example.com")).toBeInTheDocument();
+		expect(screen.getByLabelText("EPG URL")).toHaveValue(found);
+		expect(screen.getByRole("dialog")).not.toHaveTextContent(/USER|SECRET/);
+	});
+
+	it.each([
+		["Server URL", "Show server URL", {}],
+		["Playlist URL", "Show playlist URL", { type: "m3u" as const }],
+		["EPG URL", "Show EPG URL", { epgUrl: "http://example.com/epg.xml?token=SECRET" }],
+	])("hides the %s until its button is pressed", (label, show, overrides) => {
+		renderModal(undefined, overrides);
+		const input = screen.getByLabelText(label);
+		expect(input).toHaveAttribute("type", "password");
+
+		fireEvent.click(screen.getByRole("button", { name: show }));
+		expect(input).toHaveAttribute("type", "text");
+
+		fireEvent.change(input, { target: { value: "http://new.test" } });
+		expect(input).toHaveValue("http://new.test");
+	});
+
 	it("closes on Escape", () => {
 		const onClose = renderModal();
 		fireEvent.keyDown(document.activeElement!, { key: "Escape" });
@@ -129,8 +163,9 @@ describe("ProviderSettingsModal", () => {
 		fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Renamed" } });
 		fireEvent.click(screen.getByRole("button", { name: "Save" }));
 		expect(onUpdateProvider).toHaveBeenCalledOnce();
+		expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
 
-		const close = screen.getByRole("button", { name: "Close" }) as HTMLButtonElement;
+		const close = screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
 		expect(close.disabled).toBe(true);
 		fireEvent.click(close);
 		fireEvent.keyDown(document.body, { key: "Escape" });
@@ -156,24 +191,25 @@ describe("ProviderSettingsModal guide refresh", () => {
 	});
 
 	it("says nothing after a refresh that saved programs", async () => {
-		mockRefreshEpg.mockResolvedValue(120);
+		mockRefreshEpg.mockResolvedValue({ saved: 120, runsOut: 1_800_000_000 });
 		renderModal();
 		await refreshGuide();
 		expect(mockRefreshEpg).toHaveBeenCalledExactlyOnceWith("p1");
 		expect(screen.queryByText(/no programs/)).toBeNull();
-		// The poll then waits a full interval, and the channel list loads the guide again.
+		// The poll then waits from now, and the channel list loads the guide again.
 		expect(Number(localStorage.getItem("epg-last-refresh-p1"))).toBeGreaterThan(0);
+		expect(localStorage.getItem("epg-runs-out-p1")).toBe("1800000000000");
 	});
 
 	it("says when the guide came back empty, as a note rather than an error", async () => {
-		mockRefreshEpg.mockResolvedValueOnce(0);
+		mockRefreshEpg.mockResolvedValueOnce({ saved: 0, runsOut: null });
 		renderModal();
 		await refreshGuide();
 		const note = screen.getByText("The guide came back with no programs, so nothing changed.");
 		expect(note).toHaveClass("text-muted-foreground");
 		expect(note).not.toHaveClass("text-destructive");
 
-		mockRefreshEpg.mockResolvedValueOnce(120);
+		mockRefreshEpg.mockResolvedValueOnce({ saved: 120, runsOut: null });
 		await refreshGuide();
 		expect(screen.queryByText(/no programs/)).toBeNull();
 	});
@@ -185,7 +221,7 @@ describe("ProviderSettingsModal guide refresh", () => {
 		expect(screen.getByText("Failed to fetch EPG: timed out")).toBeInTheDocument();
 		expect(localStorage.getItem("epg-last-refresh-p1")).toBeNull();
 
-		mockRefreshEpg.mockResolvedValueOnce(120);
+		mockRefreshEpg.mockResolvedValueOnce({ saved: 120, runsOut: null });
 		await refreshGuide();
 		expect(screen.queryByText("Failed to fetch EPG: timed out")).toBeNull();
 	});

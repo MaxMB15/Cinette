@@ -77,15 +77,39 @@ export const distanceIn = (from: Box, to: Box, direction: Direction): number | n
  * a move up, and so on. Moving from it reaches the first thing inside.
  */
 export const entryEdge = (box: Box, direction: Direction): Box => {
+	// A browser's DOMRect keeps these on its prototype, so spreading one copies nothing.
+	const { left, top, right, bottom } = box;
 	switch (direction) {
 		case "down":
-			return { ...box, bottom: box.top };
+			return { left, top, right, bottom: top };
 		case "up":
-			return { ...box, top: box.bottom };
+			return { left, top: bottom, right, bottom };
 		case "right":
-			return { ...box, right: box.left };
+			return { left, top, right: left, bottom };
 		case "left":
-			return { ...box, left: box.right };
+			return { left: right, top, right, bottom };
+	}
+};
+
+/**
+ * The part of `box` that shows past `over`, which lies on top of it, in
+ * `direction`. It's all of `box` when it doesn't reach past `over`.
+ */
+export const partPast = (box: Box, over: Box, direction: Direction): Box => {
+	const { left, top, right, bottom } = box;
+	switch (direction) {
+		case "down":
+			if (bottom <= over.bottom) return box;
+			return { left, top: Math.max(top, over.bottom), right, bottom };
+		case "up":
+			if (top >= over.top) return box;
+			return { left, top, right, bottom: Math.min(bottom, over.top) };
+		case "right":
+			if (right <= over.right) return box;
+			return { left: Math.max(left, over.right), top, right, bottom };
+		case "left":
+			if (left >= over.left) return box;
+			return { left, top, right: Math.min(right, over.left), bottom };
 	}
 };
 

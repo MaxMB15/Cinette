@@ -18,16 +18,18 @@ use super::channel::Channel;
 use super::consent::CONSENT_TIMEOUT;
 use super::handshake::{ControllerHandshake, Next, Peer, VerificationCode};
 use super::identity::{DeviceId, DeviceKey};
+use super::library::{Incoming, LibraryCall, LibraryChange, Piece};
 use super::message::{
     self, CloseReason, Command, DecodeError, ErrorCode, Feature, Hello, Message, VersionedState,
 };
 use super::target::HANDSHAKE_TIMEOUT;
 use super::transfer::flow::{
-    Asked, ControllerEvent, ControllerFlow, ControllerOut, Direction, ProviderName,
-    ProviderSettings,
+    Asked, ControllerEvent, ControllerFlow, ControllerOut, Direction, KeyService, ProviderName,
+    ProviderSettings, ServiceKey,
 };
 use super::transfer::merge::Report;
 use super::transfer::{Counts, Export, What};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// How often a controller pings a quiet connection.
@@ -64,12 +66,33 @@ pub enum Event {
         items: Vec<CatalogItem>,
         next: Option<String>,
     },
+    /// The whole answer to a library call, still packed: see
+    /// [`super::library::unpack`]. A call that failed gets
+    /// [`Event::Reply`] instead.
+    Library { request: u64, packed: Vec<u8> },
+    /// A piece of an answer to a library call that comes in more than one
+    /// piece. `received` deflated bytes of it came, of `total` when the
+    /// target said. On the last piece they're the same, and
+    /// [`Event::Library`] follows.
+    ///
+    /// A piece of an answer this controller no longer waits for, such as
+    /// one it forgot, comes as one with nothing received and no total. It
+    /// only says the target is still busy with library calls.
+    LibraryPiece {
+        request: u64,
+        received: u64,
+        total: Option<u64>,
+    },
     /// An error not tied to a request.
     Error(ErrorCode),
     /// Something about the transfer this controller asked for.
     Transfer(ControllerEvent),
     /// The target's name changed. [`Controller::peer`] has it too.
     Renamed(String),
+    /// Whether Cinette is on the target's screen: see [`Message::AppOpen`].
+    AppOpen(bool),
+    /// The target's library changed: see [`Message::LibraryChanged`].
+    LibraryChanged(LibraryChange),
     /// The connection ended. Close the socket. [`CloseReason::Timeout`]
     /// means the controller gave up on the target itself.
     Closed(CloseReason),
@@ -124,6 +147,8 @@ pub struct Controller {
     latest: Option<(String, u64)>,
     /// The transfer asked for or running.
     flow: Option<ControllerFlow>,
+    /// The answers to library calls coming in, by request.
+    library: HashMap<u64, Incoming>,
     /// Every message read in a session, for tests to check what the
     /// target sent.
     #[cfg(test)]
@@ -151,6 +176,7 @@ impl Controller {
                 next_request: 0,
                 latest: None,
                 flow: None,
+                library: HashMap::new(),
                 #[cfg(test)]
                 heard: Vec::new(),
             },
@@ -302,6 +328,64 @@ impl Controller {
                         return closed(out, reason);
                     }
                     Some(Message::Renamed { name }) => take_rename(&mut peer, &name, &mut out),
+                    Some(Message::AppOpen { open }) => out.events.push(Event::AppOpen(open)),
+                    Some(Message::LibraryChanged { change }) => {
+                        out.events.push(Event::LibraryChanged(change))
+                    }
+                    Some(Message::LibraryData {
+                        re,
+                        seq,
+                        last,
+                        size,
+                        data,
+                    }) => {
+                        // Every piece is acknowledged, even of an answer
+                        // that broke, so the target's next answers go out.
+                        if let Ok(bytes) = channel.seal(&Message::LibraryAck { re, seq }) {
+                            out.send.push(bytes);
+                        }
+                        let piece = self
+                            .library
+                            .get_mut(&re)
+                            .map(|i| i.add(seq, last, size, &data));
+                        match piece {
+                            None => out.events.push(Event::LibraryPiece {
+                                request: re,
+                                received: 0,
+                                total: None,
+                            }),
+                            Some(Piece::More { received, size }) => {
+                                out.events.push(Event::LibraryPiece {
+                                    request: re,
+                                    received,
+                                    total: size,
+                                })
+                            }
+                            Some(Piece::Done(packed)) => {
+                                self.library.remove(&re);
+                                // An answer in one piece needs no progress.
+                                if seq > 0 {
+                                    let size = packed.len() as u64;
+                                    out.events.push(Event::LibraryPiece {
+                                        request: re,
+                                        received: size,
+                                        total: Some(size),
+                                    });
+                                }
+                                out.events.push(Event::Library {
+                                    request: re,
+                                    packed,
+                                });
+                            }
+                            Some(Piece::Broken) => {
+                                self.library.remove(&re);
+                                out.events.push(Event::Reply {
+                                    request: re,
+                                    result: Err(ErrorCode::Failed),
+                                });
+                            }
+                        }
+                    }
                     // A grant for a request this device stopped making,
                     // such as one cancelled on its way: the target is told,
                     // so it doesn't keep the grant.
@@ -312,7 +396,12 @@ impl Controller {
                             out.send.push(bytes);
                         }
                     }
-                    Some(other) => handle_common(other, &mut out),
+                    Some(other) => {
+                        if let Message::Error { re: Some(re), .. } = &other {
+                            self.library.remove(re);
+                        }
+                        handle_common(other, &mut out)
+                    }
                 }
                 self.stage = Stage::InSession {
                     channel,
@@ -409,6 +498,28 @@ impl Controller {
         self.request(|id| Message::Catalog { id, query })
     }
 
+    /// Calls on the target's library. The answer comes in
+    /// [`Event::Library`], or [`Event::Reply`] if it failed.
+    pub fn library(&mut self, call: LibraryCall) -> Result<(u64, Vec<u8>), AskError> {
+        let Stage::InSession { peer, .. } = &self.stage else {
+            return Err(AskError::NotConnected);
+        };
+        if !peer.features.contains(&Feature::Library) {
+            return Err(AskError::Unsupported);
+        }
+        let (id, bytes) = self
+            .request(|id| Message::Library { id, call })
+            .map_err(|_| AskError::NotConnected)?;
+        self.library.insert(id, Incoming::default());
+        Ok((id, bytes))
+    }
+
+    /// Stops waiting for the answer to a library call. Its pieces are still
+    /// acknowledged, and each comes as an empty [`Event::LibraryPiece`].
+    pub fn forget_library(&mut self, request: u64) {
+        self.library.remove(&request);
+    }
+
     /// Asks for a transfer of history. With [`Direction::Send`], `counts`
     /// are this device's own, for the target's dialog. The answer comes as
     /// [`Event::Transfer`].
@@ -420,7 +531,6 @@ impl Controller {
         now: Instant,
     ) -> Result<Vec<u8>, AskError> {
         self.ask(
-            Feature::History,
             Asked::History {
                 direction,
                 what,
@@ -430,21 +540,24 @@ impl Controller {
         )
     }
 
-    /// Asks to send the named providers. Once allowed,
-    /// [`ControllerEvent::ProvidersGranted`] asks for their settings.
+    /// Asks to send the named providers and the API keys of the named
+    /// services. Once allowed, [`ControllerEvent::ProvidersGranted`] asks for
+    /// them. A target that doesn't offer [`Feature::ApiKeys`] is never asked
+    /// to take keys.
     pub fn ask_providers(
         &mut self,
         providers: Vec<ProviderName>,
+        keys: Vec<KeyService>,
         now: Instant,
     ) -> Result<Vec<u8>, AskError> {
-        self.ask(Feature::Providers, Asked::Providers(providers), now)
+        self.ask(Asked::Providers { providers, keys }, now)
     }
 
-    fn ask(&mut self, feature: Feature, asked: Asked, now: Instant) -> Result<Vec<u8>, AskError> {
+    fn ask(&mut self, asked: Asked, now: Instant) -> Result<Vec<u8>, AskError> {
         let Stage::InSession { peer, .. } = &self.stage else {
             return Err(AskError::NotConnected);
         };
-        if !peer.features.contains(&feature) {
+        if !asked.needs().iter().all(|f| peer.features.contains(f)) {
             return Err(AskError::Unsupported);
         }
         if self.flow.is_some() {
@@ -494,14 +607,16 @@ impl Controller {
         self.transfer(|flow, out| flow.imported(transfer, result, out))
     }
 
-    /// Providers: their settings, after [`ControllerEvent::ProvidersGranted`].
+    /// Providers: their settings and the API keys, after
+    /// [`ControllerEvent::ProvidersGranted`].
     pub fn send_providers(
         &mut self,
         grant: &str,
         providers: Vec<ProviderSettings>,
+        keys: Vec<ServiceKey>,
         now: Instant,
     ) -> Output {
-        self.transfer(|flow, out| flow.send_providers(grant, providers, now, out))
+        self.transfer(|flow, out| flow.send_providers(grant, providers, keys, now, out))
     }
 
     /// Stops the transfer asked for or running, and nothing is written.

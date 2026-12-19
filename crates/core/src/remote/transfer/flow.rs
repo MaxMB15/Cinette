@@ -16,9 +16,10 @@
 //!   The target exports on Allow, and the grant carries the counts for the
 //!   controller's preview. The data only goes once the controller sends
 //!   `transferStart`.
-//! - **Providers:** the controller names the providers it wants to send.
-//!   After Allow, it sends their settings, logins included, and the target
-//!   saves them as its own.
+//! - **Providers:** the controller names the providers it wants to send,
+//!   and the services whose API keys it wants to send. After Allow, it
+//!   sends the providers' settings, logins included, and the keys, and the
+//!   target saves them as its own.
 //!
 //! A refused or failed transfer never ends the control session.
 
@@ -26,7 +27,7 @@ use super::chunks::{self, Assembler, Chunk};
 use super::merge::Report;
 use super::refs::Salt;
 use super::{Counts, Export, What};
-use crate::remote::message::{ErrorCode, Message, RequestKind};
+use crate::remote::message::{ErrorCode, Feature, Message, RequestKind};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fmt;
@@ -74,6 +75,9 @@ pub const MAX_PROVIDERS: usize = 32;
 pub const MAX_PROVIDER_NAME: usize = 128;
 /// The longest URL, username or password a sent provider can have, in bytes.
 pub const MAX_PROVIDER_FIELD: usize = 4096;
+/// The longest API key a device sends or saves, in bytes. The services'
+/// own are under 100.
+pub const MAX_API_KEY: usize = 512;
 
 /// Which way history goes, from the controller's side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,6 +184,92 @@ pub struct ProviderResult {
     pub saved_as: Option<String>,
 }
 
+/// A service whose API key one device can send to another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyService {
+    Omdb,
+    OpenSubtitles,
+    Gemini,
+    /// A service from a newer version of Cinette, which this one neither
+    /// shows nor saves.
+    #[serde(other)]
+    Unknown,
+}
+
+impl KeyService {
+    /// The services, in the order the dialogs list them.
+    pub const ALL: [KeyService; 3] = [
+        KeyService::Omdb,
+        KeyService::OpenSubtitles,
+        KeyService::Gemini,
+    ];
+}
+
+/// The API key of one service. It's cleared from memory when the value is
+/// dropped, and never printed.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceKey {
+    pub service: KeyService,
+    pub key: String,
+}
+
+impl ServiceKey {
+    /// Whether it can be a key: not blank, within [`MAX_API_KEY`], and only
+    /// characters that a web address or header can carry.
+    pub fn fits(&self) -> bool {
+        !self.key.is_empty()
+            && self.key.len() <= MAX_API_KEY
+            && self.key.bytes().all(|b| b.is_ascii_graphic())
+    }
+}
+
+impl fmt::Debug for ServiceKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ServiceKey")
+            .field("service", &self.service)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for ServiceKey {
+    // mutants: skip FnValue: clearing memory that's freed right after can't be seen from a test.
+    fn drop(&mut self) {
+        self.key.zeroize();
+    }
+}
+
+/// What became of one sent API key on the target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyOutcome {
+    Added,
+    /// The target had another key for the service.
+    Replaced,
+    /// The target had this key already.
+    Same,
+    /// It wasn't a key, or it couldn't be saved.
+    Failed,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyResult {
+    pub service: KeyService,
+    pub outcome: KeyOutcome,
+}
+
+/// What became of everything a controller sent.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Saved {
+    pub providers: Vec<ProviderResult>,
+    pub keys: Vec<KeyResult>,
+}
+
 /// What a controller asks for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Asked {
@@ -189,7 +279,12 @@ pub enum Asked {
         /// The controller's own counts, for the dialog. Only for "send".
         counts: Option<Counts>,
     },
-    Providers(Vec<ProviderName>),
+    /// At least one provider or key.
+    Providers {
+        providers: Vec<ProviderName>,
+        /// The services whose API keys will come.
+        keys: Vec<KeyService>,
+    },
 }
 
 /// Whether a provider name can go in a request: not blank, within
@@ -211,19 +306,34 @@ impl Asked {
     pub fn kind(&self) -> RequestKind {
         match self {
             Asked::History { .. } => RequestKind::History,
-            Asked::Providers(_) => RequestKind::Providers,
+            Asked::Providers { .. } => RequestKind::Providers,
+        }
+    }
+
+    /// What both devices must offer for it.
+    pub fn needs(&self) -> &'static [Feature] {
+        match self {
+            Asked::History { .. } => &[Feature::History],
+            Asked::Providers { keys, .. } if keys.is_empty() => &[Feature::Providers],
+            Asked::Providers { .. } => &[Feature::Providers, Feature::ApiKeys],
         }
     }
 
     /// The `request` message for it.
     pub fn request(&self, id: u64) -> Message {
-        let (direction, what, counts, providers) = match self {
+        let (direction, what, counts, providers, keys) = match self {
             Asked::History {
                 direction,
                 what,
                 counts,
-            } => (Some(*direction), Some(*what), *counts, None),
-            Asked::Providers(names) => (None, None, None, Some(names.clone())),
+            } => (Some(*direction), Some(*what), *counts, None, None),
+            Asked::Providers { providers, keys } => (
+                None,
+                None,
+                None,
+                Some(providers.clone()),
+                (!keys.is_empty()).then(|| keys.clone()),
+            ),
         };
         Message::Request {
             kind: self.kind(),
@@ -233,6 +343,7 @@ impl Asked {
             what,
             counts,
             providers,
+            keys,
         }
     }
 
@@ -246,6 +357,7 @@ impl Asked {
             what,
             counts,
             providers,
+            keys,
             ..
         } = message
         else {
@@ -271,12 +383,21 @@ impl Asked {
                 }
             }
             RequestKind::Providers => {
-                let names = providers.as_ref()?;
+                let providers = providers.clone().unwrap_or_default();
                 let fits = |p: &ProviderName| provider_name_ok(&p.name);
-                if names.is_empty() || names.len() > MAX_PROVIDERS || !names.iter().all(fits) {
+                if providers.len() > MAX_PROVIDERS || !providers.iter().all(fits) {
                     return None;
                 }
-                Asked::Providers(names.clone())
+                // Each service once, without those only a newer version knows.
+                let named = keys.as_deref().unwrap_or_default();
+                let keys = KeyService::ALL
+                    .into_iter()
+                    .filter(|s| named.contains(s))
+                    .collect::<Vec<_>>();
+                if providers.is_empty() && keys.is_empty() {
+                    return None;
+                }
+                Asked::Providers { providers, keys }
             }
             RequestKind::Control => return None,
         };
@@ -301,8 +422,8 @@ pub enum Progress {
     Saving,
     /// Written on the other device.
     Done(Box<Report>),
-    /// Providers saved on the target.
-    ProvidersDone(Vec<ProviderResult>),
+    /// Providers and API keys saved on the target.
+    ProvidersDone(Saved),
     /// It stopped before the end, and nothing was written.
     Failed(ErrorCode),
 }
@@ -325,11 +446,12 @@ pub enum Step {
         salt: Salt,
         export: Box<Export>,
     },
-    /// Save these providers as this device's own, and pass the results to
-    /// `providers_saved`.
+    /// Save these providers and API keys as this device's own, and pass the
+    /// results to `providers_saved`.
     SaveProviders {
         grant: String,
         providers: Vec<ProviderSettings>,
+        keys: Vec<ServiceKey>,
     },
     Progress {
         transfer: String,
@@ -562,11 +684,13 @@ pub enum TargetFlow {
     Sending(Box<Sender>),
     /// All sent, waiting for the controller's result.
     Finishing { transfer: String, deadline: Instant },
-    /// Waiting for the providers' settings.
+    /// Waiting for the providers' settings and the API keys.
     Providers {
         grant: String,
         names: Vec<ProviderName>,
+        services: Vec<KeyService>,
         received: Vec<ProviderSettings>,
+        received_keys: Vec<ServiceKey>,
         next_part: u32,
         deadline: Instant,
         /// The end of [`TRANSFER_LIMIT`].
@@ -626,7 +750,7 @@ impl TargetFlow {
                     deadline: now + GRANT_TIMEOUT,
                 })
             }
-            Asked::Providers(names) => {
+            Asked::Providers { providers, keys } => {
                 steps.push(send(Message::Granted {
                     re: id,
                     transfer: transfer.clone(),
@@ -635,8 +759,10 @@ impl TargetFlow {
                 }));
                 Some(TargetFlow::Providers {
                     grant: transfer,
-                    names,
+                    names: providers,
+                    services: keys,
                     received: Vec::new(),
+                    received_keys: Vec::new(),
                     next_part: 0,
                     deadline: now + GRANT_TIMEOUT,
                     until: now + TRANSFER_LIMIT,
@@ -728,23 +854,24 @@ impl TargetFlow {
         }
     }
 
-    /// The providers were saved.
+    /// The providers and API keys were saved.
     pub fn providers_saved(
         self,
         grant: &str,
-        results: Vec<ProviderResult>,
+        saved: Saved,
         steps: &mut Vec<Step>,
     ) -> Option<TargetFlow> {
         match self {
             TargetFlow::Saving { grant: g, .. } if g == grant => {
                 steps.push(send(Message::ProvidersAdded {
                     grant: g.clone(),
-                    results: results.clone(),
+                    results: saved.providers.clone(),
+                    keys: saved.keys.clone(),
                 }));
                 steps.push(progress(
                     &g,
                     RequestKind::Providers,
-                    Progress::ProvidersDone(results),
+                    Progress::ProvidersDone(saved),
                 ));
                 None
             }
@@ -874,7 +1001,9 @@ impl TargetFlow {
                 TargetFlow::Providers {
                     grant,
                     names,
+                    services,
                     mut received,
+                    mut received_keys,
                     next_part,
                     until,
                     ..
@@ -883,12 +1012,13 @@ impl TargetFlow {
                     part,
                     last,
                     providers,
+                    keys,
                     ..
                 },
             ) => {
-                // Every part carries at least one provider, so there are
-                // never more parts than providers named.
-                let mut fine = part == next_part && !providers.is_empty();
+                // Every part carries at least one provider or key, so there
+                // are never more parts than were named.
+                let mut fine = part == next_part && !(providers.is_empty() && keys.is_empty());
                 for p in providers {
                     fine = fine
                         && p.fits()
@@ -896,6 +1026,18 @@ impl TargetFlow {
                         && !received.iter().any(|r| r.named() == p.named());
                     if fine {
                         received.push(p);
+                    }
+                }
+                for k in keys {
+                    // The key of a service only a newer version knows.
+                    if k.service == KeyService::Unknown {
+                        continue;
+                    }
+                    fine = fine
+                        && services.contains(&k.service)
+                        && !received_keys.iter().any(|r| r.service == k.service);
+                    if fine {
+                        received_keys.push(k);
                     }
                 }
                 if !fine {
@@ -907,13 +1049,16 @@ impl TargetFlow {
                     steps.push(Step::SaveProviders {
                         grant: grant.clone(),
                         providers: received,
+                        keys: received_keys,
                     });
                     return Ok(Some(TargetFlow::Saving { grant, deadline }));
                 }
                 Ok(Some(TargetFlow::Providers {
                     grant,
                     names,
+                    services,
                     received,
+                    received_keys,
                     next_part: next_part + 1,
                     deadline: now + STEP_TIMEOUT,
                     until,
@@ -1060,6 +1205,7 @@ pub enum ControllerFlow {
     ProvidersGranted {
         grant: String,
         names: Vec<ProviderName>,
+        services: Vec<KeyService>,
         deadline: Instant,
     },
     /// Providers: sent, waiting for the target's results.
@@ -1088,7 +1234,8 @@ pub enum ControllerEvent {
         salt: Salt,
         export: Box<Export>,
     },
-    /// Providers were allowed. Pass their settings to `send_providers`.
+    /// Providers or API keys were allowed. Pass the providers' settings and
+    /// the keys to `send_providers`.
     ProvidersGranted { grant: String },
     /// The target refused, or the request couldn't be made.
     Refused(ErrorCode),
@@ -1252,13 +1399,14 @@ impl ControllerFlow {
                             deadline: now + GRANT_TIMEOUT,
                         }))
                     }
-                    (Asked::Providers(names), _) => {
+                    (Asked::Providers { providers, keys }, _) => {
                         out.events.push(ControllerEvent::ProvidersGranted {
                             grant: transfer.clone(),
                         });
                         Ok(Some(ControllerFlow::ProvidersGranted {
                             grant: transfer,
-                            names,
+                            names: providers,
+                            services: keys,
                             deadline: now + GRANT_TIMEOUT,
                         }))
                     }
@@ -1367,8 +1515,20 @@ impl ControllerFlow {
                     }
                 }
             }
-            (ControllerFlow::ProvidersSent { .. }, Message::ProvidersAdded { results, .. }) => {
-                out.progress(&id, Progress::ProvidersDone(results));
+            (
+                ControllerFlow::ProvidersSent { .. },
+                Message::ProvidersAdded {
+                    results, mut keys, ..
+                },
+            ) => {
+                keys.retain(|k| k.service != KeyService::Unknown);
+                out.progress(
+                    &id,
+                    Progress::ProvidersDone(Saved {
+                        providers: results,
+                        keys,
+                    }),
+                );
                 None
             }
             _ => {
@@ -1467,28 +1627,34 @@ impl ControllerFlow {
         }
     }
 
-    /// Providers: their settings, in as many messages as the frame needs.
+    /// Providers: their settings, in as many messages as the frame needs,
+    /// and the API keys with the last one.
     pub fn send_providers(
         self,
         grant: &str,
         providers: Vec<ProviderSettings>,
+        keys: Vec<ServiceKey>,
         now: Instant,
         out: &mut ControllerOut,
     ) -> Option<ControllerFlow> {
         match self {
             ControllerFlow::ProvidersGranted {
-                grant: g, names, ..
+                grant: g,
+                names,
+                services,
+                ..
             } if g == grant => {
-                // Only the providers the target allowed, each once, so a
-                // login no one picked never goes out.
-                let mut picked: Vec<ProviderSettings> = Vec::new();
-                for p in providers {
-                    if names.contains(&p.named()) && !picked.iter().any(|q| q.named() == p.named())
-                    {
-                        picked.push(p);
+                let picked = only_allowed(providers, &names, ProviderSettings::named);
+                let mut keys = only_allowed(keys, &services, |k| k.service);
+                for key in &mut keys {
+                    // One that can't be a key goes out blank, which the
+                    // target answers with "failed", so it never makes the
+                    // message too large and the rest still go.
+                    if !key.fits() {
+                        key.key.zeroize();
                     }
                 }
-                if picked.is_empty() {
+                if picked.is_empty() && keys.is_empty() {
                     out.fail(&g, ErrorCode::Invalid, true);
                     return None;
                 }
@@ -1496,11 +1662,17 @@ impl ControllerFlow {
                 let parts = provider_parts(picked);
                 let count = parts.len();
                 for (part, providers) in parts.into_iter().enumerate() {
+                    let last = part + 1 == count;
                     out.send.push(Message::ProvidersSend {
                         grant: g.clone(),
                         part: part as u32,
-                        last: part + 1 == count,
+                        last,
                         providers,
+                        keys: if last {
+                            std::mem::take(&mut keys)
+                        } else {
+                            Vec::new()
+                        },
                     });
                 }
                 out.progress(&g, Progress::Saving);
@@ -1584,7 +1756,20 @@ impl ControllerFlow {
     }
 }
 
-/// Splits providers into messages that fit a frame.
+/// What of `sent` the target allowed by `name`, each once, so a login or key
+/// no one picked never goes out.
+fn only_allowed<T, N: PartialEq>(sent: Vec<T>, allowed: &[N], name: fn(&T) -> N) -> Vec<T> {
+    let mut picked: Vec<T> = Vec::new();
+    for s in sent {
+        if allowed.contains(&name(&s)) && !picked.iter().any(|p| name(p) == name(&s)) {
+            picked.push(s);
+        }
+    }
+    picked
+}
+
+/// Splits providers into messages that fit a frame. The room a frame has
+/// above [`chunks::CHUNK_BYTES`] is enough for the API keys.
 fn provider_parts(providers: Vec<ProviderSettings>) -> Vec<Vec<ProviderSettings>> {
     let mut parts: Vec<Vec<ProviderSettings>> = vec![Vec::new()];
     let mut used = 0;

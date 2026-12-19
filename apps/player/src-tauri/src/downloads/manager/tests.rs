@@ -6,8 +6,9 @@
 
 use super::*;
 use crate::downloads::test_support::{
-    add_channel, add_download, download, ffmpeg_writes_into, finished, missing_url, movie,
-    process_runs, record, stalls, video_url, wait_until, DownloadEvent, Events, VIDEO_BYTES,
+    add_channel, add_download, download, dropping_url, empty_url, ffmpeg_writes_into, finished,
+    missing_url, movie, no_segments_url, process_runs, record, stalls, video_url, wait_until,
+    DownloadEvent, Events, Rest, VIDEO_BYTES,
 };
 use crate::test_support::{poison, TestApp};
 use mvp_core::models::channel::Channel;
@@ -522,6 +523,54 @@ fn a_download_the_server_refuses_fails_with_ffmpegs_reason() {
     assert!(!app.downloads_dir().join("movies/Dune (2021).mkv").exists());
     assert_eq!(download(&app, &id), Some(failed));
     assert!(!is_running(&app, &id));
+}
+
+#[test]
+fn a_download_missing_part_of_the_video_fails_though_ffmpeg_exits_fine() {
+    for (url, reason) in [
+        (dropping_url(Rest::Refuses), "HTTP error 403 Forbidden"),
+        (dropping_url(Rest::CantResume), "Error during demuxing"),
+        (empty_url("dune"), "Output file is empty"),
+    ] {
+        let app = TestApp::new();
+        let events = Events::watch(&app);
+        let id = enqueue(&app, "c1", "Dune (2021)", &url);
+        pump(&app.handle()).unwrap();
+
+        let failed = events.wait_for(&id, DownloadStatus::Failed);
+        let error = failed.error.clone().unwrap();
+        let (plain, detail) = error.split_once('\n').unwrap();
+        assert_eq!(plain, "Part of the video couldn't be downloaded.");
+        assert!(detail.contains(reason), "{detail}");
+        assert!(failed.finished_at.is_some());
+        assert!(!Path::new(&failed.dest_path).exists());
+        assert!(!app.downloads_dir().join("movies/Dune (2021).mkv").exists());
+        assert!(!is_running(&app, &id));
+    }
+}
+
+#[test]
+fn a_download_ffmpeg_cannot_open_keeps_ffmpegs_reason() {
+    let app = TestApp::new();
+    let events = Events::watch(&app);
+    let id = enqueue(&app, "c1", "Dune (2021)", &no_segments_url());
+    pump(&app.handle()).unwrap();
+
+    let error = events.wait_for(&id, DownloadStatus::Failed).error.unwrap();
+    assert!(error.starts_with("Error opening input files"), "{error}");
+}
+
+#[test]
+fn a_download_whose_connection_drops_and_comes_back_is_whole() {
+    let app = TestApp::new();
+    let events = Events::watch(&app);
+    let id = enqueue(&app, "c1", "Dune (2021)", &dropping_url(Rest::Sends));
+    pump(&app.handle()).unwrap();
+
+    let done = events.wait_for(&id, DownloadStatus::Completed);
+    assert_eq!(done.error, None);
+    let size = std::fs::metadata(&done.dest_path).unwrap().len() as i64;
+    assert!(size >= VIDEO_BYTES, "{size}");
 }
 
 #[test]

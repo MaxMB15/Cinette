@@ -8,6 +8,7 @@ import {
 	loadProviderSettings,
 	saveProviderSettings,
 	getEpgLastRefresh,
+	getEpgRunsOut,
 	setEpgLastRefresh,
 	subscribeToGuide,
 } from "./useChannels";
@@ -129,7 +130,7 @@ describe("saveProviderSettings", () => {
 	});
 });
 
-describe("getEpgLastRefresh / setEpgLastRefresh", () => {
+describe("getEpgLastRefresh / getEpgRunsOut / setEpgLastRefresh", () => {
 	beforeEach(() => localStorage.clear());
 
 	it("returns 0 when no timestamp is stored", () => {
@@ -140,7 +141,7 @@ describe("getEpgLastRefresh / setEpgLastRefresh", () => {
 
 	it("stores and retrieves a timestamp", () => {
 		const before = Date.now();
-		setEpgLastRefresh("p1");
+		setEpgLastRefresh("p1", null);
 		const after = Date.now();
 		const stored = getEpgLastRefresh("p1");
 		expect(stored).toBeGreaterThanOrEqual(before);
@@ -148,9 +149,30 @@ describe("getEpgLastRefresh / setEpgLastRefresh", () => {
 	});
 
 	it("uses separate keys per provider", () => {
-		setEpgLastRefresh("a");
+		setEpgLastRefresh("a", 5000);
 		expect(getEpgLastRefresh("a")).toBeGreaterThan(0);
 		expect(getEpgLastRefresh("b")).toBe(0);
+		expect(getEpgRunsOut("a")).toBe(5000);
+		expect(getEpgRunsOut("b")).toBeNull();
+	});
+
+	it("is null when nothing says when the guide runs out", () => {
+		expect(getEpgRunsOut("never-refreshed")).toBeNull();
+		localStorage.setItem("epg-runs-out-said-nothing", "");
+		expect(getEpgRunsOut("said-nothing")).toBeNull();
+	});
+
+	it("reads when the guide runs out from an earlier session", () => {
+		localStorage.setItem("epg-runs-out-earlier", "7000");
+		expect(getEpgRunsOut("earlier")).toBe(7000);
+	});
+
+	it("stores when the guide runs out, and that nothing says", () => {
+		setEpgLastRefresh("runs-out", 5000);
+		expect(localStorage.getItem("epg-runs-out-runs-out")).toBe("5000");
+		setEpgLastRefresh("runs-out", null);
+		expect(localStorage.getItem("epg-runs-out-runs-out")).toBe("");
+		expect(getEpgRunsOut("runs-out")).toBeNull();
 	});
 
 	it("keeps the time for the session when storage is blocked", () => {
@@ -162,9 +184,11 @@ describe("getEpgLastRefresh / setEpgLastRefresh", () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		try {
 			expect(getEpgLastRefresh("blocked")).toBe(0);
+			expect(getEpgRunsOut("blocked")).toBeNull();
 			const before = Date.now();
-			setEpgLastRefresh("blocked");
+			setEpgLastRefresh("blocked", 9000);
 			expect(getEpgLastRefresh("blocked")).toBeGreaterThanOrEqual(before);
+			expect(getEpgRunsOut("blocked")).toBe(9000);
 		} finally {
 			getItem.mockRestore();
 			setItem.mockRestore();
@@ -185,7 +209,7 @@ vi.mock("@/lib/tauri", () => ({
 	removeProvider: vi.fn(async () => {}),
 	getAllChannels: vi.fn(async () => []),
 	refreshProvider: vi.fn(async () => {}),
-	refreshEpg: vi.fn(async () => 120),
+	refreshEpg: vi.fn(async () => ({ saved: 120, runsOut: null })),
 	updateProvider: vi.fn(async () => {}),
 	toggleFavorite: vi.fn(async () => true),
 }));
@@ -197,8 +221,9 @@ import {
 	loadM3uPlaylist,
 	refreshProvider as refreshProviderApi,
 	refreshEpg as refreshEpgApi,
+	type EpgRefresh,
 } from "@/lib/tauri";
-import { useChannelsProvider } from "./useChannels";
+import { refreshProviderGuide, useChannelsProvider } from "./useChannels";
 
 const mockGetProviders = vi.mocked(getProviders);
 const mockGetAllChannels = vi.mocked(getAllChannels);
@@ -274,6 +299,7 @@ describe("useChannelsProvider", () => {
 		await waitFor(() => expect(result.current.initialized).toBe(true));
 
 		expect(result.current.error).toContain("network");
+		expect(result.current.loadFailed).toBe(true);
 	});
 
 	it("loadM3u sets loading state and refreshes after", async () => {
@@ -310,6 +336,8 @@ describe("useChannelsProvider", () => {
 
 		expect((caught as Error | null)?.message).toBe("bad playlist");
 		expect(result.current.error).toContain("bad playlist");
+		// The lists are fine. Only the add failed.
+		expect(result.current.loadFailed).toBe(false);
 		expect(result.current.loading).toBe(false);
 	});
 
@@ -374,7 +402,7 @@ describe("useChannelsProvider", () => {
 			await act(() => vi.advanceTimersByTimeAsync(60_000));
 			expect(mockRefreshEpg).toHaveBeenCalledTimes(2);
 		} finally {
-			mockRefreshEpg.mockResolvedValue(120);
+			mockRefreshEpg.mockResolvedValue({ saved: 120, runsOut: null });
 			vi.useRealTimers();
 		}
 	});
@@ -454,6 +482,7 @@ describe("useChannelsProvider provider changes", () => {
 		);
 		await waitFor(() => expect(result.current.initialized).toBe(true));
 		expect(result.current.error).toBe("Error: database locked");
+		expect(result.current.loadFailed).toBe(true);
 
 		const again = deferred<never[]>();
 		mockGetAllChannels.mockReturnValueOnce(again.promise);
@@ -762,7 +791,7 @@ describe("useChannelsProvider guide refreshes", () => {
 	});
 
 	it("fetches a new playlist's guide as soon as it's added, and only once", async () => {
-		const guide = deferred<number>();
+		const guide = deferred<EpgRefresh>();
 		mockRefreshEpg.mockReturnValue(guide.promise);
 		const { result } = await mountWithFakeTimers();
 		mockGetProviders.mockResolvedValue([withGuide("added-guide")]);
@@ -776,7 +805,7 @@ describe("useChannelsProvider guide refreshes", () => {
 
 		const version = result.current.guideVersion;
 		await act(() => {
-			guide.resolve(120);
+			guide.resolve({ saved: 120, runsOut: null });
 			return vi.advanceTimersByTimeAsync(0);
 		});
 		expect(result.current.guideVersion).toBe(version + 1);
@@ -787,7 +816,7 @@ describe("useChannelsProvider guide refreshes", () => {
 	});
 
 	it("leaves the guides of the providers it already had to the poll", async () => {
-		mockRefreshEpg.mockResolvedValue(120);
+		mockRefreshEpg.mockResolvedValue({ saved: 120, runsOut: null });
 		mockGetProviders.mockResolvedValue([withGuide("had-guide")]);
 		const { result } = await mountWithFakeTimers();
 		mockGetProviders.mockResolvedValue([withGuide("had-guide"), withGuide("xtream-guide")]);
@@ -840,9 +869,9 @@ describe("useChannelsProvider guide refreshes", () => {
 		const listener = vi.fn();
 		const unsubscribe = subscribeToGuide(listener);
 
-		setEpgLastRefresh("listened-guide");
+		setEpgLastRefresh("listened-guide", null);
 		unsubscribe();
-		setEpgLastRefresh("listened-guide");
+		setEpgLastRefresh("listened-guide", null);
 
 		expect(listener).toHaveBeenCalledOnce();
 	});
@@ -851,10 +880,47 @@ describe("useChannelsProvider guide refreshes", () => {
 		const { result } = await mountProvider();
 		const version = result.current.guideVersion;
 
-		// The splash screen and the settings dialog record their refreshes this way.
-		act(() => setEpgLastRefresh("splash-guide"));
+		// The splash screen and the settings dialog refresh guides this way.
+		await act(() => refreshProviderGuide("splash-guide"));
 
 		expect(result.current.guideVersion).toBe(version + 1);
+	});
+
+	it("records when a refreshed guide runs out, in milliseconds", async () => {
+		mockRefreshEpg.mockResolvedValue({ saved: 120, runsOut: 1_800_000_000 });
+
+		await expect(refreshProviderGuide("timed-guide")).resolves.toBe(120);
+
+		expect(mockRefreshEpg).toHaveBeenCalledExactlyOnceWith("timed-guide");
+		expect(getEpgLastRefresh("timed-guide")).toBeGreaterThan(0);
+		expect(getEpgRunsOut("timed-guide")).toBe(1_800_000_000_000);
+	});
+
+	it("records that nothing says when a guide without programs runs out", async () => {
+		setEpgLastRefresh("emptied-guide", 5000);
+		mockRefreshEpg.mockResolvedValue({ saved: 0, runsOut: null });
+
+		await expect(refreshProviderGuide("emptied-guide")).resolves.toBe(0);
+
+		expect(getEpgRunsOut("emptied-guide")).toBeNull();
+	});
+
+	it("downloads a guide again on the poll an hour before it runs out", async () => {
+		const hour = 60 * 60_000;
+		for (const [id, runsOut] of [
+			["running-out", Date.now() + hour / 2],
+			["lasting", Date.now() + 5 * hour],
+		] as const) {
+			localStorage.setItem(`epg-last-refresh-${id}`, String(Date.now() - 4 * hour));
+			localStorage.setItem(`epg-runs-out-${id}`, String(runsOut));
+		}
+		mockRefreshEpg.mockResolvedValue({ saved: 120, runsOut: null });
+		mockGetProviders.mockResolvedValue([withGuide("running-out"), withGuide("lasting")]);
+		await mountWithFakeTimers();
+
+		await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+		expect(mockRefreshEpg).toHaveBeenCalledExactlyOnceWith("running-out");
 	});
 });
 

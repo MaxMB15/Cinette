@@ -3,7 +3,7 @@
 
 //! The engine against a real, headless mpv playing generated local files.
 
-use super::{MediaInfo, MpvEngine, PlayerState};
+use super::{ListedTrack, MediaInfo, MpvEngine, PlayerState};
 use crate::test_support::{
     after_seconds, headless, wait_for, wait_for_position, wait_until, wav, y4m, Hook, MediaDir,
     Reply, Server, POSITION_SLACK,
@@ -137,6 +137,9 @@ fn every_command_needs_a_player() {
     assert_eq!(engine.sub_remove(-1), missing);
     assert_eq!(engine.restore_subtitles("/subs/en.srt", true, 0.0), missing);
     assert_eq!(engine.set_sub_delay(0.5), missing);
+    assert_eq!(engine.select_subtitle(Some(1)), missing);
+    assert_eq!(engine.select_audio(1), missing);
+    assert_eq!(engine.set_speed(1.5), missing);
     assert_eq!(
         engine.loadfile("http://example.test/live.ts", None),
         missing
@@ -153,6 +156,8 @@ fn every_command_needs_a_player() {
     assert_eq!(state.volume, 100.0);
     assert!(!state.is_playing && !state.is_paused);
     assert!(!state.playback_started && !state.open_failed);
+    assert!(state.tracks.is_empty());
+    assert_eq!(state.buffered, None);
     // Nothing has played, so the audio check waits for a later poll.
     assert_eq!(state.position, 0.0);
     assert!(!engine.audio_logged_playing);
@@ -229,6 +234,29 @@ fn seeks_to_a_position_and_by_an_offset() {
     wait_for_position(6.0, || engine.get_state().position);
     engine.seek_relative(-2.5).unwrap();
     wait_for_position(3.5, || engine.get_state().position);
+}
+
+#[test]
+fn goes_back_after_reading_the_end_of_a_stream() {
+    // FFmpeg 8.1 to 8.1.3 asks for the next part on the connection that just
+    // reached the end. When the server closed it without saying so, the seek
+    // fails and mpv goes to the end. An MKV with its index at the end gets
+    // there on its first seek.
+    let replies = (0..8).map(|_| Reply::WholeUnannounced).collect();
+    let server = Server::start(wav(600), replies);
+    let mut engine = engine(&[]);
+    start(&mut engine, &server.url(), Some(590.0));
+    wait_until("the end of the stream to be read", || {
+        mpv(&engine)
+            .get_property::<bool>("demuxer-cache-idle")
+            .unwrap_or(false)
+    });
+
+    engine.seek(10.0).unwrap();
+    // mpv reports 10 seconds before the seek is done, even when it fails.
+    wait_until("playback to go on from 10 seconds", || {
+        (10.5..20.0).contains(&engine.get_state().position)
+    });
 }
 
 #[test]
@@ -680,6 +708,71 @@ fn removes_a_subtitle_track_by_id_while_another_is_selected() {
 }
 
 #[test]
+fn reports_the_tracks_and_switches_to_the_one_picked() {
+    let media = MediaDir::new();
+    let path = media.file("tone.wav", &wav(10));
+    let dub = media.file("dub.wav", &wav(10));
+    let subtitles = media.file("en.srt", SRT.as_bytes());
+    let mut engine = engine(&[("pause", "yes")]);
+    start(&mut engine, &path, None);
+    // Tracks with a name and a language, as a stream has them.
+    mpv(&engine)
+        .command("audio-add", &[&dub, "auto", "Dub", "fr"])
+        .unwrap();
+    mpv(&engine)
+        .command("sub-add", &[&format!("memory://{SRT}"), "auto", "English", "en"])
+        .unwrap();
+    engine.sub_add(&subtitles, false).unwrap();
+    let selected = |engine: &mut MpvEngine, kind: &str| -> Vec<i64> {
+        let tracks = engine.get_state().tracks;
+        tracks
+            .iter()
+            .filter(|t| t.kind == kind && t.selected)
+            .map(|t| t.id)
+            .collect()
+    };
+
+    let tracks = engine.get_state().tracks;
+    assert_eq!(tracks.len(), 4, "{tracks:?}");
+    assert_eq!(
+        tracks[1],
+        ListedTrack {
+            id: 2,
+            kind: "audio".into(),
+            title: Some("Dub".into()),
+            lang: Some("fr".into()),
+            codec: Some("pcm_s16le".into()),
+            default: false,
+            selected: false,
+            external: true,
+            channels: Some(1),
+        }
+    );
+    assert_eq!(tracks[2].title.as_deref(), Some("English"));
+    assert_eq!(selected(&mut engine, "audio"), [1]);
+    assert_eq!(selected(&mut engine, "sub"), [2]);
+
+    engine.select_audio(2).unwrap();
+    assert_eq!(selected(&mut engine, "audio"), [2]);
+
+    // The file the frontend added goes, and mpv draws the track picked.
+    engine.select_subtitle(Some(1)).unwrap();
+    assert_eq!(selected_sub(&engine), "1");
+    assert!(sub_visible(&engine));
+    assert_eq!(track_count(&engine), 3);
+
+    // Picking the track in use keeps it.
+    engine.select_subtitle(Some(1)).unwrap();
+    assert_eq!(track_count(&engine), 3);
+
+    // None shows no subtitles. A reload adds no file.
+    engine.select_subtitle(None).unwrap();
+    assert_eq!(selected_sub(&engine), "no");
+    reload(&engine, &dub);
+    assert_eq!(track_count(&engine), 1);
+}
+
+#[test]
 fn stop_forgets_the_stream_and_the_player() {
     let media = MediaDir::new();
     let path = media.file("tone.wav", &wav(10));
@@ -834,6 +927,29 @@ fn reports_what_the_item_is_made_of() {
     assert_eq!(info.audio_codec, None);
     assert!(!info.interlaced);
     assert!(!info.hdr);
+}
+
+#[test]
+fn sets_the_speed() {
+    let media = MediaDir::new();
+    let path = media.file("tone.wav", &wav(10));
+    let mut engine = engine(&[("pause", "yes")]);
+    start(&mut engine, &path, None);
+    engine.set_speed(1.5).unwrap();
+    assert_eq!(mpv(&engine).get_property::<f64>("speed").unwrap(), 1.5);
+}
+
+#[test]
+fn reports_what_the_cache_holds() {
+    let media = MediaDir::new();
+    let path = media.file("tone.wav", &wav(10));
+    // mpv caches network streams. A local file needs it asked for.
+    let mut engine = engine(&[("pause", "yes"), ("cache", "yes")]);
+    start(&mut engine, &path, None);
+    let [start, end] = wait_for("the whole file in the cache", || {
+        engine.get_state().buffered.filter(|[_, end]| *end > 9.0)
+    });
+    assert!(start <= 0.0 && end <= 10.0 + POSITION_SLACK, "{start} to {end}");
 }
 
 #[test]

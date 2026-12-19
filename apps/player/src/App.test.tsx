@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { check } from "@tauri-apps/plugin-updater";
 import { listen } from "@tauri-apps/api/event";
@@ -11,6 +11,7 @@ import type { UpdateState } from "@/hooks/useUpdateChecker";
 import type { Provider } from "@/lib/types";
 import { resetFakeWindow } from "@/test/fake-window";
 import { fakeUpdate, makeProvider } from "@/test/app-fixtures";
+import { makeChannel } from "@/test/channel-fixtures";
 import App from "./App";
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -35,11 +36,14 @@ vi.mock("./components/settings/Settings", () => ({
 	),
 }));
 
+vi.mock("./components/tv/TvSettings", () => ({ TvSettings: () => <p>TV settings page</p> }));
+
 // The connect dialog has its own tests. Here it only shows that it's mounted.
 vi.mock("./components/remote/RemoteControls", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./components/remote/RemoteControls")>()),
 	ConnectStatusDialog: () => <p>Connect dialog</p>,
 }));
+vi.mock("./components/remote/HandOff", () => ({ HandOff: () => <p>Hand-off</p> }));
 
 let providers: Provider[] = [];
 
@@ -141,6 +145,7 @@ describe("App", () => {
 			expect(listen).toHaveBeenCalledWith("remote://controller", expect.any(Function))
 		);
 		expect(screen.getByText("Connect dialog")).toBeInTheDocument();
+		expect(screen.getByText("Hand-off")).toBeInTheDocument();
 	});
 
 	it("listens for both on an Android phone or tablet, which can be either side", async () => {
@@ -150,6 +155,7 @@ describe("App", () => {
 			expect(listen).toHaveBeenCalledWith("remote://consent", expect.any(Function))
 		);
 		expect(screen.getByText("Connect dialog")).toBeInTheDocument();
+		expect(screen.getByText("Hand-off")).toBeInTheDocument();
 	});
 
 	it("asks for consent on a TV, which is only controlled, but makes no links", async () => {
@@ -161,6 +167,7 @@ describe("App", () => {
 		);
 		expect(listen).not.toHaveBeenCalledWith("remote://controller", expect.any(Function));
 		expect(screen.queryByText("Connect dialog")).toBeNull();
+		expect(screen.queryByText("Hand-off")).toBeNull();
 	});
 
 	it("listens for both on iOS", async () => {
@@ -170,6 +177,7 @@ describe("App", () => {
 			expect(listen).toHaveBeenCalledWith("remote://consent", expect.any(Function))
 		);
 		expect(screen.getByText("Connect dialog")).toBeInTheDocument();
+		expect(screen.getByText("Hand-off")).toBeInTheDocument();
 	});
 
 	it("takes commands from other Cinette devices", async () => {
@@ -178,6 +186,49 @@ describe("App", () => {
 			expect(listen).toHaveBeenCalledWith("remote://command", expect.any(Function))
 		);
 	});
+
+	it("follows changes to the library of the device it controls", async () => {
+		renderApp();
+		await waitFor(() =>
+			expect(listen).toHaveBeenCalledWith(
+				"remote://link-library-changed",
+				expect.any(Function)
+			)
+		);
+	});
+
+	it.each([
+		["a phone", "ios", false],
+		["a computer", "macos", false],
+		["a TV", "android", true],
+	] as const)(
+		"takes the start screen of %s away when another device plays something there",
+		async (_, os, tv) => {
+			vi.mocked(osPlatform).mockReturnValue(os);
+			if (tv) window.__CINETTE_TV__ = true;
+			renderApp();
+			expect(screen.getByText("IPTV Player")).toBeInTheDocument();
+
+			const channel = makeChannel({ id: "mv1" });
+			const play = vi
+				.mocked(listen)
+				.mock.calls.find(([event]) => event === "remote://command")![1];
+			await act(async () =>
+				play({
+					event: "remote://command",
+					id: 1,
+					payload: {
+						token: 1,
+						command: { action: "load", itemId: "mv1" },
+						channel,
+					},
+				})
+			);
+			expect(screen.getByText("Player page")).toBeInTheDocument();
+			expect(screen.queryByText("IPTV Player")).not.toBeInTheDocument();
+			expect(sessionStorage.getItem("splash-shown")).toBe("true");
+		}
+	);
 
 	it("skips the start screen for the rest of the session", async () => {
 		sessionStorage.setItem("splash-shown", "true");
@@ -205,6 +256,21 @@ describe("App", () => {
 		expect(invoke).toHaveBeenCalledWith("plugin:mpv|mpv_set_visible", {
 			visible: path === "/player",
 		});
+	});
+
+	it.each([
+		["/playlists", "TV settings page"],
+		["/settings", "TV settings page"],
+	])("opens %s on a TV on the TV's own page", (path, page) => {
+		vi.mocked(osPlatform).mockReturnValue("android");
+		window.__CINETTE_TV__ = true;
+		sessionStorage.setItem("splash-shown", "true");
+		localStorage.setItem("donation-last-shown", String(Date.now()));
+		renderApp(path);
+
+		expect(screen.getByText(page)).toBeInTheDocument();
+		expect(screen.queryByText("Playlists page")).not.toBeInTheDocument();
+		expect(screen.queryByText(/^Settings page/)).not.toBeInTheDocument();
 	});
 
 	it("reloads playlists and channels after the start screen refreshed a playlist", async () => {

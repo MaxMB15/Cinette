@@ -5,19 +5,21 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, act, waitFor, within } from "@testing-library/react";
 import type { RemoteControlState, Link } from "@/lib/remote-control";
 import { createCinetteDestination, type RemoteSnapshot } from "@/lib/cinette-destination";
-import type { RemoteDevice } from "@/lib/tauri";
+import type { RemoteDevice, RemoteSession } from "@/lib/tauri";
 import { MemoryRouter, Route, Routes } from "react-router";
 
 const control = vi.hoisted(() => ({
 	state: { devices: [], link: null, ended: null } as unknown as RemoteControlState,
 	connect: vi.fn(),
 	leave: vi.fn(),
+	dismiss: vi.fn(),
 }));
 vi.mock("@/hooks/useRemoteControl", () => ({
 	useRemoteControl: () => ({
 		...control.state,
 		connect: control.connect,
 		leave: control.leave,
+		dismiss: control.dismiss,
 	}),
 }));
 
@@ -48,6 +50,7 @@ vi.mock("@/lib/platform", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/platform")>()),
 	getPlatform: () => os.platform,
 }));
+vi.mock("@/hooks/useHasOmdbKey", () => ({ rememberHasOmdbKey: vi.fn() }));
 vi.mock("@/lib/tauri", () => ({
 	remoteDisconnect: vi.fn(() => Promise.resolve()),
 	remoteLocalNetworkDenied: vi.fn(() => Promise.resolve(false)),
@@ -58,12 +61,15 @@ vi.mock("@/lib/tauri", () => ({
 	markPositionFinished: vi.fn(() => Promise.resolve()),
 }));
 
+import { rememberHasOmdbKey } from "@/hooks/useHasOmdbKey";
 import { getVpnActive, remoteDisconnect, remoteLocalNetworkDenied, remoteOpen } from "@/lib/tauri";
 import { LOCAL_NETWORK_DENIED, LOCAL_NETWORK_DENIED_IOS } from "@/lib/remote-devices";
 import { VPN_HINT } from "@/lib/cast";
+import { NOTICE_FADE, NOTICE_LIFE, NOTICE_LIFE_NEAR } from "@/components/remote/NoticePanel";
 import {
 	ConnectStatusDialog,
 	ControllersBar,
+	ControllersNotice,
 	DevicesButton,
 	LEAVE_FAILED,
 	LOOKING,
@@ -110,6 +116,7 @@ const snapshot: RemoteSnapshot = {
 		subtitles: false,
 		audioTracks: false,
 		resumeAt: false,
+		externalSubtitles: false,
 	},
 	error: null,
 };
@@ -118,7 +125,17 @@ const send = vi.fn<(command: unknown) => Promise<number>>(() => Promise.resolve(
 
 const link = (phase: Link["phase"], code: string | null = null, features: string[] = []): Link => {
 	const destination = createCinetteDestination("tv1", "Living Room", send);
-	return { id: 3, deviceId: "tv1", name: "Living Room", phase, code, features, destination };
+	return {
+		id: 3,
+		deviceId: "tv1",
+		name: "Living Room",
+		deviceType: "fire-tv",
+		phase,
+		code,
+		features,
+		away: false,
+		destination,
+	};
 };
 
 /** A leave as the store does it: the link goes here at once, and then
@@ -132,10 +149,12 @@ beforeEach(() => {
 	control.state = { devices: [tv, den], link: null, ended: null };
 	control.connect.mockReset().mockResolvedValue(undefined);
 	control.leave.mockReset().mockResolvedValue(undefined);
+	control.dismiss.mockReset();
 	send.mockClear();
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	os.platform = "macos";
 });
 
@@ -291,7 +310,6 @@ describe("DevicesButton", () => {
 		fireEvent.click(screen.getByRole("button", { name: /This device/ }));
 		rerender(<DevicesButton />);
 		expect(await screen.findByRole("status")).toHaveTextContent(LEAVE_FAILED);
-		expect(screen.getByRole("status")).toHaveClass("bottom-20");
 		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
 		expect(screen.queryByRole("status")).toBeNull();
 	});
@@ -413,13 +431,16 @@ describe("ConnectStatusDialog", () => {
 	it("shows the code to compare while the other device decides", () => {
 		control.state = {
 			...control.state,
-			link: link({ phase: "pending", expiresInMs: 30_000 }, "042917"),
+			link: {
+				...link({ phase: "pending", expiresInMs: 30_000 }, "042917"),
+				expiresAt: performance.now() + 30_000,
+			},
 		};
 		render(<ConnectStatusDialog />);
-		const dialog = screen.getByRole("dialog", { name: "Waiting for Living Room to allow it" });
-		expect(dialog).toHaveTextContent("Check that this code matches the one on that device.");
+		const dialog = screen.getByRole("dialog", { name: "Choose Allow on Living Room" });
+		expect(dialog).toHaveTextContent("The code there should be the same as this one.");
 		expect(screen.getByText("Code 0 4 2 9 1 7")).toHaveClass("sr-only");
-		expect(screen.getByText("042 917")).toHaveAttribute("aria-hidden");
+		expect(dialog).toHaveTextContent("30 seconds left to answer");
 	});
 
 	it("shows the code as soon as the handshake gives it", () => {
@@ -428,8 +449,11 @@ describe("ConnectStatusDialog", () => {
 			link: link({ phase: "verifying", code: "123456", name: "Living Room" }, "123456"),
 		};
 		render(<ConnectStatusDialog />);
-		screen.getByRole("dialog", { name: "Connecting to Living Room" });
+		const dialog = screen.getByRole("dialog", { name: "Connecting to Living Room" });
+		expect(dialog).toHaveTextContent("The code there should be the same as this one.");
+		expect(dialog).not.toHaveTextContent("It's showing a question");
 		expect(screen.getByText("Code 1 2 3 4 5 6")).toBeInTheDocument();
+		expect(screen.queryByText(/left to answer/)).toBeNull();
 	});
 
 	it("cancels with the button or Escape", () => {
@@ -438,7 +462,7 @@ describe("ConnectStatusDialog", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 		fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
 		expect(control.leave).toHaveBeenCalledTimes(2);
-		expect(screen.queryByRole("status")).toBeNull();
+		expect(screen.getByRole("status")).toHaveTextContent("Looking for it on the network…");
 	});
 
 	it("says so when cancelling fails, after the dialog has gone", async () => {
@@ -466,10 +490,12 @@ describe("RemoteBar", () => {
 			link: link({ phase: "connected" }, "123456", ["providers"]),
 		};
 		render(<RemoteBar />, { wrapper: MemoryRouter });
-		fireEvent.click(screen.getByRole("button", { name: "Send providers" }));
+		fireEvent.click(screen.getByRole("button", { name: "Send providers and API keys" }));
 		fireEvent.click(screen.getByRole("button", { name: "Close sending" }));
 		expect(screen.queryByRole("button", { name: "Close sending" })).toBeNull();
-		expect(screen.getByRole("button", { name: "Send providers" })).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "Send providers and API keys" })
+		).toBeInTheDocument();
 	});
 
 	it("offers to transfer history with a connected device that takes it", () => {
@@ -478,7 +504,7 @@ describe("RemoteBar", () => {
 			link: link({ phase: "connected" }, "123456", ["history"]),
 		};
 		render(<RemoteBar />, { wrapper: MemoryRouter });
-		expect(screen.queryByRole("button", { name: "Send providers" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Send providers and API keys" })).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "Transfer history" }));
 		fireEvent.click(screen.getByRole("button", { name: "Close transfer" }));
 		expect(screen.queryByRole("button", { name: "Close transfer" })).toBeNull();
@@ -490,7 +516,7 @@ describe("RemoteBar", () => {
 			link: link({ phase: "connected" }, "123456", ["providers"]),
 		};
 		const { rerender } = render(<RemoteBar />, { wrapper: MemoryRouter });
-		fireEvent.click(screen.getByRole("button", { name: "Send providers" }));
+		fireEvent.click(screen.getByRole("button", { name: "Send providers and API keys" }));
 		expect(screen.getByRole("button", { name: "Close sending" })).toBeInTheDocument();
 		control.state = {
 			...control.state,
@@ -515,14 +541,14 @@ describe("RemoteBar", () => {
 	it("doesn't offer it to a device that doesn't take them, or while reconnecting", () => {
 		control.state = { ...control.state, link: link({ phase: "connected" }) };
 		const { unmount } = render(<RemoteBar />, { wrapper: MemoryRouter });
-		expect(screen.queryByRole("button", { name: "Send providers" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Send providers and API keys" })).toBeNull();
 		unmount();
 		control.state = {
 			...control.state,
 			link: link({ phase: "reconnecting", attempt: 1 }, null, ["providers", "history"]),
 		};
 		render(<RemoteBar />, { wrapper: MemoryRouter });
-		expect(screen.queryByRole("button", { name: "Send providers" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Send providers and API keys" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "Transfer history" })).toBeNull();
 	});
 
@@ -618,7 +644,7 @@ describe("RemoteBar", () => {
 		fireEvent.click(screen.getByRole("button", { name: "More" }));
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toStrictEqual([
 			"Transfer history",
-			"Send providers",
+			"Send providers and API keys",
 			"Return to independent playback",
 		]);
 		fireEvent.click(screen.getByRole("menuitem", { name: "Return to independent playback" }));
@@ -663,6 +689,69 @@ describe("RemoteBar", () => {
 		control.state = { ...control.state, link: { ...link({ phase: "connected" }), id: 4 } };
 		rerender(<RemoteBar />);
 		expect(screen.queryByRole("menu")).toBeNull();
+	});
+
+	/** The bar on `path` for a device Cinette isn't open on, whose player is
+	 *  at `status`. */
+	const renderAway = (status: RemoteSnapshot["status"], path: string) => {
+		const l = { ...link({ phase: "connected" }, null, ["history", "providers"]), away: true };
+		l.destination.receive({ epoch: "e", version: 1, state: { ...snapshot, status } }, 0);
+		control.state = { ...control.state, link: l };
+		return render(
+			<MemoryRouter initialEntries={[path]}>
+				<RemoteBar />
+			</MemoryRouter>
+		);
+	};
+
+	it.each(["/", "/player"])(
+		"has only the name and that Cinette isn't open there over the page that says so, at %s",
+		(path) => {
+			renderAway("paused", path);
+			const bar = screen.getByRole("region", { name: "Remote control" });
+			expect(bar.textContent).toBe("Living RoomCinette isn't open there");
+			expect(within(bar).getByTitle("Living Room")).toHaveClass("font-semibold");
+			// The page has its own Disconnect.
+			expect(within(bar).queryByRole("button")).toBeNull();
+		}
+	);
+
+	it("keeps the way back on a page without one while Cinette isn't open there", () => {
+		renderAway("paused", "/settings");
+		const bar = screen.getByRole("region", { name: "Remote control" });
+		expect(bar).toHaveTextContent("Living RoomCinette isn't open there");
+		// No one's there to allow a transfer, and nothing plays to control.
+		expect(
+			within(bar)
+				.getAllByRole("button")
+				.map((b) => b.textContent)
+		).toStrictEqual(["Return to independent playback", ""]);
+		fireEvent.click(screen.getByRole("button", { name: "Return to independent playback" }));
+		expect(control.leave).toHaveBeenCalledOnce();
+	});
+
+	it.each(["opening", "playing", "buffering"] as const)(
+		"keeps the controls for what still plays there, at %s",
+		(status) => {
+			renderAway(status, "/");
+			const bar = screen.getByRole("region", { name: "Remote control" });
+			expect(bar).toHaveTextContent(
+				"Playing on Living RoomCinette isn't open thereNews at Ten"
+			);
+			expect(within(bar).getByTitle("Living Room")).toHaveClass("text-xs");
+			expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+			expect(
+				screen.getByRole("button", { name: "Return to independent playback" })
+			).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Transfer history" })).toBeNull();
+		}
+	);
+
+	it("says nothing about Cinette there while it's open", () => {
+		const l = link({ phase: "connected" });
+		control.state = { ...control.state, link: l };
+		render(<RemoteBar />, { wrapper: MemoryRouter });
+		expect(screen.queryByText("Cinette isn't open there")).toBeNull();
 	});
 
 	it("opens the player from what plays there", () => {
@@ -737,7 +826,6 @@ describe("RemoteBar", () => {
 		expect(screen.queryByRole("region"), "the link is gone here at once").toBeNull();
 		expect(LEAVE_FAILED).toMatch(/disconnect it there/);
 		expect(await screen.findByRole("status")).toHaveTextContent(LEAVE_FAILED);
-		expect(screen.getByRole("status")).toHaveClass("bottom-20");
 		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
 		expect(screen.queryByRole("status")).toBeNull();
 	});
@@ -771,8 +859,11 @@ describe("RemoteBar", () => {
 			screen.getByRole("status").querySelector(".lucide-monitor-smartphone")
 		).not.toBeNull();
 		expect(screen.getByRole("status").querySelector(".lucide-tv")).toBeNull();
+		// Dismissing it tells the store, so it stays gone when the bar
+		// comes back after a full screen player.
 		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-		expect(screen.queryByRole("status")).toBeNull();
+		expect(control.dismiss).toHaveBeenCalledTimes(1);
+		control.state = { ...control.state, ended: null };
 		rerender(<RemoteBar />);
 		expect(screen.queryByRole("status")).toBeNull();
 		control.state = { ...control.state, ended: { name: "Den", reason: "lost" } };
@@ -964,15 +1055,116 @@ describe("ControllersBar", () => {
 	});
 });
 
-describe("ProvidersAddedNotice", () => {
-	it("brings a TV remote to the notice, and Back closes it", () => {
+describe("ControllersNotice", () => {
+	const session = (id: string, name: string, connected = true): RemoteSession => ({
+		sessionId: id,
+		deviceId: `d-${id}`,
+		name,
+		deviceType: "iphone",
+		connected,
+	});
+	const PHONE = session("s1", "Phone");
+	const LAPTOP = session("s2", "Laptop");
+
+	it("says nothing about the devices already there", () => {
+		render(<ControllersNotice sessions={[PHONE]} />);
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("says when a device connects, and when one leaves", () => {
+		const { rerender } = render(<ControllersNotice sessions={[PHONE]} />);
+		rerender(<ControllersNotice sessions={[PHONE, LAPTOP]} />);
+		expect(screen.getByRole("status")).toHaveTextContent("Laptop connected");
+		rerender(<ControllersNotice sessions={[LAPTOP]} />);
+		expect(screen.getByRole("status")).toHaveTextContent("Phone disconnected");
+		rerender(<ControllersNotice sessions={[]} />);
+		expect(screen.getByRole("status")).toHaveTextContent("Laptop disconnected");
+	});
+
+	it("names the one that came, when another went at the same time", () => {
+		const { rerender } = render(<ControllersNotice sessions={[PHONE]} />);
+		rerender(<ControllersNotice sessions={[LAPTOP]} />);
+		expect(screen.getByRole("status")).toHaveTextContent("Laptop connected");
+	});
+
+	it("says nothing while a device only drops and comes back", () => {
+		const { rerender } = render(<ControllersNotice sessions={[PHONE]} />);
+		rerender(<ControllersNotice sessions={[session("s1", "Phone", false)]} />);
+		rerender(<ControllersNotice sessions={[PHONE]} />);
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("keeps what it said when the list comes again unchanged", () => {
+		const { rerender } = render(<ControllersNotice sessions={[]} />);
+		rerender(<ControllersNotice sessions={[PHONE]} />);
+		rerender(<ControllersNotice sessions={[PHONE]} />);
+		expect(screen.getByRole("status")).toHaveTextContent("Phone connected");
+	});
+
+	it("goes by itself on a TV, with a phone beside it", () => {
+		vi.useFakeTimers();
 		os.platform = "tv";
-		render(<ProvidersAddedNotice />, { wrapper: wrapperFor() });
+		const { rerender } = render(<ControllersNotice sessions={[]} />);
+		rerender(<ControllersNotice sessions={[PHONE]} />);
+		expect(screen.getByRole("status").querySelector(".lucide-smartphone")).not.toBeNull();
+		act(() => vi.advanceTimersByTime(NOTICE_LIFE + NOTICE_FADE));
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("closes with its X off a TV", () => {
+		const { rerender } = render(<ControllersNotice sessions={[]} />);
+		rerender(<ControllersNotice sessions={[PHONE]} />);
+		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+});
+
+describe("ProvidersAddedNotice", () => {
+	it("shows a TV the notice without taking the focus or an X, and it goes by itself", () => {
+		vi.useFakeTimers();
+		os.platform = "tv";
+		render(
+			<>
+				<button type="button">Page</button>
+				<ProvidersAddedNotice />
+			</>,
+			{ wrapper: wrapperFor() }
+		);
+		const page = screen.getByRole("button", { name: "Page" });
+		page.focus();
 		act(() => tauriEvents.get("remote://providers-added")!({ from: "Mac", names: ["Home"] }));
 		const notice = screen.getByRole("status");
-		expect(notice).toHaveFocus();
-		fireEvent.keyDown(notice, { key: "Escape" });
+		expect(notice).toHaveTextContent("Added “Home” from Mac.");
+		expect(notice.querySelector(".lucide-list-plus")).not.toBeNull();
+		expect(page).toHaveFocus();
+		expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+		act(() => vi.advanceTimersByTime(NOTICE_LIFE + NOTICE_FADE));
 		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("goes by itself on a phone, where it used to stay over a movie's Play button", () => {
+		vi.useFakeTimers();
+		os.platform = "ios";
+		render(<ProvidersAddedNotice />, { wrapper: wrapperFor() });
+		act(() => tauriEvents.get("remote://providers-added")!({ from: "Mac", names: ["Home"] }));
+		expect(screen.getByRole("status")).toBeInTheDocument();
+		act(() => vi.advanceTimersByTime(NOTICE_LIFE_NEAR + NOTICE_FADE));
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("loads OMDb's details again when its key came", () => {
+		const client = createTestQueryClient();
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		render(<ProvidersAddedNotice />, { wrapper: wrapperFor(client) });
+		const added = (event: object) =>
+			act(() => tauriEvents.get("remote://providers-added")!({ from: "Mac", ...event }));
+		added({ names: [], keys: ["gemini"] });
+		expect(screen.getByRole("status")).toHaveTextContent("Added the Gemini API key from Mac.");
+		expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["local", "omdb"] });
+		expect(rememberHasOmdbKey).not.toHaveBeenCalled();
+		added({ names: [], keys: ["omdb", "gemini"] });
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["local", "omdb"] });
+		expect(rememberHasOmdbKey).toHaveBeenCalledExactlyOnceWith(true);
 	});
 
 	it("says what was added and loads the lists again", () => {
@@ -984,6 +1176,7 @@ describe("ProvidersAddedNotice", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("Added “Home” from Mac.");
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["local", "providers"] });
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["local", "channels"] });
+		expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["local", "omdb"] });
 		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
 		expect(screen.queryByRole("status")).toBeNull();
 	});

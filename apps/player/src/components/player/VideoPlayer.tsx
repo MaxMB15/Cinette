@@ -4,15 +4,13 @@
 import { Controls } from "./Controls";
 import { ConnectionStatusOverlay } from "./ConnectionStatusOverlay";
 import { OpeningIndicator } from "./OpeningIndicator";
-import { SubtitlePicker, type SubtitlePick } from "./SubtitlePicker";
+import { SubtitlePicker } from "./SubtitlePicker";
 import { SubtitleOverlay } from "./SubtitleOverlay";
-import { ResumePrompt } from "./ResumePrompt";
+import { ResumePrompt, type ResumePromptProps } from "./ResumePrompt";
 import { ShortcutsOverlay } from "./ShortcutsOverlay";
 import { VideoTapLayer } from "./VideoTapLayer";
 import { SkipSegmentPrompt } from "./SkipSegmentPrompt";
-import { MovieInfoDrawer } from "@/components/channels/MovieInfoDrawer";
-import { SeriesDetailModal } from "@/components/channels/SeriesDetailModal";
-import { LiveInfoDrawer } from "@/components/channels/LiveInfoDrawer";
+import { PlayerInfo } from "./PlayerInfo";
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useMpv } from "@/hooks/useMpv";
@@ -21,17 +19,28 @@ import { useAirPlay } from "@/hooks/useAirPlay";
 import { useCast } from "@/hooks/useCast";
 import { useRemoteControl } from "@/hooks/useRemoteControl";
 import { useRemoteEpisodes } from "@/hooks/useRemoteEpisodes";
+import { useRemoteItem } from "@/hooks/useRemoteItem";
+import { useDestinationState } from "@/hooks/useDestinationState";
 import { nowPlaying, sentMessage } from "@/lib/now-playing";
 import { airplayConvertWarning, airplaySeekMessage, airplayKey } from "@/lib/airplay";
 import { AirPlayButton } from "@/components/player/AirPlayButton";
 import { CastButton } from "@/components/player/CastButton";
 import { DestinationView } from "@/components/player/DestinationView";
+import { RemoteAway, useAway } from "@/components/remote/RemoteAway";
+import { LEAVE_FAILED } from "@/components/remote/RemoteControls";
 import { castControlMessage, showsCastButton } from "@/lib/cast";
 import { convertWarning, tvFailureMessage } from "@/lib/device-picker";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { remoteItem, type CatalogItem } from "@/lib/cinette-destination";
-import type { ExternalSubtitle, PlaybackDestination } from "@/lib/destination";
+import { remoteControlMessage, remoteItem, type CatalogItem } from "@/lib/cinette-destination";
+import {
+	resumePoint,
+	streamSubtitles,
+	type ExternalSubtitle,
+	type PlaybackDestination,
+} from "@/lib/destination";
+import { remotePlaybackItem, remoteSourceUrl } from "@/lib/library";
+import { LibraryProvider } from "@/hooks/useLibrary";
 import { usePublishRemoteState } from "@/hooks/useRemoteTarget";
 import { setProgressSaver } from "@/lib/player-progress";
 import { useLatestRef } from "@/hooks/useLatestRef";
@@ -50,7 +59,6 @@ import {
 	mpvSubRemove,
 	mpvSetSubDelay,
 	mpvGetState,
-	getPlaybackPosition,
 	deletePlaybackPosition,
 	handOffProgress,
 	resolveLocalDownload,
@@ -59,25 +67,34 @@ import {
 	stopDownload,
 	removeDownload,
 	warmStreamFormats,
+	mpvSetSpeed,
 } from "@/lib/tauri";
 import { parseSrt } from "@/lib/subtitle-parser";
 import type { Channel, SubtitleCue, SubtitleEntry } from "@/lib/types";
 import { useFullscreen } from "@/lib/fullscreen-context";
 import { useLeaveFullscreenOnUnmount } from "@/hooks/useLeaveFullscreenOnUnmount";
-import { useDownloads } from "@/hooks/useDownloads";
+import { NoDownloadsProvider, useDownloads } from "@/hooks/useDownloads";
 import { DownloadButton } from "@/components/downloads/DownloadButton";
 import {
 	EMPTY_PROGRESS,
 	PROGRESS_SAVE_INTERVAL,
-	playbackKey,
+	isFinished,
+	placeToResume,
 	progressFor,
+	resumePlace,
 	saveProgress,
-	shouldOfferResume,
 	type PlaybackProgress,
+	type Resumable,
 } from "@/lib/playback";
 import { channelSources, withSource } from "@/lib/sources";
 import { downloadIconState } from "@/lib/download-status";
-import { episodeNeighbors, isSameEpisode, sortEpisodes } from "@/lib/episodes";
+import {
+	episodeHeading,
+	episodeLabel,
+	episodeNeighbors,
+	isSameEpisode,
+	playerEpisodes,
+} from "@/lib/episodes";
 import { seriesTitleOf } from "@/lib/channels";
 import {
 	resolvePlayerHotkey,
@@ -98,13 +115,23 @@ import {
 } from "@/lib/subtitle-session";
 import { formatSkip, formatTime } from "@/lib/format";
 import {
+	LIVE_REWIND_EVENT,
+	readLiveRewind,
 	readSkipIntervals,
 	readSkipSegmentModes,
 	SKIP_INTERVALS_EVENT,
 	SKIP_SEGMENT_MODES_EVENT,
 	type SkipSegmentModes,
 } from "@/lib/player-prefs";
-import { nextSkip, type SkipRun } from "@/lib/skip";
+import { nextSkip, videoBounds, type SkipBounds, type SkipRun } from "@/lib/skip";
+import { LIVE_SLACK, liveEdge } from "@/lib/live-seek";
+import {
+	audioPicks,
+	audioTrackName,
+	sourcePicks,
+	speedLabel,
+	speedPicks,
+} from "@/lib/playback-options";
 import { addWatchedTime } from "@/lib/browse-state";
 import { usePlatform } from "@/hooks/usePlatform";
 import { usePlayerPref } from "@/hooks/usePlayerPref";
@@ -118,6 +145,18 @@ import {
 	isMobilePlatform,
 } from "@/lib/platform";
 import { hasFullscreenButton } from "@/lib/fullscreen";
+import { zapListFor } from "@/lib/tv-zap";
+import { TvChannelPanel } from "@/components/tv/TvChannelPanel";
+import { TvControls, tvSubtitleTop, type TvBar } from "@/components/tv/TvControls";
+import { TvLiveDetails, TvVideoDetails } from "@/components/tv/TvNowPlaying";
+import { TvPlayerInfo } from "@/components/tv/TvPlayerInfo";
+import { TvResumePrompt } from "@/components/tv/TvResumePrompt";
+import { TvPickPanel } from "@/components/tv/TvPickPanel";
+import { TvSubtitlePanel } from "@/components/tv/TvSubtitlePanel";
+import { hasOpenFocusTrap } from "@/hooks/useFocusTrap";
+import type { EmbeddedSubtitles, SubtitlePick } from "@/hooks/useSubtitleSearch";
+import { useTvPlayer, type TvPlayerPanel } from "@/hooks/useTvPlayer";
+import { useLiveSeek } from "@/hooks/useLiveSeek";
 import { Airplay, Cast, ChevronLeft, MonitorSmartphone, X } from "lucide-react";
 
 /** How long a note about AirPlay or Cast stays up. */
@@ -133,8 +172,8 @@ interface PlayerNotice {
  * What the player says when a control failed on `tv`, called `name`, from
  * a key or a click, or `null`. A cast says why in its own words while it's
  * connected, and says for itself when it's going. AirPlay says why a seek
- * failed; the rest shows on the TV. Another Cinette device couldn't be
- * reached.
+ * failed; the rest shows on the TV. Another Cinette device says whether
+ * it couldn't be reached or turned the command down.
  */
 const controlFailure = (
 	tv: PlaybackDestination,
@@ -146,7 +185,7 @@ const controlFailure = (
 		return tv.getState().connection === "connected"
 			? { text: castControlMessage(name, error), cast: true }
 			: null;
-	if (tv.kind === "cinette") return { text: `Couldn't reach ${name}.`, cast: false };
+	if (tv.kind === "cinette") return { text: remoteControlMessage(name, error), cast: false };
 	return seeking ? { text: airplaySeekMessage(error), cast: false } : null;
 };
 
@@ -167,6 +206,12 @@ const LOADED_URL_KEY = "mvp_lastLoadedUrl";
 const MAX_WATCH_STEP_SECONDS = 5;
 /** How long the controls stay up after they appear or the player is clicked or tapped. */
 const CONTROLS_HIDE_MS = 4000;
+/** How often a moving mouse starts that wait again. */
+const MOUSE_MOVE_MS = 500;
+/** A TV's viewer is further away and reads the bar for longer. */
+const TV_CONTROLS_HIDE_MS = 6000;
+/** Where the subtitles go while the TV's subtitle panel is open, in percent of the player's width. */
+const TV_SUBTITLE_BESIDE_PANEL = 34;
 /**
  * A poll this close to an episode's end counts as seeing the end coming. Polls
  * come every second, so a hidden window whose polls slow to every few seconds
@@ -198,15 +243,16 @@ const handOffToRust = (p: PlaybackProgress) => {
 	handOffProgress(key && url ? { key, url, pendingStart } : null).catch(() => {});
 };
 
-interface PendingResume {
-	channel: Channel;
-	position: number;
-	duration: number;
+interface PendingResume extends Pick<
+	ResumePromptProps,
+	"title" | "poster" | "position" | "duration" | "stoppedAt"
+> {
 	/** "nav" = opened from outside the player; cancelling goes back. */
 	origin: "nav" | "player";
 	/** Something was playing (and got paused) when the prompt opened. */
 	wasPlaying: boolean;
-	apply?: () => void;
+	/** Starts it from the place picked, or with none from the beginning. */
+	start: (startAt?: number) => void;
 }
 
 /** Extract season/episode numbers from a channel name like "Show S01E05". */
@@ -229,6 +275,7 @@ export const PlayerView = () => {
 	const [showControls, setShowControls] = useState(true);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [showInfoDrawer, setShowInfoDrawer] = useState(false);
+	const [tvPanel, setTvPanel] = useState<TvPlayerPanel | null>(null);
 	const [activeChannelName, setActiveChannelName] = useState<string | null>(null);
 	const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
 	// Episode list for series navigation — set when navigating from SeriesDetailModal
@@ -239,18 +286,18 @@ export const PlayerView = () => {
 	// its own way back.
 	const { layoutMode, platform } = usePlatform();
 	const showBack = layoutMode === "mobile";
-	// Phones and tablets set the volume with the hardware buttons. An Android
-	// TV box has no touch screen, so it keeps the volume and shortcut
-	// controls for its remote.
+	// Phones and tablets set the volume with the hardware buttons.
 	const touchDevice = isMobilePlatform() && navigator.maxTouchPoints > 0;
 	// A TV is driven by its remote's D-pad.
 	const remote = getPlatform() === "tv";
 	const fullscreenButton = hasFullscreenButton(touchDevice, layoutMode);
+	const ResumeDialog = remote ? TvResumePrompt : ResumePrompt;
 	const [showSubtitlePicker, setShowSubtitlePicker] = useState(false);
 	const [selectedSubtitleId, setSelectedSubtitleId] = useState<number | null>(null);
 	const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
 	const [selectedSubtitleEntry, setSelectedSubtitleEntry] = useState<SubtitleEntry | null>(null);
-	const [subtitleFontSize, setSubtitleFontSize] = useState(18);
+	// The text is read from across the room on a TV, so it starts larger there.
+	const [subtitleFontSize, setSubtitleFontSize] = useState(remote ? 26 : 18);
 	const [subtitleFontFamily, setSubtitleFontFamily] = useState("system-ui, sans-serif");
 	const [subtitlePos, setSubtitlePos] = useState(DEFAULT_SUBTITLE_POSITION);
 	const [subtitleDelay, setSubtitleDelay] = useState(0);
@@ -329,6 +376,31 @@ export const PlayerView = () => {
 	// Remembers which language + rank-within-language the user last picked so the
 	// same subtitle can be auto-selected when navigating to the next episode.
 	const [subtitlePreference, setSubtitlePreference] = useState<SubtitlePreference | null>(null);
+	/** Shows the subtitles picked in the subtitle picker, or none. */
+	const showSubtitle = useCallback(
+		(
+			id: number | null,
+			cues?: SubtitleCue[],
+			entry?: SubtitleEntry | null,
+			rankInLanguage?: number
+		) => {
+			setSelectedSubtitleId(id);
+			setSubtitleCues(cues ?? []);
+			setSelectedSubtitleEntry(entry ?? null);
+			// Stryker disable next-line LogicalOperator, ConditionalExpression: The picker gives a rank with every file it picks and none with None, so the rank check never decides.
+			if (entry && rankInLanguage !== undefined) {
+				setSubtitlePreference({
+					languageCode: entry.languageCode,
+					rankInLanguage,
+				});
+			} else {
+				// User clicked None — clear preference so next episode gets no subtitle.
+				setSubtitlePreference(null);
+			}
+		},
+		// Stryker disable next-line ArrayDeclaration: It only uses state setters, so it's the same function with any deps.
+		[]
+	);
 	// Refs used by the auto-load effect to avoid stale closures.
 	const subtitlePreferenceRef = useLatestRef(subtitlePreference);
 	// Incremented each time an episode navigation should trigger subtitle auto-load.
@@ -473,7 +545,7 @@ export const PlayerView = () => {
 	// Google Cast from a computer.
 	const cast = useCast(castsFrom(platform));
 	const castRef = useLatestRef(cast);
-	/** The subtitle picked, for a cast to show. Cues always come with the
+	/** The subtitle picked, for a TV to show. Cues always come with the
 	 *  entry they were read from, and a file the overlay can't read has none. */
 	const externalSubtitle = useMemo((): ExternalSubtitle | null => {
 		if (selectedSubtitleEntry === null) return null;
@@ -486,14 +558,6 @@ export const PlayerView = () => {
 		};
 	}, [subtitleCues, subtitleDelay, selectedSubtitleEntry]);
 	const externalSubtitleRef = useLatestRef(externalSubtitle);
-	// A cast follows each change to it. The page opening isn't one, so a cast
-	// that plays on keeps what it shows.
-	const shownSubtitle = useRef(externalSubtitle);
-	useEffect(() => {
-		if (shownSubtitle.current === externalSubtitle) return;
-		shownSubtitle.current = externalSubtitle;
-		castRef.current.destination?.setExternalSubtitle(externalSubtitle);
-	}, [castRef, externalSubtitle]);
 	// AirPlay video on iOS and macOS.
 	const mac = platform === "macos";
 	const airplay = useAirPlay(airplaysFrom(platform), mac);
@@ -622,20 +686,48 @@ export const PlayerView = () => {
 	 * position, so no resume prompt shows. As a press in the player does, it
 	 * saves the last item's progress first, and a start that's still looking
 	 * up its resume point, or a resume prompt on screen, gives way to it.
+	 * An episode another device asked for comes with its series' episodes.
 	 * The destination keeps the newest one in a ref, so it needs no memo.
 	 */
-	const loadFromDestination = (ch: Channel, startAt?: number): Promise<void> => {
+	const loadFromDestination = (
+		ch: Channel,
+		startAt?: number,
+		episodes?: Channel[]
+	): Promise<void> => {
 		++startRequestRef.current;
 		setPendingResume(null);
 		flushProgress();
-		return commitPlayback(ch, startAt);
+		return commitPlayback(ch, startAt, episodes && (() => setSeriesEpisodes(episodes)));
 	};
+	/**
+	 * Plays on. With nothing loaded, as after this device stopped to control
+	 * another, it starts the item the page shows again, from where it stopped,
+	 * or a channel live.
+	 */
+	const playRef = useLatestRef(async (): Promise<void> => {
+		if (!activeChannel || mpv.state.currentUrl || mpv.opening) return mpv.play();
+		const requestId = ++startRequestRef.current;
+		// A page that opened after the stop has no place of its own.
+		const { position, duration } = progressRef.current;
+		const at =
+			position > 0 && !isFinished(position, duration)
+				? position
+				: (await placeToResume(activeChannel))?.positionSeconds;
+		if (requestId !== startRequestRef.current || !openRef.current) return;
+		// The player shows why it couldn't.
+		await commitPlayback(activeChannel, at).catch(() => {});
+	});
+	const play = useCallback(
+		() => playRef.current(),
+		// Stryker disable next-line ArrayDeclaration: The ref never changes, so it's the same function with any deps.
+		[playRef]
+	);
 	// The player's controls go through the active destination, which is
 	// always this device for now. It starts an item the way the player does.
-	const playback = useLocalPlayback(mpv, activeChannel, loadFromDestination);
+	const playback = useLocalPlayback({ ...mpv, play }, activeChannel, loadFromDestination);
 	// The receiver the player's controls drive instead of mpv, while one plays.
 	// Another Cinette device this one controls, where it can control others.
-	const { link } = useRemoteControl();
+	const { link, leave } = useRemoteControl();
 	const linked = link?.phase.phase === "connected" || link?.phase.phase === "reconnecting";
 	const remoteLink = controlsOthers() && linked ? link : null;
 	const tv: PlaybackDestination | null =
@@ -648,9 +740,21 @@ export const PlayerView = () => {
 		const failure = tv && controlFailure(tv, tvName!, error, seeking);
 		if (failure) setNotice(failure);
 	};
+	const remoteAway = useAway(remoteLink);
 	const tvRef = useLatestRef(tv);
+	const tvState = useDestinationState(tv);
+	// A TV follows each change to the subtitle picked. The page opening isn't
+	// one, so a cast that plays on keeps what it shows.
+	const shownSubtitle = useRef(externalSubtitle);
+	useEffect(() => {
+		if (shownSubtitle.current === externalSubtitle) return;
+		shownSubtitle.current = externalSubtitle;
+		tvRef.current?.setExternalSubtitle?.(externalSubtitle);
+	}, [tvRef, externalSubtitle]);
 	// The other device's episodes, where a link plays one.
 	const remoteEpisodes = useRemoteEpisodes(remoteLink);
+	// What the other device plays, from its library.
+	const remotePlaying = useRemoteItem(remoteLink);
 	const reportFailureRef = useLatestRef(reportFailure);
 	/** Stops what plays here before something else takes over, keeping
 	 *  where it got to. */
@@ -662,6 +766,9 @@ export const PlayerView = () => {
 	// Controlling another device takes over the player, so nothing plays
 	// here under it, as when a cast or AirPlay starts.
 	const remoteId = remoteLink?.id;
+	// A resume prompt was for where things played before.
+	const linkChanged = useChanged(remoteId);
+	if (linkChanged) setPendingResume(null);
 	useEffect(() => {
 		if (remoteId !== undefined) void stopLocalRef.current();
 	}, [remoteId, stopLocalRef]);
@@ -687,8 +794,6 @@ export const PlayerView = () => {
 	useEffect(() => {
 		if (airplay.notPicked) void playHereAgain.current();
 	}, [airplay.notPicked, playHereAgain]);
-	// Other Cinette devices control this player and see what it plays.
-	usePublishRemoteState(playback, activeChannel);
 	// A history transfer saves where this player is before it reads the history.
 	useEffect(
 		() =>
@@ -712,20 +817,25 @@ export const PlayerView = () => {
 		async (ch: Channel, origin: "nav" | "player", apply?: () => void) => {
 			const requestId = ++startRequestRef.current;
 			flushProgress();
-			const key = playbackKey(ch);
-			const saved = key ? await getPlaybackPosition(key).catch(() => null) : null;
+			const saved = await placeToResume(ch);
 			if (requestId !== startRequestRef.current || !openRef.current) return;
-			if (saved && shouldOfferResume(saved.positionSeconds, saved.durationSeconds)) {
+			if (saved) {
 				const s = mpvStateRef.current;
 				const wasPlaying = s.isPlaying && !s.isPaused;
 				if (wasPlaying) mpv.pause();
 				setPendingResume({
-					channel: ch,
-					position: saved.positionSeconds,
-					duration: saved.durationSeconds,
+					title: ch.name,
+					poster: ch.logoUrl,
+					...resumePlace(saved),
 					origin,
 					wasPlaying,
-					apply,
+					start: (startAt) => {
+						// Forget the old resume point now; progress tracking only clears
+						// it once playback moves, which a quick stop would skip.
+						if (startAt === undefined)
+							deletePlaybackPosition(saved.contentKey).catch(() => {});
+						commitPlayback(ch, startAt, apply);
+					},
 				});
 				return;
 			}
@@ -745,19 +855,9 @@ export const PlayerView = () => {
 				if (pending.origin === "nav") navigate(-1);
 				return;
 			}
-			if (choice === "restart") {
-				// Forget the old resume point now; progress tracking only clears it
-				// once playback moves, which a quick stop would skip.
-				const key = playbackKey(pending.channel);
-				if (key) deletePlaybackPosition(key).catch(() => {});
-			}
-			commitPlayback(
-				pending.channel,
-				choice === "resume" ? pending.position : undefined,
-				pending.apply
-			);
+			pending.start(choice === "resume" ? pending.position : undefined);
 		},
-		[pendingResume, mpv, navigate, commitPlayback]
+		[pendingResume, mpv, navigate]
 	);
 
 	// When the player is re-entered with a new item while the previous one kept
@@ -866,14 +966,21 @@ export const PlayerView = () => {
 		}
 	}, [seriesEpisodes]);
 
+	// The item the subtitles are for: the other device's while this one
+	// controls it, and this one's otherwise.
+	const subtitlesFor = remoteLink
+		? `${remoteLink.id} ${remotePlaying.channel?.id}`
+		: activeChannel?.id;
 	// A new item starts with no subtitles. Resetting them while rendering keeps
 	// the old item's from showing with it for a frame. The item that played on
 	// while the page was closed gets back the subtitles it had, as long as the
 	// player hasn't loaded anything else for it since.
-	const channelChanged = useChanged(activeChannel?.id);
+	const channelChanged = useChanged(subtitlesFor);
 	if (channelChanged) {
 		const kept =
-			keptSubtitles?.channelId === activeChannel?.id && keptSubtitles?.url === loadedUrl
+			!remoteLink &&
+			keptSubtitles?.channelId === activeChannel?.id &&
+			keptSubtitles?.url === loadedUrl
 				? keptSubtitles
 				: null;
 		setKeptSubtitles(null);
@@ -893,25 +1000,33 @@ export const PlayerView = () => {
 		}
 	}
 
+	// A subtitle still downloading for what the other device played gives
+	// way once it plays something else, or the link starts or ends.
+	useEffect(() => {
+		if (remoteId === undefined) return;
+		followSubtitlePick(true);
+		return () => void followSubtitlePick(true);
+	}, [followSubtitlePick, remoteId, subtitlesFor]);
+
 	// mpv doesn't draw the subtitles the overlay draws, so keep them for when
-	// this page opens again while the item plays on.
+	// this page opens again while the item plays on. The ones picked for
+	// another device aren't this item's.
 	const subtitleSessionRef = useLatestRef<SubtitleSession | null>(
-		activeChannel && {
-			channelId: activeChannel.id,
-			url: loadedUrl,
-			fileId: selectedSubtitleId,
-			entry: selectedSubtitleEntry,
-			cues: subtitleCues,
-			delay: subtitleDelay,
-			position: subtitlePos,
-			fontSize: subtitleFontSize,
-			fontFamily: subtitleFontFamily,
-			preference: subtitlePreference,
-			autoLoad:
-				autoLoadTrigger > autoLoadFinished &&
-				subtitlePreference !== null &&
-				selectedSubtitleId === null,
-		}
+		!remoteLink && activeChannel
+			? {
+					channelId: activeChannel.id,
+					url: loadedUrl,
+					fileId: selectedSubtitleId,
+					entry: selectedSubtitleEntry,
+					cues: subtitleCues,
+					delay: subtitleDelay,
+					position: subtitlePos,
+					fontSize: subtitleFontSize,
+					fontFamily: subtitleFontFamily,
+					preference: subtitlePreference,
+					autoLoad: autoLoadTrigger > autoLoadFinished && selectedSubtitleId === null,
+				}
+			: null
 	);
 	// Layout effects, so the page counts as closed and has saved its
 	// subtitles once it's off the screen. A navigation runs passive cleanups
@@ -936,15 +1051,18 @@ export const PlayerView = () => {
 		[subtitleSessionRef]
 	);
 
+	// The item the info and subtitles are for: the other device's while this
+	// one controls it, since nothing plays here then.
+	const detailsChannel = remoteLink ? remotePlaying.channel : activeChannel;
 	// Load the details up front for a movie or series, so the info sheet opens
 	// with them and subtitles can search by IMDb id. A recording is live TV.
 	const mediaKind =
-		activeChannel?.contentType === "movie" || activeChannel?.contentType === "series"
-			? activeChannel.contentType
+		detailsChannel?.contentType === "movie" || detailsChannel?.contentType === "series"
+			? detailsChannel.contentType
 			: null;
 	const mediaDetails = useMediaDetails(
-		activeChannel && mediaKind
-			? { id: activeChannel.id, title: seriesTitleOf(activeChannel), kind: mediaKind }
+		detailsChannel && mediaKind
+			? { id: detailsChannel.id, title: seriesTitleOf(detailsChannel), kind: mediaKind }
 			: null
 	);
 	// The sheets load their own until OMDb has answered here.
@@ -953,17 +1071,35 @@ export const PlayerView = () => {
 
 	const activeImdbId = mediaDetails.omdbData?.imdbId ?? null;
 	// A recording has no info drawer.
-	const hasInfo = !!activeChannel && activeChannel.contentType !== "recording";
-	const canShowSubtitles =
-		activeImdbId !== null &&
-		(activeChannel?.contentType === "movie" || activeChannel?.contentType === "series");
+	const hasInfo = !!detailsChannel && detailsChannel.contentType !== "recording";
+	// Whether the subtitles downloaded here show where the item plays.
+	const showsDownloads = !tv || tv.capabilities.externalSubtitles;
+	// The IMDb id to search subtitles by, where they'd show.
+	const searchImdbId = showsDownloads ? activeImdbId : null;
+	// The subtitle tracks in the stream where it plays, which the picker
+	// lists too, with the one in use.
+	const here = streamSubtitles(mpv.state.tracks);
+	const embeddedSubtitles: EmbeddedSubtitles | null = !tv
+		? here.tracks.length > 0
+			? { ...here, onSelect: (id) => void playback.selectSubtitle(id).catch(() => {}) }
+			: null
+		: tv.capabilities.subtitles === "select" && tvState!.subtitles.length > 0
+			? {
+					tracks: tvState!.subtitles,
+					selected: tvState!.subtitleId,
+					onSelect: (id) =>
+						void tv.selectSubtitle(id).catch((e: unknown) => reportFailure(e, false)),
+				}
+			: null;
+	const hasSubtitleChoice = searchImdbId !== null || embeddedSubtitles !== null;
+	const toggleSubtitles = hasSubtitleChoice ? () => setShowSubtitlePicker((v) => !v) : undefined;
 
 	// Season/episode for subtitle search: prefer structured channel data, fall back to parsing the name
-	const { season: parsedSeason, episode: parsedEpisode } = activeChannel
-		? parseSeasonEpisode(activeChannel.name)
+	const { season: parsedSeason, episode: parsedEpisode } = detailsChannel
+		? parseSeasonEpisode(detailsChannel.name)
 		: {};
-	const subtitleSeason = activeChannel?.season ?? parsedSeason;
-	const subtitleEpisode = activeChannel?.episode ?? parsedEpisode;
+	const subtitleSeason = detailsChannel?.season ?? parsedSeason;
+	const subtitleEpisode = detailsChannel?.episode ?? parsedEpisode;
 
 	// Refs so the auto-load effect can read fresh values without stale closures.
 	const subtitleSeasonRef = useLatestRef(subtitleSeason);
@@ -980,8 +1116,15 @@ export const PlayerView = () => {
 		if (autoLoadTrigger === 0) return; // no episode navigation yet
 		if (!activeImdbId) return; // OMDB still in-flight; re-run when it resolves
 		if (autoLoadWaits) return;
+		// The details are the other device's item while this one controls it.
+		if (remoteId !== undefined) return;
 		const pref = subtitlePreferenceRef.current;
-		if (!pref) return;
+		if (!pref) {
+			// With no language picked there's nothing to load. It counts as
+			// finished, so it doesn't load over a pick the viewer makes later.
+			setAutoLoadFinished(autoLoadTrigger);
+			return;
+		}
 
 		const pick = followSubtitlePick(false);
 		let cancelled = false;
@@ -1032,6 +1175,7 @@ export const PlayerView = () => {
 		autoLoadTrigger,
 		activeImdbId,
 		autoLoadWaits,
+		remoteId,
 		followSubtitlePick,
 		subtitlePreferenceRef,
 		subtitleSeasonRef,
@@ -1040,29 +1184,12 @@ export const PlayerView = () => {
 
 	// --- Series episode navigation ---
 
-	// Derive episodes from passed list (Xtream) or local cache (M3U)
-	const localSeriesEpisodes = useMemo(() => {
-		if (!activeChannel || activeChannel.contentType !== "series") return [];
-		const title = seriesTitleOf(activeChannel);
-		return channels.filter((ch) => ch.contentType === "series" && seriesTitleOf(ch) === title);
-	}, [activeChannel, channels]);
-
-	// Series container id used to group download records — matches the series
-	// card id in the channel list so download state stays consistent.
-	const seriesContainerId = useMemo(() => {
-		if (!activeChannel) return "";
-		if (activeChannel.contentType !== "series") return activeChannel.id;
-		const title = seriesTitleOf(activeChannel);
-		const container = channels.find(
-			(ch) => ch.contentType === "series" && seriesTitleOf(ch) === title
-		);
-		return container?.id ?? activeChannel.id;
-	}, [activeChannel, channels]);
-
-	const sortedEpisodes = useMemo(() => {
-		const source = seriesEpisodes.length > 0 ? seriesEpisodes : localSeriesEpisodes;
-		return sortEpisodes(source);
-	}, [seriesEpisodes, localSeriesEpisodes]);
+	// Episodes from the passed list (Xtream) or the local cache (M3U), and
+	// every source of what plays.
+	const { seriesContainerId, sortedEpisodes, availableSources } = useMemo(
+		() => playerEpisodes(activeChannel, channels, seriesEpisodes),
+		[activeChannel, channels, seriesEpisodes]
+	);
 
 	// Match by id first: the URL changes when the user switches source.
 	const currentEpIdx = useMemo(() => {
@@ -1078,19 +1205,6 @@ export const PlayerView = () => {
 		() => episodeNeighbors(sortedEpisodes, currentEpIdx),
 		[sortedEpisodes, currentEpIdx]
 	);
-
-	// Every stream URL for the current item: its own sources plus, for series,
-	// duplicate entries of the same episode elsewhere in the episode list.
-	const availableSources = useMemo(() => {
-		if (!activeChannel) return [];
-		const urls = [...channelSources(activeChannel)];
-		if (activeChannel.contentType === "series") {
-			for (const ep of sortedEpisodes) {
-				if (isSameEpisode(ep, activeChannel)) urls.push(...channelSources(ep));
-			}
-		}
-		return [...new Set(urls)];
-	}, [activeChannel, sortedEpisodes]);
 
 	/** Switch the current item to another source, keeping the playback position. */
 	const switchSource = useCallback(
@@ -1140,48 +1254,19 @@ export const PlayerView = () => {
 	// Use refs to avoid stale closures while keeping the effect dependency minimal
 	const nextEpisodeRef = useLatestRef(nextEpisode);
 	const autoplayRef = useLatestRef(autoplay);
-	/** Plays the next episode, when autoplay is on. Only an episode of a
-	 *  series has one. */
+	/** Plays the next episode, when autoplay is on, and says whether it did.
+	 *  Only an episode of a series has one. */
 	const autoplayNext = useCallback(
 		() => {
 			const next = nextEpisodeRef.current;
-			if (autoplayRef.current && next) playEpisode(next);
+			if (!autoplayRef.current || !next) return false;
+			playEpisode(next);
+			return true;
 		},
 		// Stryker disable next-line ArrayDeclaration: The rest are refs, and playEpisode only changes with mpv's state, while an older one starts the episode the same way through mpv's same actions.
 		[playEpisode, autoplayRef, nextEpisodeRef]
 	);
 
-	// Advance when the episode reaches its end, not when it stops near it. A
-	// pause in the last seconds, or the resume prompt pausing the player, leaves
-	// reachedEnd false. At the end, with keep-open=yes, mpv holds the last frame,
-	// paused, so with autoplay off, on a movie or on the last episode the
-	// controls stay up and nothing else needs doing.
-	//
-	// Only an end this player saw coming counts. The ref holds the stream that
-	// a poll last saw in its final seconds and when, and any poll from further
-	// back clears it. Coming back from another page to an episode that ended
-	// there leaves it on the last frame. So does coming back to the app after
-	// iOS held this page's timers in the background for longer than
-	// END_SEEN_WITHIN_MS while mpv played on.
-	const seenNearEndRef = useRef<{ url: string; at: number } | null>(null);
-	useEffect(() => {
-		// A poll can still describe the previous stream after the app loads
-		// another one, such as from the Next episode button near the end.
-		if (!loadedUrl || mpv.state.currentUrl !== loadedUrl) return;
-		const { reachedEnd, position, duration } = mpv.state;
-		if (!reachedEnd) {
-			// useMpv sets a new state on every poll, paused or not, so a long
-			// pause in the last seconds keeps this time fresh.
-			const nearEnd = duration > 0 && duration - position <= END_LEAD_SECONDS;
-			seenNearEndRef.current = nearEnd ? { url: loadedUrl, at: Date.now() } : null;
-			return;
-		}
-		const seen = seenNearEndRef.current;
-		if (!seen || seen.url !== loadedUrl) return;
-		seenNearEndRef.current = null;
-		if (Date.now() - seen.at > END_SEEN_WITHIN_MS) return;
-		autoplayNext();
-	}, [mpv.state, loadedUrl, autoplayNext]);
 	// A TV that reaches the end of an episode goes on through the store,
 	// which plays the next one through this page while it's open, and by
 	// itself once it's closed.
@@ -1195,22 +1280,37 @@ export const PlayerView = () => {
 	// Bumped by each click or tap so pressing a button, such as skip a few
 	// times in a row, keeps the controls up.
 	const [controlsActivity, setControlsActivity] = useState(0);
+	// The sliders send no mouse moves or clicks while they're dragged, and a
+	// menu takes a moment to read, so the controls stay up for those, and the
+	// wait starts again after them.
+	const [controlsHeld, setControlsHeld] = useState(false);
 	useEffect(() => {
-		if (!showControls) return;
-		const timer = setTimeout(() => setShowControls(false), CONTROLS_HIDE_MS);
+		if (!showControls || controlsHeld) return;
+		const timer = setTimeout(
+			() => setShowControls(false),
+			remote ? TV_CONTROLS_HIDE_MS : CONTROLS_HIDE_MS
+		);
 		return () => clearTimeout(timer);
-	}, [showControls, controlsActivity]);
+	}, [showControls, controlsActivity, controlsHeld, remote]);
 
 	const revealControls = useCallback(() => {
 		setShowControls(true);
 		setControlsActivity((n) => n + 1);
 	}, []);
-	const handleMouseMove = useCallback(() => setShowControls(true), []);
+	// A moving mouse keeps the controls up. Each move would render the whole
+	// player, so only some of them count.
+	const mouseMovedRef = useRef(-Infinity);
+	const handleMouseMove = () => {
+		const now = performance.now();
+		if (now - mouseMovedRef.current < MOUSE_MOVE_MS) return;
+		mouseMovedRef.current = now;
+		revealControls();
+	};
 	// A tap on a touch screen also sends a mousemove, which would undo the
 	// tap's toggle, so there only a real mouse or trackpad shows the controls.
-	const handlePointerMove = useCallback((e: React.PointerEvent) => {
-		if (e.pointerType === "mouse") setShowControls(true);
-	}, []);
+	const handlePointerMove = (e: React.PointerEvent) => {
+		if (e.pointerType === "mouse") handleMouseMove();
+	};
 
 	// --- Skipping ---
 	const skip = usePlayerPref(readSkipIntervals, SKIP_INTERVALS_EVENT);
@@ -1224,9 +1324,15 @@ export const PlayerView = () => {
 		lastSkipRef.current = null;
 	}, [mpv.state.currentUrl]);
 	const skipBy = useCallback(
-		(seconds: number): number => {
+		(seconds: number, bounds?: SkipBounds): number => {
 			const s = mpvStateRef.current;
-			const run = nextSkip(lastSkipRef.current, s.position, s.duration, seconds, Date.now());
+			const run = nextSkip(
+				lastSkipRef.current,
+				s.position,
+				bounds ?? videoBounds(s.duration),
+				seconds,
+				Date.now()
+			);
 			lastSkipRef.current = run;
 			playback.seek(run.target);
 			return run.total;
@@ -1274,7 +1380,8 @@ export const PlayerView = () => {
 	}, [playEpisode, nextEpisodeRef]);
 	// Something open over the prompt holds it, so the player doesn't skip
 	// where the notice and its Undo can't be seen.
-	const skipHeld = showShortcuts || !!pendingResume || showSubtitlePicker || showInfoDrawer;
+	const skipHeld =
+		showShortcuts || !!pendingResume || showSubtitlePicker || showInfoDrawer || !!tvPanel;
 	// A stream that's reconnecting holds the countdown, as a pause does.
 	const videoPlaying = mpv.state.isPlaying && !mpv.state.isPaused && !mpv.reconnecting;
 	const skipping = useSegmentSkipping({
@@ -1292,6 +1399,33 @@ export const PlayerView = () => {
 	});
 	// Enter presses the prompt's button, so only while one is on screen.
 	const skipSegment = !skipHeld && skipButtonShows(skipping, showControls) ? skipping.skip : null;
+
+	// --- Live TV's buffer ---
+	// Each load is a stream of its own, and a reconnect starts the broadcast
+	// over, so neither keeps the last one's place.
+	const liveSeek = useLiveSeek({
+		session: activeIsLive && !mpv.reconnecting ? String(mpv.loadId) : null,
+		playing: videoPlaying,
+		position: mpv.state.position,
+		positionAt: mpv.state.positionAt,
+	});
+	const liveSeekRef = useLatestRef(liveSeek);
+	// Far enough behind that OK goes live.
+	const liveBehind = activeIsLive && liveSeek.behind > LIVE_SLACK;
+	const canSkip = activeIsLive ? !!mpv.state.buffered && !!liveSeek.anchor : seekable;
+	/** Skips back or forward through what a live channel's stream holds, as far as the broadcast. */
+	const seekLive = useCallback(
+		(step: 1 | -1) => {
+			const { buffered } = mpvStateRef.current;
+			const { anchor } = liveSeekRef.current;
+			if (!buffered || !anchor) return;
+			skipBy(step === 1 ? skip.forward : -skip.back, {
+				start: buffered[0],
+				end: Math.min(buffered[1], liveEdge(anchor, performance.now())),
+			});
+		},
+		[mpvStateRef, liveSeekRef, skipBy, skip]
+	);
 
 	const goBack = useCallback(() => {
 		// "default" is the first history entry, so there's nothing to go back to.
@@ -1315,9 +1449,54 @@ export const PlayerView = () => {
 	/** Says why something the other Cinette device was asked to do failed. */
 	// Stryker disable next-line BooleanLiteral: Another Cinette device's failure reads the same for a seek.
 	const remoteFailed = (error: unknown) => reportFailure(error, false);
+	/** Starts `item` of the other device's library there with `start`, after
+	 *  asking where from when that device stopped partway through it. */
+	const startThere = async (
+		// A channel of that device's library, or an item of its catalog.
+		item: Resumable & { logoUrl?: string; logo?: string },
+		start: (startAt?: number) => void
+	) => {
+		// Stryker disable next-line UpdateOperator: a start only needs a number unlike the last one's.
+		const requestId = ++startRequestRef.current;
+		const saved = await placeToResume(item, remotePlaying.source);
+		if (requestId !== startRequestRef.current || !openRef.current) return;
+		if (!saved) return start();
+		setPendingResume({
+			title: item.name,
+			poster: item.logoUrl ?? item.logo,
+			...resumePlace(saved),
+			// Stryker disable next-line StringLiteral: Only "nav" is ever checked, so any other origin means the same.
+			origin: "player",
+			wasPlaying: false,
+			start,
+		});
+	};
 	/** Plays `item` of the other device's catalog there. */
 	const playOn = (device: PlaybackDestination, item: CatalogItem) =>
-		void device.load(remoteItem(item)).catch(remoteFailed);
+		void startThere(item, (startAt) => {
+			device.load(remoteItem(item), { startAt }).catch(remoteFailed);
+		});
+	// The episodes and sources of what the other device plays, from its library.
+	const remoteInfo = useMemo(
+		() => playerEpisodes(remotePlaying.channel, remotePlaying.channels, remotePlaying.episodes),
+		[remotePlaying.channel, remotePlaying.channels, remotePlaying.episodes]
+	);
+	/** Plays `channel` of the other device's library on `device`, from `startAt`. */
+	const playRemote = (device: PlaybackDestination, channel: Channel, startAt?: number) =>
+		void device
+			.load(remotePlaybackItem(channel, channel.name), { startAt })
+			.catch(remoteFailed);
+	/** Plays the source `url` of `channel`, which `device` plays, from where
+	 *  it is. The other device counts sources in the same list. */
+	const switchRemoteSource = (device: PlaybackDestination, channel: Channel, url: string) => {
+		const at = resumePoint(device.getState(), device.capabilities, performance.now());
+		const place = remoteInfo.availableSources.indexOf(url);
+		playRemote(
+			device,
+			{ ...channel, url: remoteSourceUrl(channel.id, place) },
+			at > 0 ? at : undefined
+		);
+	};
 	// The episodes around the one that plays, which the controls, a TV's view
 	// and the keys go to: another Cinette device's, from its catalog, or this
 	// player's.
@@ -1333,6 +1512,58 @@ export const PlayerView = () => {
 					onNextEpisode: nextEpisode ? () => playEpisode(nextEpisode) : undefined,
 				};
 	const episodesRef = useLatestRef(episodes);
+
+	const handleStop = useCallback(
+		() => {
+			recordEnd();
+			flushProgress();
+			stoppedRef.current = true;
+			mpv.stop();
+			navigate("/");
+		},
+		// Stryker disable next-line ArrayDeclaration: The stop it calls is the one useMpv keeps with useCallback, the path is absolute, and the other two only read refs.
+		[mpv, navigate, flushProgress, recordEnd]
+	);
+
+	// Resumes where the stream broke, not from the start of the movie or episode.
+	const retryStream = useCallback(
+		() => {
+			mpv.reload().catch(() => {});
+		},
+		// Stryker disable next-line ArrayDeclaration: The reload it calls is the one useMpv keeps with useCallback, so the first render's works as well as the last.
+		[mpv]
+	);
+
+	// --- A TV's remote ---
+	const streamFailed = mpv.loadFailed || mpv.openFailed;
+	const tvPlayer = useTvPlayer({
+		channel: activeChannel,
+		channels,
+		// Stryker disable next-line StringLiteral: Only "nav" is ever checked, so any other origin means the same.
+		play: (ch) => void startPlayback(ch, "player"),
+		onChannels: () => setTvPanel("channels"),
+		onEpisode: (step) => (step === -1 ? episodes.onPrevEpisode : episodes.onNextEpisode)?.(),
+		onInfo: () => {
+			if (hasInfo) setShowInfoDrawer(true);
+		},
+		onStop: handleStop,
+		onSeek: seekLive,
+		onActivity: revealControls,
+	});
+	const tvPlayerRef = useLatestRef(tvPlayer);
+
+	/**
+	 * Back to the broadcast: where the stream would have got to, when what it
+	 * holds reaches that far, or else by opening the channel again.
+	 */
+	const goLive = () => {
+		const { buffered } = mpvStateRef.current;
+		// OK only goes live while behind, once the stream has played.
+		const edge = liveEdge(liveSeekRef.current.anchor!, performance.now());
+		if (buffered && edge <= buffered[1] + LIVE_SLACK) seekTo(Math.min(edge, buffered[1]));
+		else tvPlayer.playNow(activeChannel!);
+	};
+	const goLiveRef = useLatestRef(goLive);
 
 	// --- Keyboard ---
 	const flashOsd = useCallback((text: string) => {
@@ -1363,11 +1594,22 @@ export const PlayerView = () => {
 			// position/delay handlers — don't let them also seek or change volume.
 			const isArrow = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key);
 			if (subtitleEditMode && isArrow) return;
-			// The remote is a TV's only way to the controls, so any key shows
-			// them, and each one keeps them up while focus moves between them.
-			if (remote) revealControls();
-			// On a TV the D-pad moves between the controls once one has focus.
-			if (remote && isArrow && isKeyboardFocusedControl(e.target)) return;
+			if (remote) {
+				// A panel over the video keeps its keys, and its list's arrows
+				// bubble up here.
+				if (e.defaultPrevented || hasOpenFocusTrap()) return;
+				// The remote is a TV's only way to the controls, so any key shows
+				// them, and each one keeps them up while focus moves between them.
+				revealControls();
+				// The D-pad moves between the controls once one has focus.
+				if (isArrow && isKeyboardFocusedControl(e.target)) return;
+				if (e.key === "Enter" && streamFailed) {
+					e.preventDefault();
+					retryStream();
+					return;
+				}
+				if (tvPlayerRef.current.handleKey(e)) return;
+			}
 
 			const action = resolvePlayerHotkey(e, skip, remote);
 			if (!action) return;
@@ -1377,10 +1619,13 @@ export const PlayerView = () => {
 			// still presses a button that has focus. Held down, it skips once.
 			if (action.type === "skipSegment") {
 				if (!e.repeat && skipSegment?.()) e.preventDefault();
-				// A remote's center button plays and pauses when there's nothing to skip.
-				else if (!e.repeat && remote) {
+				// A remote's center button plays and pauses when there's nothing to skip,
+				// once there's a stream. A press while one opens would leave it paused.
+				else if (!e.repeat && remote && !mpv.opening) {
 					e.preventDefault();
 					if (mpv.state.isPaused || !mpv.state.isPlaying) playback.play();
+					// The bar says OK goes live while it shows.
+					else if (liveBehind && showControls) goLiveRef.current();
 					else playback.pause();
 				}
 				return;
@@ -1392,13 +1637,16 @@ export const PlayerView = () => {
 			// next or previous episode goes where the controls send it, there too.
 			const tv = tvRef.current;
 			const episode = action.type === "nextEpisode" || action.type === "prevEpisode";
-			if (tv && !episode) {
+			// Another Cinette device's item has its info here, as this device's own does.
+			const info = action.type === "toggleInfo" && tv?.kind === "cinette";
+			if (tv && !episode && !info) {
 				const key = airplayKey(action, tv.getState(), tv.capabilities, performance.now());
 				const failed = (seeking: boolean) => (error: unknown) =>
 					reportFailureRef.current(error, seeking);
 				if (key.kind === "play") void tv.play().catch(failed(false));
 				if (key.kind === "pause") void tv.pause().catch(failed(false));
 				if (key.kind === "seek") void tv.seek(key.to).catch(failed(true));
+				if (key.kind === "volume") void tv.setVolume(key.to).catch(failed(false));
 				if (key.kind !== "pass") return;
 			}
 
@@ -1450,7 +1698,7 @@ export const PlayerView = () => {
 					episodesRef.current.onPrevEpisode?.();
 					break;
 				case "toggleSubtitles":
-					if (canShowSubtitles) setShowSubtitlePicker((v) => !v);
+					if (hasSubtitleChoice) setShowSubtitlePicker((v) => !v);
 					break;
 				case "toggleInfo":
 					if (hasInfo) setShowInfoDrawer((v) => !v);
@@ -1478,7 +1726,9 @@ export const PlayerView = () => {
 					}
 					break;
 			}
-			setShowControls(true);
+			// A shortcut held or pressed in a row, such as an arrow that skips,
+			// keeps the controls up.
+			revealControls();
 		},
 		[
 			mpv,
@@ -1497,7 +1747,7 @@ export const PlayerView = () => {
 			subtitleEditMode,
 			toggleFullscreen,
 			flashOsd,
-			canShowSubtitles,
+			hasSubtitleChoice,
 			hasInfo,
 			flushProgress,
 			skip,
@@ -1506,16 +1756,14 @@ export const PlayerView = () => {
 			skipSegment,
 			remote,
 			revealControls,
+			streamFailed,
+			retryStream,
+			tvPlayerRef,
+			liveBehind,
+			showControls,
+			goLiveRef,
 		]
 	);
-
-	const handleStop = useCallback(() => {
-		recordEnd();
-		flushProgress();
-		stoppedRef.current = true;
-		mpv.stop();
-		navigate("/");
-	}, [mpv, navigate, flushProgress, recordEnd]);
 
 	// Closing mpv's own window stops playback, like the stop button.
 	const handleStopRef = useLatestRef(handleStop);
@@ -1523,9 +1771,164 @@ export const PlayerView = () => {
 		if (mpv.windowClosedId > 0) handleStopRef.current();
 	}, [mpv.windowClosedId, handleStopRef]);
 
-	// --- Info drawer episode source ---
-	const episodesForDrawer = sortedEpisodes.length > 0 ? sortedEpisodes : localSeriesEpisodes;
+	// Other Cinette devices control this player and see what it plays. Their
+	// Stop is this page's, so the page closes as it does for a Stop here. mpv
+	// draws the subtitle track they pick, which replaces any subtitles picked
+	// here, as None in the subtitle picker does. The overlay draws the
+	// subtitles they download, in place of any track or subtitles before.
+	const remotePlayer = useMemo(
+		(): PlaybackDestination => ({
+			...playback,
+			stop: async () => handleStopRef.current(),
+			selectSubtitle: async (trackId) => {
+				followSubtitlePick(true);
+				await playback.selectSubtitle(trackId);
+				showSubtitle(null);
+			},
+			setExternalSubtitle: (subtitle) => {
+				followSubtitlePick(true);
+				showSubtitle(null, subtitle?.cues);
+				setSubtitleDelay(subtitle?.delay ?? 0);
+				if (subtitle) playback.selectSubtitle(null).catch(() => {});
+			},
+		}),
+		[playback, handleStopRef, followSubtitlePick, showSubtitle]
+	);
+	const controlledRef = useLatestRef(usePublishRemoteState(remotePlayer, activeChannel));
+
+	// Advance when the episode reaches its end, not when it stops near it. A
+	// pause in the last seconds, or the resume prompt pausing the player, leaves
+	// reachedEnd false. At the end, with keep-open=yes, mpv holds the last frame,
+	// paused, so with autoplay off, on a movie or on the last episode the
+	// controls stay up and nothing else needs doing.
+	//
+	// A TV has no use for a last frame that its remote can't play, so it goes back
+	// to where the video was opened. A device controlling the TV chooses what's
+	// next, and it learns of the end from the state this page keeps reporting.
+	//
+	// Only an end this player saw coming counts. The ref holds the stream that
+	// a poll last saw in its final seconds and when, and any poll from further
+	// back clears it. Coming back from another page to an episode that ended
+	// there leaves it on the last frame. So does coming back to the app after
+	// iOS held this page's timers in the background for longer than
+	// END_SEEN_WITHIN_MS while mpv played on.
+	const seenNearEndRef = useRef<{ url: string; at: number } | null>(null);
+	useEffect(() => {
+		// A poll can still describe the previous stream after the app loads
+		// another one, such as from the Next episode button near the end.
+		if (!loadedUrl || mpv.state.currentUrl !== loadedUrl) return;
+		const { reachedEnd, position, duration } = mpv.state;
+		if (!reachedEnd) {
+			// useMpv sets a new state on every poll, paused or not, so a long
+			// pause in the last seconds keeps this time fresh.
+			const nearEnd = duration > 0 && duration - position <= END_LEAD_SECONDS;
+			seenNearEndRef.current = nearEnd ? { url: loadedUrl, at: Date.now() } : null;
+			return;
+		}
+		const seen = seenNearEndRef.current;
+		if (!seen || seen.url !== loadedUrl) return;
+		seenNearEndRef.current = null;
+		if (Date.now() - seen.at > END_SEEN_WITHIN_MS) return;
+		if (!autoplayNext() && remote && !controlledRef.current) handleStopRef.current();
+	}, [mpv.state, loadedUrl, autoplayNext, remote, controlledRef, handleStopRef]);
+
 	const showTitleForDrawer = activeChannel ? seriesTitleOf(activeChannel) : "";
+
+	const tvPanelOpen = !!tvPanel || showInfoDrawer || showSubtitlePicker;
+	const tvBarVisible =
+		remote &&
+		(showControls || mpv.state.isPaused || streamFailed) &&
+		!tvPanelOpen &&
+		!pendingResume;
+	// The bar comes back on the video's own view after it hides.
+	const tvBarChanged = useChanged(tvBarVisible);
+	if (tvBarChanged && !tvBarVisible) tvPlayer.setView("none");
+	const tvView = tvBarVisible ? tvPlayer.view : "none";
+
+	// --- A TV's tray ---
+	const liveRewind = usePlayerPref(readLiveRewind, LIVE_REWIND_EVENT);
+	const [speed, setSpeed] = useState(1);
+	// Each load is a new mpv, at normal speed.
+	const loadChanged = useChanged(mpv.loadId);
+	if (loadChanged) setSpeed(1);
+	// mpv's polls list the tracks, so a pick from a device controlling this one shows too.
+	const audioTracks = mpv.state.tracks.filter((t) => t.type === "audio");
+	const audioTrack = audioTracks.find((t) => t.selected);
+	const pickAudio = (id: number) => {
+		mpv.selectAudio(id).catch(() => {});
+	};
+	const pickSpeed = (next: number) => {
+		setSpeed(next);
+		mpvSetSpeed(next).catch(() => {});
+	};
+	/** The list an option in the tray opens. */
+	const tvPickFor = (panel: TvPlayerPanel | null) => {
+		switch (panel) {
+			case "sources":
+				// The tile only shows with a channel that has more than one.
+				return {
+					title: "Source",
+					label: "Sources",
+					picks: sourcePicks(availableSources),
+					current: activeChannel!.url,
+				};
+			case "audio":
+				return {
+					title: "Audio",
+					label: "Audio tracks",
+					picks: audioPicks(audioTracks),
+					current: String(audioTrack?.id),
+				};
+			case "speed":
+				return {
+					title: "Speed",
+					label: "Speeds",
+					picks: speedPicks(),
+					current: String(speed),
+				};
+		}
+		return null;
+	};
+	const tvPick = tvPickFor(tvPanel);
+	/** Plays what was picked from that list. */
+	const pickFromTray = (key: string) => {
+		setTvPanel(null);
+		if (tvPanel === "sources") switchSource(key);
+		else if (tvPanel === "audio") pickAudio(Number(key));
+		else pickSpeed(Number(key));
+	};
+	const changeSubtitleDelay = (delay: number) => {
+		setSubtitleDelay(delay);
+		mpvSetSubDelay(delay).catch(() => {});
+	};
+	const subtitleSearch = {
+		season: subtitleSeason,
+		episode: subtitleEpisode,
+		onClose: () => {
+			setShowSubtitlePicker(false);
+			setSubtitleEditMode(false);
+		},
+		startPick: () => followSubtitlePick(true),
+		onSubtitleSelected: showSubtitle,
+		currentSelectedId: selectedSubtitleId,
+	};
+
+	// Another source of what's playing switches in place and keeps the position.
+	const playFromInfo = (ch: Channel) => {
+		// The details only open on what's playing.
+		const current = activeChannel!;
+		if (current.contentType === "series" && !isSameEpisode(ch, current)) {
+			playEpisode(ch);
+			return;
+		}
+		setShowInfoDrawer(false);
+		if (current.contentType === "series" || ch.id === current.id) {
+			switchSource(ch.url);
+		} else {
+			// Stryker disable next-line StringLiteral: Only "nav" is ever checked, so any other origin means the same.
+			startPlayback(ch, "player");
+		}
+	};
 
 	// --- Player download control (movies + series episodes only) ---
 	const playerDl = activeChannel ? byChannel.get(activeChannel.id) : undefined;
@@ -1626,7 +2029,13 @@ export const PlayerView = () => {
 			)
 			.catch(() => failed("Couldn't play it on this device."));
 	};
-	const shared = { touchLayout: touchDevice, skip, onFailed: reportFailure };
+	const shared = {
+		touchLayout: touchDevice,
+		skip,
+		onFailed: reportFailure,
+		hasSubtitles: showsDownloads && selectedSubtitleId !== null,
+		onSubtitles: toggleSubtitles,
+	};
 	const destinationView = airplayTv ? (
 		<DestinationView
 			{...shared}
@@ -1661,8 +2070,6 @@ export const PlayerView = () => {
 			icon={Cast}
 			failure={(message) => tvFailureMessage(castTv.name, message)}
 			{...episodes}
-			hasSubtitles={selectedSubtitleId !== null}
-			onSubtitles={canShowSubtitles ? () => setShowSubtitlePicker((v) => !v) : undefined}
 			onPlayHere={async (position) => {
 				// The receiver lets go of the stream before mpv opens it, since
 				// many accounts allow one connection at a time.
@@ -1674,6 +2081,12 @@ export const PlayerView = () => {
 				handleStop();
 			}}
 		/>
+	) : remoteLink && remoteAway ? (
+		<RemoteAway
+			link={remoteLink}
+			className="absolute inset-0 z-30"
+			onLeave={() => void leave().catch(() => deviceNotice(LEAVE_FAILED))}
+		/>
 	) : remoteLink ? (
 		<DestinationView
 			{...shared}
@@ -1683,6 +2096,13 @@ export const PlayerView = () => {
 			label="Cinette device"
 			icon={MonitorSmartphone}
 			{...episodes}
+			onInfo={hasInfo ? () => setShowInfoDrawer(true) : undefined}
+			{...(detailsChannel && {
+				sources: remoteInfo.availableSources,
+				currentSource: detailsChannel.url,
+				onSelectSource: (url: string) =>
+					switchRemoteSource(remoteLink.destination, detailsChannel, url),
+			})}
 			// It stops there, and this page goes back to that device's catalog.
 			onStop={() =>
 				void remoteLink.destination.stop().then(() => navigate("/"), remoteFailed)
@@ -1690,10 +2110,64 @@ export const PlayerView = () => {
 		/>
 	) : null;
 
-	// Resumes where the stream broke, not from the start of the movie or episode.
-	const retryStream = () => {
-		mpv.reload().catch(() => {});
+	/** Back from a TV's controls to the video alone. */
+	const leaveTvControls = () => {
+		tvPlayer.setView("none");
+		setShowControls(false);
+		// Stryker disable next-line OptionalChaining: The prompt and the buttons that call this are inside the player, so the ref is set.
+		containerRef.current?.focus();
 	};
+	const tvPaused = mpv.state.isPaused || !mpv.state.isPlaying;
+	const tvHint = streamFailed
+		? `OK tries again.${activeIsLive ? " Menu shows the channels." : ""}`
+		: `${canSkip ? "Left and Right skip. " : ""}Up or Down shows the controls. OK ${
+				tvPaused ? "plays" : liveBehind ? "goes live" : "pauses"
+			}.`;
+	// A channel picked with the channel keys shows before it loads.
+	const tvChannel = tvPlayer.zapTarget ?? activeChannel;
+	const liveEdgeAt = liveSeek.edge;
+	const { buffered } = mpv.state;
+	const tvBar: TvBar =
+		activeIsLive && tvChannel
+			? {
+					kind: "live",
+					channel: tvChannel,
+					behind: liveSeek.behind,
+					buffered:
+						// Stryker disable next-line ConditionalExpression: the band only shows behind live, and only a stream that has played has an edge to be behind.
+						buffered && liveEdgeAt !== null
+							? {
+									from: liveEdgeAt - buffered[0],
+									to: Math.max(0, liveEdgeAt - buffered[1]),
+								}
+							: null,
+					rewind: liveRewind.minutes * 60,
+				}
+			: {
+					kind: "video",
+					position: mpv.state.position,
+					duration: mpv.state.duration,
+					bufferedTo: buffered?.[1] ?? null,
+					speed,
+				};
+	const series = activeChannel?.contentType === "series";
+	const tvDetails =
+		activeIsLive && tvChannel ? (
+			<TvLiveDetails channel={tvChannel} />
+		) : (
+			<TvVideoDetails
+				eyebrow={series ? showTitleForDrawer : undefined}
+				title={
+					series
+						? episodeHeading(activeChannel.name, subtitleSeason, subtitleEpisode)
+						: (activeChannelName ?? "")
+				}
+				logoUrl={activeChannel?.logoUrl}
+				omdbData={mediaDetails.omdbData}
+				whatsonData={mediaDetails.whatsonData}
+				upNext={nextEpisode ? episodeLabel(nextEpisode) : undefined}
+			/>
+		);
 
 	return (
 		<div
@@ -1728,7 +2202,9 @@ export const PlayerView = () => {
 				loadFailed={mpv.loadFailed}
 				openFailed={mpv.openFailed}
 				recentlyRecovered={mpv.recentlyRecovered}
-				onRetry={retryStream}
+				// A TV's viewer retries with OK, since a button here would take the
+				// focus each time they step onto a dead channel.
+				onRetry={remote ? undefined : retryStream}
 				belowTopBar={showBack}
 			/>
 
@@ -1746,7 +2222,10 @@ export const PlayerView = () => {
 						)}
 					</div>
 				)}
-				{!mpv.error &&
+				{!remote &&
+					!activeChannel &&
+					!pendingResume &&
+					!mpv.error &&
 					!mpv.opening &&
 					!mpv.state.currentUrl &&
 					!mpv.state.isPlaying &&
@@ -1755,7 +2234,9 @@ export const PlayerView = () => {
 							Select a channel to start watching
 						</p>
 					)}
-				{mpv.opening && <OpeningIndicator key={mpv.loadId} onRetry={retryStream} />}
+				{mpv.opening && (
+					<OpeningIndicator key={mpv.loadId} onRetry={remote ? undefined : retryStream} />
+				)}
 			</div>
 
 			{touchDevice && (
@@ -1770,7 +2251,7 @@ export const PlayerView = () => {
 			{destinationView}
 
 			{/* Over a TV's view too, which has no Back of its own. */}
-			{(activeChannelName || showBack) && (showControls || tv) && (
+			{!remote && (activeChannelName || showBack) && (showControls || tv) && (
 				<div className="absolute top-0 left-0 right-0 z-40 flex items-center gap-1 bg-linear-to-b from-black/60 to-transparent p-4 pt-[calc(1rem+env(safe-area-inset-top))] pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))]">
 					{showBack && (
 						<button
@@ -1807,8 +2288,14 @@ export const PlayerView = () => {
 					skipping={skipping}
 					controlsVisible={showControls}
 					playing={videoPlaying}
-					held={skipHeld}
-					onFocusLost={() => containerRef.current?.focus()}
+					// The details and the tray fill the corner it sits in.
+					held={skipHeld || tvView === "details" || tvView === "tray"}
+					onFocusLost={() => {
+						// The player's buttons stay open, and take the focus back themselves.
+						// Stryker disable next-line OptionalChaining: The prompt is inside the player, so the ref is set.
+						if (tvView === "none") containerRef.current?.focus();
+					}}
+					onBack={remote ? leaveTvControls : undefined}
 				/>
 			)}
 
@@ -1869,7 +2356,82 @@ export const PlayerView = () => {
 				</p>
 			)}
 
-			{!mpv.fallbackActive && !tv && (
+			{remote && !mpv.fallbackActive && (
+				<TvControls
+					view={tvView}
+					strip={tvBarVisible}
+					panel={tvPanelOpen}
+					hint={tvHint}
+					bar={tvBar}
+					row={{
+						live: activeIsLive,
+						series,
+						paused: tvPaused,
+						retrying: mpv.opening || streamFailed,
+						onRetry: retryStream,
+						onTogglePlay: () => (tvPaused ? playback.play() : playback.pause()),
+						skip: canSkip ? skip : undefined,
+						onSkip: (step) =>
+							activeIsLive
+								? seekLive(step)
+								: skipBy(step === 1 ? skip.forward : -skip.back),
+						atLive: !liveBehind,
+						onZap: tvPlayer.zap,
+						onChannels: () => setTvPanel("channels"),
+						...episodes,
+						onSubtitles: activeImdbId ? () => setShowSubtitlePicker(true) : undefined,
+						subtitlesOn: selectedSubtitleId !== null,
+						onInfo: hasInfo ? () => setShowInfoDrawer(true) : undefined,
+					}}
+					tiles={{
+						live: activeIsLive,
+						source:
+							availableSources.length > 1
+								? `${availableSources.indexOf(activeChannel!.url) + 1} of ${availableSources.length}`
+								: undefined,
+						onSource: () => setTvPanel("sources"),
+						autoplay: series ? autoplay : undefined,
+						onAutoplayChange: setAutoplay,
+						audio: audioTrack && audioTrackName(audioTrack),
+						onAudio: () => setTvPanel("audio"),
+						speed: activeIsLive ? undefined : speedLabel(speed),
+						onSpeed: () => setTvPanel("speed"),
+					}}
+					details={tvDetails}
+					onViewChange={tvPlayer.setView}
+					onLeave={leaveTvControls}
+					onHide={() => {
+						// Stryker disable next-line OptionalChaining: The buttons are inside the player, so the ref is set.
+						if (!hasOpenFocusTrap()) containerRef.current?.focus();
+					}}
+				/>
+			)}
+			{tvPanel === "channels" && activeChannel && (
+				<TvChannelPanel
+					channels={zapListFor(activeChannel.id, channels)}
+					currentId={(tvPlayer.zapTarget ?? activeChannel).id}
+					onPlay={(ch) => {
+						setTvPanel(null);
+						// The details say what's on, as they do for the channel keys.
+						tvPlayer.setView("details");
+						tvPlayer.playNow(ch);
+					}}
+					onClose={() => setTvPanel(null)}
+				/>
+			)}
+			{tvPick && (
+				<TvPickPanel
+					key={tvPanel}
+					title={tvPick.title}
+					label={tvPick.label}
+					picks={tvPick.picks}
+					current={tvPick.current}
+					onPick={pickFromTray}
+					onClose={() => setTvPanel(null)}
+				/>
+			)}
+
+			{!remote && !mpv.fallbackActive && !tv && (
 				<Controls
 					state={{
 						isPlaying: mpv.state.isPlaying,
@@ -1884,7 +2446,13 @@ export const PlayerView = () => {
 					onPlay={playback.play}
 					onPause={playback.pause}
 					onStop={handleStop}
-					onSeek={seekTo}
+					// The bar's own keys seek without reaching the player's key
+					// handler, so a seek from the bar keeps the controls up here.
+					onSeek={(position) => {
+						revealControls();
+						seekTo(position);
+					}}
+					onHold={setControlsHeld}
 					skip={seekable ? skip : undefined}
 					onSkip={(seconds) => flashOsd(formatSkip(skipBy(seconds)))}
 					touchLayout={touchDevice}
@@ -1892,8 +2460,6 @@ export const PlayerView = () => {
 					// or after it fails, and the spinner or the error has the middle
 					// to itself.
 					hideCenterControls={mpv.opening || mpv.openFailed || mpv.loadFailed}
-					// Stryker disable next-line OptionalChaining: the bar only calls this while it's on the page, inside the container, so the ref is never null.
-					onHideWithFocus={remote ? () => containerRef.current?.focus() : undefined}
 					onVolumeChange={playback.setVolume}
 					onToggleMute={mpv.toggleMute}
 					onFullscreen={fullscreenButton ? toggleFullscreen : undefined}
@@ -1901,10 +2467,14 @@ export const PlayerView = () => {
 					{...episodes}
 					autoplay={autoplay}
 					onAutoplayChange={setAutoplay}
-					hasSubtitles={selectedSubtitleId !== null}
-					onSubtitles={
-						canShowSubtitles ? () => setShowSubtitlePicker((v) => !v) : undefined
+					// A track in the stream, or the subtitles another device sent,
+					// show as much as a file picked here.
+					hasSubtitles={
+						selectedSubtitleId !== null ||
+						subtitleCues.length > 0 ||
+						here.selected !== null
 					}
+					onSubtitles={toggleSubtitles}
 					sources={availableSources}
 					currentSource={activeChannel?.url ?? null}
 					onSelectSource={switchSource}
@@ -1915,47 +2485,45 @@ export const PlayerView = () => {
 				/>
 			)}
 
-			{showSubtitlePicker && activeImdbId && (
-				<SubtitlePicker
-					imdbId={activeImdbId}
-					season={subtitleSeason}
-					episode={subtitleEpisode}
-					onClose={() => {
-						setShowSubtitlePicker(false);
-						setSubtitleEditMode(false);
-					}}
-					startPick={() => followSubtitlePick(true)}
-					onSubtitleSelected={(id, cues, entry, rankInLanguage) => {
-						setSelectedSubtitleId(id);
-						setSubtitleCues(cues ?? []);
-						setSelectedSubtitleEntry(entry ?? null);
-						if (entry && rankInLanguage !== undefined) {
-							setSubtitlePreference({
-								languageCode: entry.languageCode,
-								rankInLanguage,
-							});
-						} else {
-							// User clicked None — clear preference so next episode gets no subtitle.
-							setSubtitlePreference(null);
-						}
-					}}
-					currentSelectedId={selectedSubtitleId}
-					currentSelectedEntry={selectedSubtitleEntry}
-					subtitleFontSize={subtitleFontSize}
-					subtitleFontFamily={subtitleFontFamily}
-					subtitleDelay={subtitleDelay}
-					onFontSizeChange={setSubtitleFontSize}
-					onFontFamilyChange={setSubtitleFontFamily}
-					onDelayChange={(d) => {
-						setSubtitleDelay(d);
-						mpvSetSubDelay(d).catch(() => {});
-					}}
-					onSettingsModeChange={(active) => setSubtitleEditMode(active)}
-				/>
-			)}
+			{showSubtitlePicker &&
+				(remote
+					? activeImdbId && (
+							<TvSubtitlePanel
+								{...subtitleSearch}
+								imdbId={activeImdbId}
+								currentSelectedEntry={selectedSubtitleEntry}
+								style={{
+									fontSize: subtitleFontSize,
+									fontFamily: subtitleFontFamily,
+									delay: subtitleDelay,
+									position: subtitlePos,
+									onFontSizeChange: setSubtitleFontSize,
+									onFontFamilyChange: setSubtitleFontFamily,
+									onDelayChange: changeSubtitleDelay,
+									onPositionChange: setSubtitlePos,
+								}}
+							/>
+						)
+					: hasSubtitleChoice && (
+							<SubtitlePicker
+								{...subtitleSearch}
+								imdbId={searchImdbId}
+								elsewhere={tv !== null}
+								embedded={embeddedSubtitles ?? undefined}
+								currentSelectedEntry={selectedSubtitleEntry}
+								subtitleFontSize={subtitleFontSize}
+								subtitleFontFamily={subtitleFontFamily}
+								subtitleDelay={subtitleDelay}
+								onFontSizeChange={setSubtitleFontSize}
+								onFontFamilyChange={setSubtitleFontFamily}
+								onDelayChange={changeSubtitleDelay}
+								onSettingsModeChange={(active) => setSubtitleEditMode(active)}
+							/>
+						))}
 
-			{/* mpv's own window shows the subtitles itself. */}
-			{!mpv.fallbackActive && (subtitleCues.length > 0 || subtitleEditMode) && (
+			{/* mpv's own window shows the subtitles itself, and a TV shows its own.
+			    The overlay shows nothing without a line to show or place. */}
+			{!tv && !mpv.fallbackActive && (
 				<SubtitleOverlay
 					cues={subtitleCues}
 					position={mpv.state.position}
@@ -1963,8 +2531,12 @@ export const PlayerView = () => {
 					playing={videoPlaying && !mpv.buffering && !mpv.state.waiting}
 					fontSize={subtitleFontSize}
 					fontFamily={subtitleFontFamily}
-					posX={subtitlePos.x}
-					posY={subtitlePos.y}
+					posX={remote && showSubtitlePicker ? TV_SUBTITLE_BESIDE_PANEL : subtitlePos.x}
+					posY={
+						tvBarVisible
+							? Math.min(subtitlePos.y, tvSubtitleTop(tvView))
+							: subtitlePos.y
+					}
 					delay={subtitleDelay}
 					editMode={subtitleEditMode}
 					onPositionChange={(x, y) => setSubtitlePos({ x, y })}
@@ -1972,58 +2544,67 @@ export const PlayerView = () => {
 			)}
 
 			{/* Info drawers */}
-			{showInfoDrawer && activeChannel && activeChannel.contentType === "series" && (
-				<SeriesDetailModal
-					showTitle={showTitleForDrawer}
-					episodes={episodesForDrawer}
-					seriesChannelId={seriesContainerId}
+			{remote && showInfoDrawer && activeChannel && (
+				<TvPlayerInfo
+					channel={activeChannel}
+					show={{ name: showTitleForDrawer, id: seriesContainerId }}
+					episodes={sortedEpisodes}
+					omdbData={prefetchedOmdbData}
+					whatsonData={prefetchedWhatsonData}
+					onPlay={playFromInfo}
 					onClose={() => setShowInfoDrawer(false)}
-					currentUrl={activeChannel.url}
-					onPlay={(ch) => {
-						// Same episode, different source → switch in place and keep the position.
-						if (isSameEpisode(ch, activeChannel)) {
-							setShowInfoDrawer(false);
-							switchSource(ch.url);
-						} else {
-							playEpisode(ch);
-						}
-					}}
-					prefetchedOmdbData={prefetchedOmdbData}
-					prefetchedWhatsonData={prefetchedWhatsonData}
 				/>
 			)}
 
-			{showInfoDrawer && activeChannel && activeChannel.contentType === "movie" && (
-				<MovieInfoDrawer
-					movie={activeChannel}
-					onClose={() => setShowInfoDrawer(false)}
-					onPlay={(ch) => {
-						setShowInfoDrawer(false);
-						// Same movie, different source → switch in place and keep the position.
-						if (ch.id === activeChannel.id) {
-							switchSource(ch.url);
-						} else {
-							startPlayback(ch, "player");
-						}
-					}}
-					prefetchedOmdbData={prefetchedOmdbData}
-					prefetchedWhatsonData={prefetchedWhatsonData}
-				/>
-			)}
-
-			{showInfoDrawer && activeChannel && activeChannel.contentType === "live" && (
-				<LiveInfoDrawer channel={activeChannel} onClose={() => setShowInfoDrawer(false)} />
-			)}
+			{!remote &&
+				showInfoDrawer &&
+				detailsChannel &&
+				(remoteLink ? (
+					// The other device's library, which has no downloads here.
+					<LibraryProvider value={{ source: remotePlaying.source }}>
+						<NoDownloadsProvider>
+							<PlayerInfo
+								channel={detailsChannel}
+								episodes={remoteInfo.sortedEpisodes}
+								seriesChannelId={remoteInfo.seriesContainerId}
+								onClose={() => setShowInfoDrawer(false)}
+								onSwitchSource={(url) =>
+									switchRemoteSource(remoteLink.destination, detailsChannel, url)
+								}
+								onPlay={(channel) =>
+									void startThere(channel, (startAt) =>
+										playRemote(remoteLink.destination, channel, startAt)
+									)
+								}
+								prefetchedOmdbData={prefetchedOmdbData}
+								prefetchedWhatsonData={prefetchedWhatsonData}
+							/>
+						</NoDownloadsProvider>
+					</LibraryProvider>
+				) : (
+					<PlayerInfo
+						channel={detailsChannel}
+						episodes={sortedEpisodes}
+						seriesChannelId={seriesContainerId}
+						onClose={() => setShowInfoDrawer(false)}
+						onSwitchSource={switchSource}
+						onPlay={playEpisode}
+						prefetchedOmdbData={prefetchedOmdbData}
+						prefetchedWhatsonData={prefetchedWhatsonData}
+					/>
+				))}
 
 			{showShortcuts && (
 				<ShortcutsOverlay skip={skip} onClose={() => setShowShortcuts(false)} />
 			)}
 
 			{pendingResume && (
-				<ResumePrompt
-					title={pendingResume.channel.name}
+				<ResumeDialog
+					title={pendingResume.title}
+					poster={pendingResume.poster}
 					position={pendingResume.position}
 					duration={pendingResume.duration}
+					stoppedAt={pendingResume.stoppedAt}
 					onResume={() => resolveResume("resume")}
 					onStartOver={() => resolveResume("restart")}
 					onCancel={() => resolveResume("cancel")}

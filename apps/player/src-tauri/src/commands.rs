@@ -19,7 +19,8 @@ use mvp_core::iptv::skip_segments::{
 use mvp_core::iptv::whatson::WhatsonData;
 use mvp_core::iptv::xtream::{fetch_xtream_channels, fetch_xtream_series_episodes, get_xtream_epg_url};
 use mvp_core::models::channel::Channel;
-use mvp_core::models::playlist::{Provider, ProviderType};
+use mvp_core::models::playlist::{ContentCounts, Provider, ProviderType};
+use mvp_core::remote::library::LibraryChange;
 use std::sync::Mutex;
 use serde::Serialize;
 use tauri::{command, AppHandle, Manager, Runtime, State};
@@ -27,6 +28,9 @@ use tauri_plugin_store::StoreExt;
 
 pub struct AppState {
     pub cache: Mutex<CacheStore>,
+    /// The library as controllers get it, once one asked for it.
+    #[cfg(remote)]
+    pub shared: crate::remote::library::Kept,
 }
 
 fn prefix_channel_ids(provider_id: &str, channels: &mut [Channel]) {
@@ -36,12 +40,15 @@ fn prefix_channel_ids(provider_id: &str, channels: &mut [Channel]) {
 }
 
 #[command]
-pub async fn load_m3u_playlist(
+pub async fn load_m3u_playlist<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     name: String,
     url: String,
 ) -> Result<Vec<Channel>, String> {
-    add_m3u_url(&state.cache, name, url).await
+    let channels = add_m3u_url(&state.cache, name, url).await?;
+    crate::remote::providers_changed(&app);
+    Ok(channels)
 }
 
 /// Loads an M3U playlist from `url` and saves it as a new provider with its
@@ -99,7 +106,8 @@ pub(crate) async fn add_m3u_url(
 
 /// Load an M3U file from a local filesystem path (streaming, low memory).
 #[command]
-pub async fn load_m3u_file(
+pub async fn load_m3u_file<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     name: String,
     path: String,
@@ -141,19 +149,24 @@ pub async fn load_m3u_file(
         e.to_string()
     })?;
     tracing::info!("[IPTV] saved file provider={} with {} channels", provider_id, channels.len());
+    drop(cache);
+    crate::remote::providers_changed(&app);
 
     Ok(channels)
 }
 
 #[command]
-pub async fn load_xtream_provider(
+pub async fn load_xtream_provider<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     name: String,
     url: String,
     username: String,
     password: String,
 ) -> Result<Vec<Channel>, String> {
-    add_xtream(&state.cache, name, url, username, password).await
+    let channels = add_xtream(&state.cache, name, url, username, password).await?;
+    crate::remote::providers_changed(&app);
+    Ok(channels)
 }
 
 /// Loads an Xtream account's lists and saves it as a new provider with its
@@ -215,11 +228,28 @@ pub async fn get_providers(state: State<'_, AppState>) -> Result<Vec<Provider>, 
     Ok(providers)
 }
 
+/// How many live channels, movies and shows a provider has.
 #[command]
-pub async fn remove_provider(state: State<'_, AppState>, id: String) -> Result<(), String> {
+pub async fn get_content_counts(
+    state: State<'_, AppState>,
+    provider_id: String,
+) -> Result<ContentCounts, String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache.content_counts(&provider_id).map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn remove_provider<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
     tracing::info!("[IPTV] removing provider id={}", id);
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    cache.remove_provider(&id).map_err(|e| e.to_string())
+    cache.remove_provider(&id).map_err(|e| e.to_string())?;
+    drop(cache);
+    crate::remote::providers_changed(&app);
+    Ok(())
 }
 
 #[command]
@@ -231,19 +261,29 @@ pub async fn get_all_channels(state: State<'_, AppState>) -> Result<Vec<Channel>
 }
 
 #[command]
-pub async fn toggle_favorite(
+pub async fn toggle_favorite<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     channel_id: String,
 ) -> Result<bool, String> {
     tracing::info!("[IPTV] toggle_favorite channel_id={}", channel_id);
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    cache
+    let favorite = cache
         .toggle_favorite(&channel_id)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(
+        &app,
+        LibraryChange::Favorite {
+            id: channel_id,
+            favorite,
+        },
+    );
+    Ok(favorite)
 }
 
 #[command]
-pub async fn refresh_provider(
+pub async fn refresh_provider<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
@@ -311,12 +351,15 @@ pub async fn refresh_provider(
         id,
         channel_count
     );
+    drop(cache);
+    crate::remote::providers_changed(&app);
 
     Ok(())
 }
 
 #[command]
-pub async fn update_provider(
+pub async fn update_provider<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     id: String,
     name: String,
@@ -328,7 +371,11 @@ pub async fn update_provider(
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .update_provider_credentials(&id, &name, &url, username.as_deref(), password.as_deref())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    drop(cache);
+    // Only the provider's own fields change, not its channels.
+    crate::remote::library_changed(&app, LibraryChange::Providers);
+    Ok(())
 }
 
 /// Lazy-fetch episodes for an Xtream series when the user opens its drawer.
@@ -413,15 +460,26 @@ pub struct EpgProgramDto {
     pub category: Option<String>,
 }
 
+/// What a guide refresh saved.
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpgRefresh {
+    /// How many programs it saved.
+    pub saved: usize,
+    /// When the saved guide runs out, in seconds since the epoch, as
+    /// `CacheStore::epg_runs_out` works it out. None when it has no programs.
+    pub runs_out: Option<i64>,
+}
+
 /// Fetch and store EPG programs for a provider from its configured EPG URL,
-/// and return how many were saved.
+/// and return how many were saved and when the saved guide runs out.
 ///
 /// A guide that comes back without any programs leaves the saved guide alone
-/// and returns 0. It still counts as a refresh, because many Xtream servers
+/// and saves 0. It still counts as a refresh, because many Xtream servers
 /// have no guide and asking again soon wouldn't help. A refresh by hand tells
 /// the user.
 #[command]
-pub async fn refresh_epg<R: Runtime>(app: AppHandle<R>, provider_id: String) -> Result<usize, String> {
+pub async fn refresh_epg<R: Runtime>(app: AppHandle<R>, provider_id: String) -> Result<EpgRefresh, String> {
     use mvp_core::iptv::epg::{epg_data_to_stored, fetch_and_parse_epg, EpgError};
 
     let epg_url = {
@@ -440,25 +498,34 @@ pub async fn refresh_epg<R: Runtime>(app: AppHandle<R>, provider_id: String) -> 
 
     tracing::info!("[EPG] fetching EPG from {}", mvp_core::http::origin_for_log(&url));
     let epg_data = match fetch_and_parse_epg(&url).await {
-        Ok(data) => data,
+        Ok(data) => {
+            tracing::info!("[EPG] parsed {} programs", data.programs.len());
+            Some(data)
+        }
         Err(EpgError::Empty) => {
             tracing::warn!("[EPG] the guide for {provider_id} has no programs, keeping the saved one");
-            return Ok(0);
+            None
         }
         Err(e) => return Err(format!("Failed to fetch EPG: {e}")),
     };
-    tracing::info!("[EPG] parsed {} programs", epg_data.programs.len());
 
     // A large guide takes seconds to convert and save, so it runs off the
     // async workers.
     tokio::task::spawn_blocking(move || {
-        let stored = epg_data_to_stored(&epg_data, &provider_id);
+        let stored = epg_data.map(|data| epg_data_to_stored(&data, &provider_id));
         let state = app.state::<AppState>();
         let cache = state.cache.lock().map_err(|e| e.to_string())?;
-        cache
-            .save_epg_programmes(&provider_id, &stored)
-            .map(|()| stored.len())
-            .map_err(|e| e.to_string())
+        if let Some(stored) = &stored {
+            cache
+                .save_epg_programmes(&provider_id, stored)
+                .map_err(|e| e.to_string())?;
+        }
+        // Kept or new, the saved guide is the one that runs out.
+        let runs_out = cache.epg_runs_out(&provider_id).map_err(|e| e.to_string())?;
+        Ok(EpgRefresh {
+            saved: stored.map_or(0, |s| s.len()),
+            runs_out,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -527,7 +594,7 @@ pub async fn set_epg_url(
         .map_err(|e| e.to_string())
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EpgSearchResultDto {
     pub channel_id: String,
@@ -599,8 +666,8 @@ pub async fn search_epg_programmes(
 
 // --- OMDB Commands ---
 
-const OMDB_STORE_FILE: &str = "settings.json";
-const OMDB_API_KEY: &str = "omdb_api_key";
+pub(crate) const OMDB_STORE_FILE: &str = "settings.json";
+pub(crate) const OMDB_API_KEY: &str = "omdb_api_key";
 /// 30-day TTL in seconds
 const OMDB_CACHE_TTL: i64 = 30 * 24 * 60 * 60;
 
@@ -626,7 +693,11 @@ fn non_empty_key(value: Option<serde_json::Value>) -> Option<String> {
 
 /// The saved key under `name` in the store file `file`, or None when there
 /// isn't one.
-fn saved_key<R: Runtime>(app: &AppHandle<R>, file: &str, name: &str) -> Result<Option<String>, String> {
+pub(crate) fn saved_key<R: Runtime>(
+    app: &AppHandle<R>,
+    file: &str,
+    name: &str,
+) -> Result<Option<String>, String> {
     let store = app.store(file).map_err(|e| e.to_string())?;
     Ok(non_empty_key(store.get(name)))
 }
@@ -639,7 +710,7 @@ fn trimmed_key(key: &str) -> Option<&str> {
 
 /// Saves an API key under `name` in the store file `file`. A blank key
 /// removes the saved one.
-fn save_key<R: Runtime>(
+pub(crate) fn save_key<R: Runtime>(
     app: &AppHandle<R>,
     file: &str,
     name: &str,
@@ -989,7 +1060,7 @@ fn keep_skip_times(
 
 // --- OpenSubtitles Commands ---
 
-const OPENSUBTITLES_API_KEY: &str = "opensubtitles_api_key";
+pub(crate) const OPENSUBTITLES_API_KEY: &str = "opensubtitles_api_key";
 
 #[command]
 pub async fn get_opensubtitles_api_key<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
@@ -1113,7 +1184,7 @@ pub async fn download_subtitle<R: Runtime>(
 
 // --- Watch History Commands ---
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchHistoryEntryDto {
     pub channel_id: String,
@@ -1144,7 +1215,8 @@ impl From<WatchHistoryEntry> for WatchHistoryEntryDto {
 }
 
 #[command]
-pub async fn record_play_start(
+pub async fn record_play_start<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     channel_id: String,
     channel_name: String,
@@ -1154,11 +1226,14 @@ pub async fn record_play_start(
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .record_play_start(&channel_id, &channel_name, channel_logo.as_deref(), &content_type)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 #[command]
-pub async fn record_play_end(
+pub async fn record_play_end<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     channel_id: String,
     duration_seconds: i64,
@@ -1166,7 +1241,9 @@ pub async fn record_play_end(
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .record_play_end(&channel_id, duration_seconds)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 /// The newest `limit` history entries, of one content type when `content_type` is given.
@@ -1190,45 +1267,58 @@ pub async fn get_watch_history(
 }
 
 #[command]
-pub async fn delete_history_entry(
+pub async fn delete_history_entry<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     channel_id: String,
 ) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .delete_history_entry(&channel_id)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 /// Delete the history of every episode of one show.
 #[command]
-pub async fn delete_history_series(
+pub async fn delete_history_series<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     series_title: String,
 ) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .delete_history_series(&series_title)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 #[command]
-pub async fn clear_watch_history(state: State<'_, AppState>) -> Result<(), String> {
+pub async fn clear_watch_history<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    cache.clear_watch_history().map_err(|e| e.to_string())
+    cache.clear_watch_history().map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 /// Delete the history of one content type, leaving the others and resume positions.
 #[command]
-pub async fn clear_watch_history_of_type(
+pub async fn clear_watch_history_of_type<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     content_type: String,
 ) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .clear_watch_history_of_type(&content_type)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 #[command]
@@ -1367,7 +1457,8 @@ pub async fn delete_group_hierarchy(
 }
 
 #[command]
-pub async fn pin_group(
+pub async fn pin_group<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     provider_id: String,
     content_type: String,
@@ -1375,18 +1466,23 @@ pub async fn pin_group(
     sort_order: i64,
 ) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    cache.pin_group(&provider_id, &content_type, &group_name, sort_order).map_err(|e| e.to_string())
+    cache.pin_group(&provider_id, &content_type, &group_name, sort_order).map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::PinnedGroups);
+    Ok(())
 }
 
 #[command]
-pub async fn unpin_group(
+pub async fn unpin_group<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     provider_id: String,
     content_type: String,
     group_name: String,
 ) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    cache.unpin_group(&provider_id, &content_type, &group_name).map_err(|e| e.to_string())
+    cache.unpin_group(&provider_id, &content_type, &group_name).map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::PinnedGroups);
+    Ok(())
 }
 
 #[command]
@@ -1401,8 +1497,8 @@ pub async fn get_pinned_groups(
 
 // --- Gemini API Commands ---
 
-const GEMINI_STORE_FILE: &str = "gemini.json";
-const GEMINI_KEY: &str = "apiKey";
+pub(crate) const GEMINI_STORE_FILE: &str = "gemini.json";
+pub(crate) const GEMINI_KEY: &str = "apiKey";
 
 #[command]
 pub async fn get_gemini_api_key<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
@@ -1880,6 +1976,7 @@ pub async fn enqueue_episode_download<R: Runtime>(
         let cache = state.cache.lock().map_err(|e| e.to_string())?;
         cache.upsert_channel("__downloads__", &episode).map_err(|e| e.to_string())?;
     }
+    crate::remote::library_changed(&app, LibraryChange::Channels);
     let id = manager::enqueue_record(
         &app,
         &episode.id,
@@ -1921,6 +2018,7 @@ pub async fn enqueue_episodes_batch<R: Runtime>(
         )?;
         ids.push(id);
     }
+    crate::remote::library_changed(&app, LibraryChange::Channels);
     manager::pump(&app)?;
     Ok(ids)
 }

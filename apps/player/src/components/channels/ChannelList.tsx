@@ -19,6 +19,7 @@ import { CategoryFilter } from "./CategoryFilter";
 import { ChannelCard, COMPACT_ROW_HEIGHT, ROW_CARD_LEFT_WIDTH } from "./ChannelCard";
 import { ChannelLogo } from "./ChannelLogo";
 import { useGroupHierarchy } from "@/hooks/useGroupHierarchy";
+import { useCatalog } from "@/hooks/useCatalog";
 import { useHistoryStaleOnLeave } from "@/hooks/useWatchHistory";
 import { RecentlyPlayedRow } from "./RecentlyPlayedRow";
 import { PinnedGroupsRow } from "./PinnedGroupsRow";
@@ -48,11 +49,12 @@ import { useDelayedFlag } from "@/hooks/useDelayedFlag";
 import { useNow } from "@/hooks/useNow";
 import { useGuidePrograms, type GuideChannels } from "@/hooks/useGuidePrograms";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { getXtreamSeriesEpisodes, getCachedSeriesEpisodes } from "@/lib/tauri";
+import { LOCAL, libraryOf } from "@/lib/library";
 import { guideSearchQuery } from "@/lib/queries";
+import { useLibrarySource, usePlay } from "@/hooks/useLibrary";
 import { consumeBrowseState, saveBrowseSearch, saveBrowseTab } from "@/lib/browse-state";
-import { findEpisode, sortEpisodes } from "@/lib/episodes";
-import { categoriesByCount, channelCountFor, dedupeByTitle, seriesTitleOf } from "@/lib/channels";
+import { sortEpisodes } from "@/lib/episodes";
+import { categoriesByCount, channelCountFor, seriesTitleOf } from "@/lib/channels";
 import { recordingChannel } from "@/lib/recordings";
 import { formatCount } from "@/lib/format";
 import type {
@@ -65,9 +67,6 @@ import type {
 
 type Tab = "live" | "movie" | "series" | "favorites" | "downloads" | "history";
 
-/** Grouping key for series titles — tolerant of case and spacing differences. */
-const seriesKey = (title: string): string => title.trim().toLowerCase().replace(/\s+/g, " ");
-
 const ALL_TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
 	{ id: "live", label: "Live", icon: TvMinimal },
 	{ id: "movie", label: "Movies", icon: Clapperboard },
@@ -77,11 +76,11 @@ const ALL_TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
 	{ id: "history", label: "History", icon: RotateCcwClock },
 ];
 
-// The mobile apps have no downloads.
-const TABS = ALL_TABS.filter((t) => t.id !== "downloads" || !isMobilePlatform());
+// The mobile apps have no downloads, and neither has another device's library here.
+const NO_DOWNLOADS_TABS = ALL_TABS.filter((t) => t.id !== "downloads");
 
-/** Whether `v` names a tab this platform shows, such as one saved before playback. */
-const isTab = (v: unknown): v is Tab => TABS.some((t) => t.id === v);
+/** Whether `v` names one of `tabs`, such as a tab saved before playback. */
+const isTab = (v: unknown, tabs: typeof ALL_TABS): v is Tab => tabs.some((t) => t.id === v);
 
 /** Pixels per hour for the dynamic window (higher = wider spacing between gridlines). */
 const PX_PER_HOUR = 150;
@@ -124,11 +123,17 @@ export const ChannelList = () => {
 	const rowVariant = compactRows ? "compact" : "row";
 	const { byChannel, bySeries } = useDownloads();
 	const navigate = useNavigate();
+	const play = usePlay();
+	const source = useLibrarySource();
+	// Another device's library can only be browsed and played from here.
+	const local = source === LOCAL;
+	const downloadsShown = local && !isMobilePlatform();
+	const tabs = downloadsShown ? ALL_TABS : NO_DOWNLOADS_TABS;
 
 	// Tab and search are restored when coming back from the player (see lib/browse-state).
 	const [initialBrowse] = useState(consumeBrowseState);
 	const [activeTab, setActiveTab] = useState<Tab>(
-		isTab(initialBrowse.tab) ? initialBrowse.tab : "live"
+		isTab(initialBrowse.tab, tabs) ? initialBrowse.tab : "live"
 	);
 	const [search, setSearch] = useState(initialBrowse.search);
 	// Debounced search — updated 250ms after user stops typing to avoid per-keystroke re-renders
@@ -218,62 +223,7 @@ export const ChannelList = () => {
 		return () => clearTimeout(t);
 	}, [search]);
 
-	const byType = useMemo(() => {
-		const map: Record<"live" | "movie" | "series", Channel[]> = {
-			live: [],
-			movie: [],
-			series: [],
-		};
-		for (const ch of channels) {
-			const t = ch.contentType as "live" | "movie" | "series";
-			if (t in map) map[t].push(ch);
-			else map.live.push(ch);
-		}
-		return map;
-	}, [channels]);
-
-	const seriesShows = useMemo(() => {
-		const seen = new Map<string, Channel>();
-		for (const ch of byType.series) {
-			const title = seriesTitleOf(ch);
-			const key = seriesKey(title);
-			if (!seen.has(key)) seen.set(key, { ...ch, name: title, sources: [] });
-		}
-		return Array.from(seen.values());
-	}, [byType.series]);
-
-	// Xtream lists the same show as separate series entries (other categories,
-	// languages, servers). They're shown as one card, so keep every entry per
-	// title to load all their episodes — the duplicates become extra sources.
-	const xtreamSeriesByTitle = useMemo(() => {
-		const map = new Map<string, Channel[]>();
-		for (const ch of byType.series) {
-			if (!ch.url.startsWith("xtream://series/")) continue;
-			const key = seriesKey(seriesTitleOf(ch));
-			const list = map.get(key);
-			if (list) list.push(ch);
-			else map.set(key, [ch]);
-		}
-		return map;
-	}, [byType.series]);
-
-	/** Episodes of every Xtream series entry sharing this show's title. */
-	const fetchXtreamShowEpisodes = useCallback(
-		async (showName: string, container: Channel): Promise<Channel[]> => {
-			const containers = xtreamSeriesByTitle.get(seriesKey(showName)) ?? [container];
-			// The clicked entry first so its episodes stay the default source.
-			const ordered = [container, ...containers.filter((c) => c.id !== container.id)];
-			const results = await Promise.allSettled(
-				ordered.map((c) => getXtreamSeriesEpisodes(c.id))
-			);
-			const first = results[0];
-			if (first.status === "rejected") throw first.reason;
-			return results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
-		},
-		[xtreamSeriesByTitle]
-	);
-
-	const movieTitles = useMemo(() => dedupeByTitle(byType.movie), [byType.movie]);
+	const { byType, seriesShows, movieTitles, episodesOf, openHistoryEntry } = useCatalog(channels);
 
 	const activeChannels = useMemo(() => {
 		if (activeTab === "favorites") return channels.filter((ch) => ch.isFavorite);
@@ -382,7 +332,7 @@ export const ChannelList = () => {
 		return () => clearTimeout(timer);
 	}, [epgQuery]);
 	const epgSearch = useQuery({
-		...guideSearchQuery(epgTerm),
+		...guideSearchQuery(epgTerm, source),
 		enabled: epgTerm !== "",
 		// The last search's results stay while the next one's load.
 		placeholderData: keepPreviousData,
@@ -404,18 +354,13 @@ export const ChannelList = () => {
 			const showName = seriesTitleOf(channel);
 			setSeriesLoading(true);
 			const open = async () => {
-				let eps: Channel[];
-				if (channel.url.startsWith("xtream://series/")) {
-					eps = await fetchXtreamShowEpisodes(showName, channel).catch((e) => {
-						if (!cacheFallback) throw e;
-						console.warn("[ChannelList] live episode fetch failed, using cache:", e);
-						return [];
-					});
-				} else {
-					eps = byType.series.filter((ep) => seriesTitleOf(ep) === showName);
-				}
+				let eps = await episodesOf(channel).catch((e) => {
+					if (!cacheFallback) throw e;
+					console.warn("[ChannelList] live episode fetch failed, using cache:", e);
+					return [];
+				});
 				if (cacheFallback && eps.length === 0) {
-					eps = await getCachedSeriesEpisodes(channel.id);
+					eps = await libraryOf(source).getCachedSeriesEpisodes(channel.id);
 				}
 				setSeriesModalData({
 					showTitle: showName,
@@ -429,7 +374,7 @@ export const ChannelList = () => {
 				.catch((e) => console.error("[ChannelList] failed to load series episodes:", e))
 				.finally(() => setSeriesLoading(false));
 		},
-		[byType.series, fetchXtreamShowEpisodes]
+		[episodesOf, source]
 	);
 
 	// Shows open their episode list and movies with sources open their drawer.
@@ -445,12 +390,10 @@ export const ChannelList = () => {
 			) {
 				setSelectedMovie(channel);
 			} else {
-				navigate("/player", {
-					state: { url: channel.url, channelName: channel.name, channel },
-				});
+				play({ url: channel.url, channelName: channel.name, channel });
 			}
 		},
-		[activeTab, navigate, openSeries]
+		[activeTab, play, openSeries]
 	);
 
 	const handleEpgResultPlay = useCallback(
@@ -470,60 +413,35 @@ export const ChannelList = () => {
 
 	const handleHistoryPlay = useCallback(
 		(entry: WatchHistoryEntry) => {
-			if (entry.contentType === "series") {
-				// The history names the show the same way the Recently Played row does.
-				const seriesName = entry.seriesTitle ?? seriesTitleOf({ name: entry.channelName });
-				// Find the series container to handle Xtream lazy-load
-				const seriesContainer = byType.series.find((s) => seriesTitleOf(s) === seriesName);
-				const seriesChannelId = seriesContainer?.id ?? entry.channelId;
-				// Play the watched episode directly; if it's no longer listed, fall
-				// back to the series picker.
-				const playOrPick = (eps: Channel[]) => {
-					const ep = findEpisode(eps, entry.channelId, entry.channelName);
-					if (ep) {
-						navigate("/player", {
-							state: {
-								url: ep.url,
-								channelName: ep.name,
-								channel: ep,
-								seriesEpisodes: sortEpisodes(eps),
-							},
-						});
-					} else if (eps.length > 0) {
-						setSeriesModalData({
-							showTitle: seriesName,
-							episodes: eps,
-							seriesChannelId,
-						});
+			openHistoryEntry(entry, {
+				playEpisode: (ep, eps) =>
+					play({
+						url: ep.url,
+						channelName: ep.name,
+						channel: ep,
+						seriesEpisodes: sortEpisodes(eps),
+					}),
+				pickEpisode: (showTitle, episodes, seriesChannelId) =>
+					setSeriesModalData({ showTitle, episodes, seriesChannelId }),
+				showMovie: setSelectedMovie,
+				setLoading: setSeriesLoading,
+				onMissing: () => {},
+				playOther: (other) => {
+					if (other.contentType === "recording") {
+						// A recording plays from its file for as long as the app keeps it.
+						const rec = byChannel.get(other.channelId);
+						if (rec?.kind !== "recording" || rec.status !== "completed") return;
+						const ch = recordingChannel(rec);
+						play({ url: ch.url, channelName: ch.name, channel: ch });
+						return;
 					}
-				};
-				if (seriesContainer && seriesContainer.url.startsWith("xtream://series/")) {
-					setSeriesLoading(true);
-					fetchXtreamShowEpisodes(seriesName, seriesContainer)
-						.then(playOrPick)
-						.catch((e) => console.error("[Xtream] failed to fetch series episodes:", e))
-						.finally(() => setSeriesLoading(false));
-				} else {
-					playOrPick(byType.series.filter((ep) => seriesTitleOf(ep) === seriesName));
-				}
-			} else if (entry.contentType === "movie") {
-				const movie = byType.movie.find((ch) => ch.name === entry.channelName);
-				if (movie) setSelectedMovie(movie);
-			} else if (entry.contentType === "recording") {
-				// A recording plays from its file for as long as the app keeps it.
-				const rec = byChannel.get(entry.channelId);
-				if (rec?.kind !== "recording" || rec.status !== "completed") return;
-				const ch = recordingChannel(rec);
-				navigate("/player", { state: { url: ch.url, channelName: ch.name, channel: ch } });
-			} else {
-				const ch = byType.live.find((c) => c.id === entry.channelId);
-				if (!ch) return;
-				navigate("/player", {
-					state: { url: ch.url, channelName: entry.channelName, channel: ch },
-				});
-			}
+					const ch = byType.live.find((c) => c.id === other.channelId);
+					if (!ch) return;
+					play({ url: ch.url, channelName: other.channelName, channel: ch });
+				},
+			});
 		},
-		[byType, byChannel, navigate, fetchXtreamShowEpisodes]
+		[byType.live, byChannel, play, openHistoryEntry]
 	);
 
 	const favoritesByType = useMemo(() => {
@@ -639,7 +557,7 @@ export const ChannelList = () => {
 						compactRows ? "px-1" : "flex-1"
 					)}
 				>
-					{TABS.map(({ id, label, icon: Icon }) => {
+					{tabs.map(({ id, label, icon: Icon }) => {
 						const count =
 							id === "history"
 								? null
@@ -713,7 +631,7 @@ export const ChannelList = () => {
 					{activeTab !== "favorites" &&
 						activeTab !== "history" &&
 						activeTab !== "downloads" &&
-						!isMobilePlatform() && (
+						downloadsShown && (
 							<button
 								onClick={() => setShowDownloadsOnly((v) => !v)}
 								className={`h-8 w-8 flex items-center justify-center rounded-md ml-1 transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring ${
@@ -773,7 +691,9 @@ export const ChannelList = () => {
 										onSelectGroup={(name) =>
 											setNavState({ level: "group", name })
 										}
-										onManage={() => setShowCategoryManager(true)}
+										onManage={
+											local ? () => setShowCategoryManager(true) : undefined
+										}
 									/>
 								) : categories.length > 1 ? (
 									<div className="px-3 pt-2.5">
@@ -784,7 +704,8 @@ export const ChannelList = () => {
 										/>
 									</div>
 								) : null}
-								{!hierarchy.hasHierarchy &&
+								{local &&
+									!hierarchy.hasHierarchy &&
 									hierarchy.entries.length === 0 &&
 									categories.length > 1 && (
 										<div className="mx-4 mt-2 p-3 rounded-lg bg-primary/5 border border-primary/20 text-sm">
@@ -937,16 +858,14 @@ export const ChannelList = () => {
 					episodes={seriesModalData.episodes}
 					seriesChannelId={seriesModalData.seriesChannelId}
 					onClose={() => setSeriesModalData(null)}
-					onPlay={(ch) => {
-						navigate("/player", {
-							state: {
-								url: ch.url,
-								channelName: ch.name,
-								channel: ch,
-								seriesEpisodes: sortEpisodes(seriesModalData.episodes),
-							},
-						});
-					}}
+					onPlay={(ch) =>
+						play({
+							url: ch.url,
+							channelName: ch.name,
+							channel: ch,
+							seriesEpisodes: sortEpisodes(seriesModalData.episodes),
+						})
+					}
 				/>
 			)}
 
@@ -954,11 +873,7 @@ export const ChannelList = () => {
 				<MovieInfoDrawer
 					movie={selectedMovie}
 					onClose={() => setSelectedMovie(null)}
-					onPlay={(ch) =>
-						navigate("/player", {
-							state: { url: ch.url, channelName: ch.name, channel: ch },
-						})
-					}
+					onPlay={(ch) => play({ url: ch.url, channelName: ch.name, channel: ch })}
 				/>
 			)}
 

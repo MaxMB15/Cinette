@@ -13,6 +13,7 @@ const renderPrompt = (overrides: Partial<Props> = {}) => {
 		title: "The Lantern Keeper",
 		position: 1800,
 		duration: 3600,
+		stoppedAt: Date.now() / 1000 - 7300,
 		onResume: vi.fn(),
 		onStartOver: vi.fn(),
 		onCancel: vi.fn(),
@@ -24,35 +25,51 @@ const renderPrompt = (overrides: Partial<Props> = {}) => {
 
 /** The filled part of the progress bar. */
 const progressFill = () =>
-	screen.getByText(/Stopped at/).previousElementSibling?.firstElementChild as HTMLElement;
+	screen.getByText(/left$/).closest("div")!.querySelector<HTMLElement>("[style]")!;
+const poster = () => screen.getByRole("dialog").querySelector("img");
 
 describe("ResumePrompt", () => {
-	it("names the dialog after its heading and shows the title in full on hover", () => {
-		renderPrompt({ title: "A Very Long Title That Gets Cut Off" });
-		expect(screen.getByRole("dialog", { name: "Resume watching?" })).toBeInTheDocument();
-		expect(screen.getByText("A Very Long Title That Gets Cut Off")).toHaveAttribute(
-			"title",
-			"A Very Long Title That Gets Cut Off"
-		);
+	it("names the dialog after the item and says when it was stopped", () => {
+		renderPrompt();
+		const dialog = screen.getByRole("dialog", { name: "The Lantern Keeper" });
+		expect(dialog).toHaveTextContent("You stopped 2 h ago");
 	});
 
-	it("shows where the viewer stopped out of the full length", () => {
+	it("shows where the viewer stopped and how much is left", () => {
 		renderPrompt({ position: 4000, duration: 7300 });
-		expect(screen.getByText("Stopped at 1:06:40 of 2:01:40")).toBeInTheDocument();
+		expect(screen.getByText("1:06:40")).toBeInTheDocument();
+		expect(screen.getByText("55:00 left")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Resume from 1:06:40" })).toBeInTheDocument();
 		expect(progressFill().style.width).toBe(`${(4000 / 7300) * 100}%`);
 	});
 
-	it("leaves out the length and the progress when the length is unknown", () => {
+	it("leaves out the bar when the length is unknown", () => {
 		renderPrompt({ position: 95, duration: 0 });
-		expect(screen.getByText("Stopped at 1:35")).toBeInTheDocument();
-		expect(screen.queryByText(/ of /)).not.toBeInTheDocument();
-		expect(progressFill().style.width).toBe("0%");
+		expect(screen.getByRole("button", { name: "Resume from 1:35" })).toBeInTheDocument();
+		expect(screen.queryByText(/left$/)).toBeNull();
 	});
 
 	it("fills the bar no further than the end when the saved spot is past the length", () => {
 		renderPrompt({ position: 700, duration: 600 });
 		expect(progressFill().style.width).toBe("100%");
+		expect(screen.getByText("0:00 left")).toBeInTheDocument();
+	});
+
+	it("shows the poster, until it fails to load", () => {
+		renderPrompt({ poster: "http://img.example.com/lantern.jpg" });
+		expect(poster()).toHaveAttribute("src", "http://img.example.com/lantern.jpg");
+		fireEvent.error(poster()!);
+		expect(poster()).toBeNull();
+	});
+
+	it("has no picture without a poster", () => {
+		renderPrompt();
+		expect(poster()).toBeNull();
+	});
+
+	it("starts on Resume, so Enter goes on watching", () => {
+		renderPrompt();
+		expect(screen.getByRole("button", { name: /^Resume/ })).toHaveFocus();
 	});
 
 	it("resumes when the viewer picks resume", () => {
@@ -65,7 +82,7 @@ describe("ResumePrompt", () => {
 
 	it("starts over when the viewer picks the beginning", () => {
 		const props = renderPrompt();
-		fireEvent.click(screen.getByRole("button", { name: "Start from the beginning" }));
+		fireEvent.click(screen.getByRole("button", { name: "Start over" }));
 		expect(props.onStartOver).toHaveBeenCalledTimes(1);
 		expect(props.onResume).not.toHaveBeenCalled();
 		expect(props.onCancel).not.toHaveBeenCalled();
@@ -80,7 +97,7 @@ describe("ResumePrompt", () => {
 
 	it("cancels on a click outside the box but not on one inside it", () => {
 		const props = renderPrompt();
-		fireEvent.click(screen.getByRole("heading", { name: "Resume watching?" }));
+		fireEvent.click(screen.getByRole("heading"));
 		expect(props.onCancel).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole("dialog").parentElement as HTMLElement);
 		expect(props.onCancel).toHaveBeenCalledTimes(1);

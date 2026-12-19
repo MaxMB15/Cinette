@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { describe, it, expect, vi, afterEach, beforeAll, afterAll, onTestFinished } from "vitest";
+import {
+	describe,
+	it,
+	expect,
+	vi,
+	afterEach,
+	beforeEach,
+	beforeAll,
+	afterAll,
+	onTestFinished,
+} from "vitest";
 import type { ComponentProps } from "react";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
 import { platform as osPlatform } from "@tauri-apps/plugin-os";
@@ -240,45 +250,6 @@ describe("Controls", () => {
 	});
 });
 
-describe("Controls focus as they hide", () => {
-	afterEach(cleanup);
-
-	it("hands focus back when the bar hides with a control focused", () => {
-		const onHideWithFocus = vi.fn();
-		const view = renderControls({ onHideWithFocus });
-		screen.getByRole("button", { name: "Stop" }).focus();
-		view.rerender({ visible: false });
-		expect(onHideWithFocus).toHaveBeenCalledTimes(1);
-		// Not as the bar shows again.
-		view.rerender({ visible: true });
-		expect(onHideWithFocus).toHaveBeenCalledTimes(1);
-	});
-
-	it("hands focus back when the focused control goes away with the bar", () => {
-		const onHideWithFocus = vi.fn();
-		const sources = ["http://main.example.com/a.m3u8", "http://backup.example.com/a.ts"];
-		const view = renderControls({ sources, onSelectSource: vi.fn(), onHideWithFocus });
-		fireEvent.click(screen.getByRole("button", { name: "Source" }));
-		screen.getByRole("menuitemradio", { name: /^Source 2/ }).focus();
-		view.rerender({ visible: false });
-		expect(screen.queryByRole("menu")).toBeNull();
-		expect(onHideWithFocus).toHaveBeenCalledTimes(1);
-	});
-
-	it("leaves focus alone when it's somewhere else", () => {
-		const onHideWithFocus = vi.fn();
-		const view = renderControls({ onHideWithFocus });
-		const outside = document.createElement("button");
-		document.body.append(outside);
-		onTestFinished(() => outside.remove());
-		screen.getByRole("button", { name: "Stop" }).focus();
-		outside.focus();
-		view.rerender({ visible: false });
-		expect(document.activeElement).toBe(outside);
-		expect(onHideWithFocus).not.toHaveBeenCalled();
-	});
-});
-
 describe("Controls autoplay toggle", () => {
 	const autoplayToggle = () => screen.queryByRole("button", { name: /^Autoplay/ });
 
@@ -410,8 +381,358 @@ describe("Controls source menu", () => {
 	});
 });
 
+describe("Controls audio menu", () => {
+	const audioTracks = [
+		{ id: "a1", label: "English 5.1", language: "eng" },
+		{ id: "a2", label: "Commentary" },
+	];
+	const audioButton = () => screen.getByRole("button", { name: "Audio" });
+
+	it("offers a choice only with two or more tracks and a way to switch", () => {
+		const view = renderControls({ onSelectAudio: vi.fn() });
+		expect(screen.queryByRole("button", { name: "Audio" })).toBeNull();
+		view.rerender({ audioTracks: [audioTracks[0]] });
+		expect(screen.queryByRole("button", { name: "Audio" })).toBeNull();
+		view.rerender({ audioTracks });
+		expect(audioButton()).toBeInTheDocument();
+		view.rerender({ onSelectAudio: undefined });
+		expect(screen.queryByRole("button", { name: "Audio" })).toBeNull();
+	});
+
+	it("lists the tracks with their language and marks the one playing", () => {
+		renderControls({ audioTracks, audioId: "a2", onSelectAudio: vi.fn() });
+		fireEvent.click(audioButton());
+		expect(screen.getByRole("menu")).toHaveTextContent(/^Audio/);
+		const [first, second] = screen.getAllByRole("menuitemradio");
+		expect(first).toHaveTextContent("English 5.1eng");
+		expect(first).toHaveAttribute("aria-checked", "false");
+		expect(second).toHaveTextContent(/^Commentary$/);
+		// No empty line where a track has no language.
+		expect(first.querySelectorAll(".block")).toHaveLength(2);
+		expect(second.querySelectorAll(".block")).toHaveLength(1);
+		expect(second).toHaveAttribute("aria-checked", "true");
+	});
+
+	it("switches to the chosen track, but not to the one playing", () => {
+		const onSelectAudio = vi.fn();
+		renderControls({ audioTracks, audioId: "a1", onSelectAudio });
+		fireEvent.click(audioButton());
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /^English/ }));
+		expect(onSelectAudio).not.toHaveBeenCalled();
+		expect(screen.queryByRole("menu")).toBeNull();
+		fireEvent.click(audioButton());
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /^Commentary/ }));
+		expect(onSelectAudio).toHaveBeenCalledTimes(1);
+		expect(onSelectAudio).toHaveBeenCalledWith("a2");
+		expect(screen.queryByRole("menu")).toBeNull();
+	});
+
+	it("keeps one menu open at a time and closes it as the controls hide", () => {
+		const sources = ["http://main.example.com/a.m3u8", "http://backup.example.com/a.ts"];
+		const view = renderControls({
+			sources,
+			onSelectSource: vi.fn(),
+			audioTracks,
+			onSelectAudio: vi.fn(),
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Source" }));
+		fireEvent.click(audioButton());
+		expect(screen.getAllByRole("menu")).toHaveLength(1);
+		expect(screen.getByRole("button", { name: "Source" })).toHaveAttribute(
+			"aria-expanded",
+			"false"
+		);
+		expect(audioButton()).toHaveAttribute("aria-expanded", "true");
+		view.rerender({ visible: false });
+		expect(screen.queryByRole("menu")).toBeNull();
+		view.rerender({ visible: true });
+		expect(audioButton()).toHaveAttribute("aria-expanded", "false");
+	});
+});
+
+/** An iPhone's width, held upright and on its side. */
+const UPRIGHT = 393;
+const ON_ITS_SIDE = 852;
+const setWidth = (width: number) => {
+	vi.stubGlobal("innerWidth", width);
+	fireEvent(window, new Event("resize"));
+};
+
+describe("Controls on a phone on its side", () => {
+	beforeEach(() => setWidth(ON_ITS_SIDE));
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	const sources = ["http://main.example.com/a.m3u8", "http://backup.example.com/a.ts"];
+	const everything: Partial<ControlsProps> = {
+		touchLayout: true,
+		showVolumeSlider: false,
+		onInfo: noop,
+		onSubtitles: noop,
+		sources,
+		currentSource: sources[1],
+		onSelectSource: noop,
+		audioTracks: [
+			{ id: "a1", label: "English" },
+			{ id: "a2", label: "Commentary" },
+		],
+		audioId: "a1",
+		onSelectAudio: noop,
+		autoplay: true,
+		onAutoplayChange: noop,
+	};
+	const names = (container: HTMLElement) =>
+		[...container.lastElementChild!.querySelectorAll("button")].map((b) =>
+			b.getAttribute("aria-label")
+		);
+
+	it("puts every button on the bar, with no More menu", () => {
+		const view = renderControls(everything);
+		expect(names(view.container)).toEqual([
+			"Channel info",
+			"Stop",
+			"Mute",
+			"Previous episode",
+			"Next episode",
+			"Autoplay on",
+			"Source",
+			"Audio",
+			"Subtitles",
+		]);
+	});
+
+	it("makes every button as big as a finger needs", () => {
+		renderControls(everything);
+		for (const name of ["Stop", "Mute", "Source", "Audio", "Subtitles", "Autoplay on"])
+			expect(screen.getByRole("button", { name })).toHaveClass("h-11");
+	});
+
+	it("opens a list right above its button", () => {
+		const onSelectSource = vi.fn();
+		renderControls({ ...everything, onSelectSource });
+		fireEvent.click(screen.getByRole("button", { name: "Source" }));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /^Source 1/ }));
+		expect(onSelectSource).toHaveBeenCalledExactlyOnceWith(sources[0]);
+	});
+
+	it("sits lower than upright, with the times beside the seek bar", () => {
+		const view = renderControls({ ...everything, state: { ...playing, duration: 600 } });
+		const bar = () => view.container.lastElementChild!;
+		const seek = () =>
+			screen.getByRole("slider", { name: "Seek" }).closest("[class*='@container']")!;
+		expect(bar()).toHaveClass("pb-2", "pt-8");
+		expect(seek()).toHaveClass("col-start-2", "row-start-1");
+		expect(seek().parentElement).toHaveClass("grid-cols-[auto_1fr_auto]");
+		act(() => setWidth(UPRIGHT));
+		expect(bar()).not.toHaveClass("pb-2");
+		expect(bar()).toHaveClass("pt-12");
+		expect(seek()).toHaveClass("col-span-2");
+		expect(seek().parentElement).toHaveClass("grid-cols-2");
+	});
+
+	it("changes at the width where every button fits", () => {
+		renderControls(everything);
+		const more = () => screen.queryByRole("button", { name: "More" });
+		act(() => setWidth(639));
+		expect(more()).not.toBeNull();
+		act(() => setWidth(640));
+		expect(more()).toBeNull();
+	});
+
+	it("closes an open menu when the phone turns, and lets the controls go", () => {
+		const onHold = vi.fn();
+		renderControls({ ...everything, onHold });
+		fireEvent.click(screen.getByRole("button", { name: "Audio" }));
+		expect(onHold.mock.calls).toEqual([[true]]);
+		act(() => setWidth(UPRIGHT));
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(onHold.mock.calls).toEqual([[true], [false]]);
+		fireEvent.click(screen.getByRole("button", { name: "More" }));
+		act(() => setWidth(ON_ITS_SIDE));
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(onHold.mock.calls).toEqual([[true], [false], [true], [false]]);
+	});
+
+	it("leaves the desktop's bar as it is at any width", () => {
+		const view = renderControls({ ...everything, touchLayout: false });
+		const wide = view.container.innerHTML;
+		act(() => setWidth(UPRIGHT));
+		expect(view.container.innerHTML).toBe(wide);
+		expect(view.container.lastElementChild).toHaveClass("pt-12");
+		expect(screen.getByRole("button", { name: "Autoplay on" })).not.toHaveClass("h-11");
+	});
+
+	it("stops listening for the width once it's gone", () => {
+		const removed = vi.spyOn(window, "removeEventListener");
+		renderControls(everything).unmount();
+		expect(removed).toHaveBeenCalledWith("resize", expect.any(Function));
+		removed.mockRestore();
+	});
+});
+
+describe("Controls More menu on touch layouts", () => {
+	beforeEach(() => setWidth(UPRIGHT));
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	const sources = ["http://main.example.com/a.m3u8", "http://backup.example.com/a.ts"];
+	const audioTracks = [
+		{ id: "a1", label: "English 5.1", language: "eng" },
+		{ id: "a2", label: "Commentary" },
+	];
+	const renderTouch = (overrides: Partial<ControlsProps> = {}) =>
+		renderControls({ touchLayout: true, showVolumeSlider: false, ...overrides });
+	const more = () => screen.getByRole("button", { name: "More" });
+	const row = (name: RegExp) => screen.getByRole("menuitem", { name });
+	const rows = () => screen.getAllByRole("menuitem").map((item) => item.textContent);
+
+	it("keeps what's used most on the bar and puts the rest in More", () => {
+		const view = renderTouch({
+			onInfo: noop,
+			onSubtitles: noop,
+			sources,
+			currentSource: sources[1],
+			onSelectSource: noop,
+			audioTracks,
+			audioId: "a1",
+			onSelectAudio: noop,
+			autoplay: true,
+			onAutoplayChange: noop,
+		});
+		const bar = [...view.container.lastElementChild!.querySelectorAll("button")];
+		expect(bar.map((b) => b.getAttribute("aria-label"))).toEqual([
+			"Channel info",
+			"Stop",
+			"Previous episode",
+			"Next episode",
+			"Subtitles",
+			"More",
+		]);
+		fireEvent.click(more());
+		expect(rows()).toEqual(["Source2 of 2", "AudioEnglish 5.1", "AutoplayOn", "SoundOn"]);
+	});
+
+	it("leaves out More when there's nothing to put in it, and on desktop", () => {
+		const view = renderTouch({ onVolumeChange: undefined });
+		expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+		view.rerender({ touchLayout: false, onVolumeChange: noop });
+		expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+	});
+
+	it("sets the info button apart on desktop only", () => {
+		const view = renderControls({ onInfo: noop });
+		const info = () => screen.getByRole("button", { name: "Channel info" });
+		expect(info().nextElementSibling).not.toHaveAttribute("aria-label");
+		view.rerender({ touchLayout: true });
+		expect(info().nextElementSibling).toHaveAccessibleName("Stop");
+		view.rerender({ onInfo: undefined });
+		const bar = screen.getByRole("button", { name: "Skip back 10 seconds" }).parentElement!;
+		expect(bar.firstElementChild).toHaveAccessibleName("Skip back 10 seconds");
+	});
+
+	it("names the audio track that's playing", () => {
+		renderTouch({ audioTracks, audioId: "a2", onSelectAudio: noop });
+		fireEvent.click(more());
+		expect(row(/^Audio/)).toHaveTextContent(/^AudioCommentary$/);
+	});
+
+	it("counts the first source as playing until it's known which one is", () => {
+		renderTouch({ sources, currentSource: null, onSelectSource: noop });
+		fireEvent.click(more());
+		expect(row(/^Source/)).toHaveTextContent("1 of 2");
+	});
+
+	it("opens a list in the menu's place, and goes back from it", () => {
+		renderTouch({ sources, currentSource: sources[1], onSelectSource: noop });
+		fireEvent.click(more());
+		expect(row(/^Source/)).toHaveFocus();
+		fireEvent.click(row(/^Source/));
+		expect(screen.getAllByRole("menu")).toHaveLength(1);
+		// The focus goes on to the source that's playing.
+		expect(screen.getByRole("menuitemradio", { name: /^Source 2/ })).toHaveFocus();
+		fireEvent.click(row(/^Back from Source$/));
+		expect(rows()).toEqual(["Source2 of 2", "SoundOn"]);
+		expect(row(/^Source/)).toHaveFocus();
+	});
+
+	it("switches from a list and closes the menu", () => {
+		const onSelectAudio = vi.fn();
+		renderTouch({ audioTracks, audioId: "a1", onSelectAudio });
+		fireEvent.click(more());
+		fireEvent.click(row(/^Audio/));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /^Commentary/ }));
+		expect(onSelectAudio).toHaveBeenCalledExactlyOnceWith("a2");
+		expect(screen.queryByRole("menu")).toBeNull();
+		// It opens on the rows again.
+		fireEvent.click(more());
+		expect(row(/^Audio/)).toBeInTheDocument();
+	});
+
+	it("goes back to the rows when the open list goes away", () => {
+		const view = renderTouch({ audioTracks, audioId: "a1", onSelectAudio: noop });
+		fireEvent.click(more());
+		fireEvent.click(row(/^Audio/));
+		view.rerender({ audioTracks: [] });
+		expect(rows()).toEqual(["SoundOn"]);
+	});
+
+	it("turns autoplay on and off, for series only", () => {
+		const onAutoplayChange = vi.fn();
+		const view = renderTouch({ autoplay: false, onAutoplayChange });
+		fireEvent.click(more());
+		expect(row(/^Autoplay/)).toHaveTextContent("Off");
+		fireEvent.click(row(/^Autoplay/));
+		expect(onAutoplayChange).toHaveBeenCalledExactlyOnceWith(true);
+		view.rerender({ onPrevEpisode: undefined, onNextEpisode: undefined });
+		fireEvent.click(more());
+		expect(rows()).toEqual(["SoundOn"]);
+	});
+
+	it("turns the sound off and on", () => {
+		const onToggleMute = vi.fn();
+		const view = renderTouch({ onToggleMute });
+		fireEvent.click(more());
+		fireEvent.click(row(/^Sound/));
+		expect(onToggleMute).toHaveBeenCalledTimes(1);
+		view.rerender({ state: { ...playing, volume: 0 } });
+		fireEvent.click(more());
+		expect(row(/^Sound/)).toHaveTextContent("Off");
+	});
+
+	it("keeps the volume on the bar where it has a slider, as for a TV", () => {
+		renderTouch({ showVolumeSlider: true });
+		expect(screen.getByRole("button", { name: "Mute" })).toBeInTheDocument();
+		expect(screen.getByRole("slider", { name: "Volume" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+	});
+});
+
+describe("Controls that have to stay up", () => {
+	beforeEach(() => setWidth(UPRIGHT));
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	it("says so while a menu is open", () => {
+		const onHold = vi.fn();
+		renderControls({ touchLayout: true, showVolumeSlider: false, onHold });
+		fireEvent.click(screen.getByRole("button", { name: "More" }));
+		expect(onHold.mock.calls).toEqual([[true]]);
+		fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+		expect(onHold.mock.calls).toEqual([[true], [false]]);
+	});
+});
+
 describe("Controls seek bar", () => {
-	const renderSeekBar = (overrides: Partial<PlayerState> = {}) => {
+	const renderSeekBar = (
+		overrides: Partial<PlayerState> = {},
+		onHold?: (pressed: boolean) => void
+	) => {
 		const onSeek = vi.fn();
 		const onVolumeChange = vi.fn();
 		const controls = (state: PlayerState) => (
@@ -422,6 +743,7 @@ describe("Controls seek bar", () => {
 				onPause={noop}
 				onStop={noop}
 				onSeek={onSeek}
+				onHold={onHold}
 				onVolumeChange={onVolumeChange}
 			/>
 		);
@@ -447,6 +769,7 @@ describe("Controls seek bar", () => {
 			fillRight: () => (track().firstElementChild as HTMLElement).style.right,
 			rerender: (next: Partial<PlayerState>) =>
 				view.rerender(controls({ ...playing, ...overrides, ...next })),
+			unmount: view.unmount,
 		};
 	};
 
@@ -909,6 +1232,61 @@ describe("Controls seek bar", () => {
 			tabTo(bar.thumb());
 			fireEvent.keyDown(bar.thumb(), { key: "ArrowRight" });
 			expect(bar.onSeek).toHaveBeenCalledWith(201);
+		});
+
+		it("says when a press starts and when it's let go or cancelled", () => {
+			const onHold = vi.fn();
+			const bar = renderSeekBar({}, onHold);
+			withWidth(bar.root());
+			press(bar.track(), { clientX: 500 });
+			expect(onHold.mock.calls).toEqual([[true]]);
+			fireEvent.pointerMove(bar.track(), { pointerId: 1, clientX: 750 });
+			release(bar.track(), { clientX: 750 });
+			expect(onHold.mock.calls).toEqual([[true], [false]]);
+
+			press(bar.track(), { pointerType: "touch", clientX: 500 });
+			fireEvent.pointerCancel(bar.track(), { pointerId: 1, pointerType: "touch" });
+			expect(onHold.mock.calls).toEqual([[true], [false], [true], [false]]);
+		});
+
+		it("keeps a press going when only the stream changes under it", () => {
+			const onHold = vi.fn();
+			const bar = renderSeekBar({}, onHold);
+			press(bar.track(), { clientX: 500 });
+			bar.rerender({ currentUrl: "http://example.com/next.mkv" });
+			expect(onHold.mock.calls).toEqual([[true]]);
+			release(bar.track(), { clientX: 500 });
+			expect(onHold.mock.calls).toEqual([[true], [false]]);
+		});
+
+		it("says when the volume is pressed and when it's let go or cancelled", () => {
+			const onHold = vi.fn();
+			renderSeekBar({}, onHold);
+			const volume = screen.getByRole("slider", { name: "Volume" });
+			press(volume);
+			expect(onHold.mock.calls).toEqual([[true]]);
+			release(volume);
+			expect(onHold.mock.calls).toEqual([[true], [false]]);
+
+			press(volume, { pointerType: "touch" });
+			fireEvent.lostPointerCapture(volume, { pointerId: 1 });
+			expect(onHold.mock.calls).toEqual([[true], [false], [true], [false]]);
+		});
+
+		it("ends a press when the bar goes away under it", () => {
+			const onHold = vi.fn();
+			const bar = renderSeekBar({}, onHold);
+			press(bar.track(), { clientX: 500 });
+			bar.rerender({ duration: 0 });
+			expect(onHold.mock.calls).toEqual([[true], [false]]);
+			// Nothing pressed the bar that comes back, so nothing ends.
+			bar.rerender({ duration: 1800 });
+			expect(onHold).toHaveBeenCalledTimes(2);
+
+			// The whole bar goes away when the player stops showing it.
+			press(bar.track(), { clientX: 500 });
+			bar.unmount();
+			expect(onHold.mock.calls).toEqual([[true], [false], [true], [false]]);
 		});
 	});
 

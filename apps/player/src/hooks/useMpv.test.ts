@@ -35,7 +35,11 @@ vi.mock("@/lib/tauri", () => ({
 		reachedEnd: false,
 		waiting: false,
 		fallbackActive: false,
+		tracks: [],
+		buffered: null,
 	})),
+	mpvSelectSubtitle: vi.fn(async () => {}),
+	mpvSelectAudio: vi.fn(async () => {}),
 }));
 
 import {
@@ -46,9 +50,12 @@ import {
 	mpvSeek,
 	mpvSetVolume,
 	mpvGetState,
+	mpvSelectSubtitle,
+	mpvSelectAudio,
 } from "@/lib/tauri";
 import { listen } from "@tauri-apps/api/event";
 import { deferred } from "@/test/deferred";
+import { mpvTrack } from "@/test/destination-fixtures";
 import { useMpv } from "./useMpv";
 
 const mockMpvLoad = vi.mocked(mpvLoad);
@@ -58,6 +65,8 @@ const mockMpvStop = vi.mocked(mpvStop);
 const mockMpvSeek = vi.mocked(mpvSeek);
 const mockMpvSetVolume = vi.mocked(mpvSetVolume);
 const mockMpvGetState = vi.mocked(mpvGetState);
+const mockMpvSelectSubtitle = vi.mocked(mpvSelectSubtitle);
+const mockMpvSelectAudio = vi.mocked(mpvSelectAudio);
 
 describe("useMpv", () => {
 	beforeEach(() => {
@@ -89,6 +98,8 @@ describe("useMpv", () => {
 			reachedEnd: false,
 			waiting: false,
 			fallbackActive: false,
+			tracks: [],
+			buffered: null,
 			positionAt: expect.any(Number),
 		});
 		expect(result.current.error).toBeNull();
@@ -110,6 +121,36 @@ describe("useMpv", () => {
 		await waitFor(() => expect(result.current.firstFrameReady).toBe(true));
 	});
 
+	it("leaves the login in a stream's address out of its logs", async () => {
+		const url = "http://panel.test/live/USER/SECRET/1.ts";
+		const logged = (["debug", "info", "log", "warn", "error"] as const).map((level) =>
+			vi.spyOn(console, level).mockImplementation(() => {})
+		);
+		const state = await mpvGetState();
+		mockMpvGetState.mockResolvedValue({ ...state, currentUrl: url });
+		const { result } = renderHook(() => useMpv());
+		await act(() => result.current.load(url));
+		await waitFor(() => expect(result.current.state.currentUrl).toBe(url));
+		for (const event of ["reconnecting", "reconnected", "load-failed", "window-closed"]) {
+			act(() => mockListenCallbacks.get(`mpv://${event}`)!({ payload: { url, attempt: 1 } }));
+		}
+		await waitFor(() => expect(mockMpvGetState.mock.calls.length).toBeGreaterThan(2));
+
+		const lines = logged.flatMap((level) => level.mock.calls.map((call) => call.join(" ")));
+		for (const start of [
+			"[useMpv] poll state:",
+			"[useMpv] reconnecting (attempt #1):",
+			"[useMpv] reconnected:",
+			"[useMpv] load failed (retries exhausted):",
+			"[useMpv] mpv window closed:",
+		]) {
+			expect(
+				lines.find((line) => line.startsWith(start) && line.includes("panel.test"))
+			).toBeDefined();
+		}
+		expect(lines.join("\n")).not.toMatch(/USER|SECRET/);
+	});
+
 	// ── load ──────────────────────────────────────────────────────────
 
 	it("calls mpvLoad and updates currentUrl", async () => {
@@ -120,7 +161,7 @@ describe("useMpv", () => {
 			await result.current.load("http://stream.url");
 		});
 
-		expect(mockMpvLoad).toHaveBeenCalledWith("http://stream.url", undefined, true, false);
+		expect(mockMpvLoad).toHaveBeenCalledWith("http://stream.url", undefined, true, false, 200);
 		expect(result.current.state.currentUrl).toBe("http://stream.url");
 	});
 
@@ -149,7 +190,7 @@ describe("useMpv", () => {
 
 		// Only one call should have been made
 		expect(mockMpvLoad).toHaveBeenCalledTimes(1);
-		expect(mockMpvLoad).toHaveBeenCalledWith("http://first.url", undefined, true, false);
+		expect(mockMpvLoad).toHaveBeenCalledWith("http://first.url", undefined, true, false, 200);
 
 		// Resolve first load
 		await act(async () => {
@@ -189,11 +230,13 @@ describe("useMpv", () => {
 			duration: 120,
 			reachedEnd: true,
 			waiting: true,
+			tracks: [mpvTrack({ selected: true })],
 		} as never);
 
 		const { result } = renderHook(() => useMpv());
 		await waitFor(() => expect(result.current.state.reachedEnd).toBe(true));
 		expect(result.current.state.waiting).toBe(true);
+		expect(result.current.state.tracks).toEqual([mpvTrack({ selected: true })]);
 
 		// Now load resets position/duration immediately
 		mockMpvLoad.mockResolvedValue(undefined);
@@ -207,6 +250,7 @@ describe("useMpv", () => {
 		expect(result.current.state.waiting).toBe(false);
 		expect(result.current.state.duration).toBe(0);
 		expect(result.current.state.reachedEnd).toBe(false);
+		expect(result.current.state.tracks).toEqual([]);
 		expect(result.current.firstFrameReady).toBe(false);
 	});
 
@@ -235,6 +279,23 @@ describe("useMpv", () => {
 
 		expect(mockMpvPause).toHaveBeenCalledTimes(1);
 		expect(result.current.state.isPaused).toBe(true);
+	});
+
+	it("stop clears firstFrameReady, since no video shows under the page", async () => {
+		mockMpvGetState.mockResolvedValue({
+			isPlaying: true,
+			isPaused: false,
+			currentUrl: "http://stream.url",
+		} as never);
+
+		const { result } = renderHook(() => useMpv());
+		await waitFor(() => expect(result.current.firstFrameReady).toBe(true));
+
+		await act(async () => {
+			await result.current.stop();
+		});
+
+		expect(result.current.firstFrameReady).toBe(false);
 	});
 
 	it("stop resets all state to defaults", async () => {
@@ -267,6 +328,8 @@ describe("useMpv", () => {
 			reachedEnd: false,
 			waiting: false,
 			fallbackActive: false,
+			tracks: [],
+			buffered: null,
 			positionAt: expect.any(Number),
 		});
 	});
@@ -295,6 +358,55 @@ describe("useMpv", () => {
 
 		expect(mockMpvSetVolume).toHaveBeenCalledWith(75);
 		expect(result.current.state.volume).toBe(75);
+	});
+
+	// ── tracks ────────────────────────────────────────────────────────
+
+	it("picks a track of the stream that plays and shows the pick at once", async () => {
+		mockMpvGetState.mockResolvedValue({
+			currentUrl: "http://vod.url",
+			tracks: [mpvTrack({ id: 1, selected: true }), mpvTrack({ id: 2 })],
+		} as never);
+		const { result } = renderHook(() => useMpv());
+		await waitFor(() => expect(result.current.state.currentUrl).toBe("http://vod.url"));
+
+		const picked = [mpvTrack({ id: 1 }), mpvTrack({ id: 2, selected: true })];
+		mockMpvSelectSubtitle.mockImplementationOnce(async () => {
+			mockMpvGetState.mockResolvedValue({
+				currentUrl: "http://vod.url",
+				tracks: picked,
+			} as never);
+		});
+		await act(async () => {
+			await result.current.selectSubtitle(2);
+		});
+		expect(mockMpvSelectSubtitle).toHaveBeenCalledWith(2, "http://vod.url");
+		expect(result.current.state.tracks).toEqual(picked);
+
+		const audio = [mpvTrack({ id: 1, type: "audio", selected: true })];
+		mockMpvSelectAudio.mockImplementationOnce(async () => {
+			mockMpvGetState.mockResolvedValue({
+				currentUrl: "http://vod.url",
+				tracks: audio,
+			} as never);
+		});
+		await act(async () => {
+			await result.current.selectAudio(1);
+		});
+		expect(mockMpvSelectAudio).toHaveBeenCalledWith(1, "http://vod.url");
+		expect(result.current.state.tracks).toEqual(audio);
+	});
+
+	it("names no stream in a track pick when nothing plays", async () => {
+		const { result } = renderHook(() => useMpv());
+		await waitFor(() => expect(mockMpvGetState).toHaveBeenCalled());
+
+		await act(async () => {
+			await result.current.selectSubtitle(null);
+			await result.current.selectAudio(2);
+		});
+		expect(mockMpvSelectSubtitle).toHaveBeenCalledWith(null, "");
+		expect(mockMpvSelectAudio).toHaveBeenCalledWith(2, "");
 	});
 
 	describe("polls that cross a seek or volume change", () => {
@@ -338,6 +450,26 @@ describe("useMpv", () => {
 				await result.current.refresh();
 			});
 			expect(result.current.state.waiting).toBe(true);
+		});
+
+		it("says how much of the stream mpv holds", async () => {
+			const { result } = renderHook(() => useMpv());
+			await waitFor(() => expect(mockMpvGetState).toHaveBeenCalled());
+
+			mockMpvGetState.mockResolvedValueOnce({
+				...(playingAt(120) as object),
+				buffered: [60, 130],
+			} as never);
+			await act(async () => {
+				await result.current.refresh();
+			});
+			expect(result.current.state.buffered).toEqual([60, 130]);
+
+			mockMpvGetState.mockResolvedValueOnce(playingAt(121));
+			await act(async () => {
+				await result.current.refresh();
+			});
+			expect(result.current.state.buffered).toBeNull();
 		});
 
 		it("shows the seek position before mpv confirms it", async () => {
@@ -607,7 +739,24 @@ describe("useMpv", () => {
 		await act(async () => {
 			await result.current.load("http://test/next.m3u8");
 		});
-		expect(mockMpvLoad).toHaveBeenCalledWith("http://test/next.m3u8", undefined, false, false);
+		expect(mockMpvLoad).toHaveBeenCalledWith(
+			"http://test/next.m3u8",
+			undefined,
+			false,
+			false,
+			200
+		);
+	});
+
+	it("asks mpv to keep as much of a live stream as the rewind setting covers", async () => {
+		localStorage.setItem("mvp_live_rewind", "10");
+		const { result } = renderHook(() => useMpv());
+		await waitFor(() => expect(mockMpvGetState).toHaveBeenCalled());
+
+		await act(async () => {
+			await result.current.load("http://live.url");
+		});
+		expect(mockMpvLoad).toHaveBeenCalledWith("http://live.url", undefined, true, false, 400);
 	});
 
 	it("keeps the volume and mute state when the player is reopened", async () => {
@@ -1082,7 +1231,7 @@ describe("useMpv", () => {
 			await act(async () => {
 				window.dispatchEvent(new Event("online"));
 			});
-			expect(mockMpvLoad).toHaveBeenCalledWith("http://live.url", undefined, true, true);
+			expect(mockMpvLoad).toHaveBeenCalledWith("http://live.url", undefined, true, true, 200);
 			// It never played, so "playing again" would be wrong. The spinner
 			// shows instead.
 			expect(result.current.recentlyRecovered).toBe(false);
@@ -1119,7 +1268,7 @@ describe("useMpv", () => {
 			await act(async () => {
 				expect(await result.current.reload()).toBe(true);
 			});
-			expect(mockMpvLoad).toHaveBeenCalledWith("http://next.url", undefined, true, true);
+			expect(mockMpvLoad).toHaveBeenCalledWith("http://next.url", undefined, true, true, 200);
 		});
 
 		it("reloads from the last known position", async () => {
@@ -1135,7 +1284,7 @@ describe("useMpv", () => {
 			await act(async () => {
 				await result.current.reload();
 			});
-			expect(mockMpvLoad).toHaveBeenCalledWith("http://live.url", 75, true, true);
+			expect(mockMpvLoad).toHaveBeenCalledWith("http://live.url", 75, true, true, 200);
 		});
 
 		it("doesn't reload while a load is in flight or after a stop", async () => {
@@ -1395,7 +1544,7 @@ describe("useMpv", () => {
 			});
 
 			expect(mockMpvLoad).toHaveBeenCalledTimes(1);
-			expect(mockMpvLoad).toHaveBeenCalledWith("http://s", 42, true, true);
+			expect(mockMpvLoad).toHaveBeenCalledWith("http://s", 42, true, true, 200);
 			expect(result.current.recentlyRecovered).toBe(true);
 		});
 

@@ -16,12 +16,13 @@ import {
 	createRefreshTracker,
 	findDueRefreshes,
 	refreshKeys,
+	type RefreshLookups,
 	type RefreshTracker,
 } from "@/lib/refresh-schedule";
 import { deriveCategories } from "@/lib/channels";
 import { readStorage, writeStorage } from "@/lib/storage";
 import { useLatestRef } from "@/hooks/useLatestRef";
-import { channelsQuery, historyKey, providersQuery } from "@/lib/queries";
+import { LOCAL, channelsQuery, historyKey, providersQuery, toggleFavoriteIn } from "@/lib/queries";
 import {
 	loadM3uPlaylist,
 	loadM3uFile as loadM3uFileApi,
@@ -30,7 +31,6 @@ import {
 	refreshProvider as refreshProviderApi,
 	refreshEpg as refreshEpgApi,
 	updateProvider as updateProviderApi,
-	toggleFavorite as toggleFavoriteApi,
 } from "@/lib/tauri";
 
 // --- Provider settings (stored in localStorage) ---
@@ -84,9 +84,22 @@ export const getEpgLastRefresh = (id: string): number => {
 	return Math.max(stored, epgLastRefreshThisSession.get(id) ?? 0);
 };
 
+// When each provider's guide runs out, kept the same way. What this session
+// recorded, null included, is newer than anything stored.
+const epgRunsOutKey = (id: string) => `epg-runs-out-${id}`;
+const epgRunsOutThisSession = new Map<string, number | null>();
+/** When this provider's saved guide runs out, in epoch milliseconds, or null when nothing says. */
+export const getEpgRunsOut = (id: string): number | null => {
+	const recorded = epgRunsOutThisSession.get(id);
+	if (recorded !== undefined) return recorded;
+	const stored = readStorage(epgRunsOutKey(id));
+	return stored ? Number(stored) : null;
+};
+
 // Counts the guide refreshes that have finished, so the channel list knows to
 // load the guide again. Every refresh, from the splash screen, the poll, an add
-// or the settings dialog, records itself through setEpgLastRefresh.
+// or the settings dialog, goes through refreshProviderGuide, which records it
+// with setEpgLastRefresh.
 let guideVersion = 0;
 const guideListeners = new Set<() => void>();
 /** Calls the listener after each guide refresh finishes, and returns a function that stops it. */
@@ -98,25 +111,42 @@ export const subscribeToGuide = (listener: () => void) => {
 };
 const getGuideVersion = () => guideVersion;
 
-/** Records that this provider's guide just refreshed, and tells the channel list it changed. */
-export const setEpgLastRefresh = (id: string) => {
+/**
+ * Records that this provider's guide just refreshed and when it runs out, in
+ * epoch milliseconds or null when nothing says, and tells the channel list
+ * it changed.
+ */
+export const setEpgLastRefresh = (id: string, runsOut: number | null) => {
 	const now = Date.now();
 	epgLastRefreshThisSession.set(id, now);
 	writeStorage(epgLastRefreshKey(id), String(now));
+	epgRunsOutThisSession.set(id, runsOut);
+	writeStorage(epgRunsOutKey(id), String(runsOut ?? ""));
 	guideVersion += 1;
 	for (const listener of guideListeners) listener();
 };
 
-// Where the poll reads each provider's settings and last guide refresh.
-const refreshLookups = {
+/**
+ * Downloads a provider's guide, records the refresh and when the guide runs
+ * out, and resolves to how many programs it saved.
+ */
+export const refreshProviderGuide = async (id: string): Promise<number> => {
+	const { saved, runsOut } = await refreshEpgApi(id);
+	setEpgLastRefresh(id, runsOut === null ? null : runsOut * 1000);
+	return saved;
+};
+
+/** Where the poll and the splash screen read each provider's settings and guide refreshes. */
+export const refreshLookups: RefreshLookups = {
 	settingsFor: loadProviderSettings,
 	epgLastRefreshFor: getEpgLastRefresh,
+	epgRunsOutFor: getEpgRunsOut,
 };
 
 // Refreshes a provider's guide through the tracker, so the poll and an add
 // never fetch the same guide at once.
 const refreshGuide = (tracker: RefreshTracker, id: string) =>
-	tracker.run(refreshKeys.epg(id), () => refreshEpgApi(id).then(() => setEpgLastRefresh(id)));
+	tracker.run(refreshKeys.epg(id), () => refreshProviderGuide(id));
 
 // --- Context ---
 
@@ -127,6 +157,8 @@ interface ChannelsContextValue {
 	initialized: boolean;
 	loading: boolean;
 	error: string | null;
+	/** A list failed to load, which an empty list doesn't tell from having nothing in it. */
+	loadFailed: boolean;
 	loadM3u: (name: string, url: string) => Promise<void>;
 	loadM3uFile: (name: string, path: string) => Promise<void>;
 	loadXtream: (name: string, url: string, username: string, password: string) => Promise<void>;
@@ -310,13 +342,7 @@ export const useChannelsProvider = (): ChannelsContextValue => {
 	const toggleFavorite = useCallback(
 		async (channelId: string) => {
 			try {
-				const newFavorite = await toggleFavoriteApi(channelId);
-				// Only this channel changes, so the list isn't loaded again.
-				queryClient.setQueryData(channelsQuery().queryKey, (prev) =>
-					prev?.map((ch) =>
-						ch.id === channelId ? { ...ch, isFavorite: newFavorite } : ch
-					)
-				);
+				await toggleFavoriteIn(queryClient, LOCAL, channelId);
 			} catch (e) {
 				setActionError(String(e));
 			}
@@ -349,6 +375,7 @@ export const useChannelsProvider = (): ChannelsContextValue => {
 		initialized,
 		loading,
 		error,
+		loadFailed: loadError !== null,
 		loadM3u,
 		loadM3uFile,
 		loadXtream,

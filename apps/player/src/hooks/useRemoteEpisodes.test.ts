@@ -42,6 +42,7 @@ const snapshot = (item: CatalogItem | null): RemoteSnapshot => ({
 		subtitles: false,
 		audioTracks: false,
 		resumeAt: true,
+		externalSubtitles: false,
 	},
 	error: null,
 });

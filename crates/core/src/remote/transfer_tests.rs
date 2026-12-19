@@ -6,15 +6,16 @@
 //! grant that can't be used twice.
 
 use super::channel::FrameReader;
-use super::consent::{Answer, CONSENT_TIMEOUT};
+use super::consent::{Answer, CONSENT_TIMEOUT, DENIAL_BACKOFF};
 use super::controller::{AskError, Event};
 use super::message::{ErrorCode, Message};
 use super::settings::{ControlMode, RemoteSettings};
 use super::target::{Action, RATE};
 use super::tests::Net;
 use super::transfer::flow::{
-    ControllerEvent, Direction, Progress, ProviderKind, ProviderName, ProviderOutcome,
-    ProviderResult, ProviderSettings, GRANT_TIMEOUT, STEP_TIMEOUT,
+    Asked, ControllerEvent, Direction, KeyOutcome, KeyResult, KeyService, Progress, ProviderKind,
+    ProviderName, ProviderOutcome, ProviderResult, ProviderSettings, Saved, ServiceKey,
+    GRANT_TIMEOUT, STEP_TIMEOUT,
 };
 use super::transfer::merge::{Report, Tally};
 use super::transfer::refs::Salt;
@@ -339,7 +340,7 @@ fn an_import_the_target_cant_export_is_refused() {
 }
 
 #[test]
-fn a_denied_transfer_leaves_control_alone_and_cools_down() {
+fn a_denied_transfer_leaves_control_alone_and_asks_again_after_a_pause() {
     let (mut net, phone) = connected();
     ask(&mut net, phone, Direction::Send);
     net.answer(Answer::Deny);
@@ -350,11 +351,19 @@ fn a_denied_transfer_leaves_control_alone_and_cools_down() {
     // Denying a transfer doesn't block the device from control.
     assert!(net.target.blocked().is_empty());
 
-    // Asking again at once gets no dialog.
+    // Asking again at once is told to wait, with no dialog.
     net.clients[phone].events.clear();
     ask(&mut net, phone, Direction::Send);
-    assert_eq!(refused(&net, phone), Some(ErrorCode::Denied));
+    assert_eq!(refused(&net, phone), Some(ErrorCode::RateLimited));
     assert_eq!(net.prompt(), None);
+
+    // After the pause the same device gets a dialog again.
+    wait(&mut net, phone, DENIAL_BACKOFF);
+    net.clients[phone].events.clear();
+    ask(&mut net, phone, Direction::Send);
+    assert_eq!(net.prompt().unwrap().name, "Phone");
+    assert_eq!(refused(&net, phone), None);
+    assert!(net.clients[phone].connected());
 }
 
 #[test]
@@ -642,6 +651,14 @@ fn providers() -> Vec<ProviderSettings> {
     }]
 }
 
+/// A request for these providers and no API keys.
+fn providers_only(providers: Vec<ProviderName>) -> Asked {
+    Asked::Providers {
+        providers,
+        keys: vec![],
+    }
+}
+
 fn ask_providers(net: &mut Net, phone: usize) {
     let names = vec![ProviderName {
         name: "Home".into(),
@@ -649,7 +666,7 @@ fn ask_providers(net: &mut Net, phone: usize) {
     }];
     let bytes = net.clients[phone]
         .controller
-        .ask_providers(names, net.now)
+        .ask_providers(names, vec![], net.now)
         .unwrap();
     net.send(phone, bytes);
 }
@@ -670,8 +687,10 @@ fn saves(net: &mut Net) -> Vec<(super::ConnId, String, Vec<ProviderSettings>)> {
             grant,
             from,
             providers,
+            keys,
         } => {
             assert_eq!(from, "Phone");
+            assert!(keys.is_empty());
             Some((*conn, grant.clone(), providers.clone()))
         }
         _ => None,
@@ -685,18 +704,16 @@ fn providers_go_only_after_their_own_allow() {
     let prompt = net.prompt().unwrap();
     assert_eq!(
         prompt.asked,
-        Some(super::transfer::flow::Asked::Providers(vec![
-            ProviderName {
-                name: "Home".into(),
-                kind: ProviderKind::Xtream,
-            }
-        ]))
+        Some(providers_only(vec![ProviderName {
+            name: "Home".into(),
+            kind: ProviderKind::Xtream,
+        }]))
     );
     net.answer(Answer::Allow);
     let grant = provider_grant(&net, phone).expect("the phone may send them now");
     let out = net.clients[phone]
         .controller
-        .send_providers(&grant, providers(), net.now);
+        .send_providers(&grant, providers(), vec![], net.now);
     net.send_all(phone, out.send);
     let saved = saves(&mut net);
     assert_eq!(saved.len(), 1);
@@ -704,12 +721,15 @@ fn providers_go_only_after_their_own_allow() {
     assert_eq!(got_grant, grant);
     assert_eq!(got, providers());
 
-    let results = vec![ProviderResult {
-        name: "Home".into(),
-        outcome: ProviderOutcome::Added,
-        error: None,
-        saved_as: None,
-    }];
+    let results = Saved {
+        providers: vec![ProviderResult {
+            name: "Home".into(),
+            outcome: ProviderOutcome::Added,
+            error: None,
+            saved_as: None,
+        }],
+        keys: vec![],
+    };
     let actions = net.target.providers_saved(conn, &grant, results.clone());
     net.handle(actions);
     assert_eq!(
@@ -739,6 +759,7 @@ fn a_provider_grant_takes_one_send() {
         part: 0,
         last: true,
         providers: providers(),
+        keys: vec![],
     };
     for _ in 0..2 {
         let bytes = net.clients[phone].controller.seal_raw(&send).unwrap();
@@ -764,6 +785,7 @@ fn a_provider_the_request_didnt_name_is_refused_with_the_rest() {
             part: 0,
             last: true,
             providers: sent,
+            keys: vec![],
         })
         .unwrap();
     net.send(phone, bytes);
@@ -785,6 +807,7 @@ fn a_grant_isnt_good_for_another_kind_of_transfer() {
             part: 0,
             last: true,
             providers: providers(),
+            keys: vec![],
         })
         .unwrap();
     net.send(phone, bytes);
@@ -807,6 +830,7 @@ fn a_grant_is_only_good_on_its_own_connection() {
             part: 0,
             last: true,
             providers: providers(),
+            keys: vec![],
         })
         .unwrap();
     net.send(laptop, bytes);
@@ -831,6 +855,7 @@ fn the_target_offers_what_it_was_told_to() {
                 name: "Home".into(),
                 kind: ProviderKind::M3u,
             }],
+            vec![],
             net.now
         )
         .is_ok());
@@ -843,6 +868,7 @@ fn the_target_offers_what_it_was_told_to() {
                 name: "Home".into(),
                 kind: ProviderKind::M3u,
             }],
+            vec![],
             net.now
         )
         .is_err());
@@ -917,6 +943,7 @@ fn steps_of_no_transfer_here_get_an_error_each() {
             part: 0,
             last: true,
             providers: providers(),
+            keys: vec![],
         },
     ];
     for message in answered {
@@ -1122,7 +1149,7 @@ fn a_target_that_only_takes_history_refuses_providers() {
     let mut net = Net::with_mode(ControlMode::Always);
     net.target.offer(true, false);
     let phone = net.connect("Phone");
-    let request = super::transfer::flow::Asked::Providers(vec![ProviderName {
+    let request = providers_only(vec![ProviderName {
         name: "Home".into(),
         kind: ProviderKind::M3u,
     }])
@@ -1136,7 +1163,7 @@ fn a_target_that_only_takes_history_refuses_providers() {
 }
 
 #[test]
-fn a_request_right_after_another_devices_denial_is_busy() {
+fn a_request_right_after_another_devices_denial_is_told_to_wait() {
     let mut net = Net::with_mode(ControlMode::Always);
     net.target.offer(true, true);
     let phone = net.connect("Phone");
@@ -1144,7 +1171,7 @@ fn a_request_right_after_another_devices_denial_is_busy() {
     ask(&mut net, phone, Direction::Send);
     net.answer(Answer::Deny);
     ask(&mut net, laptop, Direction::Send);
-    assert_eq!(refused(&net, laptop), Some(ErrorCode::Busy));
+    assert_eq!(refused(&net, laptop), Some(ErrorCode::RateLimited));
 }
 
 #[test]
@@ -1157,10 +1184,10 @@ fn a_target_never_sends_providers() {
     let grant = provider_grant(&net, phone).unwrap();
     let out = net.clients[phone]
         .controller
-        .send_providers(&grant, providers(), net.now);
+        .send_providers(&grant, providers(), vec![], net.now);
     net.send_all(phone, out.send);
     let (conn, grant, _) = saves(&mut net).remove(0);
-    let actions = net.target.providers_saved(conn, &grant, vec![]);
+    let actions = net.target.providers_saved(conn, &grant, Saved::default());
     assert!(!actions
         .iter()
         .any(|a| matches!(a, Action::SaveProviders { .. })));
@@ -1176,4 +1203,104 @@ fn a_target_never_sends_providers() {
     assert!(!heard
         .iter()
         .any(|m| matches!(m, Message::ProvidersSend { .. })));
+}
+
+// API keys
+
+fn made_up_key(service: KeyService) -> ServiceKey {
+    ServiceKey {
+        service,
+        key: "made-up-key".into(),
+    }
+}
+
+#[test]
+fn keys_go_on_their_own_only_after_allow_and_their_results_come_back() {
+    // Always allow let the phone in without a dialog; keys still ask.
+    let (mut net, phone) = connected();
+    let services = vec![KeyService::Omdb, KeyService::Gemini];
+    let bytes = net.clients[phone]
+        .controller
+        .ask_providers(vec![], services.clone(), net.now)
+        .unwrap();
+    net.send(phone, bytes);
+    let prompt = net.prompt().unwrap();
+    assert_eq!(
+        prompt.asked,
+        Some(Asked::Providers {
+            providers: vec![],
+            keys: services,
+        })
+    );
+    assert_eq!(provider_grant(&net, phone), None);
+    net.answer(Answer::Allow);
+    let grant = provider_grant(&net, phone).expect("the phone may send them now");
+    let keys = vec![
+        made_up_key(KeyService::Omdb),
+        made_up_key(KeyService::Gemini),
+    ];
+    let out = net.clients[phone]
+        .controller
+        .send_providers(&grant, vec![], keys.clone(), net.now);
+    net.send_all(phone, out.send);
+    let mut saved = take(&mut net, |a| match a {
+        Action::SaveProviders {
+            conn,
+            providers,
+            keys,
+            ..
+        } => {
+            assert!(providers.is_empty());
+            assert!(!format!("{a:?}").contains("made-up"));
+            Some((*conn, keys.clone()))
+        }
+        _ => None,
+    });
+    assert_eq!(saved.len(), 1);
+    let (conn, got) = saved.remove(0);
+    assert_eq!(got, keys);
+
+    let results = Saved {
+        providers: vec![],
+        keys: vec![
+            KeyResult {
+                service: KeyService::Omdb,
+                outcome: KeyOutcome::Added,
+            },
+            KeyResult {
+                service: KeyService::Gemini,
+                outcome: KeyOutcome::Failed,
+            },
+        ],
+    };
+    let actions = net.target.providers_saved(conn, &grant, results.clone());
+    net.handle(actions);
+    assert_eq!(
+        last_progress(&net, phone),
+        Some(Progress::ProvidersDone(results))
+    );
+    // The target never sends a key back.
+    assert!(!net.clients[phone]
+        .controller
+        .heard
+        .iter()
+        .any(|m| matches!(m, Message::ProvidersSend { .. })));
+}
+
+#[test]
+fn a_denied_request_sends_no_key() {
+    let (mut net, phone) = connected();
+    let bytes = net.clients[phone]
+        .controller
+        .ask_providers(vec![], vec![KeyService::Omdb], net.now)
+        .unwrap();
+    net.send(phone, bytes);
+    net.answer(Answer::Deny);
+    assert_eq!(refused(&net, phone), Some(ErrorCode::Denied));
+    // Even a send with no grant behind it goes nowhere.
+    let keys = vec![made_up_key(KeyService::Omdb)];
+    let out = net.clients[phone]
+        .controller
+        .send_providers("made-up", vec![], keys, net.now);
+    assert!(out.send.is_empty());
 }

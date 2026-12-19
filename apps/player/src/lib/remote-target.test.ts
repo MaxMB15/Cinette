@@ -62,7 +62,7 @@ const state = (overrides: Partial<PlaybackState> = {}): PlaybackState => ({
 
 describe("remotePlayerState", () => {
 	it("moves a playing position on by the time since it was read", () => {
-		const remote = remotePlayerState(state(), channel, localCapabilities(false), 3_500);
+		const remote = remotePlayerState(state(), channel, localCapabilities(false, 0, 0), 3_500);
 		expect(remote.position).toBe(102.5);
 	});
 
@@ -70,19 +70,19 @@ describe("remotePlayerState", () => {
 		const remote = remotePlayerState(
 			state({ status: "paused" }),
 			channel,
-			localCapabilities(true),
+			localCapabilities(true, 0, 0),
 			3_500
 		);
 		expect(remote.position).toBe(100);
 	});
 
 	it("never moves a position back for a clock read before the state", () => {
-		const remote = remotePlayerState(state(), channel, localCapabilities(false), 500);
+		const remote = remotePlayerState(state(), channel, localCapabilities(false, 0, 0), 500);
 		expect(remote.position).toBe(100);
 	});
 
 	it("names the channel with only the fields a controller may see", () => {
-		const remote = remotePlayerState(state(), channel, localCapabilities(false), 1_000);
+		const remote = remotePlayerState(state(), channel, localCapabilities(false, 0, 0), 1_000);
 		expect(remote.item).toStrictEqual({
 			id: "p1-live-7",
 			name: "News",
@@ -93,8 +93,22 @@ describe("remotePlayerState", () => {
 			season: null,
 			episode: null,
 			streamHosts: ["iptv.example"],
+			source: 0,
 		});
 		expect(JSON.stringify(remote)).not.toContain("pass");
+	});
+
+	it("says which of its sources plays, by its place in the channel's list", () => {
+		const caps = localCapabilities(false, 0, 0);
+		const second = {
+			...channel,
+			url: "http://b.example/1.ts",
+			sourceList: [channel.url, "http://b.example/1.ts"],
+		};
+		expect(remotePlayerState(state(), second, caps, 0).item?.source).toBe(1);
+		// A list that somehow lost the URL says the first rather than nothing.
+		const lost = { ...second, sourceList: [channel.url] };
+		expect(remotePlayerState(state(), lost, caps, 0).item?.source).toBe(0);
 	});
 
 	it("names every host the item streams from, and skips what isn't a URL", () => {
@@ -103,7 +117,7 @@ describe("remotePlayerState", () => {
 			url: "http://user:pass@Panel.Example:8080/live/1.ts",
 			sources: ["http://backup.example/1.ts", "not a url", "file:///local/1.ts"],
 		};
-		const remote = remotePlayerState(state(), backed, localCapabilities(false), 0);
+		const remote = remotePlayerState(state(), backed, localCapabilities(false, 0, 0), 0);
 		expect(remote.item?.streamHosts).toStrictEqual(["panel.example", "backup.example"]);
 		expect(JSON.stringify(remote)).not.toContain("pass");
 	});
@@ -112,7 +126,7 @@ describe("remotePlayerState", () => {
 		const remote = remotePlayerState(
 			state({ item: { title: "Pilot", contentType: "series", ref: episode.id } }),
 			episode,
-			localCapabilities(true),
+			localCapabilities(true, 0, 0),
 			1_000
 		);
 		expect(remote.item).toMatchObject({
@@ -125,15 +139,15 @@ describe("remotePlayerState", () => {
 
 	it("has no item when nothing plays, even with a channel picked", () => {
 		const idle = state({ status: "idle", item: null });
-		expect(remotePlayerState(idle, channel, localCapabilities(false), 0).item).toBeNull();
-		expect(remotePlayerState(state(), null, localCapabilities(false), 0).item).toBeNull();
+		expect(remotePlayerState(idle, channel, localCapabilities(false, 0, 0), 0).item).toBeNull();
+		expect(remotePlayerState(state(), null, localCapabilities(false, 0, 0), 0).item).toBeNull();
 	});
 
 	it("passes the rest of the state through", () => {
 		const remote = remotePlayerState(
 			state({ status: "buffering", duration: 3_600 }),
 			channel,
-			localCapabilities(true),
+			localCapabilities(true, 0, 0),
 			1_000
 		);
 		expect(remote).toMatchObject({
@@ -166,11 +180,18 @@ describe("remotePlayerState", () => {
 			subtitles: true,
 			audioTracks: true,
 			resumeAt: false,
+			externalSubtitles: true,
 		});
-		const none = { ...caps, volume: "none" as const, subtitles: "none" as const };
+		const none = {
+			...caps,
+			volume: "none" as const,
+			subtitles: "none" as const,
+			externalSubtitles: false,
+		};
 		const remote = remotePlayerState(state(), channel, none, 1_000);
 		expect(remote.capabilities.volume).toBe(false);
 		expect(remote.capabilities.subtitles).toBe(false);
+		expect(remote.capabilities.externalSubtitles).toBe(false);
 		expect(remote.volume, "no volume where it can't be set").toBeNull();
 	});
 
@@ -179,11 +200,13 @@ describe("remotePlayerState", () => {
 			status: "error",
 			error: { code: "failed", message: "http://iptv.example/user/pass/1.ts ended" },
 		});
-		expect(remotePlayerState(withMessage, channel, localCapabilities(false), 0).error).toBe(
-			"failed"
-		);
+		expect(
+			remotePlayerState(withMessage, channel, localCapabilities(false, 0, 0), 0).error
+		).toBe("failed");
 		const bare = state({ status: "error", error: { code: "refused" } });
-		expect(remotePlayerState(bare, channel, localCapabilities(false), 0).error).toBe("refused");
+		expect(remotePlayerState(bare, channel, localCapabilities(false, 0, 0), 0).error).toBe(
+			"refused"
+		);
 	});
 });
 
@@ -231,6 +254,7 @@ describe("IDLE_REMOTE_STATE", () => {
 				subtitles: false,
 				audioTracks: false,
 				resumeAt: false,
+				externalSubtitles: false,
 			},
 			error: null,
 		});
@@ -270,6 +294,48 @@ describe("applyRemoteCommand", () => {
 		expect(t.openPlayer).toHaveBeenCalledTimes(1);
 	});
 
+	it("loads the source asked for, by its place in the channel's list", async () => {
+		const player = fakePlayer();
+		const backup = "http://backup.example/7.ts";
+		const movie = { ...channel, sources: [channel.url, backup, backup] };
+		const t = { ...target(player), findChannel: () => movie };
+		const load: RemoteCommand = { action: "load", itemId: movie.id, source: 1 };
+		await expect(applyRemoteCommand(load, t)).resolves.toBe("ok");
+		expect(player.load).toHaveBeenLastCalledWith(
+			{
+				kind: "local",
+				channel: { ...movie, url: backup, sourceList: [channel.url, backup] },
+			},
+			{ startAt: undefined }
+		);
+		await applyRemoteCommand({ ...load, source: 0 }, t);
+		expect(player.load).toHaveBeenLastCalledWith(
+			{ kind: "local", channel: movie },
+			{ startAt: undefined }
+		);
+		await expect(applyRemoteCommand({ ...load, source: 2 }, t)).resolves.toBe("notFound");
+		expect(player.load).toHaveBeenCalledTimes(2);
+	});
+
+	it("counts the source in the list the player shows, and brings the series", async () => {
+		const player = fakePlayer();
+		const copy = "http://copy.example/7.ts";
+		const listed = [channel.url, copy];
+		const sourcesOf = vi.fn(() => listed);
+		const t = { ...target(player), sourcesOf, episodes: [episode] };
+		const load: RemoteCommand = { action: "load", itemId: channel.id, source: 1 };
+		await expect(applyRemoteCommand(load, t)).resolves.toBe("ok");
+		expect(sourcesOf).toHaveBeenCalledWith(channel);
+		expect(player.load).toHaveBeenCalledWith(
+			{
+				kind: "local",
+				channel: { ...channel, url: copy, sourceList: listed },
+				episodes: [episode],
+			},
+			{ startAt: undefined }
+		);
+	});
+
 	it("says a load of something this device doesn't have isn't found", async () => {
 		const player = fakePlayer();
 		const t = target(player);
@@ -293,6 +359,36 @@ describe("applyRemoteCommand", () => {
 		expect(closed.stopWithoutPlayer).toHaveBeenCalledTimes(1);
 		closed.stopWithoutPlayer.mockRejectedValueOnce(new Error("mpv"));
 		await expect(applyRemoteCommand({ action: "stop" }, closed)).resolves.toBe("failed");
+	});
+
+	it("acts on mpv playing on with no player open", async () => {
+		const playingOn = fakePlayer();
+		const t = { ...target(null), playingOn: playingOn as unknown as PlaybackDestination };
+		expect(await applyRemoteCommand({ action: "pause", itemId: channel.id }, t)).toBe("ok");
+		expect(await applyRemoteCommand({ action: "stop" }, t)).toBe("ok");
+		expect(playingOn.pause).toHaveBeenCalledTimes(1);
+		expect(playingOn.stop).toHaveBeenCalledTimes(1);
+		expect(t.stopWithoutPlayer).not.toHaveBeenCalled();
+	});
+
+	it("acts on the open player before mpv playing on", async () => {
+		const player = fakePlayer();
+		const playingOn = fakePlayer();
+		const t = { ...target(player), playingOn: playingOn as unknown as PlaybackDestination };
+		expect(await applyRemoteCommand({ action: "play", itemId: channel.id }, t)).toBe("ok");
+		expect(player.play).toHaveBeenCalledTimes(1);
+		expect(playingOn.play).not.toHaveBeenCalled();
+	});
+
+	it("opens the player for a load while mpv plays on", async () => {
+		const opened = fakePlayer();
+		const playingOn = fakePlayer();
+		const t = { ...target(null), playingOn: playingOn as unknown as PlaybackDestination };
+		t.waitForPlayer.mockResolvedValue(opened as unknown as PlaybackDestination);
+		expect(await applyRemoteCommand({ action: "load", itemId: channel.id }, t)).toBe("ok");
+		expect(t.openPlayer).toHaveBeenCalledTimes(1);
+		expect(opened.load).toHaveBeenCalledTimes(1);
+		expect(playingOn.load).not.toHaveBeenCalled();
 	});
 
 	it("fails other commands when no player is open", async () => {
@@ -367,6 +463,71 @@ describe("applyRemoteCommand", () => {
 		const player = fakePlayer(state({ status: "playing" }));
 		await applyRemoteCommand({ action: "seek", itemId: channel.id, by: 10 }, target(player));
 		expect(player.seek).toHaveBeenCalledWith(110);
+	});
+
+	describe("subtitles from a controller", () => {
+		const cue = (start: number) => ({ start, end: start + 1, text: `At ${start}` });
+		const part = (
+			n: number,
+			last: boolean,
+			cues: ReturnType<typeof cue>[],
+			delay = 0
+		): RemoteCommand => ({
+			action: "externalSubtitle",
+			itemId: channel.id,
+			part: n,
+			last,
+			cues,
+			delay,
+		});
+		const showing = () => {
+			const player = { ...fakePlayer(), setExternalSubtitle: vi.fn() };
+			return { player, t: target(player) };
+		};
+
+		it("shows them once the last part is in", async () => {
+			const { player, t } = showing();
+			expect(await applyRemoteCommand(part(0, false, [cue(1), cue(2)], 1.5), t)).toBe("ok");
+			expect(await applyRemoteCommand(part(1, false, [cue(3)], 1.5), t)).toBe("ok");
+			expect(player.setExternalSubtitle).not.toHaveBeenCalled();
+			expect(await applyRemoteCommand(part(2, true, [cue(4)], 1.5), t)).toBe("ok");
+			expect(player.setExternalSubtitle).toHaveBeenCalledExactlyOnceWith({
+				cues: [cue(1), cue(2), cue(3), cue(4)],
+				delay: 1.5,
+				name: "",
+				language: null,
+			});
+		});
+
+		it("starts again at part 0, and takes them away with no cues", async () => {
+			const { player, t } = showing();
+			await applyRemoteCommand(part(0, false, [cue(1)]), t);
+			await applyRemoteCommand(part(0, true, [cue(5)], -1), t);
+			expect(player.setExternalSubtitle).toHaveBeenLastCalledWith(
+				expect.objectContaining({ cues: [cue(5)], delay: -1 })
+			);
+			await applyRemoteCommand(part(0, true, []), t);
+			expect(player.setExternalSubtitle).toHaveBeenLastCalledWith(null);
+		});
+
+		it("fails a part that doesn't follow the one before", async () => {
+			const { player, t } = showing();
+			await applyRemoteCommand(part(0, false, [cue(1)]), t);
+			expect(await applyRemoteCommand(part(2, true, [cue(3)]), t)).toBe("failed");
+			await applyRemoteCommand(part(0, true, [cue(1)]), t);
+			expect(
+				await applyRemoteCommand(part(1, true, [cue(2)]), t),
+				"the last part ended them"
+			).toBe("failed");
+			expect(player.setExternalSubtitle).toHaveBeenCalledTimes(1);
+		});
+
+		it("says unsupported where the player can't show them", async () => {
+			const player = fakePlayer();
+			expect(await applyRemoteCommand(part(0, true, [cue(1)]), target(player))).toBe(
+				"unsupported"
+			);
+		});
 	});
 
 	it("says unsupported when the player rejects with that code", async () => {

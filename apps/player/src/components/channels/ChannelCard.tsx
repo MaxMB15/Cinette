@@ -21,10 +21,11 @@ export const ROW_CARD_LEFT_WIDTH = 180;
 export const COMPACT_ROW_HEIGHT = 64;
 
 /**
- * The heart toggle each card variant shows. It always sits beside the play
- * control, never inside it, and a clickable row leaves its click alone.
+ * The heart toggle each card variant and info drawer shows. It always sits
+ * beside the play control, never inside it, and a clickable row leaves its
+ * click alone.
  */
-const FavoriteButton = ({
+export const FavoriteButton = ({
 	isFavorite,
 	onToggle,
 	className,

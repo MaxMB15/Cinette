@@ -109,6 +109,7 @@ describe("mpvLoad arguments", () => {
 			startPos: null,
 			hwdec: true,
 			keepSubtitles: false,
+			backBufferMib: null,
 		});
 	});
 
@@ -119,6 +120,7 @@ describe("mpvLoad arguments", () => {
 			startPos: 125,
 			hwdec: false,
 			keepSubtitles: false,
+			backBufferMib: null,
 		});
 	});
 
@@ -129,6 +131,18 @@ describe("mpvLoad arguments", () => {
 			startPos: null,
 			hwdec: true,
 			keepSubtitles: true,
+			backBufferMib: null,
+		});
+	});
+
+	it("asks for a back buffer when given one", async () => {
+		await mpvLoad("http://example.com/live.ts", undefined, true, false, 200);
+		expect(invoke).toHaveBeenLastCalledWith("plugin:mpv|mpv_load", {
+			url: "http://example.com/live.ts",
+			startPos: null,
+			hwdec: true,
+			keepSubtitles: false,
+			backBufferMib: 200,
 		});
 	});
 });
@@ -165,6 +179,7 @@ describe("backend commands", () => {
 			subtitles: false,
 			audioTracks: false,
 			resumeAt: false,
+			externalSubtitles: false,
 		},
 		error: null,
 	};
@@ -178,6 +193,7 @@ describe("backend commands", () => {
 		["mpvSetVolume", () => tauri.mpvSetVolume(80), "plugin:mpv|mpv_set_volume", { volume: 80 }],
 		["mpvGetState", () => tauri.mpvGetState(), "plugin:mpv|mpv_get_state"],
 		["mpvGetMediaInfo", () => tauri.mpvGetMediaInfo(), "plugin:mpv|mpv_get_media_info"],
+		["mpvSetSpeed", () => tauri.mpvSetSpeed(1.5), "plugin:mpv|mpv_set_speed", { speed: 1.5 }],
 		[
 			"mpvSetVisible",
 			() => tauri.mpvSetVisible(false),
@@ -215,6 +231,18 @@ describe("backend commands", () => {
 			{ id: 3, url: "http://example.com/movie.mkv" },
 		],
 		[
+			"mpvSelectSubtitle",
+			() => tauri.mpvSelectSubtitle(null, "http://example.com/movie.mkv"),
+			"plugin:mpv|mpv_select_subtitle",
+			{ id: null, url: "http://example.com/movie.mkv" },
+		],
+		[
+			"mpvSelectAudio",
+			() => tauri.mpvSelectAudio(2, "http://example.com/movie.mkv"),
+			"plugin:mpv|mpv_select_audio",
+			{ id: 2, url: "http://example.com/movie.mkv" },
+		],
+		[
 			"mpvSetSubDelay",
 			() => tauri.mpvSetSubDelay(-0.5),
 			"plugin:mpv|mpv_set_sub_delay",
@@ -240,6 +268,12 @@ describe("backend commands", () => {
 			{ name: "Xt", url: "http://xt.example", username: "user", password: "secret" },
 		],
 		["getProviders", () => tauri.getProviders(), "get_providers"],
+		[
+			"getContentCounts",
+			() => tauri.getContentCounts("p1"),
+			"get_content_counts",
+			{ providerId: "p1" },
+		],
 		["getConverterSupport", () => tauri.getConverterSupport(), "get_converter_support"],
 		[
 			"getStreamFormats",
@@ -818,16 +852,17 @@ describe("backend commands", () => {
 		],
 		[
 			"remoteCatalog",
-			() => tauri.remoteCatalog(5, { kind: "search", query: "news", limit: 20 }),
+			() => tauri.remoteCatalog(5, { kind: "episodes", seriesId: "s1", limit: 20 }),
 			"remote_catalog",
-			{ catalogQuery: { kind: "search", query: "news", limit: 20 }, link: 5 },
+			{ catalogQuery: { kind: "episodes", seriesId: "s1", limit: 20 }, link: 5 },
 		],
 		[
 			"remoteSendProviders",
-			() => tauri.remoteSendProviders(5, ["xt-1"]),
+			() => tauri.remoteSendProviders(5, ["xt-1"], ["omdb"]),
 			"remote_send_providers",
-			{ link: 5, providerIds: ["xt-1"] },
+			{ link: 5, providerIds: ["xt-1"], keyServices: ["omdb"] },
 		],
+		["remoteKeyServices", () => tauri.remoteKeyServices(), "remote_key_services"],
 		[
 			"remoteAskHistory",
 			() =>
@@ -869,6 +904,13 @@ describe("backend commands", () => {
 			"remote_cancel_transfer",
 			{ link: 5 },
 		],
+		[
+			"remoteLibrary",
+			// The mock answers nothing, which isn't JSON.
+			() => tauri.remoteLibrary(5, { name: "toggleFavorite", id: "c1" }).catch(() => {}),
+			"remote_library",
+			{ call: { name: "toggleFavorite", id: "c1" }, link: 5 },
+		],
 	];
 
 	const rows = cases.map(([name, call, command, args]) => ({ name, call, command, args }));
@@ -881,10 +923,21 @@ describe("backend commands", () => {
 		);
 	});
 
-	it.each(rows)("$name resolves to what the backend returns", async ({ call }) => {
-		const answer = { from: "backend" };
-		invoke.mockResolvedValue(answer);
-		await expect(call()).resolves.toBe(answer);
+	// These read the bytes the backend returns as JSON.
+	const decoded = new Set(["remoteLibrary"]);
+
+	it.each(rows.filter(({ name }) => !decoded.has(name)))(
+		"$name resolves to what the backend returns",
+		async ({ call }) => {
+			const answer = { from: "backend" };
+			invoke.mockResolvedValue(answer);
+			await expect(call()).resolves.toBe(answer);
+		}
+	);
+
+	it("remoteLibrary resolves to the JSON in the bytes the backend returns", async () => {
+		invoke.mockResolvedValue(new TextEncoder().encode('[{"id":"c1"}]').buffer);
+		await expect(tauri.remoteLibrary(5, { name: "channels" })).resolves.toEqual([{ id: "c1" }]);
 	});
 
 	it("passes a backend error on to the caller", async () => {

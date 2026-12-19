@@ -5,6 +5,7 @@ import { createTestQueryClient, wrapperFor } from "@/test/query";
 import { historyKey } from "@/lib/queries";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 import type {
 	Channel,
 	DownloadRecord,
@@ -16,8 +17,12 @@ import type {
 } from "@/lib/types";
 import { consumeBrowseState, saveBrowseSearch, saveBrowseTab } from "@/lib/browse-state";
 import { formatHHMM } from "@/lib/epg-window";
+import { recordingChannel } from "@/lib/recordings";
 import { makeChannel, makeDownload, makeHistoryEntry } from "@/test/channel-fixtures";
 import { deferred } from "@/test/deferred";
+import { makeRecording } from "@/test/detail-fixtures";
+import { LibraryProvider } from "@/hooks/useLibrary";
+import { remoteSource } from "@/lib/library";
 import { answerFrom } from "@/test/guide-answers";
 import { ChannelList } from "./ChannelList";
 import { ROW_CARD_LEFT_WIDTH } from "./ChannelCard";
@@ -55,6 +60,7 @@ const tauri = vi.hoisted(() => ({
 	stopDownload: vi.fn(),
 	removeDownload: vi.fn(),
 	setDownloadKeep: vi.fn(),
+	remoteLibrary: vi.fn(),
 }));
 
 vi.mock("@/lib/tauri", () => tauri);
@@ -1250,19 +1256,19 @@ describe("ChannelList category hierarchy", () => {
 		fireEvent.click(screen.getByText("Sports"));
 
 		tauri.getPinnedGroups.mockResolvedValue([pinned("Football")]);
-		fireEvent.click(screen.getByRole("button", { name: "Pin Football" }));
+		fireEvent.click(screen.getByRole("button", { name: "Pin Football to top" }));
 		await flush();
 		expect(tauri.pinGroup).toHaveBeenCalledWith("p1", "live", "Football", 0);
-		expect(screen.getByRole("button", { name: "Pin Football" })).toHaveAttribute(
+		expect(screen.getByRole("button", { name: "Pin Football to top" })).toHaveAttribute(
 			"aria-pressed",
 			"true"
 		);
 
 		tauri.getPinnedGroups.mockResolvedValue([]);
-		fireEvent.click(screen.getByRole("button", { name: "Pin Football" }));
+		fireEvent.click(screen.getByRole("button", { name: "Pin Football to top" }));
 		await flush();
 		expect(tauri.unpinGroup).toHaveBeenCalledWith("p1", "live", "Football");
-		expect(screen.getByRole("button", { name: "Pin Football" })).toHaveAttribute(
+		expect(screen.getByRole("button", { name: "Pin Football to top" })).toHaveAttribute(
 			"aria-pressed",
 			"false"
 		);
@@ -1415,6 +1421,42 @@ describe("ChannelList series", () => {
 				.getAllByRole("button", { name: /^Episode/ })
 				.map((b) => b.textContent)
 		).toEqual(["Episode Harbor Lights S01E01", "Episode Harbor Lights S01E01"]);
+	});
+
+	it("loads only a show's Xtream entries, not a playlist episode of the same show", async () => {
+		const listed = makeChannel({
+			id: "hl-m3u",
+			name: "Harbor Lights S01E05",
+			url: "http://vod.example.test/hl-5.mkv",
+			contentType: "series",
+			seriesTitle: "Harbor Lights",
+			season: 1,
+			episode: 5,
+		});
+		state.channels = [xtreamShow, listed];
+		tauri.getXtreamSeriesEpisodes.mockImplementation(async (id: string) => [episodeOf(id, 1)]);
+		saveBrowseTab("series");
+		await renderList();
+
+		fireEvent.click(screen.getByText("Harbor Lights"));
+		await screen.findByRole("dialog", { name: "Episodes of Harbor Lights" });
+		expect(tauri.getXtreamSeriesEpisodes.mock.calls).toEqual([["xs-1"]]);
+	});
+
+	it("loads every Xtream entry of a show that came after the list opened", async () => {
+		state.loading = true;
+		state.channels = [];
+		tauri.getXtreamSeriesEpisodes.mockImplementation(async (id: string) => [episodeOf(id, 1)]);
+		saveBrowseTab("series");
+		const { rerender } = await renderList();
+		state.loading = false;
+		state.channels = [xtreamShow, xtreamShowFr];
+		rerender(<ChannelList />);
+		await flush();
+
+		fireEvent.click(screen.getByText("Harbor Lights"));
+		await screen.findByRole("dialog", { name: "Episodes of Harbor Lights" });
+		expect(tauri.getXtreamSeriesEpisodes.mock.calls).toEqual([["xs-1"], ["xs-2"]]);
 	});
 
 	it("still opens a show when one of its other entries fails to load", async () => {
@@ -1919,16 +1961,37 @@ describe("ChannelList downloads tab", () => {
 				seriesChannelId: "xs-1",
 			}),
 		];
-		tauri.getXtreamSeriesEpisodes.mockRejectedValue(new Error("offline"));
+		const offline = new Error("offline");
+		tauri.getXtreamSeriesEpisodes.mockRejectedValue(offline);
 		tauri.getCachedSeriesEpisodes.mockResolvedValue([episodeOf("xs-1", 1)]);
 		await renderList();
 		await openTab("Downloads");
 
 		fireEvent.click(screen.getByText("Harbor Lights"));
 		const dialog = await screen.findByRole("dialog", { name: "Episodes of Harbor Lights" });
-		expect(warn).toHaveBeenCalled();
+		expect(warn).toHaveBeenCalledWith(
+			"[ChannelList] live episode fetch failed, using cache:",
+			offline
+		);
 		expect(tauri.getCachedSeriesEpisodes).toHaveBeenCalledWith("xs-1");
 		expect(within(dialog).getByText("Episode Harbor Lights S01E01")).toBeInTheDocument();
+	});
+
+	it("lists the episodes that only arrived after the list first showed", async () => {
+		state.channels = [hl1];
+		state.downloads = [
+			makeDownload({ id: "d2", channelId: "hl-1", kind: "episode", seriesChannelId: "hl-1" }),
+		];
+		const { rerender } = await renderList();
+		await openTab("Downloads");
+
+		state.channels = [hl1, hl2];
+		rerender(<ChannelList />);
+		await flush();
+		fireEvent.click(screen.getByText(hl1.name));
+
+		const dialog = await screen.findByRole("dialog", { name: "Episodes of Harbor Lights" });
+		expect(within(dialog).getAllByRole("button", { name: /^Episode/ })).toHaveLength(2);
 	});
 
 	it("uses the saved episode list when the live one comes back empty", async () => {
@@ -1977,6 +2040,23 @@ describe("ChannelList history tab", () => {
 		expect(played.url).toBe(hl1.url);
 		expect(played.channel.id).toBe("hl-1");
 		expect(played.seriesEpisodes.map((ep: Channel) => ep.id)).toEqual(["hl-1", "hl-2"]);
+	});
+
+	it("replays a channel that came after the list opened", async () => {
+		state.loading = true;
+		state.channels = [];
+		tauri.getWatchHistory.mockResolvedValue([watched("news", "News 24", "live")]);
+		saveBrowseTab("history");
+		const { rerender } = await renderList();
+		state.loading = false;
+		state.channels = library;
+		rerender(<ChannelList />);
+		await flush();
+
+		fireEvent.click(screen.getByRole("button", { name: /^News 24/ }));
+		expect(state.navigate).toHaveBeenCalledExactlyOnceWith("/player", {
+			state: { url: news.url, channelName: "News 24", channel: news },
+		});
 	});
 
 	it("finds the show from the episode name when the entry has no show title", async () => {
@@ -2034,11 +2114,170 @@ describe("ChannelList history tab", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
+	it("plays a finished recording from its file", async () => {
+		const rec = makeRecording({ status: "completed", destPath: "/recordings/city.ts" });
+		state.downloads = [rec];
+		await playFromHistory(
+			makeHistoryEntry({
+				channelId: "rec-1",
+				channelName: "City News",
+				contentType: "recording",
+			})
+		);
+		const ch = recordingChannel(rec);
+		expect(ch.url).toBe("/recordings/city.ts");
+		expect(state.navigate).toHaveBeenCalledExactlyOnceWith("/player", {
+			state: { url: ch.url, channelName: ch.name, channel: ch },
+		});
+	});
+
 	it("plays a watched live channel", async () => {
 		await playFromHistory(watched("sport", "Sport One", "live"));
 		expect(state.navigate).toHaveBeenCalledWith("/player", {
 			state: { url: sport.url, channelName: "Sport One", channel: sport },
 		});
+	});
+
+	it("plays a live channel that only arrived after the list first showed", async () => {
+		state.channels = [];
+		tauri.getWatchHistory.mockResolvedValue([watched("sport", "Sport One", "live")]);
+		saveBrowseTab("history");
+		const { rerender } = await renderList();
+
+		state.channels = [sport];
+		rerender(<ChannelList />);
+		await flush();
+		fireEvent.click(screen.getByRole("button", { name: /^Sport One/ }));
+		await flush();
+
+		expect(playedWith()?.[1].state.channel).toBe(sport);
+	});
+
+	describe("for a recording", () => {
+		const recorded = makeHistoryEntry({
+			channelId: "rec-1",
+			channelName: "Recorded Match",
+			contentType: "recording",
+		});
+		const recording = (overrides: Partial<DownloadRecord> = {}) =>
+			makeDownload({
+				id: "r1",
+				channelId: "rec-1",
+				kind: "recording",
+				title: "Recorded Match",
+				...overrides,
+			});
+
+		it("plays it from its file once it has finished", async () => {
+			const rec = recording();
+			state.downloads = [rec];
+			await playFromHistory(recorded);
+
+			const ch = recordingChannel(rec);
+			expect(state.navigate).toHaveBeenCalledExactlyOnceWith("/player", {
+				state: { url: ch.url, channelName: ch.name, channel: ch },
+			});
+		});
+
+		it("doesn't play it while it's still recording", async () => {
+			state.downloads = [recording({ status: "recording" })];
+			await playFromHistory(recorded);
+			expect(state.navigate).not.toHaveBeenCalled();
+		});
+
+		it("doesn't play it once the app no longer has it", async () => {
+			state.downloads = [];
+			await playFromHistory(recorded);
+			expect(state.navigate).not.toHaveBeenCalled();
+		});
+
+		it("doesn't play a finished download of another kind in its place", async () => {
+			state.downloads = [recording({ kind: "movie" })];
+			await playFromHistory(recorded);
+			expect(state.navigate).not.toHaveBeenCalled();
+		});
+
+		it("doesn't look for a live channel with the same id", async () => {
+			state.channels = [makeChannel({ id: "rec-1", contentType: "live" })];
+			state.downloads = [];
+			await playFromHistory(recorded);
+			expect(state.navigate).not.toHaveBeenCalled();
+		});
+	});
+});
+
+describe("ChannelList showing another device's library", () => {
+	/** Answers the other device's calls: its episodes by series id, and nothing else. */
+	const answerRemote = (episodes: Record<string, Channel[]> = {}) =>
+		tauri.remoteLibrary.mockImplementation(
+			async (_link: number, call: { name: string; seriesId?: string }) =>
+				call.name === "seriesEpisodes" ? (episodes[call.seriesId!] ?? []) : []
+		);
+
+	const renderRemote = async () => {
+		const play = vi.fn();
+		const Cache = wrapperFor();
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<Cache>
+				<LibraryProvider value={{ source: remoteSource(2), play }}>
+					{children}
+				</LibraryProvider>
+			</Cache>
+		);
+		render(<ChannelList />, { wrapper });
+		await flush();
+		return play;
+	};
+
+	it("shows the same tabs and rows, without what only this device does", async () => {
+		answerRemote();
+		const play = await renderRemote();
+
+		expect(tab("Live")).toHaveTextContent(/^Live3$/);
+		expect(tab("History")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /^Downloads/ })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Show downloaded only" })).toBeNull();
+		expect(screen.queryByText("Channels not categorized yet.")).toBeNull();
+		expect(tauri.getEpgForLiveChannels).not.toHaveBeenCalled();
+		expect(tauri.remoteLibrary).toHaveBeenCalledWith(
+			2,
+			expect.objectContaining({ name: "guide" })
+		);
+
+		fireEvent.click(screen.getByText("News 24"));
+		expect(play).toHaveBeenCalledExactlyOnceWith({
+			url: news.url,
+			channelName: "News 24",
+			channel: news,
+		});
+		expect(state.navigate).not.toHaveBeenCalled();
+	});
+
+	it("loads a show's episodes from the other device and plays one there", async () => {
+		state.channels = [xtreamShow, xtreamShowFr];
+		const first = episodeOf("xs-1", 1);
+		answerRemote({ "xs-1": [first], "xs-2": [episodeOf("xs-2", 1)] });
+		saveBrowseTab("series");
+		const play = await renderRemote();
+
+		fireEvent.click(screen.getByText("Harbor Lights"));
+		const dialog = await screen.findByRole("dialog", { name: "Episodes of Harbor Lights" });
+		expect(
+			tauri.remoteLibrary.mock.calls
+				.filter(([, call]) => call.name === "seriesEpisodes")
+				.map(([link, call]) => [link, call.seriesId])
+		).toEqual([
+			[2, "xs-1"],
+			[2, "xs-2"],
+		]);
+		expect(tauri.getXtreamSeriesEpisodes).not.toHaveBeenCalled();
+
+		fireEvent.click(
+			within(dialog).getAllByRole("button", { name: "Episode Harbor Lights S01E01" })[0]
+		);
+		expect(play).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ channel: first, channelName: first.name })
+		);
 	});
 });
 

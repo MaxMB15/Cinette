@@ -2,7 +2,15 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { describe, it, expect } from "vitest";
-import { directionForKey, distanceIn, entryEdge, pickNext, type Box } from "./spatial-nav";
+import {
+	directionForKey,
+	distanceIn,
+	entryEdge,
+	partPast,
+	pickNext,
+	type Box,
+	type Direction,
+} from "./spatial-nav";
 
 /** A box at `left`, `top` that is `width` by `height`. */
 const box = (left: number, top: number, width = 100, height = 40): Box => ({
@@ -138,9 +146,63 @@ describe("entryEdge", () => {
 		expect(entryEdge(outer, "left")).toEqual({ left: 500, right: 500, top: 100, bottom: 300 });
 	});
 
+	it("reads a box that keeps its sides on its prototype, as a browser's DOMRect does", () => {
+		class Rect implements Box {
+			get left() {
+				return 100;
+			}
+			get top() {
+				return 100;
+			}
+			get right() {
+				return 500;
+			}
+			get bottom() {
+				return 300;
+			}
+		}
+		expect(entryEdge(new Rect(), "right")).toEqual({
+			left: 100,
+			right: 100,
+			top: 100,
+			bottom: 300,
+		});
+	});
+
 	it("leads to the first thing inside in that direction", () => {
 		const inside = candidates({ top: box(120, 120), bottom: box(120, 240) });
 		expect(pickNext(entryEdge(outer, "down"), inside, "down")).toBe("top");
 		expect(pickNext(entryEdge(outer, "up"), inside, "up")).toBe("bottom");
 	});
+});
+
+describe("partPast", () => {
+	// From 300 to 400 across, and from 200 to 260 down.
+	const over = box(300, 200, 100, 60);
+	const all = box(0, 0, 1000, 1000);
+
+	it.each<[Direction, Box]>([
+		["down", { left: 0, top: 260, right: 1000, bottom: 1000 }],
+		["up", { left: 0, top: 0, right: 1000, bottom: 200 }],
+		["right", { left: 400, top: 0, right: 1000, bottom: 1000 }],
+		["left", { left: 0, top: 0, right: 300, bottom: 1000 }],
+	])("keeps what shows past it going %s", (direction, part) => {
+		expect(partPast(all, over, direction)).toEqual(part);
+	});
+
+	it.each<[Direction, Box]>([
+		["down", box(300, 300)],
+		["up", box(300, 100)],
+		["right", box(500, 200)],
+		["left", box(100, 200)],
+	])("keeps the whole of a box that's clear of it going %s", (direction, clear) => {
+		expect(partPast(clear, over, direction)).toEqual(clear);
+	});
+
+	it.each<Direction>(["down", "up", "right", "left"])(
+		"leaves a box alone that ends level with it going %s",
+		(direction) => {
+			expect(partPast(over, over, direction)).toEqual(over);
+		}
+	);
 });

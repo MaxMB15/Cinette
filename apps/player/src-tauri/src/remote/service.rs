@@ -19,6 +19,7 @@ use mvp_core::remote::catalog::CatalogQuery;
 use mvp_core::remote::consent::RequestId;
 use mvp_core::remote::controller::AskError;
 use mvp_core::remote::identity::{DeviceId, DeviceKey};
+use mvp_core::remote::library::{unpack, LibraryCall, LibraryChange, Packed, MAX_UNPACKED};
 use mvp_core::remote::message::ErrorCode;
 use mvp_core::remote::message::{
     Command, DeviceType, Feature, Hello, VersionedState, PROTOCOL_VERSION,
@@ -27,8 +28,8 @@ use mvp_core::remote::sessions::RESUME_GRACE;
 use mvp_core::remote::settings::RemoteSettings;
 use mvp_core::remote::target::{BlockedDevice, ConsentPrompt, SessionInfo};
 use mvp_core::remote::transfer::flow::{
-    Asked, ControllerEvent as TransferUpdate, Direction, Progress, ProviderName, ProviderOutcome,
-    ProviderSettings,
+    Asked, ControllerEvent as TransferUpdate, Direction, KeyOutcome, KeyService, Progress,
+    ProviderName, ProviderOutcome, ProviderSettings, Saved as SavedHere, ServiceKey,
 };
 use mvp_core::remote::transfer::refs::Salt;
 use mvp_core::remote::transfer::{Counts, Export, What};
@@ -59,8 +60,8 @@ pub struct RemoteService {
     /// The highest link number the webview has left. A connect numbered
     /// at or below it was overtaken by that leave on the way here.
     left_through: Mutex<u64>,
-    /// The providers the webview asked to send, by link, until the other
-    /// device allows it.
+    /// The providers and API keys the webview asked to send, by link, until
+    /// the other device allows it.
     sending: Sending,
     /// See [`SendingHistory`].
     history: SendingHistory,
@@ -113,6 +114,22 @@ pub struct HistoryImported {
     pub imported: super::history::Imported,
 }
 
+/// Has this device's screens, and those of the devices controlling it, show
+/// what an import from the device named `from` wrote here.
+fn show_import<R: Runtime>(app: &AppHandle<R>, from: String, imported: super::history::Imported) {
+    super::library_changed(app, LibraryChange::History);
+    // Without a new favorite, the channels are as they were, and loading a
+    // big library takes a controller a while.
+    if !imported.favorites.is_empty() {
+        super::library_changed(app, LibraryChange::Channels);
+    }
+    super::library_changed(app, LibraryChange::PinnedGroups);
+    let _ = app.emit(
+        "remote://history-imported",
+        HistoryImported { from, imported },
+    );
+}
+
 struct Saved {
     settings: RemoteSettings,
     key: DeviceKey,
@@ -131,12 +148,12 @@ impl RemoteService {
 
     /// The request on screen, if one is and it hasn't run out, for a
     /// webview that started listening after it came.
-    pub fn pending_consent(&self) -> Option<ConsentEvent> {
+    pub fn pending_consent<R: Runtime>(&self, app: &AppHandle<R>) -> Option<ConsentEvent> {
         lock(&self.prompt)
             .as_ref()
             // mutants: skip BinaryOperator: > and >= differ only at one instant of a clock that never stops.
             .filter(|p| p.expires_at > super::clock::now())
-            .map(consent_event)
+            .map(|p| consent_event(app, p))
     }
 
     pub fn device_id(&self) -> DeviceId {
@@ -187,7 +204,9 @@ impl RemoteService {
                 Feature::Catalog,
                 Feature::History,
                 Feature::Providers,
+                Feature::ApiKeys,
                 Feature::Rename,
+                Feature::AppOpen,
             ],
         };
         let devices = self.devices.clone();
@@ -275,15 +294,20 @@ impl RemoteService {
     }
 
     /// Asks the device link `link` controls to take the providers with
-    /// these ids. Only their names go now. The logins go once that device's
-    /// user allows it, which `remote://transfer` reports.
+    /// these ids and the API keys of `services`. Only their names go now.
+    /// The logins and keys go once that device's user allows it, which
+    /// `remote://transfer` reports.
     pub async fn send_providers<R: Runtime>(
         &self,
         app: AppHandle<R>,
         link: u64,
         ids: Vec<String>,
+        services: Vec<KeyService>,
     ) -> Result<(), String> {
         let handle = self.link(link).ok_or("Not connected to that device.")?;
+        if ids.is_empty() && services.is_empty() {
+            return Err("Pick something to send.".into());
+        }
         let ticket = self.cancel_count(link);
         // This can wait on the cache, for a refresh or a guide save.
         let names = {
@@ -302,9 +326,9 @@ impl RemoteService {
             if slot.as_ref().is_some_and(|(l, _)| *l == link) {
                 return Err(BUSY.into());
             }
-            *slot = Some((link, ids));
+            *slot = Some((link, (ids, services.clone())));
         }
-        let asked = handle.ask_providers(names).await;
+        let asked = handle.ask_providers(names, services).await;
         if asked.is_err() {
             lock(&self.sending).take_if(|(l, _)| *l == link);
         }
@@ -315,7 +339,7 @@ impl RemoteService {
         }
         asked.map_err(|e| match e {
             AskError::Unsupported => {
-                "That device's Cinette can't take providers. Update it first.".to_string()
+                "That device's Cinette can't take these. Update it first.".to_string()
             }
             AskError::Busy => BUSY.to_string(),
             AskError::NotConnected => "Not connected to that device.".to_string(),
@@ -496,9 +520,9 @@ impl RemoteService {
     }
 }
 
-/// The providers the webview asked to send, as the link and the provider
-/// ids, until the other device allows it.
-type Sending = Arc<Mutex<Option<(u64, Vec<String>)>>>;
+/// What the webview asked to send, as the link, the provider ids and the
+/// services whose API keys go along, until the other device allows it.
+type Sending = Arc<Mutex<Option<(u64, (Vec<String>, Vec<KeyService>))>>>;
 
 /// Runs `work` on a blocking thread, where waiting on the cache holds up
 /// no async task. `None` when the thread panicked.
@@ -547,11 +571,23 @@ pub enum AskedEvent {
     },
     Providers {
         providers: Vec<ProviderName>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        keys: Vec<AskedKey>,
     },
 }
 
-impl From<&Asked> for AskedEvent {
-    fn from(asked: &Asked) -> Self {
+/// An API key a controller wants to send, as the dialog shows it: the
+/// service, and whether this device has a key for it that it would replace.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskedKey {
+    pub service: KeyService,
+    pub replaces: bool,
+}
+
+impl AskedEvent {
+    /// `asked` as the dialog shows it, on a device with keys for `saved`.
+    fn new(asked: &Asked, saved: &[KeyService]) -> Self {
         match asked {
             Asked::History {
                 direction,
@@ -562,14 +598,21 @@ impl From<&Asked> for AskedEvent {
                 what: *what,
                 counts: *counts,
             },
-            Asked::Providers(providers) => AskedEvent::Providers {
+            Asked::Providers { providers, keys } => AskedEvent::Providers {
                 providers: providers.clone(),
+                keys: keys
+                    .iter()
+                    .map(|&service| AskedKey {
+                        service,
+                        replaces: saved.contains(&service),
+                    })
+                    .collect(),
             },
         }
     }
 }
 
-fn consent_event(prompt: &ConsentPrompt) -> ConsentEvent {
+fn consent_event<R: Runtime>(app: &AppHandle<R>, prompt: &ConsentPrompt) -> ConsentEvent {
     ConsentEvent {
         request: prompt.request,
         device_id: prompt.device_id.to_string(),
@@ -580,7 +623,10 @@ fn consent_event(prompt: &ConsentPrompt) -> ConsentEvent {
             .expires_at
             .saturating_duration_since(super::clock::now())
             .as_millis() as u64,
-        asked: prompt.asked.as_ref().map(AskedEvent::from),
+        asked: prompt
+            .asked
+            .as_ref()
+            .map(|asked| AskedEvent::new(asked, &super::keys::services(app))),
     }
 }
 
@@ -617,6 +663,9 @@ pub struct CommandEvent<'a> {
     /// no episodes to find it in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel: Option<&'a Channel>,
+    /// The episode's whole series, for the player's episode list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub episodes: Option<&'a [Channel]>,
 }
 
 /// How many series' episodes the target keeps for loads, newest last.
@@ -752,6 +801,30 @@ impl<R: Runtime> TauriHost<R> {
         Some(episodes)
     }
 
+    /// The episodes of `series_id`, as [`super::catalog::episodes`] loads
+    /// them. A later page, or the same series asked again soon, comes from
+    /// what was loaded, so paging doesn't ask the provider each time. They
+    /// are kept so a play can find them. This blocks, so it runs on a
+    /// blocking thread.
+    fn series_episodes(&self, series_id: &str) -> Result<Vec<Channel>, ErrorCode> {
+        let gate = self.loading.enter(series_id);
+        let episodes = {
+            let _one = lock(&gate);
+            match self.fresh(series_id) {
+                Some(episodes) => Ok(episodes),
+                None => {
+                    let state = self.app.state::<AppState>();
+                    let may_ask = || lock(&self.fetches).take(Instant::now());
+                    tokio::runtime::Handle::current()
+                        .block_on(super::catalog::episodes(&state.cache, series_id, may_ask))
+                        .inspect(|loaded| self.remember(series_id.to_owned(), loaded.clone()))
+                }
+            }
+        };
+        self.loading.leave(gate);
+        episodes
+    }
+
     /// Keeps episodes just loaded.
     fn remember(&self, series_id: String, episodes: Vec<Channel>) {
         let mut remembered = lock(&self.episodes);
@@ -770,7 +843,9 @@ impl<R: Runtime> TauriHost<R> {
 impl<R: Runtime> TargetHost for TauriHost<R> {
     fn show_consent(&self, prompt: &ConsentPrompt) {
         *lock(&self.prompt) = Some(prompt.clone());
-        let _ = self.app.emit("remote://consent", consent_event(prompt));
+        let _ = self
+            .app
+            .emit("remote://consent", consent_event(&self.app, prompt));
         // A dialog behind other windows would time out unseen. Requests
         // can come again and again, so this asks only now and then, and
         // never takes the focus, so a key pressed in another app can't
@@ -781,6 +856,13 @@ impl<R: Runtime> TargetHost for TauriHost<R> {
             *raised = Some(now);
             ask_for_attention(&self.app);
         }
+        // A controller asks for the library as soon as it's let in, so it's
+        // read while the user reads the dialog.
+        let app = self.app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = app.state::<AppState>();
+            let _ = state.shared.now(&state.cache, |_| ());
+        });
     }
 
     fn hide_consent(&self, request: RequestId) {
@@ -815,18 +897,18 @@ impl<R: Runtime> TargetHost for TauriHost<R> {
 
     fn apply(&self, token: u64, command: &Command) {
         let remembered = lock(&self.episodes);
-        let channel = match command {
-            Command::Load { item_id, .. } => remembered
-                .iter()
-                .rev()
-                .flat_map(|r| &r.episodes)
-                .find(|episode| episode.id == *item_id),
+        let found = match command {
+            Command::Load { item_id, .. } => remembered.iter().rev().find_map(|r| {
+                let episode = r.episodes.iter().find(|e| e.id == *item_id)?;
+                Some((episode, r.episodes.as_slice()))
+            }),
             _ => None,
         };
         let event = CommandEvent {
             token,
             command,
-            channel,
+            channel: found.map(|(episode, _)| episode),
+            episodes: found.map(|(_, all)| all),
         };
         let _ = self.app.emit("remote://command", event);
     }
@@ -839,46 +921,73 @@ impl<R: Runtime> TargetHost for TauriHost<R> {
             limit,
         } = query
         {
-            // A later page, or the same series asked again soon, comes from
-            // what was loaded, so paging doesn't ask the provider each time.
-            let gate = self.loading.enter(&series_id);
-            let episodes = {
-                // This runs on a blocking thread, which can wait.
-                let _one = lock(&gate);
-                match self.fresh(&series_id) {
-                    Some(episodes) => Ok(episodes),
-                    None => {
-                        let may_ask = || lock(&self.fetches).take(Instant::now());
-                        tokio::runtime::Handle::current()
-                            .block_on(super::catalog::episodes(&state.cache, &series_id, may_ask))
-                            .inspect(|loaded| self.remember(series_id.clone(), loaded.clone()))
-                    }
-                }
-            };
-            self.loading.leave(gate);
-            let episodes = episodes?;
+            let episodes = self.series_episodes(&series_id)?;
             let providers = super::catalog::read(&state.cache, |c| c.get_providers())?;
             return super::catalog::episode_page(&providers, &series_id, &episodes, cursor, limit);
         }
         super::catalog::answer(&state.cache, query)
     }
 
-    fn save_providers(&self, from: String, providers: Vec<ProviderSettings>, done: SavedProviders) {
+    fn library(&self, call: LibraryCall) -> Result<Packed, ErrorCode> {
+        let edit = call.edits().then(|| call.clone());
+        let answer = super::library::answer(&self.app, call, |id| self.series_episodes(id))?;
+        // This device's own screens show the change too.
+        if let Some(call) = edit {
+            let answer: serde_json::Value = unpack(&answer, MAX_UNPACKED)
+                .ok()
+                .and_then(|json| serde_json::from_slice(&json).ok())
+                .unwrap_or_default();
+            let _ = self.app.emit(
+                "remote://library-changed",
+                serde_json::json!({ "call": call, "answer": answer }),
+            );
+        }
+        Ok(answer)
+    }
+
+    fn save_providers(
+        &self,
+        from: String,
+        providers: Vec<ProviderSettings>,
+        keys: Vec<ServiceKey>,
+        done: SavedProviders,
+    ) {
         let app = self.app.clone();
         tauri::async_runtime::spawn(async move {
             let state = app.state::<AppState>();
-            let results =
-                super::providers::save(&state.cache, &super::providers::Network, &from, providers)
-                    .await;
+            // The keys first, since a provider's list can take minutes to load.
+            let results = SavedHere {
+                keys: super::keys::save(&app, &keys),
+                providers: super::providers::save(
+                    &state.cache,
+                    &super::providers::Network,
+                    &from,
+                    providers,
+                )
+                .await,
+            };
+            drop(keys);
             let added: Vec<&str> = results
+                .providers
                 .iter()
                 .filter(|r| r.outcome == ProviderOutcome::Added)
                 .map(|r| r.saved_as.as_deref().unwrap_or(&r.name))
                 .collect();
+            let keys: Vec<KeyService> = results
+                .keys
+                .iter()
+                .filter(|r| matches!(r.outcome, KeyOutcome::Added | KeyOutcome::Replaced))
+                .map(|r| r.service)
+                .collect();
             if !added.is_empty() {
+                // Every controller, the one that sent them too, loads the
+                // providers and what they add.
+                super::providers_changed(&app);
+            }
+            if !(added.is_empty() && keys.is_empty()) {
                 let _ = app.emit(
                     "remote://providers-added",
-                    serde_json::json!({ "from": from, "names": added }),
+                    serde_json::json!({ "from": from, "names": added, "keys": keys }),
                 );
             }
             done(results);
@@ -922,10 +1031,7 @@ impl<R: Runtime> TargetHost for TauriHost<R> {
             .await;
             done(imported.clone().map(|i| i.report));
             if let Ok(imported) = imported {
-                let _ = emit.emit(
-                    "remote://history-imported",
-                    HistoryImported { from, imported },
-                );
+                show_import(&emit, from, imported);
             }
         });
     }
@@ -1008,6 +1114,16 @@ pub struct RenamedEvent<'a> {
     pub device_id: String,
     pub link: u64,
     pub name: &'a str,
+}
+
+/// What `remote://app-open` carries: whether Cinette is on the screen of the
+/// device a link controls.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppOpenEvent {
+    pub device_id: String,
+    pub link: u64,
+    pub open: bool,
 }
 
 /// What `remote://state` carries.
@@ -1183,6 +1299,37 @@ impl<R: Runtime> LinkHost for TauriLinkHost<R> {
         );
     }
 
+    fn app_open(&self, link: u64, device: &DeviceId, open: bool) {
+        if self.current(link) {
+            let _ = self.app.emit(
+                "remote://app-open",
+                AppOpenEvent {
+                    device_id: device.to_string(),
+                    link,
+                    open,
+                },
+            );
+        }
+    }
+
+    fn library_changed(&self, link: u64, change: LibraryChange) {
+        if self.current(link) {
+            let _ = self.app.emit(
+                "remote://link-library-changed",
+                serde_json::json!({ "link": link, "change": change }),
+            );
+        }
+    }
+
+    fn library_progress(&self, link: u64, _: &DeviceId, received: u64, total: Option<u64>) {
+        if self.current(link) {
+            let _ = self.app.emit(
+                "remote://library-progress",
+                serde_json::json!({ "link": link, "received": received, "total": total }),
+            );
+        }
+    }
+
     fn transfer(&self, link: u64, device: &DeviceId, event: &TransferUpdate) {
         if !self.current(link) {
             return;
@@ -1271,17 +1418,17 @@ impl<R: Runtime> TauriLinkHost<R> {
         );
     }
 
-    /// The other device allowed the providers: their settings go now, read
-    /// from the cache only at this point.
+    /// The other device allowed the providers and API keys: the settings and
+    /// keys go now, read only at this point.
     fn send_granted(&self, link: u64, device: &DeviceId, grant: String) {
         let handle = lock(&self.link)
             .as_ref()
             .filter(|l| l.generation() == link)
             .cloned();
-        let ids = lock(&self.sending)
+        let picked = lock(&self.sending)
             .take_if(|(l, _)| *l == link)
-            .map(|(_, ids)| ids);
-        let (Some(handle), Some(ids)) = (handle, ids) else {
+            .map(|(_, picked)| picked);
+        let (Some(handle), Some((ids, services))) = (handle, picked) else {
             return;
         };
         // The logins are read on a blocking thread, so a cache that's busy
@@ -1294,7 +1441,10 @@ impl<R: Runtime> TauriLinkHost<R> {
             })
             .await;
             match settings {
-                Some(Ok(settings)) => handle.send_providers(grant, settings),
+                Some(Ok(settings)) => {
+                    let keys = super::keys::read(&app, &services);
+                    handle.send_providers(grant, settings, keys);
+                }
                 _ => {
                     handle.cancel_transfer();
                     let _ = app.emit(
@@ -1366,10 +1516,7 @@ impl<R: Runtime> TauriLinkHost<R> {
             .await;
             handle.imported(transfer, imported.clone().map(|i| i.report));
             if let Ok(imported) = imported {
-                let _ = emit.emit(
-                    "remote://history-imported",
-                    HistoryImported { from, imported },
-                );
+                show_import(&emit, from, imported);
             }
         });
     }
@@ -1695,8 +1842,12 @@ fn start_on<R: Runtime>(
 pub enum Lifecycle {
     /// Android's onResume, iOS's willEnterForeground.
     Foreground,
-    /// Android's onPause, which also comes while a system panel or a share
-    /// sheet covers part of the app, and iOS's didEnterBackground.
+    /// Android's onPause. Cinette still shows while a system panel or a
+    /// share sheet covers part of it, and Background follows if it left.
+    // Only Android says so.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    Covered,
+    /// Android's onStop, iOS's didEnterBackground: it left the screen.
     Background,
 }
 
@@ -1718,7 +1869,7 @@ impl Lifecycle {
 
 /// Tells remote control that the app went to the background or came back.
 /// On a phone, tablet or TV, the device can only be found while the app is
-/// in the foreground.
+/// in the foreground. The devices controlling it hear when it left the screen.
 // Only the mobile apps go to the background.
 #[cfg_attr(not(mobile), allow(dead_code))]
 pub fn set_foreground<R: Runtime>(app: &AppHandle<R>, state: Lifecycle) {
@@ -1742,6 +1893,14 @@ fn set_foreground_with<R: Runtime>(
     let Some(service) = app.try_state::<RemoteService>() else {
         return;
     };
+    // First, and without a wait, since the system may stop the app soon.
+    // Android's onPause comes by a slower way than its onStop, so a late one
+    // mustn't say it's open.
+    match state {
+        Lifecycle::Foreground => service.handle.set_open(true),
+        Lifecycle::Covered => {}
+        Lifecycle::Background => service.handle.set_open(false),
+    }
     let foreground = state == Lifecycle::Foreground;
     multicast(foreground);
     service.set_foreground(foreground);

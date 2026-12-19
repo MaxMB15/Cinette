@@ -347,6 +347,8 @@ async fn a_load_right_after_another_is_refused_but_other_commands_go_on() {
         load_gap: Duration::from_secs(3600),
         ..Limits::STANDARD
     };
+    let logged = crate::test_support::Logged::default();
+    let _guard = logged.start();
     let mut h = Harness::start_with_limits(ControlMode::Always, limits).await;
     h.handle.set_state(playing("live-7"));
     let mut phone = h.connect("Phone").await;
@@ -354,6 +356,7 @@ async fn a_load_right_after_another_is_refused_but_other_commands_go_on() {
     let load = |item: &str| Command::Load {
         item_id: item.into(),
         start_at: None,
+        source: None,
     };
     let (id, bytes) = phone.controller.command(load("live-1")).unwrap();
     phone.write(&bytes).await;
@@ -371,6 +374,9 @@ async fn a_load_right_after_another_is_refused_but_other_commands_go_on() {
         phone.command(load("live-2")).await,
         Err(ErrorCode::RateLimited)
     );
+    let text = logged.text();
+    assert!(text.contains("[remote] refused load: too soon"), "{text}");
+    assert!(!text.contains("load failed"), "the first one worked: {text}");
     // A pause isn't a load, so it goes to the player.
     let (_, bytes) = phone
         .controller
@@ -384,7 +390,9 @@ async fn a_load_right_after_another_is_refused_but_other_commands_go_on() {
 }
 
 #[tokio::test]
-async fn the_players_error_reaches_the_controller() {
+async fn the_players_error_reaches_the_controller_and_the_log() {
+    let logged = crate::test_support::Logged::default();
+    let _guard = logged.start();
     let mut h = Harness::start(ControlMode::Always).await;
     let mut phone = h.connect("Phone").await;
     phone.connected().await;
@@ -393,6 +401,7 @@ async fn the_players_error_reaches_the_controller() {
         .command(Command::Load {
             item_id: "gone".into(),
             start_at: None,
+            source: None,
         })
         .unwrap();
     phone.write(&bytes).await;
@@ -410,6 +419,9 @@ async fn the_players_error_reaches_the_controller() {
         })
         .await;
     assert_eq!(result, Some(Err(ErrorCode::NotFound)));
+    let text = logged.text();
+    assert!(text.contains("[remote] load failed: NotFound"), "{text}");
+    assert!(!text.contains("gone"), "no item: {text}");
 }
 
 #[tokio::test]
@@ -492,6 +504,24 @@ async fn catalog_queries_are_answered_by_the_host() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].id, "live-1");
     assert_eq!(next.as_deref(), Some("live-2"));
+}
+
+#[tokio::test]
+async fn a_host_with_no_library_says_so() {
+    let h = Harness::start(ControlMode::Always).await;
+    let mut phone = h.connect("Phone").await;
+    phone.connected().await;
+    let (id, bytes) = phone.controller.library(LibraryCall::Channels).unwrap();
+    phone.write(&bytes).await;
+    let result = phone
+        .wait_for(|e| match e {
+            Event::Reply { request, result } if *request == id => Some(*result),
+            Event::Library { request, .. } if *request == id => Some(Ok(0)),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(result, Err(ErrorCode::Unsupported));
 }
 
 #[tokio::test]
@@ -1082,6 +1112,31 @@ async fn the_background_stops_advertising_and_listening_but_keeps_sessions() {
 }
 
 #[tokio::test]
+async fn a_load_while_cinette_is_away_is_refused_before_the_command_runs_out() {
+    let mut h = Harness::start(ControlMode::Always).await;
+    let mut phone = h.connect("Phone").await;
+    phone.connected().await;
+    let load = || Command::Load {
+        item_id: "m1".into(),
+        start_at: None,
+        source: None,
+    };
+    h.handle.set_open(false);
+    assert_eq!(phone.command(load()).await, Err(ErrorCode::Unsupported));
+    h.handle.set_open(true);
+    // The player gets this one, and no other.
+    let (_, bytes) = phone.controller.command(load()).unwrap();
+    phone.write(&bytes).await;
+    let token = h
+        .wait_for(|s| match s {
+            Seen::Apply(token, Command::Load { .. }) => Some(*token),
+            _ => None,
+        })
+        .await;
+    assert_eq!(token, 1);
+}
+
+#[tokio::test]
 async fn back_in_the_foreground_it_listens_and_advertises_on_the_new_port() {
     let mut h = Harness::start(ControlMode::Always).await;
     h.handle.background().await;
@@ -1170,9 +1225,10 @@ fn a_host_that_cant_save_providers_answers_that_none_were() {
     fake_host().save_providers(
         "Mac".into(),
         Vec::new(),
-        Box::new(move |results| tx.send(results).unwrap()),
+        Vec::new(),
+        Box::new(move |saved| tx.send(saved).unwrap()),
     );
-    assert_eq!(rx.try_recv(), Ok(Vec::new()));
+    assert_eq!(rx.try_recv(), Ok(Saved::default()));
 }
 
 #[test]

@@ -3,6 +3,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useChanged } from "@/hooks/useChanged";
+import { useTauriEvent } from "@/hooks/useRemoteTarget";
+import type { KeyService, RemoteProvidersAdded } from "@/lib/tauri";
 
 /** Where a save is up to. "saved" and "removed" show for a moment, then go back to idle. */
 export type KeySaveStatus = "idle" | "saving" | "saved" | "removed" | "error";
@@ -12,6 +14,8 @@ export type KeyTestStatus = "idle" | "testing" | "valid" | "invalid" | "unreacha
 
 /** The backend calls behind one API key. */
 export interface ApiKeyService {
+	/** What another device calls the service when it sends a key for it. */
+	id: KeyService;
 	/** The saved key, or null when none is saved. */
 	load: () => Promise<string | null>;
 	/** Saves the key. A blank key removes the saved one. */
@@ -40,8 +44,10 @@ export interface ApiKeyState {
 	 */
 	dirty: boolean;
 	setValue: (value: string) => void;
-	save: () => Promise<void>;
-	test: () => Promise<void>;
+	/** Saves `text`, or the text in the field. */
+	save: (text?: string) => Promise<void>;
+	/** Checks `text`, or the text in the field. */
+	test: (text?: string) => Promise<void>;
 }
 
 /** How long Saved or Removed shows before the button goes back to normal. */
@@ -52,7 +58,7 @@ export const SAVED_MS = 2000;
  * and the results of saving and checking it. Editing the field drops any
  * result that hasn't come back yet, so a check of the old text can't mark
  * the new text valid. Pass a service defined once, outside any component,
- * since a new one loads the key again.
+ * since a new one loads the key again. So does a key another device sends.
  */
 export const useApiKey = (service: ApiKeyService): ApiKeyState => {
 	const [value, setValueState] = useState("");
@@ -60,6 +66,9 @@ export const useApiKey = (service: ApiKeyService): ApiKeyState => {
 	const [loadFailed, setLoadFailed] = useState(false);
 	const [saveStatus, setSaveStatus] = useState<KeySaveStatus>("idle");
 	const [testStatus, setTestStatus] = useState<KeyTestStatus>("idle");
+	// What another device last sent that had a key for this service.
+	const [sent, setSent] = useState<RemoteProvidersAdded | null>(null);
+	const dirty = loadFailed || value.trim() !== saved;
 
 	// Goes up on every edit. A result only shows when it hasn't moved since
 	// the save or check began.
@@ -87,8 +96,26 @@ export const useApiKey = (service: ApiKeyService): ApiKeyState => {
 		setTestStatus((status) => (status === "testing" ? status : "idle"));
 	}
 
+	// Another device sent a key for this service, and it's saved here now. Text
+	// that isn't saved yet stays.
+	useTauriEvent<RemoteProvidersAdded>("remote://providers-added", (added) => {
+		if (!added.keys?.includes(service.id)) return;
+		if (!dirty) edited.current = false;
+		// A check of the old key says nothing about this one.
+		generation.current += 1;
+		setTestStatus("idle");
+		setSent(added);
+	});
+
 	useEffect(() => {
 		shown.current = service;
+		return () => {
+			shown.current = null;
+			clearTimer();
+		};
+	}, [service]);
+
+	useEffect(() => {
 		savedFor.current = null;
 		// Each run drops its own load when it ends, so a load from an earlier
 		// run, or from Strict Mode's first one, can't land after a newer one.
@@ -109,10 +136,8 @@ export const useApiKey = (service: ApiKeyService): ApiKeyState => {
 			});
 		return () => {
 			current = false;
-			shown.current = null;
-			clearTimer();
 		};
-	}, [service]);
+	}, [service, sent]);
 
 	const setValue = useCallback((next: string) => {
 		edited.current = true;
@@ -124,74 +149,80 @@ export const useApiKey = (service: ApiKeyService): ApiKeyState => {
 		setSaveStatus((status) => (status === "saving" ? status : "idle"));
 	}, []);
 
-	const save = useCallback(async () => {
-		if (saving.current) return;
-		saving.current = true;
-		const key = value.trim();
-		const started = generation.current;
-		clearTimer();
-		setSaveStatus("saving");
-		// Whether the field still shows this service and the text that was saved.
-		// When it moved to another service, only Saving needs to go.
-		const forService = () => shown.current === service;
-		const forText = () => forService() && generation.current === started;
-		// Not a finally, which the React Compiler can't compile yet.
-		let failed = false;
-		try {
-			await service.save(key);
-			savedFor.current = service;
-		} catch {
-			failed = true;
-		}
-		saving.current = false;
-		if (failed) {
-			setSaveStatus(forText() ? "error" : "idle");
-			return;
-		}
-		if (forService()) {
-			setSaved(key);
-			setLoadFailed(false);
-		}
-		if (forText()) {
-			setValueState(key);
-			// The status line says the key saved, which a check result would
-			// cover up. The saved key can be checked again.
-			setTestStatus("idle");
-			setSaveStatus(key ? "saved" : "removed");
-			timer.current = setTimeout(() => setSaveStatus("idle"), SAVED_MS);
-		} else {
-			setSaveStatus("idle");
-		}
-		// The key is saved either way, so a listener that throws doesn't make
-		// the save look failed.
-		if (service.onSaved) {
+	const save = useCallback(
+		async (text?: string) => {
+			if (saving.current) return;
+			saving.current = true;
+			const key = (text ?? value).trim();
+			const started = generation.current;
+			clearTimer();
+			setSaveStatus("saving");
+			// Whether the field still shows this service and the text that was saved.
+			// When it moved to another service, only Saving needs to go.
+			const forService = () => shown.current === service;
+			const forText = () => forService() && generation.current === started;
+			// Not a finally, which the React Compiler can't compile yet.
+			let failed = false;
 			try {
-				service.onSaved(key);
-			} catch (e) {
-				console.error("Couldn't report the saved key", e);
+				await service.save(key);
+				savedFor.current = service;
+			} catch {
+				failed = true;
 			}
-		}
-	}, [service, value]);
+			saving.current = false;
+			if (failed) {
+				setSaveStatus(forText() ? "error" : "idle");
+				return;
+			}
+			if (forService()) {
+				setSaved(key);
+				setLoadFailed(false);
+			}
+			if (forText()) {
+				setValueState(key);
+				// The status line says the key saved, which a check result would
+				// cover up. The saved key can be checked again.
+				setTestStatus("idle");
+				setSaveStatus(key ? "saved" : "removed");
+				timer.current = setTimeout(() => setSaveStatus("idle"), SAVED_MS);
+			} else {
+				setSaveStatus("idle");
+			}
+			// The key is saved either way, so a listener that throws doesn't make
+			// the save look failed.
+			if (service.onSaved) {
+				try {
+					service.onSaved(key);
+				} catch (e) {
+					console.error("Couldn't report the saved key", e);
+				}
+			}
+		},
+		[service, value]
+	);
 
-	const test = useCallback(async () => {
-		const key = value.trim();
-		if (!key || testStatus === "testing") return;
-		const started = generation.current;
-		setTestStatus("testing");
-		// Promise callbacks in place of a try, which the React Compiler can't
-		// compile with the ternary. Starting from a promise catches a check
-		// that throws before it returns one, as the try did.
-		const result = await Promise.resolve()
-			.then(() => service.test(key))
-			.then(
-				(valid): KeyTestStatus => (valid ? "valid" : "invalid"),
-				(): KeyTestStatus => "unreachable"
-			);
-		// An edit already cleared Testing, and the new text may have a check of
-		// its own on the way.
-		if (generation.current !== started) return;
-		setTestStatus(shown.current === service ? result : "idle");
-	}, [service, value, testStatus]);
+	const test = useCallback(
+		async (text?: string) => {
+			const key = (text ?? value).trim();
+			if (!key || testStatus === "testing") return;
+			const started = generation.current;
+			setTestStatus("testing");
+			// Promise callbacks in place of a try, which the React Compiler can't
+			// compile with the ternary. Starting from a promise catches a check
+			// that throws before it returns one, as the try did.
+			const result = await Promise.resolve()
+				.then(() => service.test(key))
+				.then(
+					(valid): KeyTestStatus => (valid ? "valid" : "invalid"),
+					(): KeyTestStatus => "unreachable"
+				);
+			// An edit already cleared Testing, and the new text may have a check of
+			// its own on the way.
+			if (generation.current !== started) return;
+			setTestStatus(shown.current === service ? result : "idle");
+		},
+		[service, value, testStatus]
+	);
 
 	return {
 		value,
@@ -199,7 +230,7 @@ export const useApiKey = (service: ApiKeyService): ApiKeyState => {
 		loadFailed,
 		saveStatus,
 		testStatus,
-		dirty: loadFailed || value.trim() !== saved,
+		dirty,
 		setValue,
 		save,
 		test,

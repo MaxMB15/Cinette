@@ -8,13 +8,18 @@ import {
 	createCinetteDestination,
 	RemoteCommandError,
 	remoteCapabilities,
+	remoteControlMessage,
 	remotePlaybackState,
+	SUBTITLE_GAP_MS,
+	SUBTITLE_PART_BYTES,
+	subtitleParts,
+	VOLUME_GAP_MS,
 	type RemoteSnapshot,
 	type VersionedSnapshot,
 } from "./cinette-destination";
-import { UnsupportedError } from "./destination";
+import { UnsupportedError, type ExternalSubtitle } from "./destination";
 import type { RemoteCommand } from "./remote-target";
-import type { Channel } from "./types";
+import type { Channel, SubtitleCue } from "./types";
 
 const snapshot = (overrides: Partial<RemoteSnapshot> = {}): RemoteSnapshot => ({
 	status: "playing",
@@ -33,6 +38,7 @@ const snapshot = (overrides: Partial<RemoteSnapshot> = {}): RemoteSnapshot => ({
 		subtitles: true,
 		audioTracks: true,
 		resumeAt: false,
+		externalSubtitles: true,
 	},
 	error: null,
 	...overrides,
@@ -65,6 +71,31 @@ describe("remotePlaybackState", () => {
 			ref: "e2",
 			seriesId: "s9",
 		});
+	});
+
+	it("says which source plays, where it's not the first", () => {
+		const item = (source: number) => ({
+			id: "m",
+			name: "M",
+			contentType: "movie",
+			group: "",
+			source,
+		});
+		expect(remotePlaybackState(snapshot({ item: item(2) }), "connected", 0).item).toStrictEqual(
+			{
+				title: "M",
+				contentType: "movie",
+				ref: "m",
+				source: 2,
+			}
+		);
+		expect(remotePlaybackState(snapshot({ item: item(0) }), "connected", 0).item).toStrictEqual(
+			{
+				title: "M",
+				contentType: "movie",
+				ref: "m",
+			}
+		);
 	});
 
 	it("reads each known content type and calls anything else live", () => {
@@ -117,7 +148,7 @@ describe("remoteCapabilities", () => {
 			pause: true,
 			volume: "absolute",
 			subtitles: "select",
-			externalSubtitles: false,
+			externalSubtitles: true,
 			audioTracks: true,
 			resumeAt: false,
 			catalog: true,
@@ -130,6 +161,7 @@ describe("remoteCapabilities", () => {
 				subtitles: false,
 				audioTracks: false,
 				resumeAt: true,
+				externalSubtitles: false,
 			},
 		});
 		expect(remoteCapabilities(none)).toMatchObject({
@@ -137,6 +169,7 @@ describe("remoteCapabilities", () => {
 			pause: false,
 			volume: "none",
 			subtitles: "none",
+			externalSubtitles: false,
 			audioTracks: false,
 			resumeAt: true,
 		});
@@ -213,10 +246,14 @@ describe("createCinetteDestination", () => {
 		);
 		await d.load({ kind: "remote", itemId: "movie-2", title: "Film" }, { startAt: 90 });
 		await d.load({ kind: "remote", itemId: "live-1", title: "One" });
+		await d.load({ kind: "remote", itemId: "movie-2", title: "Film", source: 1 });
 		expect(sent).toStrictEqual([
 			{ action: "load", itemId: "movie-2", startAt: 90 },
 			{ action: "load", itemId: "live-1" },
+			{ action: "load", itemId: "movie-2", source: 1 },
 		]);
+		// Until the other device says more, the source picked plays.
+		expect(d.getState().item).toMatchObject({ ref: "movie-2", source: 1 });
 	});
 
 	it("names the playing item in every command about it", async () => {
@@ -256,7 +293,7 @@ describe("createCinetteDestination", () => {
 		d.receive(versioned(snapshot()), 0);
 		const refused = d.pause();
 		await expect(refused).rejects.toBeInstanceOf(RemoteCommandError);
-		await expect(refused).rejects.toMatchObject({ code: "stale_item" });
+		await expect(refused).rejects.toMatchObject({ code: "stale_item", action: "pause" });
 		send.mockImplementationOnce(() => Promise.reject("unsupported"));
 		await expect(d.play()).rejects.toBeInstanceOf(UnsupportedError);
 	});
@@ -266,12 +303,263 @@ describe("createCinetteDestination", () => {
 		expect(commandError("link_timed_out").message).toBe(
 			"The other device didn't carry it out: link_timed_out"
 		);
-		expect(commandError(new Error("odd"))).toMatchObject({ code: "failed" });
+		expect(commandError(new Error("odd"))).toMatchObject({ code: "unknown" });
 		expect(commandError("unsupported")).toMatchObject({ code: "unsupported" });
 		expect(commandError("unsupported").message).toBe(
 			"That on the other device isn't supported here"
 		);
 		expect(new RemoteCommandError("link_busy").name).toBe("RemoteCommandError");
+	});
+
+	it("sends only the newest of the volumes set while one is on its way", async () => {
+		vi.useFakeTimers();
+		try {
+			const sent: RemoteCommand[] = [];
+			let answer = () => {};
+			const send = vi.fn((command: RemoteCommand) => {
+				sent.push(command);
+				return new Promise<unknown>((resolve) => {
+					answer = () => resolve(undefined);
+				});
+			});
+			const d = createCinetteDestination("dev1", "TV", send);
+			const first = d.setVolume(10);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(sent).toStrictEqual([{ action: "volume", value: 10 }]);
+			// A slider moving on sets these before the first is done.
+			const replaced = d.setVolume(20);
+			const newest = d.setVolume(30);
+			await vi.advanceTimersByTimeAsync(VOLUME_GAP_MS * 3);
+			expect(sent, "nothing more until the first is done").toHaveLength(1);
+			answer();
+			await vi.advanceTimersByTimeAsync(0);
+			await expect(first).resolves.toBeUndefined();
+			await expect(replaced).resolves.toBeUndefined();
+			expect(sent).toStrictEqual([
+				{ action: "volume", value: 10 },
+				{ action: "volume", value: 30 },
+			]);
+			answer();
+			await expect(newest).resolves.toBeUndefined();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("waits a moment after a volume before it sends the next, even a refused one", async () => {
+		vi.useFakeTimers();
+		try {
+			const sent: RemoteCommand[] = [];
+			const send = vi.fn(async (command: RemoteCommand): Promise<unknown> => {
+				sent.push(command);
+				if (command.action === "volume" && command.value === 10) throw "rate_limited";
+				return undefined;
+			});
+			const d = createCinetteDestination("dev1", "TV", send);
+			await expect(d.setVolume(10)).rejects.toMatchObject({ code: "rate_limited" });
+			const next = d.setVolume(20);
+			await vi.advanceTimersByTimeAsync(VOLUME_GAP_MS - 1);
+			expect(sent).toHaveLength(1);
+			await vi.advanceTimersByTimeAsync(1);
+			await expect(next).resolves.toBeUndefined();
+			expect(sent).toStrictEqual([
+				{ action: "volume", value: 10 },
+				{ action: "volume", value: 20 },
+			]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	describe("subtitles", () => {
+		const cue = (start: number, text = "Hello"): SubtitleCue => ({
+			start,
+			end: start + 1,
+			text,
+		});
+		const subtitle = (cues: SubtitleCue[], delay = 0): ExternalSubtitle => ({
+			cues,
+			delay,
+			name: "English",
+			language: "en",
+		});
+		/** A cue whose JSON, with a comma, takes half a part. */
+		const half = (start: number) => cue(start, "x".repeat(SUBTITLE_PART_BYTES / 2 - 31));
+		const playing = () => {
+			const sent: RemoteCommand[] = [];
+			const answers: (() => void)[] = [];
+			const send = vi.fn((command: RemoteCommand) => {
+				sent.push(command);
+				return new Promise<unknown>((resolve) => answers.push(() => resolve(undefined)));
+			});
+			const d = createCinetteDestination("dev1", "TV", send);
+			d.receive(versioned(snapshot()), 0);
+			const answer = async () => {
+				answers.shift()?.();
+				await vi.advanceTimersByTimeAsync(0);
+			};
+			return { d, sent, send, answer };
+		};
+
+		it("sends them for the playing item, and nothing for the same ones again", async () => {
+			vi.useFakeTimers();
+			try {
+				const { d, sent, answer } = playing();
+				const english = subtitle([cue(1), cue(4)], 1.5);
+				d.setExternalSubtitle?.(english);
+				d.setExternalSubtitle?.(english);
+				await vi.advanceTimersByTimeAsync(0);
+				expect(sent).toStrictEqual([
+					{
+						action: "externalSubtitle",
+						itemId: "live-7",
+						part: 0,
+						last: true,
+						cues: [cue(1), cue(4)],
+						delay: 1.5,
+					},
+				]);
+				await answer();
+				await vi.advanceTimersByTimeAsync(SUBTITLE_GAP_MS);
+				expect(sent).toHaveLength(1);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("takes them away with no cues, once there are some", async () => {
+			vi.useFakeTimers();
+			try {
+				const { d, sent, answer } = playing();
+				d.setExternalSubtitle?.(null);
+				await vi.advanceTimersByTimeAsync(0);
+				expect(sent, "none were sent yet").toHaveLength(0);
+				d.setExternalSubtitle?.(subtitle([cue(1)]));
+				await vi.advanceTimersByTimeAsync(0);
+				await answer();
+				d.setExternalSubtitle?.(null);
+				await vi.advanceTimersByTimeAsync(SUBTITLE_GAP_MS);
+				expect(sent[1]).toStrictEqual({
+					action: "externalSubtitle",
+					itemId: "live-7",
+					part: 0,
+					last: true,
+					cues: [],
+					delay: 0,
+				});
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("sends many in parts, in order, and only the last shows them", async () => {
+			vi.useFakeTimers();
+			try {
+				const { d, sent, answer } = playing();
+				const cues = [half(1), half(2), half(3)];
+				d.setExternalSubtitle?.(subtitle(cues, -2));
+				await vi.advanceTimersByTimeAsync(0);
+				expect(sent, "one part at a time").toHaveLength(1);
+				await answer();
+				expect(sent).toStrictEqual([
+					{
+						action: "externalSubtitle",
+						itemId: "live-7",
+						part: 0,
+						last: false,
+						cues: [half(1), half(2)],
+						delay: -2,
+					},
+					{
+						action: "externalSubtitle",
+						itemId: "live-7",
+						part: 1,
+						last: true,
+						cues: [half(3)],
+						delay: -2,
+					},
+				]);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("sends only the newest ones set meanwhile, from their first part", async () => {
+			vi.useFakeTimers();
+			try {
+				const { d, sent, answer } = playing();
+				d.setExternalSubtitle?.(subtitle([half(1), half(2), half(3)]));
+				await vi.advanceTimersByTimeAsync(0);
+				// Moving the delay sets these before the first part is done.
+				d.setExternalSubtitle?.(subtitle([cue(1)], 0.1));
+				const newest = subtitle([cue(1)], 0.2);
+				d.setExternalSubtitle?.(newest);
+				await answer();
+				expect(sent, "the rest of the first ones never go").toHaveLength(1);
+				await vi.advanceTimersByTimeAsync(2 * SUBTITLE_GAP_MS - 1);
+				expect(sent, "after a pause for the two parts").toHaveLength(1);
+				await vi.advanceTimersByTimeAsync(1);
+				expect(sent.slice(1)).toStrictEqual([
+					{
+						action: "externalSubtitle",
+						itemId: "live-7",
+						part: 0,
+						last: true,
+						cues: [cue(1)],
+						delay: 0.2,
+					},
+				]);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("skips the ones replaced before their turn without a pause", async () => {
+			vi.useFakeTimers();
+			try {
+				const { d, sent } = playing();
+				d.setExternalSubtitle?.(subtitle([cue(1)]));
+				d.setExternalSubtitle?.(subtitle([cue(2)]));
+				d.setExternalSubtitle?.(subtitle([cue(3)]));
+				await vi.advanceTimersByTimeAsync(0);
+				expect(sent).toHaveLength(1);
+				expect(sent[0]).toMatchObject({ cues: [cue(3)] });
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("stops at a refused part and still pauses before the next ones", async () => {
+			vi.useFakeTimers();
+			try {
+				const sent: RemoteCommand[] = [];
+				const send = vi.fn(async (command: RemoteCommand): Promise<unknown> => {
+					sent.push(command);
+					if (sent.length === 1) throw "rate_limited";
+					return undefined;
+				});
+				const d = createCinetteDestination("dev1", "TV", send);
+				d.receive(versioned(snapshot()), 0);
+				d.setExternalSubtitle?.(subtitle([half(1), half(2), half(3)]));
+				await vi.advanceTimersByTimeAsync(0);
+				d.setExternalSubtitle?.(subtitle([half(1), half(2), half(3)], 1));
+				await vi.advanceTimersByTimeAsync(2 * SUBTITLE_GAP_MS - 1);
+				expect(sent).toHaveLength(1);
+				await vi.advanceTimersByTimeAsync(1);
+				expect(sent.map((c) => c.action === "externalSubtitle" && c.part)).toStrictEqual([
+					0, 0, 1,
+				]);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("sends nothing while nothing plays", async () => {
+			const { d, send } = destination();
+			d.setExternalSubtitle?.(subtitle([cue(1)]));
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(send).not.toHaveBeenCalled();
+		});
 	});
 
 	it("names a loaded item until the other device's next state", async () => {
@@ -402,5 +690,69 @@ describe("createCinetteDestination", () => {
 		d.receive(versioned(snapshot()), 900);
 		expect(seen).toStrictEqual(["idle/connected/0", "paused/connected/500"]);
 		expect(d.getState().positionAt).toBe(900);
+	});
+});
+
+describe("subtitleParts", () => {
+	const cue = (text: string): SubtitleCue => ({ start: 0, end: 1, text });
+	/** A cue whose JSON takes `bytes`, with the comma before it. */
+	const cueOf = (bytes: number) => cue("x".repeat(bytes - JSON.stringify(cue("")).length - 1));
+	const half = cueOf(SUBTITLE_PART_BYTES / 2);
+
+	it("makes one empty part of no cues, and one of a few", () => {
+		expect(subtitleParts([])).toStrictEqual([[]]);
+		expect(subtitleParts([cue("a"), cue("b")])).toStrictEqual([[cue("a"), cue("b")]]);
+	});
+
+	it("fills each part up to the limit", () => {
+		expect(subtitleParts([half, half, half, half, half])).toStrictEqual([
+			[half, half],
+			[half, half],
+			[half],
+		]);
+		// One byte more doesn't fit.
+		const more = cueOf(SUBTITLE_PART_BYTES / 2 + 1);
+		expect(subtitleParts([half, more])).toStrictEqual([[half], [more]]);
+	});
+
+	it("counts bytes, not characters", () => {
+		// 2 bytes each in UTF-8, so these two take more than a part.
+		const big = cue("é".repeat(16_000));
+		const small = cue("é".repeat(8_000));
+		expect(subtitleParts([big, small])).toStrictEqual([[big], [small]]);
+	});
+
+	it("puts a cue bigger than a part in one alone", () => {
+		const huge = cue("x".repeat(SUBTITLE_PART_BYTES));
+		expect(subtitleParts([huge, cue("a")])).toStrictEqual([[huge], [cue("a")]]);
+	});
+});
+
+describe("remoteControlMessage", () => {
+	it("says the device couldn't be reached only when the link isn't up", () => {
+		const said = (code: string) => remoteControlMessage("TV", new RemoteCommandError(code));
+		expect(said("link_not_connected")).toBe("Couldn't reach TV.");
+		expect(said("link_timed_out")).toBe("TV didn't respond.");
+		const tooMany = "Too many commands went to TV at once. Try again in a moment.";
+		expect(said("link_busy")).toBe(tooMany);
+		expect(said("rate_limited")).toBe(tooMany);
+		// Only a refused command's code counts.
+		expect(remoteControlMessage("TV", { code: "link_not_connected" })).toBe(
+			"TV couldn't do that."
+		);
+	});
+
+	it("says why the device turned a command down", () => {
+		const said = (code: string, action?: RemoteCommand["action"]) =>
+			remoteControlMessage("TV", commandError(code, action));
+		expect(said("not_found", "load")).toBe("That isn't in the library on TV.");
+		expect(said("not_found", "audio")).toBe("TV doesn't have that track anymore.");
+		expect(said("stale_item", "pause")).toBe("TV isn't playing that anymore.");
+		expect(said("failed", "load")).toBe("The player on TV had a problem.");
+		expect(said("unsupported", "seek")).toBe("TV can't do that right now.");
+		// A call on its library has no player in it.
+		expect(said("failed")).toBe("Something went wrong on TV.");
+		// A code from a newer Cinette.
+		expect(said("brand_new", "load")).toBe("TV couldn't do that.");
 	});
 });

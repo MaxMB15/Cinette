@@ -11,6 +11,7 @@ import type {
 	MpvPlayerState,
 	Channel,
 	Provider,
+	ContentCounts,
 	EpgProgram,
 	EpgSearchResult,
 	OmdbData,
@@ -28,11 +29,11 @@ import type {
 
 // --- MPV Player Commands ---
 
-// Loads, stops and subtitle changes reach mpv one at a time, in the order
-// they were called. Rust runs each command on its own thread, so a stop sent
-// without waiting for it could otherwise land after a newer load and end that
-// stream. A subtitle add names its stream. Sent while that stream still
-// loads, it could reach mpv first and fail.
+// Loads, stops, and subtitle and track changes reach mpv one at a time, in
+// the order they were called. Rust runs each command on its own thread, so a
+// stop sent without waiting for it could otherwise land after a newer load
+// and end that stream. A subtitle add names its stream. Sent while that
+// stream still loads, it could reach mpv first and fail.
 let lastTransition: Promise<void> = Promise.resolve();
 
 const inOrder = (run: () => Promise<void>): Promise<void> => {
@@ -47,16 +48,25 @@ const inOrder = (run: () => Promise<void>): Promise<void> => {
 /**
  * Starts `url` in a new player. `keepSubtitles` carries the subtitle file the
  * last one added, and its delay, over to it. Set it only when the same item
- * loads again, as for a retry or another source.
+ * loads again, as for a retry or another source. `backBufferMib` is how much
+ * of the stream behind the position it keeps, on Android, which keeps its
+ * own amount without one.
  */
 export const mpvLoad = (
 	url: string,
 	startPos?: number,
 	hwdec = true,
-	keepSubtitles = false
+	keepSubtitles = false,
+	backBufferMib?: number
 ): Promise<void> =>
 	inOrder(() =>
-		invoke("plugin:mpv|mpv_load", { url, startPos: startPos ?? null, hwdec, keepSubtitles })
+		invoke("plugin:mpv|mpv_load", {
+			url,
+			startPos: startPos ?? null,
+			hwdec,
+			keepSubtitles,
+			backBufferMib: backBufferMib ?? null,
+		})
 	);
 
 export const mpvPlay = (): Promise<void> => invoke("plugin:mpv|mpv_play");
@@ -75,6 +85,10 @@ export const mpvGetState = (): Promise<MpvPlayerState> => invoke("plugin:mpv|mpv
 
 /** The playing item's container and codecs, for deciding how to cast it. */
 export const mpvGetMediaInfo = (): Promise<PlayingInfo> => invoke("plugin:mpv|mpv_get_media_info");
+
+/** Plays `speed` times as fast, until the next load. */
+export const mpvSetSpeed = (speed: number): Promise<void> =>
+	invoke("plugin:mpv|mpv_set_speed", { speed });
 
 export const mpvSetVisible = (visible: boolean): Promise<void> =>
 	invoke("plugin:mpv|mpv_set_visible", { visible });
@@ -109,6 +123,10 @@ export const loadXtreamProvider = (
 ): Promise<Channel[]> => invoke("load_xtream_provider", { name, url, username, password });
 
 export const getProviders = (): Promise<Provider[]> => invoke("get_providers");
+
+/** How many live channels, movies and shows a provider has. A show counts once. */
+export const getContentCounts = (providerId: string): Promise<ContentCounts> =>
+	invoke("get_content_counts", { providerId });
 
 /** What this computer's bundled ffmpeg can convert for a receiver. */
 export const getConverterSupport = (): Promise<ConverterSupport> => invoke("get_converter_support");
@@ -213,12 +231,16 @@ export const updateProvider = (
 export const getXtreamSeriesEpisodes = (channelId: string): Promise<Channel[]> =>
 	invoke("get_xtream_series_episodes", { channelId });
 
-/**
- * Downloads a provider's guide and saves it. Resolves to the number of
- * programs saved, which is 0 when the guide came back empty and the saved one
- * was kept.
- */
-export const refreshEpg = (providerId: string): Promise<number> =>
+/** What a guide refresh saved. */
+export interface EpgRefresh {
+	/** How many programs it saved, 0 when the guide came back empty and the saved one was kept. */
+	saved: number;
+	/** When the saved guide runs out, in seconds since the epoch, or null when it has no programs. */
+	runsOut: number | null;
+}
+
+/** Downloads a provider's guide and saves it. */
+export const refreshEpg = (providerId: string): Promise<EpgRefresh> =>
 	invoke("refresh_epg", { providerId });
 
 export const getEpgProgrammes = (
@@ -336,6 +358,17 @@ export const mpvSubAdd = (path: string, overlay: boolean, url: string): Promise<
  */
 export const mpvSubRemove = (id: number, url?: string): Promise<void> =>
 	inOrder(() => invoke("plugin:mpv|mpv_sub_remove", { id, url }));
+
+/**
+ * Shows subtitle track `id` from the stream's track list, or none, in place of
+ * a file `mpvSubAdd` added. mpv draws it. It fails once another stream plays.
+ */
+export const mpvSelectSubtitle = (id: number | null, url: string): Promise<void> =>
+	inOrder(() => invoke("plugin:mpv|mpv_select_subtitle", { id, url }));
+
+/** Plays audio track `id` from the stream's track list. It fails once another stream plays. */
+export const mpvSelectAudio = (id: number, url: string): Promise<void> =>
+	inOrder(() => invoke("plugin:mpv|mpv_select_audio", { id, url }));
 
 export const mpvSetSubDelay = (delay: number): Promise<void> =>
 	invoke("plugin:mpv|mpv_set_sub_delay", { delay });
@@ -857,6 +890,9 @@ export interface ProviderName {
 	kind: "m3u" | "xtream";
 }
 
+/** A service whose API key can go to another device. */
+export type KeyService = "omdb" | "openSubtitles" | "gemini";
+
 /** A transfer a controller asks for, as the consent dialog shows it. */
 export type RemoteAsked =
 	| {
@@ -866,7 +902,13 @@ export type RemoteAsked =
 			what: TransferWhat;
 			counts?: TransferCounts;
 	  }
-	| { kind: "providers"; providers: ProviderName[] };
+	| {
+			kind: "providers";
+			providers: ProviderName[];
+			/** The services whose API keys come too, and whether this device has
+			 *  a key for them that they'd replace. Left out when none come. */
+			keys?: { service: KeyService; replaces: boolean }[];
+	  };
 
 /** A device asking to control this one, or, with `asked`, for a transfer,
  *  as `remote://consent` brings it. */
@@ -887,6 +929,18 @@ export interface ProviderResult {
 	error?: string;
 	/** The name it was saved under, when the other device had one like it. */
 	savedAs?: string;
+}
+
+/** What became of one API key sent to another device. */
+export interface KeyResult {
+	service: KeyService;
+	outcome: "added" | "replaced" | "same" | "failed" | "unknown";
+}
+
+/** What became of everything sent to another device. */
+export interface SendResults {
+	providers: ProviderResult[];
+	keys: KeyResult[];
 }
 
 /** An error code as the remote-control protocol spells it. */
@@ -910,7 +964,7 @@ export type TransferProgress =
 	| { state: "receiving"; data: { received: number } }
 	| { state: "saving" }
 	| { state: "done"; data: unknown }
-	| { state: "providersDone"; data: ProviderResult[] }
+	| { state: "providersDone"; data: SendResults }
 	| { state: "failed"; data: RemoteErrorCode };
 
 /** A transfer this device asked for, as `remote://transfer` brings it. */
@@ -951,6 +1005,8 @@ export interface TransferReport {
 export interface RemoteHistoryImported {
 	from: string;
 	report: TransferReport;
+	/** The ids of the channels it made favorites here. */
+	favorites: string[];
 	/** The channel to continue watching, when it matched one here. */
 	channel?: Channel;
 }
@@ -985,16 +1041,26 @@ export interface RemoteTargetTransfer {
 	progress: TransferProgress;
 }
 
-/** Providers another device sent, saved here, as `remote://providers-added` brings them. */
+/** Providers and API keys another device sent, saved here, as
+ *  `remote://providers-added` brings them. */
 export interface RemoteProvidersAdded {
 	from: string;
 	names: string[];
+	/** The services that got a new key. */
+	keys?: KeyService[];
 }
 
-/** Asks the device link `link` controls to take these providers. Only their
- *  names go now; the rest comes as `remote://transfer`. */
-export const remoteSendProviders = (link: number, providerIds: string[]): Promise<void> =>
-	invoke("remote_send_providers", { link, providerIds });
+/** The services that have an API key saved on this device. */
+export const remoteKeyServices = (): Promise<KeyService[]> => invoke("remote_key_services");
+
+/** Asks the device link `link` controls to take these providers and the API
+ *  keys of these services. Only their names go now; the rest comes as
+ *  `remote://transfer`. */
+export const remoteSendProviders = (
+	link: number,
+	providerIds: string[],
+	keyServices: KeyService[]
+): Promise<void> => invoke("remote_send_providers", { link, providerIds, keyServices });
 
 /** Stops the transfer on link `link`, unless one side already has it all and
  *  is writing it, which then goes on. Stopped in time, nothing is written on
@@ -1070,12 +1136,8 @@ export const remoteLeave = (link: number): Promise<void> => invoke("remote_leave
 export const remoteCommand = (link: number, command: RemoteCommand): Promise<number> =>
 	invoke("remote_command", { command, link });
 
-/** A query for the controlled device's catalog. */
-export type CatalogQuery =
-	| { kind: "groups"; contentType: string; cursor?: string; limit: number }
-	| { kind: "items"; contentType: string; group: string; cursor?: string; limit: number }
-	| { kind: "search"; query: string; contentType?: string; limit: number }
-	| { kind: "episodes"; seriesId: string; cursor?: string; limit: number };
+/** A query for the controlled device's catalog: the episodes of one series. */
+export type CatalogQuery = { kind: "episodes"; seriesId: string; cursor?: string; limit: number };
 
 /** A page of the catalog of the device link `link` goes to. */
 export const remoteCatalog = (
@@ -1083,3 +1145,33 @@ export const remoteCatalog = (
 	catalogQuery: CatalogQuery
 ): Promise<{ items: CatalogItem[]; next: string | null }> =>
 	invoke("remote_catalog", { catalogQuery, link });
+
+/** A read or an edit of the controlled device's library, as `remote_library` takes it. */
+export type LibraryCall =
+	| { name: "channels" | "providers" }
+	| { name: "groupHierarchy" | "pinnedGroups"; providerId: string; contentType: string }
+	| { name: "guide"; from: number; to: number; ids?: readonly string[] }
+	| { name: "schedule"; epgId: string; from: number; to: number }
+	| { name: "guideSearch"; query: string; from: number }
+	| { name: "history"; limit: number; contentType?: string }
+	| { name: "playbackPosition"; key: string }
+	| { name: "seriesEpisodes"; seriesId: string }
+	| { name: "omdb"; id: string; title: string; kind: string }
+	| { name: "whatson"; imdbId: string; kind: string }
+	| { name: "toggleFavorite"; id: string }
+	| { name: "pinGroup"; providerId: string; contentType: string; group: string; order: number }
+	| { name: "unpinGroup"; providerId: string; contentType: string; group: string }
+	| { name: "deleteHistory"; channelId: string }
+	| { name: "deleteHistorySeries"; seriesTitle: string }
+	| { name: "clearHistory"; contentType?: string };
+
+/**
+ * What the device link `link` goes to answers `call` with: what its own
+ * command gives, with no stream URLs, logins or provider servers. Each
+ * channel's `url` names it there, as `cinette-remote:` and its id.
+ */
+export const remoteLibrary = async <T>(link: number, call: LibraryCall): Promise<T> => {
+	// The answer comes as bytes, so a big library isn't read twice on the way.
+	const bytes = await invoke<ArrayBuffer>("remote_library", { call, link });
+	return JSON.parse(new TextDecoder().decode(bytes)) as T;
+};

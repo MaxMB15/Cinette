@@ -225,6 +225,9 @@ pub(crate) enum Reply {
     /// The whole body, or the requested part of it when the request has a
     /// `Range`.
     Whole,
+    /// Like `Whole`, but the reply doesn't say that the connection closes
+    /// after it.
+    WholeUnannounced,
     /// A 200 that promises the whole body but closes after the first `n`
     /// bytes. It leaves out `Accept-Ranges`, so FFmpeg can't resume the read
     /// on its own and mpv sees the stream end early.
@@ -313,11 +316,16 @@ fn serve(
     let line = head.lines().next().unwrap_or_default().to_string();
     requests.lock().unwrap().push(line);
     let total = body.len();
+    let close = match reply {
+        Reply::WholeUnannounced => "",
+        _ => "Connection: close\r\n",
+    };
+    let start = range_start(&head).filter(|start| *start < total);
     match reply {
-        Reply::Whole => match range_start(&head).filter(|start| *start < total) {
+        Reply::Whole | Reply::WholeUnannounced => match start {
             Some(start) => {
                 let head = format!(
-                    "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{}/{total}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{}/{total}\r\nContent-Length: {}\r\n{close}\r\n",
                     total - 1,
                     total - start
                 );
@@ -326,7 +334,7 @@ fn serve(
             }
             None => {
                 let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n"
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Length: {total}\r\n{close}\r\n"
                 );
                 stream.write_all(head.as_bytes())?;
                 stream.write_all(body)
@@ -586,7 +594,7 @@ fn load_headless_as(
     renderer: Result<Box<dyn PlatformRenderer>, String>,
 ) -> Result<(), String> {
     let renderer = renderer.map(|r| (r, headless_options().to_vec()));
-    state.load_with(true, keep_subtitles, || {
+    state.load_with(true, keep_subtitles, None, || {
         state.load_embedded(url, start_pos, app, renderer, || {
             headless_options().to_vec()
         })

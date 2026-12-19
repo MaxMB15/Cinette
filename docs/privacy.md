@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated November 22, 2026. This policy covers Cinette, formerly called Max Video Player, on macOS, Linux, iPhone and iPad, and on Android, including Android TV and Fire TV.
+Last updated December 18, 2026. This policy covers Cinette, formerly called Max Video Player, on macOS, Linux, iPhone and iPad, and on Android, including Android TV and Fire TV.
 
 The developer of Cinette receives no data from the app. The app has no accounts, ads or analytics, and no server of its own. Your data stays on your device, unless you copy it to another of your devices yourself. The app sends data only to the services and devices listed under "Who the app talks to", and only when you use a feature that needs one. The one exception is remote control, which announces the device on your local network so your other devices running Cinette can find it, as "Remote control and transfers" explains.
 
@@ -42,7 +42,7 @@ The app connects to these, and only when it needs them:
 - Google Gemini, if you add a key, when you test the key or use one of the AI actions in Manage Categories, which are Re-categorize All, Assign All with AI and Find & Add Groups. An AI action sends your group and category names, and a few channel, movie or series names from each group. It doesn't send what you watch.
 - An AirPlay TV you pick, on iPhone, iPad and Mac. The app gives the TV the stream's address, login included, so the TV plays it straight from your provider. When the TV can't play a stream as it is, the iPhone or Mac converts it and serves it to the TV over your local network instead. Then the TV gets only an address on your device, with a random part that changes each time, and only devices on that network can reach it.
 - A Google Cast device you pick, such as a Chromecast or a TV with Chromecast built in, on macOS and Linux. From the first time you open the player until the app quits, the app looks for Cast devices on your local network. When you cast, the app gives the device the stream's address, login included, so the device plays it straight from your provider. It also sends the name of what's playing, and the address of its logo when that address has no login in it. The device plays the stream in Google's Default Media Receiver, which it loads from Google. When the device can't play a stream as it is, or when you turn on Stream through this computer in Settings, the computer converts it and serves it to the device over your local network instead. Then the device gets only an address on the computer, with a random part that changes each time, and only that device can reach it.
-- Your other devices running Cinette on the same local network, for remote control and to copy your history or providers from one to another. "Remote control and transfers" says what they exchange.
+- Your other devices running Cinette on the same local network, for remote control and to copy your history, providers or API keys from one to another. "Remote control and transfers" says what they exchange.
 - GitHub, on macOS and Linux, and on Android in the app installed from GitHub's releases page, to check for a new version when the app starts and every two hours after that, and to download it. The app from Google Play or the Amazon Appstore leaves updates to that store.
 
 Each of these sees your IP address and what the app sends it, and handles that under its own terms and privacy policy:
@@ -58,7 +58,7 @@ To stop the app from contacting OMDb, OpenSubtitles or Gemini, remove its key in
 
 ## Remote control and transfers
 
-On macOS, Linux, iPhone, iPad and Android, one device running Cinette can control another on the same local network, and copy your history or providers to it. The two devices connect straight to each other over your local network, and the connection is encrypted. No server sits between them, the developer's or anyone else's.
+On macOS, Linux, iPhone, iPad and Android, one device running Cinette can control another on the same local network, and copy your history, providers or API keys to it. The two devices connect straight to each other over your local network, and the connection is encrypted. No server sits between them, the developer's or anyone else's.
 
 While Discoverable on this network is on in Settings, as it is at first, the app announces the device on your local network. The announcement gives the device's name, its type, such as Mac or iPhone, an ID made from its key, and whether it can be controlled. The name is the device type until you change it under Device name. Anyone on the same network can see the announcement, so on a shared network, such as a hotel's, others can see that a device running Cinette is there. The app starts announcing when it opens, except on iPhone and iPad, where it waits until you first open Devices or the remote control settings. On iPhone, iPad and Android, it announces only while you're using Cinette. Turning off Discoverable on this network stops the announcements and refuses new connections.
 
@@ -68,14 +68,14 @@ Who can control the device depends on the Remote control setting:
 - Always allow lets in any device running Cinette on the network without asking, so it suits only a network you trust.
 - Never allow refuses every connection.
 
-A device that controls another sees what the other is playing, where it is in it, its volume, and the names and languages of its subtitle and audio tracks. It also sees the names, groups and logos of the other device's channels, movies and series, and loads the logos from their addresses itself. It never gets their stream addresses, providers or logins.
+A device that controls another sees what the other is playing, where it is in it, its volume, and the names and languages of its subtitle and audio tracks. It also sees the other device's library as that device shows it: its channels, movies and series with their logos, the names of its providers, its program guide, favorites, pinned groups and watch history, and where you stopped. It can change the favorites, pinned groups and history. It loads the logos from their addresses itself. It also sees whether Cinette is open there. It never gets stream addresses, guide addresses or logins.
 
-Copying history or providers needs Allow on the device being controlled each time, even with Always allow:
+Cinette never copies your history, providers or API keys to another device by itself. Nothing is sent unless you open one of the two transfers below, choose what to copy and confirm it. That also needs Allow on the device being controlled each time, even with Always allow:
 
 - Transfer history copies watch history, where you stopped, favorites and pinned groups, in either direction. For each channel, movie or episode, it sends the names, and the guide ID, IMDb ID and the provider's own ID where there are ones. It also sends a code that lets the other device find the same provider. The code is made from the provider's address and username, mixed with a random value that the receiving device picks for each transfer. It never sends stream addresses, servers, usernames, passwords or logos.
-- Send providers copies the providers you pick, with their addresses, usernames and passwords, and the other device saves them as its own. Until you allow it, its dialog shows only their names and types. It doesn't send guide addresses, playlists added from files, or API keys.
+- Send providers and API keys copies only what you pick, and the other device saves it as its own. Nothing is picked to begin with, so an API key or a provider that you don't tick stays on your device. A provider goes with its address, username and password. The API keys are the ones you saved for OMDb, OpenSubtitles or Google Gemini. Once the other device has a key, it contacts that service as "Who the app talks to" describes. Until you allow it, its dialog shows only the names and types of the providers and which services the keys are for. It doesn't send guide addresses or playlists added from files.
 
-Neither transfer deletes anything on either device.
+Neither transfer deletes anything on either device, with one exception. An API key you send replaces the one the other device had for that service, and its dialog says so before you allow it.
 
 ## Crash reports on iPhone and iPad
 

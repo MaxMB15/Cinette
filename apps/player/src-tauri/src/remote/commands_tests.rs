@@ -193,3 +193,42 @@ fn local_network_access_isnt_refused_until_something_refuses_it() {
     // Nothing in a test run asks macOS, and Linux never refuses.
     assert!(!tauri::async_runtime::block_on(remote_local_network_denied()));
 }
+
+#[test]
+fn the_source_that_plays_is_passed_on() {
+    let state = |source: serde_json::Value| {
+        player_state(json!({
+            "item": {
+                "id": "movie-8", "name": "Heat", "contentType": "movie", "group": "Films",
+                "logoUrl": null, "source": source
+            }
+        }))
+    };
+    let item = state(json!(2)).into_snapshot(&[]).item.unwrap();
+    assert_eq!(item.source, Some(2));
+    let older = state(serde_json::Value::Null).into_snapshot(&[]).item.unwrap();
+    assert_eq!(older.source, None);
+}
+
+#[cfg(remote)]
+#[test]
+fn a_command_that_failed_is_logged_by_its_name_and_code() {
+    use crate::remote::link::LinkError;
+    let logged = crate::test_support::Logged::default();
+    let _guard = logged.start();
+    assert_eq!(
+        imp::command_error("load", LinkError::Refused(ErrorCode::NotFound)),
+        "not_found"
+    );
+    assert_eq!(
+        imp::command_error("pause", LinkError::TimedOut),
+        "link_timed_out"
+    );
+    let text = logged.text();
+    for line in [
+        "[remote] load failed on the other device: Refused(NotFound)",
+        "[remote] pause failed on the other device: TimedOut",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+}

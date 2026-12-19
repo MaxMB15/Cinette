@@ -168,6 +168,9 @@ describe("RecordDialog", () => {
 				`This stops the whole recording of City News, ${when}. What it recorded so far stays.`
 			)
 		).toBeDefined();
+		// No empty line where a reason would go.
+		expect(screen.getByRole("dialog").querySelectorAll("p:empty")).toHaveLength(0);
+		expect(screen.getByRole("dialog").querySelectorAll("p")).toHaveLength(1);
 		fireEvent.click(dialog().getByText("Stop"));
 		await waitFor(() => expect(onClose).toHaveBeenCalled());
 		expect(stopRecording).toHaveBeenCalledWith("rec-9");

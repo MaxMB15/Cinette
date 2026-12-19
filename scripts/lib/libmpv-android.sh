@@ -30,8 +30,11 @@ fi
 # The app's minSdk, in gen/android/app/build.gradle.kts.
 API=28
 
-FFMPEG_VERSION=8.1.3
-FFMPEG_SHA256=7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3
+# Not 8.1 to 8.1.3. Once those read a file to its end, such as for an MKV's
+# index, the next seek fails if the server closed the connection without a
+# `Connection: close`.
+FFMPEG_VERSION=8.1.4
+FFMPEG_SHA256=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
 # The 3.6 LTS. FFmpeg's mbedtls code needs the 3.x API.
 MBEDTLS_VERSION=3.6.7
 MBEDTLS_SHA256=a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6

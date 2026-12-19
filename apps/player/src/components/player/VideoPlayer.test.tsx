@@ -11,7 +11,7 @@ import {
 	type ComponentProps,
 	type ReactNode,
 } from "react";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
 	MemoryRouter,
 	Route,
@@ -29,18 +29,26 @@ import {
 	createCinetteDestination,
 	type CatalogItem,
 	type LinkPhase,
+	type RemoteSnapshot,
 } from "@/lib/cinette-destination";
+import { useLibrarySource } from "@/hooks/useLibrary";
+import { channelSources } from "@/lib/sources";
 import type { RemoteCommand } from "@/lib/remote-target";
 import type { CastDestination } from "@/lib/cast-destination";
 import type { PlaybackDestination, PlaybackState } from "@/lib/destination";
 import type { MovieInfoDrawer } from "@/components/channels/MovieInfoDrawer";
 import type { SeriesDetailModal } from "@/components/channels/SeriesDetailModal";
 import type { LiveInfoDrawer } from "@/components/channels/LiveInfoDrawer";
-import type { SubtitlePick, SubtitlePicker } from "./SubtitlePicker";
+import type { TvPlayerInfo } from "@/components/tv/TvPlayerInfo";
+import type { TvSubtitlePanel } from "@/components/tv/TvSubtitlePanel";
+import { Dialog } from "@/components/ui/dialog";
+import type { SubtitlePick } from "@/hooks/useSubtitleSearch";
+import type { SubtitlePicker } from "./SubtitlePicker";
 import type {
 	Channel,
 	DownloadRecord,
 	LayoutMode,
+	MpvTrack,
 	PlaybackPosition,
 	PolledMpvState,
 	Platform,
@@ -55,10 +63,19 @@ import { makeEpisode, makeMovie, makeNewsChannel, makeOmdb } from "@/test/detail
 import { deferred } from "@/test/deferred";
 import { installPointerEvent } from "@/test/pointer-event";
 import { makeSegment } from "@/test/segments";
-import { fakeDestination, playbackCapabilities, playbackState } from "@/test/destination-fixtures";
+import {
+	fakeDestination,
+	mpvTrack,
+	playbackCapabilities,
+	playbackState,
+} from "@/test/destination-fixtures";
 import { getMountedPlayer } from "@/lib/remote-target";
 import { nowPlaying } from "@/lib/now-playing";
+import { setZapList } from "@/lib/tv-zap";
+import { formatHHMM } from "@/lib/epg-window";
 import { saveProgressNow } from "@/lib/player-progress";
+import { readSubtitleSession } from "@/lib/subtitle-session";
+import { wrapperFor } from "@/test/query";
 import { PlayerView } from "./VideoPlayer";
 
 type Mpv = ReturnType<typeof useMpv>;
@@ -76,6 +93,8 @@ const idleState = vi.hoisted(() => (): PolledMpvState => ({
 	reachedEnd: false,
 	waiting: false,
 	fallbackActive: false,
+	tracks: [],
+	buffered: null,
 	positionAt: 0,
 }));
 
@@ -97,6 +116,7 @@ const tauri = vi.hoisted(() => ({
 	mpvSubAdd: vi.fn<typeof Bridge.mpvSubAdd>(async () => {}),
 	mpvSubRemove: vi.fn<typeof Bridge.mpvSubRemove>(async () => {}),
 	mpvSetSubDelay: vi.fn<typeof Bridge.mpvSetSubDelay>(async () => {}),
+	mpvSetSpeed: vi.fn<typeof Bridge.mpvSetSpeed>(async () => {}),
 	recordPlayStart: vi.fn<typeof Bridge.recordPlayStart>(async () => {}),
 	recordPlayEnd: vi.fn<typeof Bridge.recordPlayEnd>(async () => {}),
 	fetchOmdbData: vi.fn<typeof Bridge.fetchOmdbData>(async () => null),
@@ -119,6 +139,10 @@ const tauri = vi.hoisted(() => ({
 	// No device controls this one in these tests.
 	remoteSessions: vi.fn<typeof Bridge.remoteSessions>(async () => []),
 	remoteSetState: vi.fn<typeof Bridge.remoteSetState>(async () => {}),
+	// The library of the device this one controls, which only some tests have.
+	remoteLibrary: vi.fn<typeof Bridge.remoteLibrary>(async () => {
+		throw new Error("No library");
+	}),
 }));
 
 /**
@@ -151,6 +175,8 @@ const fakeMpv = vi.hoisted(() => {
 		seek: vi.fn<Mpv["seek"]>(async () => {}),
 		setVolume: vi.fn<Mpv["setVolume"]>(async () => {}),
 		toggleMute: vi.fn<Mpv["toggleMute"]>(async () => {}),
+		selectSubtitle: vi.fn<Mpv["selectSubtitle"]>(async () => {}),
+		selectAudio: vi.fn<Mpv["selectAudio"]>(async () => {}),
 		refresh: vi.fn<Mpv["refresh"]>(async () => {}),
 	};
 	const { getLastKnownPosition, ...asyncActions } = actions;
@@ -355,6 +381,7 @@ const fakeRemote = vi.hoisted(() => {
 	const listeners = new Set<() => void>();
 	return {
 		get: () => link,
+		leave: vi.fn<() => Promise<void>>(() => Promise.resolve()),
 		subscribe: (listener: () => void) => {
 			listeners.add(listener);
 			return () => {
@@ -373,6 +400,7 @@ vi.mock("@/hooks/useRemoteControl", async () => {
 	return {
 		useRemoteControl: () => ({
 			link: useSyncExternalStore(fakeRemote.subscribe, fakeRemote.get),
+			leave: fakeRemote.leave,
 		}),
 	};
 });
@@ -408,28 +436,28 @@ vi.mock("./SubtitlePicker", () => ({
 	SubtitlePicker: (props: ComponentProps<typeof SubtitlePicker>) => (
 		<div role="dialog" aria-label="Subtitle picker">
 			<p>
-				Looking up {props.imdbId} season {props.season ?? "none"} episode{" "}
+				Looking up {props.imdbId ?? "nothing"} season {props.season ?? "none"} episode{" "}
 				{props.episode ?? "none"}
 			</p>
+			<p>Shown {props.elsewhere ? "elsewhere" : "here"}</p>
 			<input aria-label="Search subtitles" />
 			<p>Current subtitle {props.currentSelectedEntry?.fileId ?? "none"}</p>
-			<button
-				type="button"
-				onClick={() => {
-					props.startPick();
-					props.onSubtitleSelected?.(
-						101,
-						[{ start: 1, end: 4, text: "Mind the lantern" }],
-						{
-							fileId: 101,
-							languageCode: "en",
-							format: "srt",
-							releaseName: "Lantern.Keeper.2024",
-						},
-						1
-					);
-				}}
-			>
+			{props.embedded?.tracks.map((track) => (
+				<button
+					key={track.id}
+					type="button"
+					aria-pressed={props.embedded!.selected === track.id}
+					onClick={() => props.embedded!.onSelect(track.id)}
+				>
+					Track {track.label}
+				</button>
+			))}
+			{props.embedded && (
+				<button type="button" onClick={() => props.embedded!.onSelect(null)}>
+					No track
+				</button>
+			)}
+			<button type="button" onClick={() => pickEnglish(props)}>
 				Pick English
 			</button>
 			<button
@@ -475,7 +503,12 @@ vi.mock("@/components/channels/MovieInfoDrawer", () => ({
 				Details {props.prefetchedOmdbData?.imdbId ?? "none"}, guide{" "}
 				{props.prefetchedWhatsonData ? "found" : "none"}
 			</p>
-			<button type="button" onClick={() => props.onPlay({ ...props.movie, url: MIRROR_URL })}>
+			<button
+				type="button"
+				onClick={() =>
+					props.onPlay({ ...props.movie, url: channelSources(props.movie)[1] })
+				}
+			>
 				Play the second source
 			</button>
 			<button type="button" onClick={() => props.onPlay(harborLights())}>
@@ -507,12 +540,108 @@ vi.mock("@/components/channels/SeriesDetailModal", () => ({
 vi.mock("@/components/channels/LiveInfoDrawer", () => ({
 	LiveInfoDrawer: (props: ComponentProps<typeof LiveInfoDrawer>) => (
 		<div role="dialog" aria-label={`About ${props.channel.name}`}>
+			<p>Guide from {useLibrarySource()}</p>
 			<button type="button" onClick={props.onClose}>
 				Close details
 			</button>
 		</div>
 	),
 }));
+
+vi.mock("@/components/tv/TvSubtitlePanel", () => ({
+	TvSubtitlePanel: ({ style, ...props }: ComponentProps<typeof TvSubtitlePanel>) => (
+		<div role="dialog" aria-label="TV subtitles">
+			<p>
+				Looking up {props.imdbId} season {props.season ?? "none"} episode{" "}
+				{props.episode ?? "none"}
+			</p>
+			<p>Current subtitle {props.currentSelectedEntry?.fileId ?? "none"}</p>
+			<p>
+				Text {style.fontSize} in {style.fontFamily}, delay {style.delay}, at{" "}
+				{style.position.x} {style.position.y}
+			</p>
+			<button type="button" onClick={() => pickEnglish(props)}>
+				Pick English
+			</button>
+			<button type="button" onClick={() => style.onDelayChange(1.5)}>
+				Delay subtitles
+			</button>
+			<button type="button" onClick={() => style.onFontSizeChange(30)}>
+				Bigger subtitles
+			</button>
+			<button type="button" onClick={() => style.onFontFamilyChange("Georgia, serif")}>
+				Serif subtitles
+			</button>
+			<button type="button" onClick={() => style.onPositionChange({ x: 50, y: 40 })}>
+				Raise subtitles
+			</button>
+			<button type="button" onClick={props.onClose}>
+				Close subtitles
+			</button>
+		</div>
+	),
+}));
+
+vi.mock("@/components/tv/TvPlayerInfo", () => ({
+	TvPlayerInfo: (props: ComponentProps<typeof TvPlayerInfo>) => (
+		<div role="dialog" aria-label={`Info on ${props.channel.name}`}>
+			<p>
+				Show {props.show.name}, card {props.show.id}
+			</p>
+			<p>
+				Details {props.omdbData?.imdbId ?? "none"}, guide{" "}
+				{props.whatsonData ? "found" : "none"}
+			</p>
+			<button
+				type="button"
+				onClick={() => props.onPlay({ ...props.channel, url: MIRROR_URL })}
+			>
+				Play the second source
+			</button>
+			<button type="button" onClick={() => props.onPlay(harborLights())}>
+				Play another movie
+			</button>
+			{props.episodes.map((ep) => (
+				<button key={ep.id} type="button" onClick={() => props.onPlay(ep)}>
+					Play {ep.id}
+				</button>
+			))}
+			<button type="button" onClick={props.onClose}>
+				Close details
+			</button>
+		</div>
+	),
+}));
+
+// The guide has tests of its own, and these tests have no guide to read.
+vi.mock("@/hooks/useNowNext", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/hooks/useNowNext")>()),
+	useNowNext: () => ({
+		now: 0,
+		programsOf: () => [],
+		nowNextOf: () => ({ now: null, next: null }),
+		scheduleOf: () => [],
+	}),
+}));
+
+/** Picks the English subtitles the way both subtitle stand-ins do. */
+const pickEnglish = ({
+	startPick,
+	onSubtitleSelected,
+}: Pick<ComponentProps<typeof SubtitlePicker>, "startPick" | "onSubtitleSelected">) => {
+	startPick();
+	onSubtitleSelected?.(
+		101,
+		[{ start: 1, end: 4, text: "Mind the lantern" }],
+		{
+			fileId: 101,
+			languageCode: "en",
+			format: "srt",
+			releaseName: "Lantern.Keeper.2024",
+		},
+		1
+	);
+};
 
 const MOVIE_URL = "https://cdn.example.test/movies/lantern-keeper.mkv";
 const MIRROR_URL = "http://mirror.example.test/movies/lantern-keeper.mkv";
@@ -681,7 +810,8 @@ const renderPlayer = (state: NavState, { from = "/", fullscreen = false }: Rende
 				</Routes>
 				<PageOpens />
 			</MemoryRouter>
-		</FullscreenHarness>
+		</FullscreenHarness>,
+		{ wrapper: wrapperFor() }
 	);
 };
 
@@ -761,6 +891,41 @@ const tapLayer = () => document.querySelector(".touch-manipulation") as HTMLElem
 const controlBar = () =>
 	screen.getByRole("button", { name: "Stop" }).closest(".transition-opacity");
 
+/** The TV's controls over the video, which stay on the page while they're hidden. */
+const tvBar = () => screen.queryByTestId("tv-controls") as HTMLElement;
+
+/** The TV's row of round buttons, which Up or Down shows. */
+const tvRow = () => screen.getByRole("toolbar", { name: "Player" });
+
+/** A button in that row. */
+const tvButton = (name: string) => within(tvRow()).getByRole("button", { name });
+
+/** Whether that row has this button. */
+const hasTvButton = (name: string) => within(tvRow()).queryByRole("button", { name }) !== null;
+
+/** The TV's tray of options, which a second Down shows under the row. */
+const tvTray = () => screen.getByRole("toolbar", { name: "More" });
+
+/** An option in the tray, named by its label and then its value. */
+const tvTile = (label: string) =>
+	within(tvTray()).getByRole("button", { name: new RegExp(`^${label}`) });
+
+/** Whether the tray has this option. */
+const hasTvTile = (label: string) =>
+	within(tvTray()).queryByRole("button", { name: new RegExp(`^${label}`) }) !== null;
+
+/** Shows the row of buttons from the video, as Down does. */
+const openTvRow = () => press("ArrowDown");
+
+/** Shows the tray from the video, as Down twice does. */
+const openTvTray = async () => {
+	await press("ArrowDown");
+	await press("ArrowDown");
+};
+
+/** Runs the clock ahead by `ms`, with fake timers on. */
+const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+
 /** The positioned box around a subtitle line. */
 const subtitleBox = (text: string) =>
 	screen.getByText(text).parentElement?.parentElement as HTMLElement;
@@ -785,7 +950,8 @@ const tap = (clientX = 0) => {
 };
 
 /** The resume prompt, if it shows. */
-const resumePrompt = () => screen.queryByRole("dialog", { name: "Resume watching?" });
+const resumePrompt = () =>
+	screen.queryByRole("button", { name: /^Resume from/ })?.closest('[role="dialog"]') ?? null;
 
 /** The keyboard shortcut list, if it shows. */
 const shortcutList = () => screen.queryByRole("dialog", { name: "Keyboard shortcuts" });
@@ -820,6 +986,7 @@ beforeEach(() => {
 	env.downloads = [];
 	env.layoutMode = "desktop";
 	env.os = "macos";
+	setZapList([]);
 	nav.current = null;
 	pageOpens.run = null;
 	local.destination = null;
@@ -1132,6 +1299,8 @@ describe("resuming", () => {
 		remember(saved(MOVIE_KEY, 1800, 3600));
 		await openItem(lanternKeeper());
 		expect(resumePrompt()).toBeInTheDocument();
+		// Something is picked, so it doesn't ask to pick something.
+		expect(screen.queryByText("Select a channel to start watching")).not.toBeInTheDocument();
 		expect(fakeMpv.actions.load).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole("button", { name: "Resume from 30:00" }));
 		await flush();
@@ -1148,7 +1317,7 @@ describe("resuming", () => {
 	it("forgets the saved spot and plays from the beginning on start over", async () => {
 		remember(saved(MOVIE_KEY, 1800, 3600));
 		await openItem(lanternKeeper());
-		fireEvent.click(screen.getByRole("button", { name: "Start from the beginning" }));
+		fireEvent.click(screen.getByRole("button", { name: "Start over" }));
 		await flush();
 		expect(tauri.deletePlaybackPosition).toHaveBeenCalledWith(MOVIE_KEY);
 		expect(fakeMpv.actions.load).toHaveBeenCalledWith(MOVIE_URL, undefined);
@@ -1286,6 +1455,125 @@ describe("resuming", () => {
 	});
 });
 
+describe("Play with nothing loaded", () => {
+	/** Plays `channel` for `seconds` of `duration`, then stops it as a link to
+	 *  another device does, and ends the link. */
+	const stopForAnother = async (channel: Channel, seconds: number, duration: number) => {
+		await openItem(channel);
+		await setMpv({ state: playing(channel.url, seconds, duration) });
+		const link = {
+			id: 1,
+			phase: { phase: "connected" },
+			destination: createCinetteDestination("dev1", "Den Mac", async () => undefined),
+		} as unknown as Link;
+		act(() => fakeRemote.set(link));
+		await flush();
+		expect(fakeMpv.actions.stop).toHaveBeenCalled();
+		await setMpv({ state: idleState() });
+		act(() => fakeRemote.set(null));
+		await flush();
+		fakeMpv.actions.load.mockClear();
+	};
+
+	const pressPlay = async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Play" }));
+		await flush();
+	};
+
+	it.each([
+		["a movie from where it stopped", () => lanternKeeper(), 900, 5400, 900],
+		["a movie stopped right after it started", () => lanternKeeper(), 12, 5400, 12],
+		["a movie that was over from the beginning", () => lanternKeeper(), 5390, 5400, undefined],
+		["a channel live", () => makeNewsChannel(), 340, 0, undefined],
+	])("starts %s", async (_, channel, seconds, duration, at) => {
+		await stopForAnother(channel(), seconds, duration);
+		await pressPlay();
+		expect(fakeMpv.actions.load.mock.calls).toStrictEqual([[channel().url, at]]);
+		expect(fakeMpv.actions.play).not.toHaveBeenCalled();
+		expect(resumePrompt()).toBeNull();
+	});
+
+	it("starts what played last from its saved place on a page opened since", async () => {
+		sessionStorage.setItem("mvp_lastChannel", JSON.stringify(lanternKeeper()));
+		remember(saved(MOVIE_KEY, 1800, 3600));
+		renderPlayer(null);
+		await flush();
+		await pressPlay();
+		expect(fakeMpv.actions.load.mock.calls).toStrictEqual([[MOVIE_URL, 1800]]);
+	});
+
+	it("takes Space and a device controlling this one too", async () => {
+		await stopForAnother(lanternKeeper(), 900, 5400);
+		await press(" ");
+		expect(fakeMpv.actions.load).toHaveBeenLastCalledWith(MOVIE_URL, 900);
+		await act(() => getMountedPlayer()!.play());
+		expect(fakeMpv.actions.load).toHaveBeenCalledTimes(2);
+	});
+
+	it("only plays on while a stream is loaded or opening, or with no item", async () => {
+		await openItem(lanternKeeper());
+		await setMpv({ state: paused(MOVIE_URL, 900, 5400) });
+		await pressPlay();
+		expect(fakeMpv.actions.play).toHaveBeenCalledTimes(1);
+		await setMpv({ state: idleState(), opening: true });
+		await press(" ");
+		expect(fakeMpv.actions.play).toHaveBeenCalledTimes(2);
+		expect(loadedUrls()).toEqual([MOVIE_URL]);
+		cleanup();
+		sessionStorage.clear();
+		await setMpv({ opening: false });
+		renderPlayer(null);
+		await flush();
+		await press(" ");
+		expect(fakeMpv.actions.play).toHaveBeenCalledTimes(3);
+		expect(loadedUrls()).toEqual([MOVIE_URL]);
+	});
+
+	it("gives way to a newer start, or to the page closing, while it looks up the place", async () => {
+		sessionStorage.setItem("mvp_lastChannel", JSON.stringify(lanternKeeper()));
+		const lookups = [deferred<PlaybackPosition | null>(), deferred<PlaybackPosition | null>()];
+		tauri.getPlaybackPosition
+			.mockReturnValueOnce(lookups[0].promise)
+			.mockResolvedValueOnce(null)
+			.mockReturnValueOnce(lookups[1].promise);
+		renderPlayer(null);
+		await flush();
+		await pressPlay();
+		await goTo({ url: harborLights().url, channel: harborLights() });
+		await act(async () => lookups[0].resolve(null));
+		await flush();
+		expect(loadedUrls()).toEqual([harborLights().url]);
+		await pressPlay();
+		await goToPage("/");
+		await act(async () => lookups[1].resolve(null));
+		await flush();
+		expect(loadedUrls()).toEqual([harborLights().url]);
+	});
+
+	it("replaces a start still looking up its place, and later starts still work", async () => {
+		sessionStorage.setItem("mvp_lastChannel", JSON.stringify(lanternKeeper()));
+		const slow = deferred<PlaybackPosition | null>();
+		tauri.getPlaybackPosition.mockImplementation(async (key) =>
+			key === MOVIE_KEY ? null : slow.promise
+		);
+		renderPlayer(null);
+		await flush();
+		await goTo({ url: harborLights().url, channel: harborLights() });
+		await pressPlay();
+		await goTo({ url: NEWS_URL, channel: makeNewsChannel() });
+		await act(async () => slow.resolve(null));
+		await flush();
+		expect(loadedUrls()).toEqual([MOVIE_URL, NEWS_URL]);
+	});
+
+	it("leaves a stream that won't open to the player's own error", async () => {
+		await stopForAnother(lanternKeeper(), 900, 5400);
+		fakeMpv.actions.load.mockRejectedValueOnce(new Error("can't open it"));
+		await pressPlay();
+		expect(loadedUrls()).toEqual([MOVIE_URL]);
+	});
+});
+
 /** The player's destination, once the player has rendered. */
 const destination = () => {
 	if (!local.destination) throw new Error("The player hasn't rendered");
@@ -1293,8 +1581,8 @@ const destination = () => {
 };
 
 /** Plays `channel` through the player's destination and lets it settle. */
-const loadThrough = async (channel: Channel, startAt?: number) => {
-	await act(() => destination().load({ kind: "local", channel }, { startAt }));
+const loadThrough = async (channel: Channel, startAt?: number, episodes?: Channel[]) => {
+	await act(() => destination().load({ kind: "local", channel, episodes }, { startAt }));
 	await flush();
 };
 
@@ -1345,6 +1633,16 @@ describe("loading through the destination", () => {
 		await flush();
 		expect(resumePrompt()).not.toBeInTheDocument();
 		expect(loadedUrls()).toEqual([harborLights().url, NEWS_URL, harborLights().url]);
+	});
+
+	it("lists the episodes of the series that came with an episode", async () => {
+		await openItem(harborLights());
+		await loadThrough(ep2);
+		expect(screen.queryByRole("button", { name: "Previous episode" })).not.toBeInTheDocument();
+		await loadThrough(ep2, undefined, [ep1, ep2, ep3]);
+		expect(screen.getByRole("button", { name: "Previous episode" })).toBeInTheDocument();
+		await press("n");
+		expect(loadedUrls()).toEqual([harborLights().url, ep2.url, ep2.url, ep3.url]);
 	});
 
 	it("waits for mpv to open the item, and passes on a failure", async () => {
@@ -1547,6 +1845,78 @@ describe("episodes", () => {
 		await setMpv({ state: playing(ep1.url, 1296, 1300) });
 		await setMpv({ state: ended(ep1.url, 1300) });
 		expect(loadedUrls()).toEqual([ep1.url]);
+		expect(fakeMpv.actions.stop).not.toHaveBeenCalled();
+	});
+
+	describe("on a TV, when a video ends", () => {
+		beforeEach(() => {
+			env.os = "android";
+			window.__CINETTE_TV__ = true;
+		});
+
+		afterEach(() => {
+			delete window.__CINETTE_TV__;
+		});
+
+		const finish = async (url: string) => {
+			await setMpv({ state: playing(url, 1296, 1300) });
+			await setMpv({ state: ended(url, 1300) });
+		};
+
+		const expectLeft = () => {
+			expect(fakeMpv.actions.stop).toHaveBeenCalledTimes(1);
+			expect(screen.getByText("Channel list")).toBeInTheDocument();
+		};
+
+		it("goes back to where a movie was opened from", async () => {
+			await openItem(lanternKeeper());
+			await finish(MOVIE_URL);
+			expectLeft();
+		});
+
+		it("goes back after the last episode", async () => {
+			await openItem(ep2, { episodes: [ep1, ep2] });
+			await finish(ep2.url);
+			expectLeft();
+		});
+
+		it("goes back when autoplay is off, with an episode to go on to", async () => {
+			await openItem(ep1, { episodes: [ep1, ep2] });
+			await openTvTray();
+			fireEvent.click(tvTile("Autoplay"));
+			await finish(ep1.url);
+			expect(loadedUrls()).toEqual([ep1.url]);
+			expectLeft();
+		});
+
+		it("stays to play the next episode", async () => {
+			await openItem(ep1, { episodes: [ep1, ep2] });
+			await finish(ep1.url);
+			expect(loadedUrls()).toEqual([ep1.url, ep2.url]);
+			expect(fakeMpv.actions.stop).not.toHaveBeenCalled();
+		});
+
+		it("stays for a device controlling it, which chooses what's next", async () => {
+			tauri.remoteSessions.mockResolvedValue([
+				{
+					sessionId: "s1",
+					deviceId: "d1",
+					name: "Phone",
+					deviceType: "iphone",
+					connected: true,
+				},
+			]);
+			await openItem(lanternKeeper());
+			await finish(MOVIE_URL);
+			expect(fakeMpv.actions.stop).not.toHaveBeenCalled();
+			expect(screen.queryByText("Channel list")).not.toBeInTheDocument();
+		});
+
+		it("stays when it comes back to a video that ended on another page", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: ended(MOVIE_URL, 1300) });
+			expect(fakeMpv.actions.stop).not.toHaveBeenCalled();
+		});
 	});
 
 	it("doesn't go on to the next episode when the viewer pauses part way", async () => {
@@ -1580,6 +1950,15 @@ describe("episodes", () => {
 				reachedEnd: false,
 			},
 		});
+		expect(loadedUrls()).toEqual([ep1.url, ep2.url]);
+	});
+
+	it("doesn't take being near the end of one episode for being near the end of the next", async () => {
+		await openItem(ep1, { episodes: [ep1, ep2, ep3] });
+		await setMpv({ state: playing(ep1.url, 1299, 1300) });
+		await press("n");
+		// The first report about episode two already says it ended.
+		await setMpv({ state: ended(ep2.url, 1300) });
 		expect(loadedUrls()).toEqual([ep1.url, ep2.url]);
 	});
 
@@ -1762,19 +2141,19 @@ describe("switching sources", () => {
 	});
 });
 
+/** Opens the movie with an intro from 60 to 120 seconds. */
+const openWithIntro = async () => {
+	tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
+	tauri.getSkipSegments.mockResolvedValue([makeSegment()]);
+	await openItem(lanternKeeper());
+};
+
+/** Plays the movie through these positions, one poll each. */
+const playThrough = async (positions: number[], url = MOVIE_URL, duration = 3600) => {
+	for (const position of positions) await setMpv({ state: playing(url, position, duration) });
+};
+
 describe("skipping intros and credits", () => {
-	/** Opens the movie with an intro from 60 to 120 seconds. */
-	const openWithIntro = async () => {
-		tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
-		tauri.getSkipSegments.mockResolvedValue([makeSegment()]);
-		await openItem(lanternKeeper());
-	};
-
-	/** Plays the movie through these positions, one poll each. */
-	const playThrough = async (positions: number[], url = MOVIE_URL, duration = 3600) => {
-		for (const position of positions) await setMpv({ state: playing(url, position, duration) });
-	};
-
 	it("offers a Skip intro button during the intro", async () => {
 		await openWithIntro();
 		await playThrough([30]);
@@ -1881,6 +2260,7 @@ describe("skipping intros and credits", () => {
 describe("keyboard shortcuts", () => {
 	it("plays with Space and pauses with K", async () => {
 		await openItem(lanternKeeper());
+		await setMpv({ state: paused(MOVIE_URL, 10, 3600) });
 		await press(" ");
 		expect(fakeMpv.actions.play).toHaveBeenCalledTimes(1);
 		await setMpv({ state: playing(MOVIE_URL, 10, 3600) });
@@ -1917,6 +2297,7 @@ describe("keyboard shortcuts", () => {
 
 		it("plays and pauses with the center button when there's nothing to skip", async () => {
 			await openItem(lanternKeeper());
+			await setMpv({ state: paused(MOVIE_URL, 10, 3600) });
 			expect(await press("Enter")).toBe(false);
 			expect(fakeMpv.actions.play).toHaveBeenCalledTimes(1);
 			await setMpv({ state: playing(MOVIE_URL, 10, 3600) });
@@ -1927,24 +2308,66 @@ describe("keyboard shortcuts", () => {
 			expect(fakeMpv.actions.pause).toHaveBeenCalledTimes(1);
 		});
 
-		it("leaves Up and Down to move focus, since the TV has its own volume", async () => {
+		it("takes no notice of the center button while the stream opens", async () => {
 			await openItem(lanternKeeper());
-			expect(await press("ArrowUp")).toBe(true);
-			expect(await press("ArrowDown")).toBe(true);
+			await setMpv({ opening: true });
+			expect(await press("Enter")).toBe(true);
+			expect(fakeMpv.actions.play).not.toHaveBeenCalled();
+			expect(fakeMpv.actions.pause).not.toHaveBeenCalled();
+		});
+
+		it("opens the buttons with Down on the video, since the TV has its own volume", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			expect(await press("ArrowDown")).toBe(false);
+			expect(tvButton("Pause")).toHaveFocus();
 			expect(fakeMpv.actions.setVolume).not.toHaveBeenCalled();
 		});
 
-		it("still seeks with Left and Right", async () => {
+		it("shows the buttons under what plays with Up, since the TV has its own volume", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			expect(await press("ArrowUp")).toBe(false);
+			expect(screen.getByRole("heading", { name: "The Lantern Keeper" })).toBeInTheDocument();
+			expect(tvButton("Pause")).toHaveFocus();
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+			expect(fakeMpv.actions.setVolume).not.toHaveBeenCalled();
+		});
+
+		it("goes back to the video alone with Down from there", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			await press("ArrowUp");
+			expect(await press("ArrowDown")).toBe(false);
+			expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+			expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
+			expect(playerArea()).toHaveFocus();
+		});
+
+		it("shows the tray of options with Down from the buttons, and goes back up with Up", async () => {
+			await openItem(lanternKeeper());
+			await openTvRow();
+			expect(screen.queryByRole("toolbar", { name: "More" })).not.toBeInTheDocument();
+			await press("ArrowDown");
+			expect(tvTile("Source")).toHaveFocus();
+			expect(tvRow()).toBeInTheDocument();
+			await press("ArrowUp");
+			expect(screen.queryByRole("toolbar", { name: "More" })).not.toBeInTheDocument();
+			expect(tvButton("Play")).toHaveFocus();
+		});
+
+		it("still seeks with Left and Right, and says how far", async () => {
 			await openItem(lanternKeeper());
 			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
 			expect(await press("ArrowRight")).toBe(false);
 			expect(fakeMpv.actions.seek).toHaveBeenLastCalledWith(110);
+			expect(screen.getByText("+10s")).toBeInTheDocument();
 		});
 
-		it("leaves the arrows to move between the controls once one has focus", async () => {
+		it("leaves the arrows to move between the buttons once one has focus", async () => {
 			await openItem(lanternKeeper());
 			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
-			screen.getByRole("button", { name: "Skip forward 10 seconds" }).focus();
+			await press("ArrowDown");
 			expect(await press("ArrowRight")).toBe(true);
 			expect(fakeMpv.actions.seek).not.toHaveBeenCalled();
 		});
@@ -1954,31 +2377,34 @@ describe("keyboard shortcuts", () => {
 				vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 			});
 
-			it("shows them on any key, and keeps them up while focus moves between them", async () => {
+			it("hides them after six seconds, shows them on any key, and each key keeps them up", async () => {
 				await openItem(lanternKeeper());
 				await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
-				act(() => vi.advanceTimersByTime(4000));
-				expect(controlBar()).toHaveClass("opacity-0");
-				// Down moves focus into the controls, so they show.
-				await press("ArrowDown");
-				expect(controlBar()).toHaveClass("opacity-100");
+				wait(5999);
+				expect(tvBar()).not.toHaveClass("invisible");
+				wait(1);
+				expect(tvBar()).toHaveClass("invisible");
 
-				screen.getByRole("button", { name: "Skip forward 10 seconds" }).focus();
-				act(() => vi.advanceTimersByTime(3000));
-				await press("ArrowLeft");
-				act(() => vi.advanceTimersByTime(3000));
-				expect(controlBar()).toHaveClass("opacity-100");
-				act(() => vi.advanceTimersByTime(1000));
-				expect(controlBar()).toHaveClass("opacity-0");
+				await press("q");
+				expect(tvBar()).not.toHaveClass("invisible");
+				wait(3000);
+				await press("ArrowDown");
+				wait(3000);
+				await press("ArrowRight");
+				wait(5999);
+				expect(tvBar()).not.toHaveClass("invisible");
+				wait(1);
+				expect(tvBar()).toHaveClass("invisible");
 			});
 
 			it("gives the player focus back as they hide, so Left and Right seek again", async () => {
 				await openItem(lanternKeeper());
 				await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
-				screen.getByRole("button", { name: "Skip forward 10 seconds" }).focus();
-				act(() => vi.advanceTimersByTime(4000));
-				expect(controlBar()).toHaveClass("opacity-0");
-				expect(document.activeElement).toBe(playerArea());
+				await press("ArrowDown");
+				expect(tvButton("Pause")).toHaveFocus();
+				wait(6000);
+				expect(tvBar()).toHaveClass("invisible");
+				expect(playerArea()).toHaveFocus();
 				expect(await press("ArrowRight")).toBe(false);
 				expect(fakeMpv.actions.seek).toHaveBeenLastCalledWith(110);
 			});
@@ -2242,6 +2668,191 @@ describe("showing and hiding the controls", () => {
 		act(() => vi.advanceTimersByTime(4000));
 		expect(controlBar()).toHaveClass("opacity-0");
 		expect(document.activeElement).toBe(stop);
+	});
+
+	it("keeps them up while the mouse moves over the video, and then hides them", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		await openItem(lanternKeeper());
+		for (let at = 0; at < 9000; at += 100) {
+			act(() => vi.advanceTimersByTime(100));
+			expect(controlBar()).toHaveClass("opacity-100");
+			fireEvent.mouseMove(playerArea());
+		}
+		act(() => vi.advanceTimersByTime(4000));
+		expect(controlBar()).toHaveClass("opacity-0");
+	});
+
+	/** The seek bar's track, 1000px wide, so clientX 500 is the middle. */
+	const seekTrack = () => {
+		const root = screen.getByRole("slider", { name: "Seek" }).parentElement!.parentElement!;
+		vi.spyOn(root, "getBoundingClientRect").mockReturnValue(box(1000, 16));
+		return root.firstElementChild!;
+	};
+
+	describe("while the mouse moves over the seek bar", () => {
+		beforeEach(() => {
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		});
+
+		/** Moves the mouse along the bar for `ms`, up to the last move at the end of it. */
+		const moveOver = (ms: number) => {
+			const track = seekTrack();
+			const move = (clientX: number) => {
+				fireEvent.pointerMove(track, { pointerType: "mouse", clientX });
+				fireEvent.mouseMove(track, { clientX });
+			};
+			move(100);
+			for (let at = 20; at <= ms; at += 20) {
+				act(() => vi.advanceTimersByTime(20));
+				// Before the next move, which would bring hidden controls back.
+				expect(controlBar()).toHaveClass("opacity-100");
+				move(100 + at / 20);
+			}
+		};
+
+		it("keeps them up, and hides them a few seconds after it rests there", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			act(() => vi.advanceTimersByTime(3000));
+			moveOver(9000);
+			act(() => vi.advanceTimersByTime(3999));
+			expect(controlBar()).toHaveClass("opacity-100");
+			act(() => vi.advanceTimersByTime(1));
+			expect(controlBar()).toHaveClass("opacity-0");
+		});
+
+		it("hides them a few seconds after it leaves the bar", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			act(() => vi.advanceTimersByTime(3000));
+			moveOver(6000);
+			fireEvent.mouseMove(playerArea());
+			act(() => vi.advanceTimersByTime(3999));
+			expect(controlBar()).toHaveClass("opacity-100");
+			act(() => vi.advanceTimersByTime(1));
+			expect(controlBar()).toHaveClass("opacity-0");
+		});
+
+		it("doesn't render the player for each move", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			act(() => vi.advanceTimersByTime(3000));
+			moveOver(480);
+			// Only the first move of those counted.
+			act(() => vi.advanceTimersByTime(3519));
+			expect(controlBar()).toHaveClass("opacity-100");
+			act(() => vi.advanceTimersByTime(1));
+			expect(controlBar()).toHaveClass("opacity-0");
+		});
+	});
+
+	describe("while the seek bar is pressed", () => {
+		// jsdom has no pointer capture, which the seek bar takes on a press.
+		const captured = new Set<number>();
+		const saved = {
+			setPointerCapture: Element.prototype.setPointerCapture,
+			hasPointerCapture: Element.prototype.hasPointerCapture,
+			releasePointerCapture: Element.prototype.releasePointerCapture,
+		};
+		beforeEach(() => {
+			Element.prototype.setPointerCapture = (id: number) => void captured.add(id);
+			Element.prototype.hasPointerCapture = (id: number) => captured.has(id);
+			Element.prototype.releasePointerCapture = (id: number) => void captured.delete(id);
+		});
+		afterEach(() => {
+			captured.clear();
+			Object.assign(Element.prototype, saved);
+		});
+
+		it("keeps them up through a long drag and hides them a few seconds after release", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			const track = seekTrack();
+			act(() => vi.advanceTimersByTime(3000));
+			fireEvent.pointerDown(track, { button: 0, clientX: 500 });
+			fireEvent.pointerMove(track, { clientX: 600 });
+			act(() => vi.advanceTimersByTime(3000));
+			fireEvent.pointerMove(track, { clientX: 750 });
+			// Held still before letting go.
+			act(() => vi.advanceTimersByTime(10_000));
+			expect(controlBar()).toHaveClass("opacity-100");
+			expect(screen.getByText("The Lantern Keeper")).toBeInTheDocument();
+
+			fireEvent.pointerUp(track, { clientX: 750 });
+			expect(fakeMpv.actions.seek).toHaveBeenCalledWith(2700);
+			act(() => vi.advanceTimersByTime(3999));
+			expect(controlBar()).toHaveClass("opacity-100");
+			act(() => vi.advanceTimersByTime(1));
+			expect(controlBar()).toHaveClass("opacity-0");
+		});
+
+		it("keeps them up while a finger holds the bar on a touch screen", async () => {
+			setUpTouchScreen();
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			const track = seekTrack();
+			const finger = { pointerType: "touch" };
+			fireEvent.pointerDown(track, { ...finger, button: 0, clientX: 500 });
+			act(() => vi.advanceTimersByTime(3000));
+			fireEvent.pointerMove(track, { ...finger, clientX: 250 });
+			act(() => vi.advanceTimersByTime(3000));
+			expect(screen.getByText("The Lantern Keeper")).toBeInTheDocument();
+
+			fireEvent.pointerUp(track, { ...finger, clientX: 250 });
+			expect(fakeMpv.actions.seek).toHaveBeenCalledWith(900);
+			act(() => vi.advanceTimersByTime(3999));
+			expect(screen.getByText("The Lantern Keeper")).toBeInTheDocument();
+			act(() => vi.advanceTimersByTime(1));
+			expect(screen.queryByText("The Lantern Keeper")).not.toBeInTheDocument();
+		});
+
+		it("hides them a few seconds after the bar goes away under the press", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			fireEvent.pointerDown(seekTrack(), { button: 0, clientX: 500 });
+			act(() => vi.advanceTimersByTime(5000));
+			// A stream that loses its duration takes the bar away, so no release comes.
+			await setMpv({ state: playing(MOVIE_URL, 0, 0) });
+			act(() => vi.advanceTimersByTime(3999));
+			expect(controlBar()).toHaveClass("opacity-100");
+			act(() => vi.advanceTimersByTime(1));
+			expect(controlBar()).toHaveClass("opacity-0");
+		});
+	});
+
+	it("keeps them up while the arrows skip, and hides them a few seconds after the last", async () => {
+		await openItem(lanternKeeper());
+		await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+		for (let i = 0; i < 3; i++) {
+			act(() => vi.advanceTimersByTime(3000));
+			await press("ArrowRight");
+		}
+		expect(fakeMpv.actions.seek).toHaveBeenCalledTimes(3);
+		act(() => vi.advanceTimersByTime(3999));
+		expect(controlBar()).toHaveClass("opacity-100");
+		act(() => vi.advanceTimersByTime(1));
+		expect(controlBar()).toHaveClass("opacity-0");
+	});
+
+	it("keeps them up while an arrow is held on a seek bar reached with Tab", async () => {
+		await openItem(lanternKeeper());
+		await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+		const thumb = screen.getByRole("slider", { name: "Seek" });
+		act(() => {
+			fireEvent.keyDown(document.activeElement ?? document.body, { key: "Tab" });
+			thumb.focus();
+			fireEvent.keyUp(thumb, { key: "Tab" });
+		});
+		for (let held = 0; held < 6000; held += 50) {
+			fireEvent.keyDown(thumb, { key: "ArrowRight", repeat: held > 0 });
+			act(() => vi.advanceTimersByTime(50));
+		}
+		expect(fakeMpv.actions.seek).toHaveBeenLastCalledWith(101);
+		// The last key went 50ms ago.
+		act(() => vi.advanceTimersByTime(3949));
+		expect(controlBar()).toHaveClass("opacity-100");
+		act(() => vi.advanceTimersByTime(1));
+		expect(controlBar()).toHaveClass("opacity-0");
 	});
 
 	describe("on a touch screen", () => {
@@ -2702,6 +3313,22 @@ describe("subtitles", () => {
 		expect(tauri.mpvSubAdd).toHaveBeenCalledOnce();
 	});
 
+	it("doesn't load subtitles over the viewer's pick when an episode that started without any restarts", async () => {
+		tauri.fetchOmdbData.mockResolvedValue(showOmdb());
+		await openItem(ep1, { episodes: [ep1, ep2] });
+		await press("n");
+		pickEnglishSubtitles();
+		fireEvent.click(screen.getByRole("button", { name: "Close subtitles" }));
+		// The player looks for a download of the episode before it loads it.
+		const local = deferred<string | null>();
+		tauri.resolveLocalDownload.mockReturnValue(local.promise);
+		await goTo({ url: ep2.url, channel: ep2, seriesEpisodes: [ep1, ep2] });
+		await act(async () => local.resolve(null));
+		await flush();
+		expect(loadedUrls()).toEqual([ep1.url, ep2.url, ep2.url]);
+		expect(tauri.searchSubtitles).not.toHaveBeenCalled();
+	});
+
 	it("leaves the next episode's subtitles unpicked when mpv can't add a file the overlay can't read", async () => {
 		tauri.fetchOmdbData.mockResolvedValue(showOmdb());
 		tauri.searchSubtitles.mockResolvedValue({
@@ -2751,9 +3378,9 @@ describe("subtitles", () => {
 		pickEnglishSubtitles();
 		fireEvent.click(screen.getByRole("button", { name: "Adjust subtitles" }));
 		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(box(1000, 500));
-		fireEvent.mouseDown(subtitleBox("Sample subtitle text"), { clientX: 500, clientY: 440 });
-		fireEvent.mouseMove(document, { clientX: 600, clientY: 390 });
-		fireEvent.mouseUp(document);
+		fireEvent.pointerDown(subtitleBox("Sample subtitle text"), { clientX: 500, clientY: 440 });
+		fireEvent.pointerMove(document, { clientX: 600, clientY: 390 });
+		fireEvent.pointerUp(document);
 		fireEvent.click(screen.getByRole("button", { name: "Delay subtitles" }));
 		fireEvent.click(screen.getByRole("button", { name: "Bigger subtitles" }));
 		fireEvent.click(screen.getByRole("button", { name: "Serif subtitles" }));
@@ -3354,12 +3981,12 @@ describe("subtitles", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Subtitles" }));
 		fireEvent.click(screen.getByRole("button", { name: "Adjust subtitles" }));
 		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(box(1000, 500));
-		fireEvent.mouseDown(subtitleBox("Sample subtitle text"), { clientX: 500, clientY: 440 });
-		fireEvent.mouseMove(document, { clientX: 600, clientY: 390 });
+		fireEvent.pointerDown(subtitleBox("Sample subtitle text"), { clientX: 500, clientY: 440 });
+		fireEvent.pointerMove(document, { clientX: 600, clientY: 390 });
 		expect(subtitleBox("Sample subtitle text").style.left).toBe("60%");
 		expect(subtitleBox("Sample subtitle text").style.top).toBe("78%");
-		fireEvent.mouseUp(document);
-		fireEvent.mouseMove(document, { clientX: 900, clientY: 390 });
+		fireEvent.pointerUp(document);
+		fireEvent.pointerMove(document, { clientX: 900, clientY: 390 });
 		expect(subtitleBox("Sample subtitle text").style.left).toBe("60%");
 	});
 
@@ -3670,7 +4297,7 @@ describe("when the app's backend fails", () => {
 		fakeMpv.actions.reload.mockRejectedValue(down);
 		remember(saved(MOVIE_KEY, 1800, 3600));
 		await openItem(lanternKeeper());
-		fireEvent.click(screen.getByRole("button", { name: "Start from the beginning" }));
+		fireEvent.click(screen.getByRole("button", { name: "Start over" }));
 		await flush();
 		expect(tauri.deletePlaybackPosition).toHaveBeenCalledWith(MOVIE_KEY);
 		await setMpv({ state: paused(MOVIE_URL, 600, 3600), loadFailed: true });
@@ -3706,15 +4333,1296 @@ describe("phones, tablets and TV boxes", () => {
 		).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Fullscreen" })).toBeInTheDocument();
 	});
+});
 
-	it("keeps the volume slider and the shortcut list on a TV box, which has a remote", async () => {
-		env.os = "android";
-		env.layoutMode = "tv";
-		setTouchPoints(0);
+describe("the TV player", () => {
+	const sports = makeNewsChannel({
+		id: "ch2",
+		name: "Sports",
+		url: "http://live.example.test/sports.ts",
+	});
+	const music = makeNewsChannel({
+		id: "ch3",
+		name: "Music",
+		url: "http://live.example.test/music.ts",
+	});
+
+	/** The name of what's on, in the details that Up and the channel keys show. */
+	const tvTitle = () => within(tvBar()).getByRole("heading", { level: 2 });
+
+	/** A time on a half hour, so the clock reads the same in every test. */
+	const NOW_MS = 1_800_000_000_000;
+
+	/** The row the cursor is on in a panel's list. */
+	const cursor = () => screen.getByRole("option", { selected: true });
+
+	/** A dialog with this name, if it shows. */
+	const dialog = (name: string) => screen.queryByRole("dialog", { name });
+
+	/** Turns on the clock the bar's timer runs on. */
+	const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+	/** Opens the movie with details to look up subtitles with, 2 seconds in. */
+	const openWithSubtitles = async () => {
+		tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
 		await openItem(lanternKeeper());
-		expect(screen.getByRole("slider", { name: "Volume" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Keyboard shortcuts" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Fullscreen" })).toBeInTheDocument();
+		await setMpv({ state: playing(MOVIE_URL, 2, 3600) });
+	};
+
+	/** Opens the subtitle panel and picks the English subtitles it offers. */
+	const pickSubtitles = async () => {
+		await openTvRow();
+		fireEvent.click(tvButton("Subtitles"));
+		fireEvent.click(screen.getByRole("button", { name: "Pick English" }));
+		await flush();
+	};
+
+	const closeSubtitles = () =>
+		fireEvent.click(screen.getByRole("button", { name: "Close subtitles" }));
+
+	beforeEach(() => {
+		env.os = "android";
+		window.__CINETTE_TV__ = true;
+	});
+
+	afterEach(() => {
+		delete window.__CINETTE_TV__;
+	});
+
+	describe("what it shows", () => {
+		it("leaves out the desktop's controls, since it has its own bar for the remote", async () => {
+			setTouchPoints(0);
+			await openItem(lanternKeeper());
+			expect(screen.queryByRole("slider", { name: "Volume" })).not.toBeInTheDocument();
+			expect(
+				screen.queryByRole("button", { name: "Keyboard shortcuts" })
+			).not.toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Fullscreen" })).not.toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+			expect(tvBar()).not.toHaveClass("invisible");
+		});
+
+		it("has no back button or empty message, even in a phone's layout", async () => {
+			env.layoutMode = "mobile";
+			renderPlayer(null);
+			await flush();
+			expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
+			expect(
+				screen.queryByText("Select a channel to start watching")
+			).not.toBeInTheDocument();
+			await press("ArrowUp");
+			expect(tvTitle()).toBeEmptyDOMElement();
+		});
+
+		it("shows the name once, in the details Up shows", async () => {
+			await openItem(makeNewsChannel());
+			expect(screen.queryByText("News 24")).not.toBeInTheDocument();
+			await press("ArrowUp");
+			expect(screen.getAllByText("News 24")).toHaveLength(1);
+			expect(tvTitle()).toHaveTextContent("News 24");
+		});
+
+		it("names a bare stream address as it came, with no info to show", async () => {
+			renderPlayer({ url: "http://live.example.test/radio.ts", channelName: "Harbor Radio" });
+			await flush();
+			await press("ArrowUp");
+			expect(tvTitle()).toHaveTextContent("Harbor Radio");
+			expect(hasTvButton("Info")).toBe(false);
+		});
+
+		it("shows a movie's own details with Up, over the video's scrim", async () => {
+			tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
+			await openItem(lanternKeeper());
+			await press("ArrowUp");
+			expect(screen.getByText(lanternOmdb().plot!)).toBeInTheDocument();
+			expect(screen.queryByText("No guide for this channel")).not.toBeInTheDocument();
+			expect(tvBar().style.background).toContain("rgba(0, 0, 0, 0.84) 40%");
+		});
+
+		it("leaves the bar out while mpv draws in a window of its own", async () => {
+			await openItem(lanternKeeper());
+			expect(tvBar()).toBeInTheDocument();
+			await setMpv({ fallbackActive: true });
+			expect(tvBar()).not.toBeInTheDocument();
+		});
+
+		it("shows how far a movie got, and what OK does", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: { ...playing(MOVIE_URL, 900, 3600), buffered: [0, 1800] } });
+			const bar = screen.getByRole("progressbar", { name: "Position" });
+			expect(bar).toHaveAttribute("aria-valuenow", "25");
+			expect(bar).toHaveAttribute("aria-valuetext", "15:00 of 1:00:00");
+			expect(screen.getByTestId("buffered").style.width).toBe("50%");
+			expect(
+				screen.getByText("Left and Right skip. Up or Down shows the controls. OK pauses.")
+			).toBeInTheDocument();
+			await setMpv({ state: paused(MOVIE_URL, 900, 3600) });
+			expect(
+				screen.getByText("Left and Right skip. Up or Down shows the controls. OK plays.")
+			).toBeInTheDocument();
+		});
+
+		it("shows when the movie ends", async () => {
+			vi.spyOn(Date, "now").mockReturnValue(NOW_MS);
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 0, 3600) });
+			await openTvRow();
+			expect(
+				screen.getByText(`Ends at ${formatHHMM(NOW_MS / 1000 + 3600)}`)
+			).toBeInTheDocument();
+		});
+
+		it("shows a live channel against the broadcast, with the guide in its details", async () => {
+			await openItem(makeNewsChannel());
+			expect(screen.getByRole("progressbar", { name: "Position" })).toHaveAttribute(
+				"aria-valuetext",
+				"Live"
+			);
+			expect(
+				screen.getByText("Up or Down shows the controls. OK plays.")
+			).toBeInTheDocument();
+			expect(screen.queryByText("No guide for this channel")).not.toBeInTheDocument();
+			await press("ArrowUp");
+			expect(screen.getByText("No guide for this channel")).toBeInTheDocument();
+		});
+
+		it("offers no retry buttons over a live channel, since OK retries", async () => {
+			fakeTimers();
+			await openItem(makeNewsChannel());
+			await setMpv({ opening: true });
+			wait(45_000);
+			expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+			await setMpv({ opening: false, loadFailed: true });
+			expect(screen.getByText("Stream unavailable")).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+		});
+
+		it("starts its subtitles larger, to read from across the room", async () => {
+			await openWithSubtitles();
+			await openTvRow();
+			fireEvent.click(tvButton("Subtitles"));
+			expect(
+				screen.getByText("Text 26 in system-ui, sans-serif, delay 0, at 50 88")
+			).toBeInTheDocument();
+		});
+	});
+
+	describe("when the bar shows", () => {
+		it.each([
+			["a paused video", { state: paused(MOVIE_URL, 100, 3600) }],
+			["a stream that failed to load", { loadFailed: true }],
+			["a stream that failed to open", { openFailed: true }],
+		])("keeps it up for %s", async (_, patch) => {
+			fakeTimers();
+			await openItem(lanternKeeper());
+			await setMpv(patch);
+			wait(6000);
+			expect(tvBar()).not.toHaveClass("invisible");
+		});
+
+		it("hides it behind the source panel, and gives the panel the focus", async () => {
+			await openItem(lanternKeeper());
+			expect(tvBar()).not.toHaveClass("invisible");
+			await openTvTray();
+			fireEvent.click(tvTile("Source"));
+			await flush();
+			expect(tvBar()).toHaveClass("invisible");
+			expect(cursor()).toHaveFocus();
+		});
+
+		it("hides it behind the channel panel, and gives the panel the focus", async () => {
+			env.channels = [makeNewsChannel()];
+			await openItem(makeNewsChannel());
+			await press("ContextMenu");
+			expect(tvBar()).toHaveClass("invisible");
+			expect(cursor()).toHaveFocus();
+		});
+
+		it("hides it behind the info", async () => {
+			await openItem(lanternKeeper());
+			await openTvRow();
+			fireEvent.click(tvButton("Info"));
+			expect(tvBar()).toHaveClass("invisible");
+		});
+
+		it("hides it behind the subtitle panel", async () => {
+			await openWithSubtitles();
+			await openTvRow();
+			fireEvent.click(tvButton("Subtitles"));
+			expect(tvBar()).toHaveClass("invisible");
+		});
+
+		it("comes back on the video alone once a panel closes", async () => {
+			await openItem(lanternKeeper());
+			await openTvTray();
+			fireEvent.click(tvTile("Source"));
+			await flush();
+			await press("Escape");
+			await flush();
+			expect(tvBar()).not.toHaveClass("invisible");
+			expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
+		});
+
+		it("leaves the focus with a dialog from elsewhere as it hides", async () => {
+			fakeTimers();
+			await openItem(lanternKeeper());
+			render(
+				<Dialog label="Elsewhere" onClose={() => {}}>
+					<button type="button">Stay</button>
+				</Dialog>
+			);
+			await flush();
+			expect(screen.getByRole("button", { name: "Stay" })).toHaveFocus();
+			wait(6000);
+			expect(tvBar()).toHaveClass("invisible");
+			expect(screen.getByRole("button", { name: "Stay" })).toHaveFocus();
+		});
+
+		it("leaves the focus with a dialog from elsewhere as the buttons hide", async () => {
+			fakeTimers();
+			await openItem(lanternKeeper());
+			await openTvRow();
+			render(
+				<Dialog label="Elsewhere" onClose={() => {}}>
+					<button type="button">Stay</button>
+				</Dialog>
+			);
+			await flush();
+			expect(screen.getByRole("button", { name: "Stay" })).toHaveFocus();
+			wait(6000);
+			expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "Stay" })).toHaveFocus();
+		});
+
+		it("closes the buttons as it hides, so a key brings back only the bar", async () => {
+			fakeTimers();
+			await openItem(makeNewsChannel());
+			await openTvRow();
+			expect(tvRow()).toBeInTheDocument();
+			wait(6000);
+			await press("q");
+			expect(tvBar()).not.toHaveClass("invisible");
+			expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
+		});
+	});
+
+	describe("the keys on the remote", () => {
+		it("leaves a panel's keys to the panel", async () => {
+			await openItem(lanternKeeper());
+			await openTvTray();
+			fireEvent.click(tvTile("Source"));
+			await flush();
+			await press("MediaStop");
+			await press("Info");
+			expect(fakeMpv.actions.stop).not.toHaveBeenCalled();
+			expect(dialog("Info on The Lantern Keeper")).not.toBeInTheDocument();
+		});
+
+		it("saves the place and ends the play record before the stop key stops", async () => {
+			await openItem(lanternKeeper());
+			await playThrough([690, 700]);
+			await press("MediaStop");
+			const stopped = fakeMpv.actions.stop.mock.invocationCallOrder[0];
+			const saves = tauri.savePlaybackPosition.mock;
+			const lastSave = saves.calls.findIndex(([, position]) => position === 700);
+			expect(lastSave).toBeGreaterThan(-1);
+			expect(saves.invocationCallOrder[lastSave]).toBeLessThan(stopped);
+			expect(tauri.recordPlayEnd.mock.invocationCallOrder[0]).toBeLessThan(stopped);
+		});
+
+		it("stops and goes to the channels with the stop key, even from a button", async () => {
+			await openItem(lanternKeeper());
+			await openTvRow();
+			expect(tvRow()).toContainElement(document.activeElement as HTMLElement);
+			await press("MediaStop");
+			expect(fakeMpv.actions.stop).toHaveBeenCalledTimes(1);
+			expect(screen.getByText("Channel list")).toBeInTheDocument();
+		});
+
+		it.each([
+			["load", { loadFailed: true }],
+			["open", { openFailed: true }],
+		])("tries again with OK when a live channel fails to %s", async (_, failure) => {
+			await openItem(makeNewsChannel());
+			await setMpv(failure);
+			expect(
+				screen.getByText("OK tries again. Menu shows the channels.")
+			).toBeInTheDocument();
+			expect(await press("Enter")).toBe(false);
+			expect(fakeMpv.actions.reload).toHaveBeenCalledTimes(1);
+			expect(dialog("Channels")).not.toBeInTheDocument();
+		});
+
+		it("tries again with OK on a failed movie, and doesn't play it", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ loadFailed: true });
+			expect(screen.getByText("OK tries again.")).toBeInTheDocument();
+			expect(await press("Enter")).toBe(false);
+			expect(fakeMpv.actions.reload).toHaveBeenCalledTimes(1);
+			expect(fakeMpv.actions.play).not.toHaveBeenCalled();
+		});
+
+		it("pauses a healthy live channel with OK", async () => {
+			await openItem(makeNewsChannel());
+			await setMpv({ state: playing(NEWS_URL, 100, 0) });
+			expect(await press("Enter")).toBe(false);
+			expect(fakeMpv.actions.pause).toHaveBeenCalledTimes(1);
+			expect(fakeMpv.actions.reload).not.toHaveBeenCalled();
+			expect(dialog("Channels")).not.toBeInTheDocument();
+		});
+
+		it.each(["ContextMenu", "Guide"])(
+			"opens the channels with %s on a live channel, and goes on playing",
+			async (key) => {
+				await openItem(makeNewsChannel());
+				await setMpv({ state: playing(NEWS_URL, 100, 0) });
+				expect(await press(key)).toBe(false);
+				expect(dialog("Channels")).toBeInTheDocument();
+				expect(fakeMpv.actions.pause).not.toHaveBeenCalled();
+			}
+		);
+
+		it("steps through the channels with the channel keys, and loads the one it stops on", async () => {
+			fakeTimers();
+			env.channels = [makeNewsChannel(), sports, music];
+			await openItem(makeNewsChannel());
+			await press("ChannelDown");
+			expect(tvTitle()).toHaveTextContent("Sports");
+			expect(within(tvBar()).getByText("S")).toBeInTheDocument();
+			wait(349);
+			expect(loadedUrls()).toEqual([NEWS_URL]);
+			await press("ChannelDown");
+			expect(tvTitle()).toHaveTextContent("Music");
+			wait(350);
+			await flush();
+			expect(loadedUrls()).toEqual([NEWS_URL, music.url]);
+			expect(tvTitle()).toHaveTextContent("Music");
+			await press("ChannelUp");
+			expect(tvTitle()).toHaveTextContent("Sports");
+		});
+
+		it("stays on the channel with the D-pad's Up and Down", async () => {
+			fakeTimers();
+			env.channels = [makeNewsChannel(), sports];
+			await openItem(makeNewsChannel());
+			await press("ArrowDown");
+			expect(tvRow()).toBeInTheDocument();
+			await press("Escape");
+			await press("ArrowUp");
+			wait(350);
+			await flush();
+			expect(loadedUrls()).toEqual([NEWS_URL]);
+			expect(tvTitle()).toHaveTextContent("News");
+		});
+
+		it("offers the channels with the Menu key on a failed one, and doesn't try it again", async () => {
+			env.channels = [makeNewsChannel(), sports];
+			await openItem(makeNewsChannel());
+			await setMpv({ loadFailed: true });
+			await press("ContextMenu");
+			expect(dialog("Channels")).toBeInTheDocument();
+			expect(fakeMpv.actions.reload).not.toHaveBeenCalled();
+		});
+
+		it("steps to another channel with a channel key on a failed one, and doesn't try it again", async () => {
+			env.channels = [makeNewsChannel(), sports];
+			await openItem(makeNewsChannel());
+			await setMpv({ loadFailed: true });
+			await press("ChannelUp");
+			expect(tvTitle()).toHaveTextContent("Sports");
+			expect(fakeMpv.actions.reload).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			["ChannelUp", ep1],
+			["PageUp", ep1],
+			["ChannelDown", ep3],
+			["PageDown", ep3],
+		])("plays the episode next to this one with %s", async (key, episode) => {
+			await openItem(ep2, { episodes: [ep1, ep2, ep3] });
+			expect(await press(key)).toBe(false);
+			expect(loadedUrls()).toEqual([ep2.url, episode.url]);
+		});
+
+		it.each([
+			["ChannelUp", ep1],
+			["ChannelDown", ep2],
+		])("takes %s without an error when there's no episode that way", async (key, episode) => {
+			const errors = vi.fn((e: ErrorEvent) => e.preventDefault());
+			window.addEventListener("error", errors);
+			await openItem(episode, { episodes: [ep1, ep2] });
+			await press(key);
+			window.removeEventListener("error", errors);
+			expect(errors).not.toHaveBeenCalled();
+			expect(loadedUrls()).toEqual([episode.url]);
+		});
+
+		it.each(["Info", "ContextMenu"])("opens a movie's info with %s", async (key) => {
+			await openItem(lanternKeeper());
+			await press(key);
+			expect(dialog("Info on The Lantern Keeper")).toBeInTheDocument();
+		});
+
+		it("has no info for a recording, from the key or a button", async () => {
+			await openItem(
+				makeChannel({
+					id: "rec1",
+					name: "City News recording",
+					url: "/recordings/city-news.ts",
+					contentType: "recording",
+				})
+			);
+			await openTvRow();
+			expect(hasTvButton("Info")).toBe(false);
+			await press("Info");
+			expect(dialog("Info on City News recording")).not.toBeInTheDocument();
+			await press("ArrowUp");
+			expect(dialog("Info on City News recording")).not.toBeInTheDocument();
+		});
+
+		it("goes back to the video with Back on a button, and stays in the player", async () => {
+			await openItem(makeNewsChannel());
+			await openTvRow();
+			expect(tvRow()).toContainElement(document.activeElement as HTMLElement);
+			expect(await press("Escape")).toBe(false);
+			expect(playerArea()).toHaveFocus();
+			expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
+			expect(tvBar()).toHaveClass("invisible");
+			expect(fakeMpv.actions.stop).not.toHaveBeenCalled();
+			expect(screen.queryByText("Channel list")).not.toBeInTheDocument();
+		});
+
+		it("leaves only the bar up with Back while paused", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: paused(MOVIE_URL, 100, 3600) });
+			await openTvRow();
+			await press("Escape");
+			expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
+			expect(tvBar()).not.toHaveClass("invisible");
+			expect(
+				screen.getByText("Left and Right skip. Up or Down shows the controls. OK plays.")
+			).toBeInTheDocument();
+		});
+	});
+
+	describe("its buttons", () => {
+		it.each([
+			["the stream hasn't started", { isPlaying: false, isPaused: false }, "Play"],
+			["mpv holds a paused stream", { isPlaying: true, isPaused: true }, "Play"],
+			["it's playing", { isPlaying: true, isPaused: false }, "Pause"],
+		])("presses play or pause when %s", async (_, state, label) => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: { currentUrl: MOVIE_URL, ...state } });
+			await openTvRow();
+			fireEvent.click(tvButton(label));
+			const { play, pause } = fakeMpv.actions;
+			expect(play).toHaveBeenCalledTimes(label === "Play" ? 1 : 0);
+			expect(pause).toHaveBeenCalledTimes(label === "Pause" ? 1 : 0);
+		});
+
+		it.each([
+			["Back 10 s", 90],
+			["Forward 10 s", 110],
+		])("skips a movie with %s", async (label, to) => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 100, 3600) });
+			await openTvRow();
+			fireEvent.click(tvButton(label));
+			expect(fakeMpv.actions.seek).toHaveBeenLastCalledWith(to);
+		});
+
+		it.each([
+			["still opens", { opening: true }],
+			["failed to load", { loadFailed: true }],
+			["failed to open", { openFailed: true }],
+		])("offers to try again when the stream %s", async (_, patch) => {
+			await openItem(lanternKeeper());
+			await setMpv(patch);
+			await openTvRow();
+			expect(hasTvButton("Play")).toBe(false);
+			fireEvent.click(tvButton("Try again"));
+			expect(fakeMpv.actions.reload).toHaveBeenCalledTimes(1);
+		});
+
+		it("opens the channels from its button", async () => {
+			await openItem(makeNewsChannel());
+			await openTvRow();
+			fireEvent.click(tvButton("Channels"));
+			await flush();
+			expect(dialog("Channels")).toBeInTheDocument();
+		});
+
+		it("offers the channels only on live TV", async () => {
+			await openItem(lanternKeeper());
+			await openTvRow();
+			expect(hasTvButton("Channels")).toBe(false);
+		});
+
+		it.each([
+			["Previous episode", ep1],
+			["Next episode", ep3],
+		])("plays the episode next to this one with %s", async (label, episode) => {
+			await openItem(ep2, { episodes: [ep1, ep2, ep3] });
+			await openTvRow();
+			fireEvent.click(tvButton(label));
+			await flush();
+			expect(loadedUrls()).toEqual([ep2.url, episode.url]);
+		});
+
+		it("marks the subtitles button while subtitles show", async () => {
+			await openWithSubtitles();
+			await openTvRow();
+			expect(within(tvButton("Subtitles")).queryByTestId("dot")).not.toBeInTheDocument();
+			fireEvent.click(tvButton("Subtitles"));
+			fireEvent.click(screen.getByRole("button", { name: "Pick English" }));
+			await flush();
+			closeSubtitles();
+			await openTvRow();
+			expect(within(tvButton("Subtitles")).getByTestId("dot")).toBeInTheDocument();
+		});
+
+		it("offers subtitles only with details to look them up by", async () => {
+			await openItem(lanternKeeper());
+			await openTvRow();
+			expect(hasTvButton("Subtitles")).toBe(false);
+		});
+	});
+
+	describe("its tray", () => {
+		it("offers another source only when there is one, and says which plays", async () => {
+			await openItem(harborLights());
+			await openTvTray();
+			expect(hasTvTile("Source")).toBe(false);
+			cleanup();
+			await openItem(lanternKeeper());
+			await openTvTray();
+			expect(within(tvTile("Source")).getByText("1 of 2")).toBeInTheDocument();
+		});
+
+		it("offers autoplay only for a show, and turns it off and on", async () => {
+			await openItem(lanternKeeper());
+			await openTvTray();
+			expect(hasTvTile("Autoplay")).toBe(false);
+			cleanup();
+			await openItem(ep1, { episodes: [ep1, ep2] });
+			await openTvTray();
+			expect(tvTile("Autoplay")).toHaveTextContent("On");
+			fireEvent.click(tvTile("Autoplay"));
+			expect(tvTile("Autoplay")).toHaveTextContent("Off");
+			fireEvent.click(tvTile("Autoplay"));
+			expect(tvTile("Autoplay")).toHaveTextContent("On");
+		});
+
+		it.each([
+			["a movie", lanternKeeper(), "Download"],
+			["live TV", makeNewsChannel(), "Record"],
+		])(
+			"shows saving %s greyed out, since a TV has nowhere to keep it",
+			async (_, item, label) => {
+				await openItem(item);
+				await openTvTray();
+				const save = tvTile(label);
+				expect(save).toHaveAttribute("aria-disabled", "true");
+				expect(save).toHaveTextContent("Needs storage");
+				fireEvent.click(save);
+				expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+			}
+		);
+
+		describe("audio", () => {
+			const track = (id: number, extra: Partial<MpvTrack>): MpvTrack => ({
+				id,
+				type: "audio",
+				title: null,
+				lang: null,
+				codec: "aac",
+				default: false,
+				selected: false,
+				external: false,
+				channels: 2,
+				...extra,
+			});
+			const tracks = [
+				track(1, { lang: "en", selected: true }),
+				track(2, { lang: "fr", channels: 6 }),
+				track(1, { type: "video", codec: "h264", channels: null, selected: true }),
+			];
+
+			it("offers no audio until the stream says what it has", async () => {
+				await openItem(lanternKeeper());
+				await openTvTray();
+				expect(hasTvTile("Audio")).toBe(false);
+			});
+
+			it("names the track that plays, and plays the one picked", async () => {
+				await openItem(lanternKeeper());
+				await setMpv({ state: { tracks } });
+				await openTvTray();
+				expect(tvTile("Audio")).toHaveTextContent("English Stereo");
+				fireEvent.click(tvTile("Audio"));
+				await flush();
+				expect(dialog("Audio")).toBeInTheDocument();
+				expect(screen.getByRole("listbox", { name: "Audio tracks" })).toBeInTheDocument();
+				expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual([
+					expect.stringContaining("English Stereo"),
+					expect.stringContaining("French 5.1"),
+				]);
+				expect(cursor()).toHaveTextContent("English Stereo");
+				await press("ArrowDown");
+				await press("Enter");
+				expect(dialog("Audio")).not.toBeInTheDocument();
+				expect(fakeMpv.actions.selectAudio).toHaveBeenCalledWith(2);
+			});
+
+			it("keeps the list open, with no track marked, once none of them plays", async () => {
+				await openItem(lanternKeeper());
+				await setMpv({ state: { tracks } });
+				await openTvTray();
+				fireEvent.click(tvTile("Audio"));
+				await flush();
+				expect(screen.getByLabelText("Playing")).toBeInTheDocument();
+				await setMpv({
+					state: { tracks: tracks.map((t) => ({ ...t, selected: false })) },
+				});
+				expect(screen.getAllByRole("option")).toHaveLength(2);
+				expect(screen.queryByLabelText("Playing")).not.toBeInTheDocument();
+			});
+
+			it("shows a track another device picked as mpv reports it", async () => {
+				await openItem(lanternKeeper());
+				await setMpv({ state: { tracks } });
+				await openTvTray();
+				await setMpv({
+					state: {
+						tracks: tracks.map((t) =>
+							t.type === "audio" ? { ...t, selected: t.id === 2 } : t
+						),
+					},
+				});
+				expect(tvTile("Audio")).toHaveTextContent("French 5.1");
+			});
+		});
+
+		describe("speed", () => {
+			const pickSpeed = async (steps: number) => {
+				await openTvTray();
+				fireEvent.click(tvTile("Speed"));
+				await flush();
+				for (let i = 0; i < steps; i++) await press("ArrowDown");
+				await press("Enter");
+			};
+
+			it("plays at the speed picked, and says when it ends at that speed", async () => {
+				vi.spyOn(Date, "now").mockReturnValue(NOW_MS);
+				await openItem(lanternKeeper());
+				await setMpv({ state: playing(MOVIE_URL, 900, 3600) });
+				await openTvTray();
+				expect(tvTile("Speed")).toHaveTextContent("Normal");
+				await press("Escape");
+				await pickSpeed(2);
+				expect(dialog("Speed")).not.toBeInTheDocument();
+				expect(tauri.mpvSetSpeed).toHaveBeenCalledWith(1.5);
+				await openTvTray();
+				expect(tvTile("Speed")).toHaveTextContent("1.5×");
+				expect(
+					screen.getByText(`Ends at ${formatHHMM(NOW_MS / 1000 + 1800)}`)
+				).toBeInTheDocument();
+			});
+
+			it("marks the speed it plays at", async () => {
+				await openItem(lanternKeeper());
+				await openTvTray();
+				fireEvent.click(tvTile("Speed"));
+				await flush();
+				expect(dialog("Speed")).toBeInTheDocument();
+				expect(screen.getByRole("listbox", { name: "Speeds" })).toBeInTheDocument();
+				expect(screen.getAllByRole("option")).toHaveLength(6);
+				expect(within(cursor()).getByLabelText("Playing")).toBeInTheDocument();
+				expect(cursor()).toHaveTextContent("Normal");
+			});
+
+			it("starts what plays next at normal speed", async () => {
+				await openItem(lanternKeeper());
+				await pickSpeed(1);
+				await setMpv({ loadId: 1 });
+				await openTvTray();
+				expect(tvTile("Speed")).toHaveTextContent("Normal");
+			});
+
+			it("has no speed on live TV, which can't run ahead of the broadcast", async () => {
+				await openItem(makeNewsChannel());
+				await openTvTray();
+				expect(hasTvTile("Speed")).toBe(false);
+			});
+		});
+	});
+
+	describe("live TV's buffer", () => {
+		/** The player's clock, in milliseconds, as mpv's polls read it. */
+		const T0 = 50_000;
+
+		/**
+		 * Plays the news 10 minutes in with the last 2½ minutes held, then
+		 * reports `position`, still at the same moment, so the broadcast is at 600.
+		 */
+		const playNewsAt = async (position: number, held: [number, number] = [450, 600]) => {
+			vi.spyOn(performance, "now").mockReturnValue(T0);
+			await openItem(makeNewsChannel());
+			await setMpv({ state: { ...playing(NEWS_URL, 600, 0), buffered: held } });
+			if (position !== 600) await setMpv({ state: { position } });
+		};
+		const bar = () => within(tvBar()).getByRole("progressbar", { name: "Position" });
+
+		it("skips back through what the stream holds with Left, and says how far behind", async () => {
+			await playNewsAt(600);
+			expect(
+				screen.getByText("Left and Right skip. Up or Down shows the controls. OK pauses.")
+			).toBeInTheDocument();
+			expect(bar()).toHaveAttribute("aria-valuetext", "Live");
+			expect(screen.queryByTestId("rewindable")).not.toBeInTheDocument();
+			expect(await press("ArrowLeft")).toBe(false);
+			expect(fakeMpv.actions.seek).toHaveBeenLastCalledWith(590);
+			await setMpv({ state: { position: 590 } });
+			expect(bar()).toHaveAttribute("aria-valuetext", "−0:10 behind live");
+			expect(within(tvBar()).getByText("GO LIVE")).toBeInTheDocument();
+			expect(
+				screen.getByText(
+					"Left and Right skip. Up or Down shows the controls. OK goes live."
+				)
+			).toBeInTheDocument();
+		});
+
+		it("shows what can be gone back to", async () => {
+			await playNewsAt(590);
+			// 5 minutes back from now, the stream holds from 2½ minutes back.
+			const band = screen.getByTestId("rewindable");
+			expect(band.style.left).toBe("50%");
+			expect(band.style.width).toBe("50%");
+		});
+
+		it("ends what can be gone back to where the stream stops holding", async () => {
+			await playNewsAt(580, [450, 585]);
+			// 2½ minutes back to 15 seconds back, out of 5 minutes.
+			const band = screen.getByTestId("rewindable");
+			expect(band.style.left).toBe("50%");
+			expect(band.style.width).toBe("45%");
+		});
+
+		it("goes no further forward than the broadcast with Right", async () => {
+			// The stream can hold a little past where the broadcast was last seen.
+			await playNewsAt(595, [450, 605]);
+			await press("ArrowRight");
+			expect(fakeMpv.actions.seek).toHaveBeenLastCalledWith(600);
+		});
+
+		it("skips as far as Settings says, and follows a change", async () => {
+			await playNewsAt(600);
+			act(() => writeSkipInterval("back", 5));
+			await press("ArrowLeft");
+			expect(fakeMpv.actions.seek).toHaveBeenLastCalledWith(595);
+		});
+
+		it("still counts as live 3 seconds behind the broadcast", async () => {
+			await playNewsAt(597);
+			expect(bar()).toHaveAttribute("aria-valuetext", "Live");
+			expect(
+				screen.getByText("Left and Right skip. Up or Down shows the controls. OK pauses.")
+			).toBeInTheDocument();
+			await press("Enter");
+			expect(fakeMpv.actions.pause).toHaveBeenCalledTimes(1);
+			expect(fakeMpv.actions.seek).not.toHaveBeenCalled();
+		});
+
+		it("starts over live after a reconnect, which starts the broadcast over", async () => {
+			await playNewsAt(600);
+			await setMpv({ reconnecting: true });
+			vi.spyOn(performance, "now").mockReturnValue(T0 + 1000);
+			await setMpv({ reconnecting: false, state: { position: 5, buffered: [0, 5] } });
+			expect(bar()).toHaveAttribute("aria-valuetext", "Live");
+		});
+
+		it("goes back no further than the stream holds", async () => {
+			await playNewsAt(455);
+			await press("ArrowLeft");
+			expect(fakeMpv.actions.seek).toHaveBeenLastCalledWith(450);
+		});
+
+		it("can't skip forward from the broadcast, and can once behind it", async () => {
+			await playNewsAt(600);
+			await openTvRow();
+			expect(tvButton("Forward 10 s")).toHaveAttribute("aria-disabled", "true");
+			await setMpv({ state: { position: 590 } });
+			expect(tvButton("Forward 10 s")).not.toHaveAttribute("aria-disabled");
+		});
+
+		it("goes live with OK while the bar says so, in what the stream holds", async () => {
+			await playNewsAt(590);
+			expect(await press("Enter")).toBe(false);
+			expect(fakeMpv.actions.seek).toHaveBeenLastCalledWith(600);
+			expect(fakeMpv.actions.pause).not.toHaveBeenCalled();
+		});
+
+		it("goes live as far as the stream holds, within 3 seconds of the broadcast", async () => {
+			await playNewsAt(590, [450, 597]);
+			await press("Enter");
+			await flush();
+			expect(fakeMpv.actions.seek).toHaveBeenLastCalledWith(597);
+			expect(loadedUrls()).toEqual([NEWS_URL]);
+		});
+
+		it("opens the channel again to go live when the stream holds too little", async () => {
+			await playNewsAt(590, [450, 590]);
+			await press("Enter");
+			await flush();
+			expect(fakeMpv.actions.seek).not.toHaveBeenCalled();
+			expect(loadedUrls()).toEqual([NEWS_URL, NEWS_URL]);
+		});
+
+		it("pauses with OK while nothing shows, even behind live", async () => {
+			fakeTimers();
+			await playNewsAt(590);
+			wait(6000);
+			expect(tvBar()).toHaveClass("invisible");
+			await press("Enter");
+			expect(fakeMpv.actions.pause).toHaveBeenCalledTimes(1);
+			expect(fakeMpv.actions.seek).not.toHaveBeenCalled();
+		});
+
+		it.each<[string, Partial<PolledMpvState>, string]>([
+			["nothing has played", { currentUrl: NEWS_URL }, "OK plays"],
+			// mpv can say what it holds before the first frame.
+			["it only holds some", { currentUrl: NEWS_URL, buffered: [450, 600] }, "OK plays"],
+			["it plays but holds nothing yet", playing(NEWS_URL, 600, 0), "OK pauses"],
+		])("has nothing to skip through while %s", async (_, state, ok) => {
+			const errors: unknown[] = [];
+			const onError = (e: ErrorEvent) => errors.push(e.error);
+			window.addEventListener("error", onError);
+			await openItem(makeNewsChannel());
+			await setMpv({ state });
+			await press("ArrowLeft");
+			window.removeEventListener("error", onError);
+			expect(errors).toEqual([]);
+			expect(fakeMpv.actions.seek).not.toHaveBeenCalled();
+			expect(screen.getByText(`Up or Down shows the controls. ${ok}.`)).toBeInTheDocument();
+		});
+	});
+
+	describe("the skip prompt", () => {
+		const skipButton = () => screen.getByRole("button", { name: "Skip intro" });
+
+		it("goes back to the video with Back, and Down opens the buttons again", async () => {
+			await openWithIntro();
+			await playThrough([61]);
+			await press("ArrowDown");
+			act(() => skipButton().focus());
+			expect(await press("Escape")).toBe(false);
+			expect(playerArea()).toHaveFocus();
+			expect(fakeMpv.actions.stop).not.toHaveBeenCalled();
+			await press("ArrowDown");
+			expect(tvButton("Pause")).toHaveFocus();
+		});
+
+		it("gives the player the focus as the focused button goes away", async () => {
+			await openWithIntro();
+			await playThrough([61]);
+			act(() => skipButton().focus());
+			await playThrough([121]);
+			expect(playerArea()).toHaveFocus();
+		});
+
+		it("leaves the focus to the open buttons as the focused button goes away", async () => {
+			await openWithIntro();
+			await playThrough([61]);
+			await press("ArrowDown");
+			act(() => skipButton().focus());
+			await playThrough([121]);
+			expect(tvButton("Pause")).toHaveFocus();
+		});
+
+		const held = () => skipButton().closest(".invisible") !== null;
+
+		it("stays beside the buttons, and holds while the tray or the details fill its corner", async () => {
+			await openWithIntro();
+			await playThrough([61]);
+			expect(held()).toBe(false);
+			await openTvRow();
+			expect(held()).toBe(false);
+			await press("ArrowDown");
+			expect(held()).toBe(true);
+			await press("Escape");
+			await press("ArrowUp");
+			expect(held()).toBe(true);
+		});
+
+		it("holds behind an open panel", async () => {
+			await openWithIntro();
+			await playThrough([61]);
+			await openTvTray();
+			fireEvent.click(tvTile("Source"));
+			await flush();
+			expect(held()).toBe(true);
+		});
+
+		it("holds behind the subtitle panel", async () => {
+			await openWithIntro();
+			await playThrough([61]);
+			await openTvRow();
+			fireEvent.click(tvButton("Subtitles"));
+			expect(held()).toBe(true);
+		});
+	});
+
+	describe("the channel panel", () => {
+		const names = () => screen.getAllByRole("option").map((row) => row.textContent);
+
+		it("lists the channels Up and Down step through, on the one playing", async () => {
+			env.channels = [makeNewsChannel(), sports, music];
+			setZapList([sports, makeNewsChannel()]);
+			await openItem(makeNewsChannel());
+			await press("ContextMenu");
+			expect(names()).toEqual([
+				expect.stringContaining("Sports"),
+				expect.stringContaining("News 24"),
+			]);
+			expect(cursor()).toHaveTextContent("News 24");
+		});
+
+		it("lists every live channel when the one playing isn't in that list", async () => {
+			env.channels = [makeNewsChannel(), lanternKeeper(), sports];
+			setZapList([music]);
+			await openItem(makeNewsChannel());
+			await press("ContextMenu");
+			expect(names()).toEqual([
+				expect.stringContaining("News 24"),
+				expect.stringContaining("Sports"),
+			]);
+		});
+
+		it("closes and plays the channel picked, with the details up to say what's on", async () => {
+			fakeTimers();
+			env.channels = [makeNewsChannel(), sports];
+			await openItem(makeNewsChannel());
+			await press("ContextMenu");
+			wait(6000);
+			await press("ArrowDown");
+			await press("Enter");
+			expect(dialog("Channels")).not.toBeInTheDocument();
+			expect(loadedUrls()).toEqual([NEWS_URL, sports.url]);
+			expect(tvBar()).not.toHaveClass("invisible");
+			expect(tvTitle()).toHaveTextContent("Sports");
+		});
+
+		it("closes with Back and goes on playing", async () => {
+			await openItem(makeNewsChannel());
+			await press("ContextMenu");
+			await press("Escape");
+			await flush();
+			expect(dialog("Channels")).not.toBeInTheDocument();
+			expect(loadedUrls()).toEqual([NEWS_URL]);
+			expect(fakeMpv.actions.stop).not.toHaveBeenCalled();
+			expect(screen.queryByText("Channel list")).not.toBeInTheDocument();
+		});
+	});
+
+	describe("the source panel", () => {
+		const openSources = async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 900, 3600) });
+			await openTvTray();
+			fireEvent.click(tvTile("Source"));
+			await flush();
+		};
+
+		it("marks what's playing", async () => {
+			await openSources();
+			expect(dialog("Source")).toBeInTheDocument();
+			expect(screen.getByRole("listbox", { name: "Sources" })).toBeInTheDocument();
+			expect(within(cursor()).getByLabelText("Playing")).toBeInTheDocument();
+		});
+
+		it("closes and switches in place, keeping the position", async () => {
+			await openSources();
+			await press("ArrowDown");
+			await press("Enter");
+			expect(dialog("Source")).not.toBeInTheDocument();
+			expect(fakeMpv.actions.load).toHaveBeenLastCalledWith(MIRROR_URL, 900, true);
+		});
+
+		it("closes with Back and goes on playing", async () => {
+			await openSources();
+			await press("Escape");
+			await flush();
+			expect(dialog("Source")).not.toBeInTheDocument();
+			expect(loadedUrls()).toEqual([MOVIE_URL]);
+		});
+	});
+
+	describe("the subtitle panel", () => {
+		it("leaves no sample subtitle behind as it closes", async () => {
+			await openWithSubtitles();
+			await openTvRow();
+			fireEvent.click(tvButton("Subtitles"));
+			closeSubtitles();
+			expect(screen.queryByText("Sample subtitle text")).not.toBeInTheDocument();
+		});
+
+		it("gets what the player knows, in place of the desktop's picker", async () => {
+			await openWithSubtitles();
+			await openTvRow();
+			fireEvent.click(tvButton("Subtitles"));
+			expect(dialog("TV subtitles")).toBeInTheDocument();
+			expect(dialog("Subtitle picker")).not.toBeInTheDocument();
+			expect(screen.getByText("Looking up tt9000001 season none episode none")).toBeVisible();
+			fireEvent.click(screen.getByRole("button", { name: "Pick English" }));
+			await flush();
+			expect(screen.getByText("Current subtitle 101")).toBeInTheDocument();
+			closeSubtitles();
+			expect(dialog("TV subtitles")).not.toBeInTheDocument();
+		});
+
+		it("changes the text, and sends the delay to mpv", async () => {
+			await openWithSubtitles();
+			await openTvRow();
+			fireEvent.click(tvButton("Subtitles"));
+			for (const name of [
+				"Bigger subtitles",
+				"Serif subtitles",
+				"Delay subtitles",
+				"Raise subtitles",
+			]) {
+				fireEvent.click(screen.getByRole("button", { name }));
+			}
+			expect(
+				screen.getByText("Text 30 in Georgia, serif, delay 1.5, at 50 40")
+			).toBeInTheDocument();
+			expect(tauri.mpvSetSubDelay).toHaveBeenCalledWith(1.5);
+		});
+
+		it("moves the subtitles beside the panel, above the bar, and down once it hides", async () => {
+			fakeTimers();
+			await openWithSubtitles();
+			await pickSubtitles();
+			expect(subtitleBox("Mind the lantern").style.left).toBe("34%");
+			expect(subtitleBox("Mind the lantern").style.top).toBe("88%");
+			closeSubtitles();
+			await flush();
+			expect(subtitleBox("Mind the lantern").style.left).toBe("50%");
+			expect(subtitleBox("Mind the lantern").style.top).toBe("72%");
+			wait(6000);
+			expect(subtitleBox("Mind the lantern").style.top).toBe("88%");
+		});
+
+		it("moves the subtitles above the buttons, the tray and the details as each shows", async () => {
+			await openWithSubtitles();
+			await pickSubtitles();
+			closeSubtitles();
+			await flush();
+			await press("ArrowDown");
+			expect(subtitleBox("Mind the lantern").style.top).toBe("58%");
+			await press("ArrowDown");
+			expect(subtitleBox("Mind the lantern").style.top).toBe("40%");
+			await press("Escape");
+			await press("ArrowUp");
+			expect(subtitleBox("Mind the lantern").style.top).toBe("24%");
+		});
+
+		it("leaves subtitles the viewer raised past the bar where they are", async () => {
+			fakeTimers();
+			await openWithSubtitles();
+			await pickSubtitles();
+			fireEvent.click(screen.getByRole("button", { name: "Raise subtitles" }));
+			closeSubtitles();
+			await flush();
+			expect(subtitleBox("Mind the lantern").style.top).toBe("40%");
+			wait(6000);
+			expect(subtitleBox("Mind the lantern").style.top).toBe("40%");
+		});
+	});
+
+	describe("the resume prompt", () => {
+		const openWithResumePoint = async () => {
+			remember(saved(MOVIE_KEY, 900, 3600));
+			await openItem(lanternKeeper());
+		};
+		const resumeDialog = () => dialog("Resume The Lantern Keeper");
+
+		it("asks with its own prompt, on Resume, with the bar out of the way", async () => {
+			await openWithResumePoint();
+			expect(resumePrompt()).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "Resume" })).toHaveFocus();
+			expect(tvBar()).toHaveClass("invisible");
+			fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+			await flush();
+			expect(resumeDialog()).not.toBeInTheDocument();
+			expect(tvBar()).not.toHaveClass("invisible");
+			expect(fakeMpv.actions.load).toHaveBeenLastCalledWith(MOVIE_URL, 900);
+		});
+
+		it("starts over and forgets the point", async () => {
+			await openWithResumePoint();
+			fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+			await flush();
+			expect(tauri.deletePlaybackPosition).toHaveBeenCalledWith(MOVIE_KEY);
+			expect(fakeMpv.actions.load).toHaveBeenLastCalledWith(MOVIE_URL, undefined);
+		});
+
+		it("goes back to the list with Back", async () => {
+			await openWithResumePoint();
+			await press("Escape");
+			await flush();
+			expect(screen.getByText("Channel list")).toBeInTheDocument();
+		});
+	});
+
+	describe("for a device controlling it", () => {
+		it("plays what that device sends over the resume prompt, and the remote still drives it", async () => {
+			remember(saved(MOVIE_KEY, 900, 3600));
+			await openItem(lanternKeeper());
+			expect(screen.getByRole("button", { name: "Resume" })).toHaveFocus();
+			await act(() =>
+				getMountedPlayer()!.load(
+					{ kind: "local", channel: harborLights() },
+					{ startAt: 120 }
+				)
+			);
+			await flush();
+			expect(dialog("Resume The Lantern Keeper")).not.toBeInTheDocument();
+			expect(fakeMpv.actions.load).toHaveBeenLastCalledWith(harborLights().url, 120);
+			expect(getMountedPlayer()?.getState().item?.ref).toBe(harborLights().id);
+			await setMpv({ state: playing(harborLights().url, 120, 5400) });
+			await press("ArrowUp");
+			expect(tvTitle()).toHaveTextContent("Harbor Lights");
+		});
+
+		it("goes back to the list as Back does when that device stops it", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 700, 3600) });
+			await act(() => getMountedPlayer()!.stop());
+			await flush();
+			expect(fakeMpv.actions.stop).toHaveBeenCalledTimes(1);
+			expect(screen.getByText("Channel list")).toBeInTheDocument();
+		});
+	});
+
+	describe("the details", () => {
+		it("shows its own for a movie, and plays the other source in place", async () => {
+			tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 900, 3600) });
+			await openTvRow();
+			fireEvent.click(tvButton("Info"));
+			expect(dialog("Info on The Lantern Keeper")).toBeInTheDocument();
+			expect(dialog("About The Lantern Keeper")).not.toBeInTheDocument();
+			expect(screen.getByText("Details tt9000001, guide none")).toBeInTheDocument();
+			fireEvent.click(screen.getByRole("button", { name: "Play the second source" }));
+			await flush();
+			expect(dialog("Info on The Lantern Keeper")).not.toBeInTheDocument();
+			expect(fakeMpv.actions.load).toHaveBeenLastCalledWith(MIRROR_URL, 900, true);
+		});
+
+		it("plays another movie from the start", async () => {
+			await openItem(lanternKeeper());
+			await setMpv({ state: playing(MOVIE_URL, 900, 3600) });
+			await openTvRow();
+			fireEvent.click(tvButton("Info"));
+			fireEvent.click(screen.getByRole("button", { name: "Play another movie" }));
+			await flush();
+			expect(fakeMpv.actions.load.mock.calls.slice(1)).toEqual([
+				[harborLights().url, undefined],
+			]);
+			expect(getMountedPlayer()?.getState().item?.ref).toBe(harborLights().id);
+		});
+
+		it("shows its own for a show, and plays another episode", async () => {
+			env.channels = [seriesCard];
+			await openItem(ep1, { episodes: [ep1, ep2] });
+			await setMpv({ state: playing(ep1.url, 300, 1300) });
+			await openTvRow();
+			fireEvent.click(tvButton("Episodes and info"));
+			expect(dialog(`Info on ${ep1.name}`)).toBeInTheDocument();
+			expect(dialog("Episodes of Show")).not.toBeInTheDocument();
+			expect(screen.getByText("Show Show, card series-show")).toBeInTheDocument();
+			fireEvent.click(screen.getByRole("button", { name: `Play ${ep2.id}` }));
+			await flush();
+			expect(dialog(`Info on ${ep1.name}`)).not.toBeInTheDocument();
+			expect(fakeMpv.actions.load.mock.calls.slice(1)).toEqual([[ep2.url, undefined]]);
+			expect(getMountedPlayer()?.getState().item?.ref).toBe(ep2.id);
+		});
+
+		it("plays the same episode from another source in place", async () => {
+			await openItem(ep1, { episodes: [ep1, ep2] });
+			await setMpv({ state: playing(ep1.url, 300, 1300) });
+			await openTvRow();
+			fireEvent.click(tvButton("Episodes and info"));
+			fireEvent.click(screen.getByRole("button", { name: "Play the second source" }));
+			await flush();
+			expect(fakeMpv.actions.load).toHaveBeenLastCalledWith(MIRROR_URL, 300, true);
+		});
+
+		it("plays another provider's copy of the same episode in place", async () => {
+			await openItem(ep1, { episodes: [ep1, ep1Mirror, ep2] });
+			await setMpv({ state: playing(ep1.url, 300, 1300) });
+			await openTvRow();
+			fireEvent.click(tvButton("Episodes and info"));
+			fireEvent.click(screen.getByRole("button", { name: `Play ${ep1Mirror.id}` }));
+			await flush();
+			expect(fakeMpv.actions.load).toHaveBeenLastCalledWith(ep1Mirror.url, 300, true);
+		});
+
+		it("shows its own for a live channel, and closes", async () => {
+			await openItem(makeNewsChannel());
+			await press("Info");
+			expect(dialog("Info on News 24")).toBeInTheDocument();
+			expect(dialog("About News 24")).not.toBeInTheDocument();
+			fireEvent.click(screen.getByRole("button", { name: "Close details" }));
+			expect(dialog("Info on News 24")).not.toBeInTheDocument();
+		});
+	});
+});
+
+describe("off a TV, the player", () => {
+	it("leaves its subtitles where they are, with the controls and the picker up", async () => {
+		tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
+		await openItem(lanternKeeper());
+		await setMpv({ state: playing(MOVIE_URL, 2, 3600) });
+		pickEnglishSubtitles();
+		await flush();
+		expect(subtitleBox("Mind the lantern").style.left).toBe("50%");
+		expect(subtitleBox("Mind the lantern").style.top).toBe("88%");
+		fireEvent.click(screen.getByRole("button", { name: "Close subtitles" }));
+		expect(subtitleBox("Mind the lantern").style.top).toBe("88%");
+	});
+
+	it("leaves Back on the skip prompt to the player, which stops", async () => {
+		await openWithIntro();
+		await playThrough([61]);
+		act(() => screen.getByRole("button", { name: "Skip intro" }).focus());
+		await press("Escape");
+		expect(fakeMpv.actions.stop).toHaveBeenCalledTimes(1);
+	});
+
+	it("holds the skip prompt behind the shortcut list", async () => {
+		await openWithIntro();
+		await playThrough([61]);
+		const skip = screen.getByRole("button", { name: "Skip intro" });
+		expect(skip.closest(".invisible")).toBeNull();
+		await press("?");
+		expect(skip.closest(".invisible")).not.toBeNull();
+	});
+
+	it("offers a movie's details with no episodes", async () => {
+		await openItem(lanternKeeper());
+		await press("i");
+		expect(
+			screen.getByRole("dialog", { name: "About The Lantern Keeper" })
+		).toBeInTheDocument();
+		expect(screen.queryByRole("dialog", { name: /^Episodes of/ })).not.toBeInTheDocument();
+	});
+
+	it("has no bar for a remote", async () => {
+		await openItem(lanternKeeper());
+		expect(tvBar()).not.toBeInTheDocument();
+		expect(screen.queryByRole("toolbar", { name: "Player" })).not.toBeInTheDocument();
 	});
 });
 
@@ -3724,6 +5632,131 @@ describe("remote control", () => {
 		expect(getMountedPlayer()?.getState().item?.ref).toBe("ch1");
 		view.unmount();
 		expect(getMountedPlayer()).toBeNull();
+	});
+
+	it("tells other devices it can seek once the length is known", async () => {
+		await openItem(lanternKeeper());
+		expect(getMountedPlayer()?.capabilities.seek).toBe(false);
+		await setMpv({ state: playing(MOVIE_URL, 700, 3600) });
+		expect(getMountedPlayer()?.capabilities.seek).toBe(true);
+	});
+
+	it("stops as the Stop button does when another device stops it", async () => {
+		await openItem(lanternKeeper());
+		await setMpv({ state: playing(MOVIE_URL, 700, 3600), firstFrameReady: true });
+		expect(document.body.style.backgroundColor).toBe("transparent");
+		await act(() => getMountedPlayer()!.stop());
+		await flush();
+		expect(fakeMpv.actions.stop).toHaveBeenCalledTimes(1);
+		expect(screen.getByText("Channel list")).toBeInTheDocument();
+		// The page let go of the background, so it isn't left see-through.
+		expect(document.body.style.backgroundColor).toBe("");
+		expect(tauri.savePlaybackPosition.mock.calls).toEqual([[MOVIE_KEY, 700, 3600]]);
+		expect(tauri.recordPlayEnd).toHaveBeenCalledWith("mv1", expect.any(Number));
+	});
+
+	it("shows the subtitle track another device picks instead of the ones picked here", async () => {
+		tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
+		await openItem(lanternKeeper());
+		pickEnglishSubtitles();
+		fireEvent.click(screen.getByRole("button", { name: "Start a download" }));
+		fireEvent.click(screen.getByRole("button", { name: "Close subtitles" }));
+		await setMpv({ state: playing(MOVIE_URL, 2, 3600) });
+		expect(screen.getByText("Mind the lantern")).toBeInTheDocument();
+
+		await act(() => getMountedPlayer()!.selectSubtitle("2"));
+		expect(fakeMpv.actions.selectSubtitle).toHaveBeenCalledExactlyOnceWith(2);
+		// mpv draws the track, and a subtitle still downloading gives way.
+		expect(screen.queryByText("Mind the lantern")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Subtitles" })).not.toHaveClass("text-blue-400");
+		expect(picker.pick?.latest()).toBe(false);
+		// The page keeps none of them, and picks none for the next episode.
+		await goToPage("/");
+		expect(readSubtitleSession()).toMatchObject({
+			fileId: null,
+			entry: null,
+			cues: [],
+			preference: null,
+		});
+	});
+
+	it("shows the track another device picks as the one in use, and picks another here", async () => {
+		await openItem(lanternKeeper());
+		const tracks = [
+			mpvTrack({ id: 1, title: "English", lang: "eng" }),
+			mpvTrack({ id: 2, title: "Commentary" }),
+			// A file the app added, which isn't one of the video's own.
+			mpvTrack({ id: 3, title: "chosen.srt", external: true, selected: true }),
+		];
+		await setMpv({ state: { ...playing(MOVIE_URL, 2, 3600), tracks } });
+		expect(screen.getByRole("button", { name: "Subtitles" })).not.toHaveClass("text-blue-400");
+
+		await act(() => getMountedPlayer()!.selectSubtitle("2"));
+		await setMpv({
+			state: { tracks: tracks.map((t) => ({ ...t, selected: t.id === 2 })) },
+		});
+		const button = screen.getByRole("button", { name: "Subtitles" });
+		expect(button).toHaveClass("text-blue-400");
+		// The picker lists the video's tracks, without details to search by.
+		fireEvent.click(button);
+		const shown = screen.getByRole("dialog", { name: "Subtitle picker" });
+		expect(shown).toHaveTextContent("Looking up nothing");
+		expect(shown).toHaveTextContent("Shown here");
+		expect(within(shown).getByRole("button", { name: "Track Commentary" })).toHaveAttribute(
+			"aria-pressed",
+			"true"
+		);
+		expect(within(shown).getByRole("button", { name: "Track English" })).toHaveAttribute(
+			"aria-pressed",
+			"false"
+		);
+		expect(within(shown).queryByRole("button", { name: /Downloaded/ })).toBeNull();
+		fakeMpv.actions.selectSubtitle.mockClear();
+		fireEvent.click(within(shown).getByRole("button", { name: "Track English" }));
+		fireEvent.click(within(shown).getByRole("button", { name: "No track" }));
+		await flush();
+		expect(fakeMpv.actions.selectSubtitle.mock.calls).toEqual([[1], [null]]);
+	});
+
+	it("has no subtitles button for a video with no tracks of its own or details", async () => {
+		await openItem(lanternKeeper());
+		await setMpv({
+			state: {
+				...playing(MOVIE_URL, 2, 3600),
+				tracks: [mpvTrack({ id: 3, external: true, selected: true })],
+			},
+		});
+		expect(screen.queryByRole("button", { name: "Subtitles" })).toBeNull();
+		await press("s");
+		expect(screen.queryByRole("dialog", { name: "Subtitle picker" })).toBeNull();
+	});
+
+	it("shows the subtitles another device sends, with their delay, in place of its own", async () => {
+		tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
+		await openItem(lanternKeeper());
+		fireEvent.click(screen.getByRole("button", { name: "Subtitles" }));
+		fireEvent.click(screen.getByRole("button", { name: "Start a download" }));
+		fireEvent.click(screen.getByRole("button", { name: "Close subtitles" }));
+		// Past the cue's end, and inside it with the delay.
+		await setMpv({ state: paused(MOVIE_URL, 5, 3600) });
+		act(() =>
+			getMountedPlayer()!.setExternalSubtitle!({
+				cues: [{ start: 1, end: 4, text: "Hold the light" }],
+				delay: 1.5,
+				name: "Heat",
+				language: "en",
+			})
+		);
+		expect(screen.getByText("Hold the light")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Subtitles" })).toHaveClass("text-blue-400");
+		// mpv's own track goes, and so does a subtitle still downloading here.
+		expect(fakeMpv.actions.selectSubtitle).toHaveBeenCalledExactlyOnceWith(null);
+		expect(picker.pick?.latest()).toBe(false);
+
+		act(() => getMountedPlayer()!.setExternalSubtitle!(null));
+		expect(screen.queryByText("Hold the light")).toBeNull();
+		expect(screen.getByRole("button", { name: "Subtitles" })).not.toHaveClass("text-blue-400");
+		expect(fakeMpv.actions.selectSubtitle).toHaveBeenCalledTimes(1);
 	});
 });
 
@@ -3936,14 +5969,33 @@ describe("AirPlay", () => {
 		expect(destination.play).toHaveBeenCalled();
 		fireEvent.keyDown(within(panel).getByRole("slider", { name: "Seek" }), { key: "End" });
 		expect(destination.seek).toHaveBeenCalledWith(5400);
-		fireEvent.change(within(panel).getByRole("combobox", { name: "Subtitles" }), {
-			target: { value: "0" },
-		});
-		expect(destination.selectSubtitle).toHaveBeenCalledWith("0");
-		fireEvent.change(within(panel).getByRole("combobox", { name: "Audio" }), {
-			target: { value: "1" },
-		});
+		fireEvent.click(within(panel).getByRole("button", { name: "Audio" }));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: "Commentary" }));
 		expect(destination.selectAudio).toHaveBeenCalledWith("1");
+		// The TV's own tracks are picked in the subtitle picker. Nothing is
+		// searched for, since AirPlay can't show a downloaded file.
+		fireEvent.click(within(panel).getByRole("button", { name: "Subtitles" }));
+		const picker = screen.getByRole("dialog", { name: "Subtitle picker" });
+		expect(picker).toHaveTextContent("Looking up nothing");
+		expect(picker).toHaveTextContent("Shown elsewhere");
+		fireEvent.click(within(picker).getByRole("button", { name: "Track English" }));
+		expect(destination.selectSubtitle).toHaveBeenCalledWith("0");
+	});
+
+	it("doesn't count subtitles picked here, which the TV can't show", async () => {
+		tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
+		await openItem(lanternKeeper());
+		pickEnglishSubtitles();
+		fireEvent.click(screen.getByRole("button", { name: "Close subtitles" }));
+		act(() => fakeAirPlay.set({ available: true, destination: tv(), state: tvState() }));
+		const panel = screen.getByRole("region", { name: "AirPlay" });
+		const button = within(panel).getByRole("button", { name: "Subtitles" });
+		expect(button).not.toHaveClass("text-blue-400");
+		// A delay has nowhere to go either, and the key opens the TV's tracks.
+		await press("s");
+		fireEvent.click(screen.getByRole("button", { name: "Delay subtitles" }));
+		await flush();
+		expect(screen.getByRole("button", { name: "Track English" })).toBeInTheDocument();
 	});
 
 	it("plays here again from where the TV was", async () => {
@@ -4077,6 +6129,7 @@ describe("AirPlay", () => {
 		// Volume, info and the rest do nothing.
 		await press("ArrowUp");
 		await press("i");
+		expect(screen.queryByRole("dialog", { name: "About The Lantern Keeper" })).toBeNull();
 		expect(fakeMpv.actions.setVolume).not.toHaveBeenCalled();
 		expect(fakeMpv.actions.load).not.toHaveBeenCalled();
 		expect(fakeMpv.actions.play).not.toHaveBeenCalled();
@@ -4107,6 +6160,18 @@ describe("AirPlay", () => {
 		fireEvent.click(within(panel).getByRole("button", { name: "Pause" }));
 		await flush();
 		expect(destination.pause).toHaveBeenCalled();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("says nothing when picking a subtitle track fails, which the TV shows", async () => {
+		await openItem(lanternKeeper());
+		const destination = tv();
+		destination.selectSubtitle.mockRejectedValueOnce(new Error("gone"));
+		act(() => fakeAirPlay.set({ destination, state: tvState() }));
+		await press("s");
+		fireEvent.click(screen.getByRole("button", { name: "Track English" }));
+		await flush();
+		expect(destination.selectSubtitle).toHaveBeenCalledWith("0");
 		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
@@ -4338,7 +6403,7 @@ describe("Google Cast", () => {
 		const send = vi.mocked(fakeCast.get().send);
 		expect(send).not.toHaveBeenCalled();
 		expect(screen.getByText(/needs this computer to stay on/)).toBeTruthy();
-		fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+		fireEvent.click(screen.getByRole("button", { name: "Play there" }));
 		await flush();
 		expect(send).toHaveBeenCalledTimes(1);
 		expect(send.mock.calls[0][2].startAt).toBeUndefined();
@@ -5111,7 +7176,7 @@ describe("Google Cast", () => {
 			expect(screen.queryByRole("alert")).toBeNull();
 		});
 
-		it("says nothing when AirPlay's play or pause from the keys fails", async () => {
+		it("says nothing when AirPlay's play, pause or volume from the keys fails", async () => {
 			await openItem(lanternKeeper());
 			const airplayTv = { ...tv(), id: "airplay:tv", kind: "airplay" as const };
 			airplayTv.pause.mockRejectedValueOnce("x");
@@ -5129,6 +7194,11 @@ describe("Google Cast", () => {
 			act(() => fakeAirPlay.set({ state: castState({ status: "paused" }) }));
 			await press(" ");
 			expect(airplayTv.play).toHaveBeenCalled();
+			expect(screen.queryByRole("alert")).toBeNull();
+			// A failed volume isn't a failed seek, should AirPlay get a volume.
+			airplayTv.setVolume.mockRejectedValueOnce("x");
+			await press("ArrowUp");
+			expect(airplayTv.setVolume).toHaveBeenCalled();
 			expect(screen.queryByRole("alert")).toBeNull();
 		});
 
@@ -5168,51 +7238,64 @@ describe("Google Cast", () => {
 	});
 });
 
+/** Changes to what another Cinette device reports, down to single capabilities. */
+type SnapshotPatch = Partial<Omit<RemoteSnapshot, "capabilities">> & {
+	capabilities?: Partial<RemoteSnapshot["capabilities"]>;
+};
+
 describe("another Cinette device", () => {
+	/** What the other device reports while it plays `item`, with `patch`. */
+	const snapshot = (
+		item: CatalogItem,
+		{ capabilities, ...patch }: SnapshotPatch = {}
+	): RemoteSnapshot => ({
+		status: "playing",
+		item,
+		position: 30,
+		duration: 0,
+		volume: 55,
+		subtitles: [],
+		subtitleId: null,
+		audio: [],
+		audioId: null,
+		capabilities: {
+			pause: true,
+			seek: false,
+			volume: true,
+			subtitles: false,
+			audioTracks: false,
+			resumeAt: false,
+			externalSubtitles: false,
+			...capabilities,
+		},
+		error: null,
+		...patch,
+	});
+
 	/** A link to the Mac called `name`, playing `item`, a live channel unless
-	 *  given another. */
+	 *  given another. `patch` changes the state it reports. */
 	const linkTo = (
 		phase: LinkPhase = { phase: "connected" },
 		name = "Den Mac",
-		item: CatalogItem = { id: "live-7", name: "News", contentType: "live", group: "UK" }
+		item: CatalogItem = { id: "live-7", name: "News", contentType: "live", group: "UK" },
+		patch: SnapshotPatch = {}
 	) => {
 		const send = vi.fn<(command: RemoteCommand) => Promise<unknown>>(async () => undefined);
 		const destination = createCinetteDestination("dev1", name, send);
 		destination.setPhase(phase);
 		destination.receive(
-			{
-				epoch: "e1",
-				version: 1,
-				state: {
-					status: "playing",
-					item,
-					position: 30,
-					duration: 0,
-					volume: 55,
-					subtitles: [],
-					subtitleId: null,
-					audio: [],
-					audioId: null,
-					capabilities: {
-						pause: true,
-						seek: false,
-						volume: true,
-						subtitles: false,
-						audioTracks: false,
-						resumeAt: false,
-					},
-					error: null,
-				},
-			},
+			{ epoch: "e1", version: 1, state: snapshot(item, patch) },
 			performance.now()
 		);
 		const link: Link = {
 			id: 1,
 			deviceId: "dev1",
 			name,
+			deviceType: "mac",
 			phase,
 			code: null,
 			features: [],
+			away: false,
 			destination,
 		};
 		return { link, send };
@@ -5240,6 +7323,37 @@ describe("another Cinette device", () => {
 		expect(panel()).toHaveTextContent("Playing on Study Mac");
 	});
 
+	it("says when Cinette isn't open there in place of the controls, until it is again", async () => {
+		renderPlayer(null);
+		await flush();
+		const movie: CatalogItem = {
+			id: "m1",
+			name: "Dune: Part Two",
+			contentType: "movie",
+			group: "Films",
+		};
+		const { link } = linkTo(undefined, undefined, movie, { status: "paused" });
+		act(() => fakeRemote.set({ ...link, away: true }));
+		expect(panel()).toBeNull();
+		const heading = { name: "Someone left Cinette on the Mac" };
+		expect(screen.getByRole("heading", heading)).toBeInTheDocument();
+		act(() => fakeRemote.set(link));
+		expect(screen.queryByRole("heading", heading)).toBeNull();
+		expect(panel()).toHaveTextContent("Dune: Part Two");
+	});
+
+	it("disconnects from a device Cinette isn't open on, and says when that didn't work", async () => {
+		renderPlayer(null);
+		await flush();
+		const { link } = linkTo(undefined, undefined, undefined, { status: "paused" });
+		act(() => fakeRemote.set({ ...link, away: true }));
+		fakeRemote.leave.mockRejectedValueOnce("unavailable");
+		fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+		await flush();
+		expect(fakeRemote.leave).toHaveBeenCalledOnce();
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't end the session.");
+	});
+
 	it("stops what played here when it starts controlling another device", async () => {
 		await openItem(lanternKeeper());
 		await setMpv({ state: playing(MOVIE_URL, 900, 5400) });
@@ -5259,10 +7373,41 @@ describe("another Cinette device", () => {
 		renderPlayer(null);
 		await flush();
 		const { link, send } = linkTo();
-		send.mockRejectedValue("unreachable");
+		send.mockRejectedValue("link_not_connected");
 		act(() => fakeRemote.set(link));
 		await press(" ");
 		expect(screen.getByRole("alert").textContent).toBe("Couldn't reach Den Mac.");
+	});
+
+	it("says the other device refused a volume, not that it couldn't be reached", async () => {
+		renderPlayer(null);
+		await flush();
+		const { link, send } = linkTo();
+		send.mockRejectedValue("rate_limited");
+		act(() => fakeRemote.set(link));
+		const volume = within(panel()!).getByRole("slider", { name: "Volume" });
+		fireEvent.keyDown(volume, { key: "ArrowLeft" });
+		await flush();
+		expect(send.mock.calls).toStrictEqual([[{ action: "volume", value: 54 }]]);
+		// The device answered, so it was reached.
+		expect(screen.getByRole("alert").textContent).toBe(
+			"Too many commands went to Den Mac at once. Try again in a moment."
+		);
+	});
+
+	it("turns the other device's volume with the up and down keys", async () => {
+		renderPlayer(null);
+		await flush();
+		const up = linkTo();
+		act(() => fakeRemote.set(up.link));
+		await press("ArrowUp");
+		expect(up.send.mock.calls).toStrictEqual([[{ action: "volume", value: 60 }]]);
+		const down = linkTo();
+		act(() => fakeRemote.set(down.link));
+		await press("ArrowDown");
+		expect(down.send.mock.calls).toStrictEqual([[{ action: "volume", value: 50 }]]);
+		// Nothing changed here.
+		expect(fakeMpv.actions.setVolume).not.toHaveBeenCalled();
 	});
 
 	/** An episode of the series s9 on the other device. */
@@ -5274,6 +7419,7 @@ describe("another Cinette device", () => {
 		season: 1,
 		episode: n,
 		seriesId: "s9",
+		logo: `http://img.example.com/e${n}.jpg`,
 	});
 
 	/** The player, with the link to a device playing episode 2 of three. */
@@ -5297,20 +7443,119 @@ describe("another Cinette device", () => {
 			expect.objectContaining({ kind: "episodes", seriesId: "s9" })
 		);
 		fireEvent.click(within(panel()!).getByRole("button", { name: "Next episode" }));
-		expect(send).toHaveBeenLastCalledWith({ action: "load", itemId: "e3" });
 		await flush();
+		expect(send).toHaveBeenLastCalledWith({ action: "load", itemId: "e3" });
 		// It plays episode 3 there now, and the series is still known.
 		fireEvent.click(within(panel()!).getByRole("button", { name: "Previous episode" }));
-		expect(send).toHaveBeenLastCalledWith({ action: "load", itemId: "e2" });
 		await flush();
+		expect(send).toHaveBeenLastCalledWith({ action: "load", itemId: "e2" });
 		await press("p");
 		expect(send).toHaveBeenLastCalledWith({ action: "load", itemId: "e1" });
 		expect(tauri.remoteCatalog).toHaveBeenCalledTimes(1);
 	});
 
+	describe("an item it stopped partway through", () => {
+		/** Has the other device keep a place of `seconds` under `key`. */
+		const stoppedThere = (key: string, seconds: number) => {
+			const others = tauri.remoteLibrary.getMockImplementation()!;
+			tauri.remoteLibrary.mockImplementation(async (link, call) =>
+				call.name === "playbackPosition"
+					? ((call.key === key ? saved(key, seconds, 3600) : null) as never)
+					: others(link, call)
+			);
+		};
+
+		it("asks before the next episode, and resumes it there", async () => {
+			const { send } = await playingEpisodeTwo();
+			stoppedThere("series:episode 3:s1e3", 76);
+			// A place saved here says nothing about the other device.
+			remember(saved("series:episode 1:s1e1", 600, 3600));
+			await press("n");
+			expect(resumePrompt()).toHaveTextContent("Episode 3");
+			expect(resumePrompt()).toHaveTextContent("1:16");
+			expect(resumePrompt()!.querySelector("img")).toHaveAttribute(
+				"src",
+				"http://img.example.com/e3.jpg"
+			);
+			expect(send).not.toHaveBeenCalled();
+			fireEvent.click(screen.getByRole("button", { name: "Resume from 1:16" }));
+			await flush();
+			expect(send.mock.calls).toStrictEqual([
+				[{ action: "load", itemId: "e3", startAt: 76 }],
+			]);
+			expect(resumePrompt()).toBeNull();
+			await press("p");
+			expect(resumePrompt()).toBeNull();
+			expect(fakeMpv.actions.load).not.toHaveBeenCalled();
+		});
+
+		it("starts it there from the beginning, and forgets no place here", async () => {
+			const { send } = await playingEpisodeTwo();
+			stoppedThere("series:episode 3:s1e3", 76);
+			await press("n");
+			fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+			await flush();
+			expect(send.mock.calls).toStrictEqual([[{ action: "load", itemId: "e3" }]]);
+			expect(tauri.deletePlaybackPosition).not.toHaveBeenCalled();
+		});
+
+		it("plays nothing, here or there, when the question is closed", async () => {
+			const { send } = await playingEpisodeTwo();
+			stoppedThere("series:episode 3:s1e3", 76);
+			await press("n");
+			await press("Escape");
+			expect(resumePrompt()).toBeNull();
+			expect(panel()).not.toBeNull();
+			expect(send).not.toHaveBeenCalled();
+			expect(fakeMpv.actions.play).not.toHaveBeenCalled();
+		});
+
+		it("asks about another movie picked in the info", async () => {
+			const { send } = await controllingHeat();
+			stoppedThere("movie:harbor lights", 600);
+			await press("i");
+			fireEvent.click(screen.getByRole("button", { name: "Play another movie" }));
+			await flush();
+			fireEvent.click(screen.getByRole("button", { name: "Resume from 10:00" }));
+			await flush();
+			expect(send.mock.calls).toStrictEqual([
+				[{ action: "load", itemId: harborLights().id, startAt: 600 }],
+			]);
+		});
+
+		it("drops the question when the link ends", async () => {
+			const { send } = await playingEpisodeTwo();
+			stoppedThere("series:episode 3:s1e3", 76);
+			await press("n");
+			expect(resumePrompt()).not.toBeNull();
+			act(() => fakeRemote.set(null));
+			expect(resumePrompt()).toBeNull();
+			expect(send).not.toHaveBeenCalled();
+		});
+
+		it("plays what was picked last, and nothing once the page closed", async () => {
+			const { send } = await playingEpisodeTwo();
+			const slow = deferred<never>();
+			tauri.remoteLibrary.mockReturnValueOnce(slow.promise);
+			await press("n");
+			await press("p");
+			expect(send.mock.calls).toStrictEqual([[{ action: "load", itemId: "e1" }]]);
+			await act(async () => slow.resolve(null as never));
+			await flush();
+			expect(send).toHaveBeenCalledTimes(1);
+			const late = deferred<never>();
+			tauri.remoteLibrary.mockReturnValueOnce(late.promise);
+			await press("n");
+			await goToPage("/");
+			await act(async () => late.resolve(null as never));
+			await flush();
+			expect(send).toHaveBeenCalledTimes(1);
+		});
+	});
+
 	it("says when the episode couldn't go to the other device", async () => {
 		const { send } = await playingEpisodeTwo();
-		send.mockRejectedValueOnce("unreachable");
+		send.mockRejectedValueOnce("link_not_connected");
 		fireEvent.click(within(panel()!).getByRole("button", { name: "Next episode" }));
 		await flush();
 		expect(screen.getByRole("alert").textContent).toBe("Couldn't reach Den Mac.");
@@ -5344,7 +7589,7 @@ describe("another Cinette device", () => {
 		renderPlayer(null);
 		await flush();
 		const { link, send } = linkTo();
-		send.mockRejectedValue("unreachable");
+		send.mockRejectedValue("link_not_connected");
 		act(() => fakeRemote.set({ ...link, name: "Study Mac" }));
 		await press(" ");
 		expect(screen.getByRole("alert").textContent).toBe("Couldn't reach Study Mac.");
@@ -5353,7 +7598,7 @@ describe("another Cinette device", () => {
 	it("keeps its note when a cast starts later", async () => {
 		await openItem(lanternKeeper());
 		const { link, send } = linkTo();
-		send.mockRejectedValue("unreachable");
+		send.mockRejectedValue("link_not_connected");
 		act(() => fakeRemote.set(link));
 		await press(" ");
 		expect(screen.getByRole("alert").textContent).toBe("Couldn't reach Den Mac.");
@@ -5417,7 +7662,7 @@ describe("another Cinette device", () => {
 		renderPlayer(null);
 		await flush();
 		const { link, send } = linkTo();
-		send.mockRejectedValue("unreachable");
+		send.mockRejectedValue("link_not_connected");
 		act(() => fakeRemote.set(link));
 		fireEvent.click(within(panel()!).getByRole("button", { name: "Pause" }));
 		await flush();
@@ -5427,5 +7672,408 @@ describe("another Cinette device", () => {
 		await flush();
 		expect(screen.getByRole("alert").textContent).toBe("Couldn't reach Den Mac.");
 		expect(screen.queryByText("Channel list")).toBeNull();
+	});
+
+	/** The other device's library: `channels`, and `episodes` for any series. */
+	const libraryHas = (channels: Channel[], episodes: Channel[] = []) =>
+		vi
+			.mocked(tauri.remoteLibrary)
+			.mockImplementation(
+				async (_link, call) =>
+					(call.name === "seriesEpisodes" ? episodes : channels) as never
+			);
+
+	/** A movie of the other device's library, with a second source. */
+	const heat = makeMovie({
+		id: "m1",
+		name: "Heat",
+		url: "cinette-remote:m1",
+		sources: ["cinette-remote:m1#1"],
+	});
+
+	/** The player, controlling a device that has paused `heat` 10 minutes in. */
+	const controllingHeat = async () => {
+		libraryHas([heat]);
+		renderPlayer(null);
+		await flush();
+		const linked = linkTo(
+			undefined,
+			undefined,
+			{ id: "m1", name: "Heat", contentType: "movie", group: "Films" },
+			{
+				status: "paused",
+				position: 600,
+				duration: 5400,
+				capabilities: {
+					pause: true,
+					seek: true,
+					volume: true,
+					subtitles: false,
+					audioTracks: false,
+					resumeAt: true,
+				},
+			}
+		);
+		act(() => fakeRemote.set(linked.link));
+		await flush();
+		linked.send.mockClear();
+		return linked;
+	};
+
+	it("shows the info of the movie there, by key or button", async () => {
+		await controllingHeat();
+		await press("i");
+		expect(screen.getByRole("dialog", { name: "About Heat" })).toBeTruthy();
+		await press("i");
+		expect(screen.queryByRole("dialog", { name: "About Heat" })).toBeNull();
+		fireEvent.click(within(panel()!).getByRole("button", { name: "Channel info" }));
+		expect(screen.getByRole("dialog", { name: "About Heat" })).toBeTruthy();
+	});
+
+	it("plays another source of the movie there from where it is, from its info", async () => {
+		const { send } = await controllingHeat();
+		await press("i");
+		fireEvent.click(screen.getByRole("button", { name: "Play the second source" }));
+		await flush();
+		expect(send.mock.calls).toStrictEqual([
+			[{ action: "load", itemId: "m1", startAt: 600, source: 1 }],
+		]);
+		expect(screen.queryByRole("dialog", { name: "About Heat" })).toBeNull();
+	});
+
+	it("plays another movie there from the movie's info", async () => {
+		const { send } = await controllingHeat();
+		await press("i");
+		fireEvent.click(screen.getByRole("button", { name: "Play another movie" }));
+		await flush();
+		expect(send.mock.calls).toStrictEqual([[{ action: "load", itemId: harborLights().id }]]);
+	});
+
+	it("switches the source there from the controls, and not to the one that plays", async () => {
+		const { send } = await controllingHeat();
+		pickSource(1);
+		await flush();
+		expect(send).not.toHaveBeenCalled();
+		pickSource(2);
+		await flush();
+		expect(send.mock.calls).toStrictEqual([
+			[{ action: "load", itemId: "m1", startAt: 600, source: 1 }],
+		]);
+	});
+
+	it("shows the guide there for a live channel, and its other source from the start", async () => {
+		libraryHas([
+			makeChannel({
+				id: "live-7",
+				name: "News",
+				url: "cinette-remote:live-7",
+				sources: ["cinette-remote:live-7#1"],
+			}),
+		]);
+		renderPlayer(null);
+		await flush();
+		const { link, send } = linkTo();
+		act(() => fakeRemote.set(link));
+		await flush();
+		fireEvent.click(within(panel()!).getByRole("button", { name: "Channel info" }));
+		expect(screen.getByRole("dialog", { name: "About News" })).toHaveTextContent(
+			"Guide from remote:1"
+		);
+		pickSource(2);
+		await flush();
+		expect(send.mock.calls).toStrictEqual([[{ action: "load", itemId: "live-7", source: 1 }]]);
+	});
+
+	it("has no info or sources there until its library has what plays", async () => {
+		renderPlayer(null);
+		await flush();
+		act(() => fakeRemote.set(linkTo().link));
+		await flush();
+		await press("i");
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(within(panel()!).queryByRole("button", { name: "Channel info" })).toBeNull();
+		expect(within(panel()!).queryByRole("button", { name: "Source" })).toBeNull();
+	});
+
+	/** The player, controlling a device that plays episode 2 of a show
+	 *  whose list there has it twice, with the show's episodes open. */
+	const episodesOfEpisodeTwo = async () => {
+		/** Episode `n` of the show in the other device's library. */
+		const libraryEpisode = (n: number, id = `e${n}`) =>
+			makeEpisode(1, n, `Part ${n}`, { id, url: `cinette-remote:${id}` });
+		libraryHas(
+			[],
+			[libraryEpisode(3), libraryEpisode(1), libraryEpisode(2), libraryEpisode(2, "e2b")]
+		);
+		const linked = await playingEpisodeTwo();
+		linked.send.mockClear();
+		fireEvent.click(within(panel()!).getByRole("button", { name: "Channel info" }));
+		return linked;
+	};
+
+	it("lists the show's episodes there, and plays another copy of this one", async () => {
+		const { send } = await episodesOfEpisodeTwo();
+		const episodes = screen.getByRole("dialog", { name: "Episodes of Show" });
+		expect(
+			within(episodes)
+				.getAllByRole("button", { name: /^Play / })
+				.map((button) => button.textContent)
+		).toStrictEqual(["Play e1", "Play e2", "Play e2b", "Play e3"]);
+		// The one that plays keeps playing.
+		fireEvent.click(screen.getByRole("button", { name: "Play e2" }));
+		await flush();
+		expect(send).not.toHaveBeenCalled();
+		await press("i");
+		fireEvent.click(screen.getByRole("button", { name: "Play e2b" }));
+		await flush();
+		// As a source of the one that plays, where the other device lists it.
+		expect(send.mock.calls).toStrictEqual([[{ action: "load", itemId: "e2", source: 1 }]]);
+	});
+
+	it("plays another episode there from the show's episodes", async () => {
+		const { send } = await episodesOfEpisodeTwo();
+		fireEvent.click(screen.getByRole("button", { name: "Play e3" }));
+		await flush();
+		expect(send.mock.calls).toStrictEqual([[{ action: "load", itemId: "e3" }]]);
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("says when what was picked in the info couldn't go to the other device", async () => {
+		const { send } = await controllingHeat();
+		send.mockRejectedValue("link_not_connected");
+		await press("i");
+		fireEvent.click(screen.getByRole("button", { name: "Play another movie" }));
+		await flush();
+		expect(screen.getByRole("alert").textContent).toBe("Couldn't reach Den Mac.");
+	});
+
+	describe("its subtitles", () => {
+		/** A movie the other device plays, from its library. */
+		const movie = (id: string, name: string): CatalogItem => ({
+			id,
+			name,
+			contentType: "movie",
+			group: "Films",
+		});
+
+		/** The other device's library, which has both movies. */
+		const library = () =>
+			tauri.remoteLibrary.mockImplementation(
+				async (_link, call) =>
+					(call.name === "channels"
+						? [
+								makeMovie({ id: "m1", name: "Heat" }),
+								makeMovie({ id: "m2", name: "Ronin" }),
+							]
+						: []) as never
+			);
+
+		/** Searches subtitles by these details, as for Heat. */
+		const heatDetails = () => tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
+
+		/** The player, controlling a device that plays Heat and reports `patch`. */
+		const playingHeat = async (patch: SnapshotPatch = {}) => {
+			library();
+			heatDetails();
+			renderPlayer(null);
+			await flush();
+			const linked = linkTo(undefined, undefined, movie("m1", "Heat"), patch);
+			act(() => fakeRemote.set(linked.link));
+			await flush();
+			return linked;
+		};
+
+		/** What sends `cues` with `delay` for Heat to show there. */
+		const shown = (cues: { start: number; end: number; text: string }[], delay = 0) => ({
+			action: "externalSubtitle",
+			itemId: "m1",
+			part: 0,
+			last: true,
+			cues,
+			delay,
+		});
+
+		const lantern = [{ start: 1, end: 4, text: "Mind the lantern" }];
+
+		const subtitlesButton = () => within(panel()!).getByRole("button", { name: "Subtitles" });
+
+		it("searches for what plays there and sends the pick there to show", async () => {
+			const { send } = await playingHeat({ capabilities: { externalSubtitles: true } });
+			// Where the overlay here would show the pick, if it did.
+			await setMpv({ state: paused(MOVIE_URL, 2, 3600) });
+			expect(subtitlesButton()).not.toHaveClass("text-blue-400");
+			fireEvent.click(subtitlesButton());
+			const picker = screen.getByRole("dialog", { name: "Subtitle picker" });
+			expect(picker).toHaveTextContent("Looking up tt9000001");
+			expect(picker).toHaveTextContent("Shown elsewhere");
+
+			fireEvent.click(within(picker).getByRole("button", { name: "Pick English" }));
+			await flush();
+			expect(send).toHaveBeenLastCalledWith(shown(lantern));
+			expect(screen.queryByText("Mind the lantern")).toBeNull();
+			expect(subtitlesButton()).toHaveClass("text-blue-400");
+			// Each change to the delay goes there too, once the last set is in.
+			fireEvent.click(within(picker).getByRole("button", { name: "Delay subtitles" }));
+			await waitFor(() => expect(send).toHaveBeenLastCalledWith(shown(lantern, 1.5)));
+			fireEvent.click(within(picker).getByRole("button", { name: "Pick none" }));
+			await waitFor(() => expect(send).toHaveBeenLastCalledWith(shown([])));
+			expect(subtitlesButton()).not.toHaveClass("text-blue-400");
+		});
+
+		it("leaves what shows there alone as it starts controlling, and keeps no pick here", async () => {
+			heatDetails();
+			await openItem(lanternKeeper());
+			pickEnglishSubtitles();
+			fireEvent.click(screen.getByRole("button", { name: "Close subtitles" }));
+			library();
+			const { link, send } = linkTo(undefined, undefined, movie("m1", "Heat"), {
+				capabilities: { externalSubtitles: true },
+			});
+			act(() => fakeRemote.set(link));
+			await flush();
+			expect(send).not.toHaveBeenCalled();
+			expect(subtitlesButton()).not.toHaveClass("text-blue-400");
+			// A pick for Heat isn't one for the movie that played here.
+			pickEnglishSubtitles();
+			await flush();
+			expect(send).toHaveBeenCalledWith(shown(lantern));
+			await goToPage("/");
+			expect(readSubtitleSession()).toBeNull();
+		});
+
+		it("drops a pick still loading for what played here as it starts controlling", async () => {
+			heatDetails();
+			await openItem(lanternKeeper());
+			fireEvent.click(screen.getByRole("button", { name: "Subtitles" }));
+			fireEvent.click(screen.getByRole("button", { name: "Start a download" }));
+			expect(picker.pick!.latest()).toBe(true);
+			// Before the library there says what plays.
+			act(() => fakeRemote.set(linkTo(undefined, undefined, movie("m1", "Heat")).link));
+			await flush();
+			expect(picker.pick!.latest()).toBe(false);
+		});
+
+		it("doesn't bring back subtitles kept here for what plays there", async () => {
+			heatDetails();
+			await openItem(lanternKeeper());
+			pickEnglishSubtitles();
+			await goToPage("/");
+			expect(readSubtitleSession()).toMatchObject({ fileId: 101 });
+			library();
+			const { link, send } = linkTo(undefined, undefined, movie("m1", "Heat"), {
+				capabilities: { externalSubtitles: true },
+			});
+			act(() => fakeRemote.set(link));
+			await goToPage("/player");
+			expect(subtitlesButton()).not.toHaveClass("text-blue-400");
+			fireEvent.click(subtitlesButton());
+			expect(screen.getByText("Current subtitle none")).toBeInTheDocument();
+			expect(send).not.toHaveBeenCalled();
+		});
+
+		it("drops them, and a pick still loading, when something else plays there", async () => {
+			const { link } = await playingHeat({ capabilities: { externalSubtitles: true } });
+			pickEnglishSubtitles();
+			fireEvent.click(screen.getByRole("button", { name: "Start a download" }));
+			const forHeat = picker.pick!;
+			expect(subtitlesButton()).toHaveClass("text-blue-400");
+			act(() =>
+				link.destination.receive(
+					{
+						epoch: "e1",
+						version: 2,
+						state: snapshot(movie("m2", "Ronin"), {
+							capabilities: { externalSubtitles: true },
+						}),
+					},
+					performance.now()
+				)
+			);
+			await flush();
+			expect(subtitlesButton()).not.toHaveClass("text-blue-400");
+			expect(forHeat.latest()).toBe(false);
+			// A pick for Ronin gives way once the link ends.
+			fireEvent.click(subtitlesButton());
+			fireEvent.click(screen.getByRole("button", { name: "Start a download" }));
+			const forRonin = picker.pick!;
+			expect(forRonin.latest()).toBe(true);
+			act(() => fakeRemote.set(null));
+			await flush();
+			expect(forRonin.latest()).toBe(false);
+		});
+
+		it("lists the tracks there, with the one in use, and picks one there", async () => {
+			const { send } = await playingHeat({
+				capabilities: { subtitles: true },
+				subtitles: [
+					{ id: "0", label: "English" },
+					{ id: "1", label: "Commentary" },
+				],
+				subtitleId: "1",
+			});
+			expect(subtitlesButton()).toHaveClass("text-blue-400");
+			await press("s");
+			const picker = screen.getByRole("dialog", { name: "Subtitle picker" });
+			// It found details, but the device can't show a downloaded file.
+			expect(picker).toHaveTextContent("Looking up nothing");
+			expect(
+				within(picker).getByRole("button", { name: "Track Commentary" })
+			).toHaveAttribute("aria-pressed", "true");
+			fireEvent.click(within(picker).getByRole("button", { name: "Track English" }));
+			expect(send).toHaveBeenLastCalledWith({
+				action: "subtitle",
+				itemId: "m1",
+				trackId: "0",
+			});
+			send.mockRejectedValueOnce("link_not_connected");
+			fireEvent.click(within(picker).getByRole("button", { name: "No track" }));
+			await flush();
+			expect(screen.getByRole("alert").textContent).toBe("Couldn't reach Den Mac.");
+		});
+
+		it.each<[string, SnapshotPatch]>([
+			[
+				"tracks it can't pick",
+				{ capabilities: { subtitles: false }, subtitles: [{ id: "0", label: "English" }] },
+			],
+			["no tracks", { capabilities: { subtitles: true } }],
+		])(
+			"has no subtitles button for a device with %s and no downloads to show",
+			async (_, patch) => {
+				await playingHeat(patch);
+				expect(within(panel()!).queryByRole("button", { name: "Subtitles" })).toBeNull();
+				await press("s");
+				expect(screen.queryByRole("dialog", { name: "Subtitle picker" })).toBeNull();
+			}
+		);
+
+		it("loads no subtitles for the next episode for what plays there", async () => {
+			tauri.fetchOmdbData.mockImplementation(async (_id, title) =>
+				title === "Heat" ? lanternOmdb() : showOmdb()
+			);
+			tauri.searchSubtitles.mockResolvedValue({
+				languages: ["en"],
+				entries: [{ fileId: 101, languageCode: "en", format: "srt" }],
+			});
+			await openItem(ep1, { episodes: [ep1, ep2] });
+			pickEnglishSubtitles();
+			fireEvent.click(screen.getByRole("button", { name: "Close subtitles" }));
+			await press("n");
+			expect(tauri.searchSubtitles).toHaveBeenLastCalledWith("tt9000002", 1, 2);
+			library();
+			act(() =>
+				fakeRemote.set(
+					linkTo(undefined, undefined, movie("m1", "Heat"), {
+						capabilities: { externalSubtitles: true },
+					}).link
+				)
+			);
+			await flush();
+			// It has Heat's details, and searches nothing with them.
+			expect(tauri.fetchOmdbData).toHaveBeenLastCalledWith("m1", "Heat", "movie");
+			expect(tauri.searchSubtitles.mock.calls.map(([imdbId]) => imdbId)).toEqual([
+				"tt9000002",
+			]);
+		});
 	});
 });

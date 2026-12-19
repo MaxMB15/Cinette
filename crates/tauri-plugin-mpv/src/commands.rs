@@ -13,17 +13,19 @@ pub async fn mpv_load<R: Runtime>(
     start_pos: Option<f64>,
     hwdec: Option<bool>,
     keep_subtitles: Option<bool>,
+    back_buffer_mib: Option<u32>,
 ) -> Result<(), String> {
     let hwdec = hwdec.unwrap_or(true);
     let keep_subtitles = keep_subtitles.unwrap_or(false);
     tracing::info!(
-        "[MPV cmd] load origin={} start_pos={:?} hwdec={} keep_subtitles={}",
+        "[MPV cmd] load origin={} start_pos={:?} hwdec={} keep_subtitles={} back_buffer_mib={:?}",
         origin_for_log(&url),
         start_pos,
         hwdec,
-        keep_subtitles
+        keep_subtitles,
+        back_buffer_mib
     );
-    state.load(&url, start_pos, hwdec, keep_subtitles, &app)?;
+    state.load(&url, start_pos, hwdec, keep_subtitles, back_buffer_mib, &app)?;
     tracing::debug!("[MPV cmd] load complete, state={:?}", state.get_state());
     Ok(())
 }
@@ -157,6 +159,32 @@ pub async fn mpv_sub_remove<R: Runtime>(
     Ok(())
 }
 
+/// Shows subtitle track `id` of the stream `url`, or none, in place of the
+/// subtitle file the frontend added. It fails once another stream plays.
+#[command]
+pub async fn mpv_select_subtitle<R: Runtime>(
+    _app: AppHandle<R>,
+    state: State<'_, MpvState>,
+    id: Option<i64>,
+    url: String,
+) -> Result<(), String> {
+    tracing::info!("[MPV cmd] select_subtitle id={:?}", id);
+    state.select_subtitle(id, &url)
+}
+
+/// Plays audio track `id` of the stream `url`. It fails once another
+/// stream plays.
+#[command]
+pub async fn mpv_select_audio<R: Runtime>(
+    _app: AppHandle<R>,
+    state: State<'_, MpvState>,
+    id: i64,
+    url: String,
+) -> Result<(), String> {
+    tracing::info!("[MPV cmd] select_audio id={}", id);
+    state.select_audio(id, &url)
+}
+
 #[command]
 pub async fn mpv_set_sub_delay(
     delay: f64,
@@ -184,6 +212,13 @@ pub async fn mpv_get_media_info<R: Runtime>(
     state: State<'_, MpvState>,
 ) -> Result<MediaInfo, String> {
     Ok(state.media_info())
+}
+
+/// Plays `speed` times as fast, until the next load.
+#[command]
+pub async fn mpv_set_speed(state: State<'_, MpvState>, speed: f64) -> Result<(), String> {
+    tracing::info!("[MPV cmd] set_speed speed={}", speed);
+    state.set_speed(speed)
 }
 
 #[cfg(test)]

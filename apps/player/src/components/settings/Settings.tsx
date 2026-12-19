@@ -25,22 +25,21 @@ import {
 	getOmdbApiKey,
 	setOmdbApiKey,
 	testOmdbApiKey,
-	clearWatchHistory,
 	getOpenSubtitlesApiKey,
 	setOpenSubtitlesApiKey,
 	testOpenSubtitlesApiKey,
 	getGeminiApiKey,
 	setGeminiApiKey,
 	testGeminiApiKey,
-	clearAllCaches,
 	getDownloadFolder,
 	setDownloadFolder,
 	getDownloadConcurrency,
 	setDownloadConcurrency,
 	countDownloadsDue,
 } from "@/lib/tauri";
-import { historyKey, reloadClearedCaches } from "@/lib/queries";
+import { clearCacheData, clearHistoryData } from "@/lib/queries";
 import { ConfirmDialog } from "@/components/downloads/ConfirmDialog";
+import { OnOffRow } from "@/components/settings/OnOffRow";
 import { RemoteControlSettings } from "@/components/settings/RemoteControlSettings";
 import { useDownloads } from "@/hooks/useDownloads";
 import { RETENTION_OPTIONS } from "@/lib/retention";
@@ -76,9 +75,9 @@ import { DownloadHistoryDialog } from "./DownloadHistory";
 type SaveStatus = "idle" | "saved" | "error";
 type HistoryStatus = "idle" | "cleared";
 
-const SKIP_CHOICES = SKIP_OPTIONS.map((n) => ({ value: n, label: `${n} seconds` }));
+export const SKIP_CHOICES = SKIP_OPTIONS.map((n) => ({ value: n, label: `${n} seconds` }));
 
-const SKIP_SEGMENT_CHOICES: { value: SkipSegmentMode; label: string }[] = [
+export const SKIP_SEGMENT_CHOICES: { value: SkipSegmentMode; label: string }[] = [
 	{ value: "button", label: "Skip button" },
 	{ value: "auto", label: "Automatic" },
 	{ value: "off", label: "Off" },
@@ -88,12 +87,14 @@ const SKIPDB_URL = "https://skipdb.tv";
 const INTRODB_URL = "https://introdb.app";
 
 const GEMINI_KEY: ApiKeyService = {
+	id: "gemini",
 	load: getGeminiApiKey,
 	save: setGeminiApiKey,
 	test: testGeminiApiKey,
 };
 
-const OMDB_KEY: ApiKeyService = {
+export const OMDB_KEY: ApiKeyService = {
+	id: "omdb",
 	load: getOmdbApiKey,
 	save: setOmdbApiKey,
 	test: testOmdbApiKey,
@@ -101,7 +102,8 @@ const OMDB_KEY: ApiKeyService = {
 	onSaved: (key) => rememberHasOmdbKey(Boolean(key)),
 };
 
-const OPENSUBTITLES_KEY: ApiKeyService = {
+export const OPENSUBTITLES_KEY: ApiKeyService = {
+	id: "openSubtitles",
 	load: getOpenSubtitlesApiKey,
 	save: setOpenSubtitlesApiKey,
 	test: testOpenSubtitlesApiKey,
@@ -156,8 +158,7 @@ export const Settings = ({ updateState }: SettingsProps) => {
 	const [hwAccel, setHwAccel] = useState(readHwdecEnabled);
 	const [defaultVolume, setDefaultVolume] = useState(readDefaultVolume);
 
-	const handleHwAccelToggle = () => {
-		const next = !hwAccel;
+	const handleHwAccelToggle = (next: boolean) => {
 		setHwAccel(next);
 		writeHwdecEnabled(next);
 	};
@@ -257,10 +258,7 @@ export const Settings = ({ updateState }: SettingsProps) => {
 		);
 		if (!confirmed) return;
 		try {
-			await clearWatchHistory();
-			// The history lists start over, rather than show the cleared
-			// entries until they load again.
-			queryClient.removeQueries({ queryKey: historyKey() });
+			await clearHistoryData(queryClient);
 			setHistoryStatus("cleared");
 			setHistoryError(null);
 			if (historyTimerRef.current) clearTimeout(historyTimerRef.current);
@@ -277,8 +275,7 @@ export const Settings = ({ updateState }: SettingsProps) => {
 		);
 		if (!confirmed) return;
 		try {
-			await clearAllCaches();
-			reloadClearedCaches(queryClient).catch(() => {});
+			await clearCacheData(queryClient);
 			setCacheStatus("cleared");
 			setCacheError(null);
 			if (cacheTimerRef.current) clearTimeout(cacheTimerRef.current);
@@ -374,24 +371,16 @@ export const Settings = ({ updateState }: SettingsProps) => {
 						<CardTitle className="text-base">Playback</CardTitle>
 					</CardHeader>
 					<CardContent className="space-y-4">
-						<div className="flex items-center justify-between">
-							<div>
-								<p className="text-sm font-medium">Hardware decoding</p>
-								<p className="text-xs text-muted-foreground">
-									Decode video on the GPU when possible. Turn off if video shows
-									artifacts or green frames. Applies to the next video you play.
-								</p>
-							</div>
-							<Button
-								variant={hwAccel ? "default" : "secondary"}
-								size="sm"
-								aria-label="Hardware decoding"
-								aria-pressed={hwAccel}
-								onClick={handleHwAccelToggle}
-							>
-								{hwAccel ? "On" : "Off"}
-							</Button>
-						</div>
+						<OnOffRow
+							title="Hardware decoding"
+							on={hwAccel}
+							onChange={handleHwAccelToggle}
+						>
+							<p className="text-xs text-muted-foreground">
+								Decode video on the GPU when possible. Turn off if video shows
+								artifacts or green frames. Applies to the next video you play.
+							</p>
+						</OnOffRow>
 
 						<div>
 							<div className="flex items-center justify-between mb-2">
@@ -513,31 +502,19 @@ export const Settings = ({ updateState }: SettingsProps) => {
 							<CardTitle className="text-base">Google Cast</CardTitle>
 						</CardHeader>
 						<CardContent>
-							<div className="flex items-center justify-between gap-4">
-								<div>
-									<p className="text-sm font-medium">
-										Stream through this computer
-									</p>
-									<p className="text-xs text-muted-foreground">
-										Send what you cast through this computer, even when the TV
-										could fetch it itself. The stream then uses this computer's
-										connection and its VPN, and your provider sees this
-										computer, not the TV. This computer has to stay on while you
-										cast, and uses a little more power and network.
-									</p>
-								</div>
-								<Button
-									// Stryker disable next-line StringLiteral: The button gives an empty variant its default one, which "default" names.
-									variant={streamThrough ? "default" : "secondary"}
-									size="sm"
-									className="shrink-0"
-									aria-label="Stream through this computer"
-									aria-pressed={streamThrough}
-									onClick={() => writeStreamThrough(!streamThrough)}
-								>
-									{streamThrough ? "On" : "Off"}
-								</Button>
-							</div>
+							<OnOffRow
+								title="Stream through this computer"
+								on={streamThrough}
+								onChange={writeStreamThrough}
+							>
+								<p className="text-xs text-muted-foreground">
+									Send what you cast through this computer, even when the TV could
+									fetch it itself. The stream then uses this computer's connection
+									and its VPN, and your provider sees this computer, not the TV.
+									This computer has to stay on while you cast, and uses a little
+									more power and network.
+								</p>
+							</OnOffRow>
 						</CardContent>
 					</Card>
 				)}

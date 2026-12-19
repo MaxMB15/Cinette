@@ -26,6 +26,7 @@ fn messages_read_back() {
             what: None,
             counts: None,
             providers: None,
+            keys: None,
         },
         Message::Pending { expires_in: 30, re: None },
         Message::Closed {
@@ -85,6 +86,7 @@ fn the_wire_format_is_camel_case_with_snake_case_reasons() {
         command: Command::Load {
             item_id: "live-1".into(),
             start_at: Some(5.0),
+            source: None,
         },
     }))
     .unwrap();
@@ -97,6 +99,55 @@ fn the_wire_format_is_camel_case_with_snake_case_reasons() {
     }))
     .unwrap();
     assert_eq!(value["reason"], "identity_mismatch");
+}
+
+#[test]
+fn a_load_names_a_source_only_where_one_was_picked() {
+    let load = |source| Command::Load {
+        item_id: "movie-1".into(),
+        start_at: None,
+        source,
+    };
+    assert_eq!(
+        serde_json::to_value(load(Some(2))).unwrap(),
+        json!({"action": "load", "itemId": "movie-1", "source": 2})
+    );
+    let older = json!({"action": "load", "itemId": "movie-1"});
+    assert_eq!(serde_json::to_value(load(None)).unwrap(), older);
+    assert_eq!(serde_json::from_value::<Command>(older).unwrap(), load(None));
+}
+
+#[test]
+fn subtitles_from_a_controller_on_the_wire() {
+    let command = Command::ExternalSubtitle {
+        item_id: "m".into(),
+        part: 1,
+        last: false,
+        cues: vec![Cue {
+            start: 1.5,
+            end: 3.0,
+            text: "Hi".into(),
+        }],
+        delay: -0.5,
+    };
+    let value = serde_json::to_value(&command).unwrap();
+    assert_eq!(
+        value,
+        json!({"action": "externalSubtitle", "itemId": "m", "part": 1, "last": false,
+            "cues": [{"start": 1.5, "end": 3.0, "text": "Hi"}], "delay": -0.5})
+    );
+    assert_eq!(serde_json::from_value::<Command>(value).unwrap(), command);
+    // An older target says nothing about them, so it can't show them.
+    let older: Capabilities = serde_json::from_value(json!({"pause": true})).unwrap();
+    assert!(!older.external_subtitles);
+    let newer = Capabilities {
+        external_subtitles: true,
+        ..Capabilities::default()
+    };
+    assert_eq!(
+        serde_json::to_value(newer).unwrap()["externalSubtitles"],
+        true
+    );
 }
 
 #[test]
@@ -161,6 +212,7 @@ fn known_types_match_the_message_enum() {
             what: None,
             counts: None,
             providers: None,
+            keys: None,
         },
         Message::Pending { expires_in: 0, re: None },
         Message::Cancel,
@@ -197,6 +249,18 @@ fn known_types_match_the_message_enum() {
             items: vec![],
             next: None,
         },
+        Message::Library {
+            id: 0,
+            call: crate::remote::library::LibraryCall::Channels,
+        },
+        Message::LibraryData {
+            re: 0,
+            seq: 0,
+            last: true,
+            size: Some(1),
+            data: String::new(),
+        },
+        Message::LibraryAck { re: 0, seq: 0 },
         Message::Ok { re: 0, version: 0 },
         Message::Error {
             re: None,
@@ -245,13 +309,19 @@ fn known_types_match_the_message_enum() {
             part: 0,
             last: true,
             providers: vec![],
+            keys: vec![],
         },
         Message::ProvidersAdded {
             grant: String::new(),
             results: vec![],
+            keys: vec![],
         },
         Message::Renamed {
             name: String::new(),
+        },
+        Message::AppOpen { open: true },
+        Message::LibraryChanged {
+            change: crate::remote::library::LibraryChange::History,
         },
     ];
     let types: Vec<String> = samples
@@ -361,4 +431,154 @@ fn a_rename_and_its_feature_on_the_wire() {
         serde_json::from_value::<Feature>(json!("rename")).unwrap(),
         Feature::Rename
     );
+}
+
+#[test]
+fn whether_the_app_is_open_and_its_feature_on_the_wire() {
+    assert_eq!(
+        decode(&bytes(json!({"v": 1, "type": "appOpen", "open": false}))),
+        Ok(Message::AppOpen { open: false })
+    );
+    assert_eq!(serde_json::to_value(Feature::AppOpen).unwrap(), "appOpen");
+    assert_eq!(
+        serde_json::from_value::<Feature>(json!("appOpen")).unwrap(),
+        Feature::AppOpen
+    );
+}
+
+#[test]
+fn only_iphones_and_ipads_play_in_the_background() {
+    let plays: Vec<DeviceType> = DeviceType::ALL
+        .into_iter()
+        .filter(|t| t.plays_in_background())
+        .collect();
+    assert_eq!(plays, [DeviceType::Iphone, DeviceType::Ipad]);
+}
+
+#[test]
+fn a_commands_name_is_its_action_on_the_wire() {
+    let item_id = || "m".to_owned();
+    for command in [
+        Command::Load {
+            item_id: item_id(),
+            start_at: None,
+            source: None,
+        },
+        Command::Play { item_id: item_id() },
+        Command::Pause { item_id: item_id() },
+        Command::Seek {
+            item_id: item_id(),
+            to: Some(1.0),
+            by: None,
+        },
+        Command::Volume { value: 1 },
+        Command::Subtitle {
+            item_id: item_id(),
+            track_id: None,
+        },
+        Command::Audio {
+            item_id: item_id(),
+            track_id: "1".into(),
+        },
+        Command::ExternalSubtitle {
+            item_id: item_id(),
+            part: 0,
+            last: true,
+            cues: Vec::new(),
+            delay: 0.0,
+        },
+        Command::Stop,
+    ] {
+        let json = serde_json::to_value(&command).unwrap();
+        assert_eq!(json["action"], command.name());
+    }
+}
+
+#[test]
+fn messages_without_keys_read_as_before_keys() {
+    let request = json!({"v": 1, "type": "request", "kind": "providers", "id": 1,
+        "providers": [{"name": "Home", "kind": "m3u"}]});
+    assert!(matches!(
+        decode(&bytes(request)),
+        Ok(Message::Request { keys: None, .. })
+    ));
+    let send = json!({"v": 1, "type": "providersSend", "grant": "g", "part": 0, "providers": []});
+    assert_eq!(
+        decode(&bytes(send.clone())),
+        Ok(Message::ProvidersSend {
+            grant: "g".into(),
+            part: 0,
+            last: false,
+            providers: vec![],
+            keys: vec![],
+        })
+    );
+    let added = json!({"v": 1, "type": "providersAdded", "grant": "g", "results": []});
+    let read = decode(&bytes(added)).unwrap();
+    assert_eq!(
+        read,
+        Message::ProvidersAdded {
+            grant: "g".into(),
+            results: vec![],
+            keys: vec![],
+        }
+    );
+    // And an older Cinette never sees the field without any.
+    assert!(serde_json::to_value(&read).unwrap().get("keys").is_none());
+    let sent = serde_json::to_value(decode(&bytes(send)).unwrap()).unwrap();
+    assert!(sent.get("keys").is_none());
+}
+
+#[test]
+fn a_service_only_a_newer_version_knows_doesnt_break_a_message() {
+    use crate::remote::transfer::flow::{KeyOutcome, KeyResult, KeyService, ServiceKey};
+    let request = json!({"v": 1, "type": "request", "kind": "providers", "id": 1,
+        "keys": ["omdb", "openSubtitles", "gemini", "tmdb"]});
+    let Ok(Message::Request {
+        keys: Some(keys), ..
+    }) = decode(&bytes(request))
+    else {
+        panic!("the request reads");
+    };
+    assert_eq!(
+        keys,
+        [
+            KeyService::Omdb,
+            KeyService::OpenSubtitles,
+            KeyService::Gemini,
+            KeyService::Unknown,
+        ]
+    );
+    let send = json!({"v": 1, "type": "providersSend", "grant": "g", "part": 0, "providers": [],
+        "keys": [{"service": "tmdb", "key": "made-up"}]});
+    let Ok(Message::ProvidersSend { keys, .. }) = decode(&bytes(send)) else {
+        panic!("the keys read");
+    };
+    let unknown = ServiceKey {
+        service: KeyService::Unknown,
+        key: "made-up".into(),
+    };
+    assert_eq!(keys, [unknown]);
+    let added = json!({"v": 1, "type": "providersAdded", "grant": "g", "results": [],
+        "keys": [{"service": "tmdb", "outcome": "paused"}]});
+    let Ok(Message::ProvidersAdded { keys, .. }) = decode(&bytes(added)) else {
+        panic!("the results read");
+    };
+    assert_eq!(
+        keys,
+        [KeyResult {
+            service: KeyService::Unknown,
+            outcome: KeyOutcome::Unknown,
+        }]
+    );
+    assert_eq!(serde_json::to_value(Feature::ApiKeys).unwrap(), "apiKeys");
+}
+
+#[test]
+fn a_bad_message_doesnt_say_the_key_in_it() {
+    let bad = json!({"v": 1, "type": "providersSend", "grant": "g", "part": "first",
+        "providers": [], "keys": [{"service": "omdb", "key": "made-up-key"}]});
+    let error = decode(&bytes(bad)).unwrap_err();
+    assert_eq!(error, DecodeError::Invalid { id: None });
+    assert!(!format!("{error} {error:?}").contains("made-up"));
 }
