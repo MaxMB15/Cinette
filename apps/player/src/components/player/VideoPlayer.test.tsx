@@ -5061,6 +5061,12 @@ describe("the TV player", () => {
 				fireEvent.click(tvTile("Volume leveling"));
 				await flush();
 				expect(dialog("Volume leveling")).toBeInTheDocument();
+				expect(
+					screen.getByRole("heading", { name: "Volume leveling" })
+				).toBeInTheDocument();
+				expect(
+					screen.getByRole("listbox", { name: "Volume leveling" })
+				).toBeInTheDocument();
 				expect(cursor()).toHaveTextContent("Off");
 				await press("ArrowDown");
 				await press("Enter");

@@ -596,6 +596,14 @@ describe("Controls volume leveling", () => {
 		expect(screen.getByRole("menuitemradio", { name: /^Same volume/ })).toBeChecked();
 	});
 
+	it("closes with the controls, and stays closed when they come back", () => {
+		const view = renderControls({ onSelectLeveling: noop });
+		fireEvent.click(screen.getByRole("button", { name: "Volume leveling" }));
+		view.rerender({ visible: false });
+		view.rerender({ visible: true });
+		expect(screen.queryByRole("menu")).toBeNull();
+	});
+
 	it("is in the More menu on an upright phone, with the mode in use", () => {
 		setWidth(UPRIGHT);
 		renderControls({ touchLayout: true, leveling: "speech", onSelectLeveling: noop });
