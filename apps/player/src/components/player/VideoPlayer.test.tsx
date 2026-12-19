@@ -2982,6 +2982,11 @@ describe("subtitles", () => {
 		expect(tauri.mpvSetSubDelay).toHaveBeenCalledWith(1.5);
 	});
 
+	it("leaves the subtitles mpv draws at mpv's own place off a TV", async () => {
+		await openItem(lanternKeeper());
+		expect(tauri.mpvSetSubPos).not.toHaveBeenCalled();
+	});
+
 	it("starts a cue on time between the positions mpv reports", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
 		tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
