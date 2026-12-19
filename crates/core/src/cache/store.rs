@@ -985,7 +985,11 @@ impl CacheStore {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
         )?;
 
-        for ch in channels {
+        // `get_all_channels` sorts by name at each start. Rows that are saved
+        // in that order take no time to sort, which saves a TV stick a second.
+        let mut by_name: Vec<&Channel> = channels.iter().collect();
+        by_name.sort_by(|a, b| a.name.cmp(&b.name));
+        for ch in by_name {
             let sources_json = serde_json::to_string(&ch.sources)
                 .unwrap_or_else(|_| "[]".to_string());
             // Restore is_favorite for channels that were favorited before the refresh.
@@ -2498,6 +2502,24 @@ mod tests {
 
         let all = store.get_all_channels().unwrap();
         assert_eq!(all.len(), 3);
+    }
+
+    #[test]
+    fn channels_are_saved_in_the_order_they_are_read() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "P")).unwrap();
+        // Two share a name, and keep the playlist's order.
+        let channels = [("ch1", "C"), ("ch2", "A"), ("ch4", "B"), ("ch3", "B")]
+            .map(|(id, name)| make_channel(id, name, "G"));
+        store.save_channels("p1", &channels).unwrap();
+
+        let mut stmt = store.conn.prepare("SELECT id FROM channels ORDER BY rowid").unwrap();
+        let saved: Vec<String> =
+            stmt.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
+        let read: Vec<String> =
+            store.get_all_channels().unwrap().into_iter().map(|c| c.id).collect();
+        assert_eq!(saved, ["ch2", "ch4", "ch3", "ch1"]);
+        assert_eq!(read, saved);
     }
 
     #[test]
