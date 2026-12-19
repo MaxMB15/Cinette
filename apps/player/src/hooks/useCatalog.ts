@@ -2,7 +2,13 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useCallback, useMemo } from "react";
-import { dedupeByTitle, isXtreamSeries, seriesTitleOf, titleKey } from "@/lib/channels";
+import {
+	dedupeByTitle,
+	groupChannels,
+	isXtreamSeries,
+	seriesTitleOf,
+	titleKey,
+} from "@/lib/channels";
 import { findEpisode } from "@/lib/episodes";
 import { libraryOf } from "@/lib/library";
 import { useLibrarySource } from "@/hooks/useLibrary";
@@ -44,16 +50,10 @@ export const useCatalog = (channels: Channel[]) => {
 
 	/** The entries of each show, whose spellings and, on Xtream, whose copies
 	 *  in other categories, languages and servers share one card. */
-	const shows = useMemo(() => {
-		const map = new Map<string, Channel[]>();
-		for (const ch of byType.series) {
-			const key = titleKey(seriesTitleOf(ch));
-			const entries = map.get(key);
-			if (entries) entries.push(ch);
-			else map.set(key, [ch]);
-		}
-		return map;
-	}, [byType.series]);
+	const shows = useMemo(
+		() => groupChannels(byType.series, (ch) => titleKey(seriesTitleOf(ch))),
+		[byType.series]
+	);
 
 	const entriesOf = useCallback(
 		(showName: string): Channel[] => shows.get(titleKey(showName)) ?? [],

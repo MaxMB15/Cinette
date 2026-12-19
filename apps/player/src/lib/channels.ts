@@ -22,31 +22,35 @@ export const categoriesByCount = (channels: Channel[]): Category[] => {
 export const channelCountFor = (categories: Category[], groupName: string): number =>
 	categories.find((c) => c.name === groupName)?.channelCount ?? 0;
 
+/** The channels under each key `keyOf` gives them, in the order they come. */
+export const groupChannels = (
+	channels: readonly Channel[],
+	keyOf: (channel: Channel) => string
+): Map<string, Channel[]> => {
+	const groups = new Map<string, Channel[]>();
+	for (const ch of channels) {
+		const key = keyOf(ch);
+		const group = groups.get(key);
+		if (group) group.push(ch);
+		else groups.set(key, [ch]);
+	}
+	return groups;
+};
+
 /**
  * Merges movies that share a title, so a film offered by several providers
  * shows once with the other streams as alternate sources.
  */
-export const dedupeByTitle = (channels: Channel[]): Channel[] => {
-	const seen = new Map<string, Channel>();
-	// Only a title with more than one entry is copied. Copying every movie of
-	// a big library takes a TV stick a noticeable time.
-	const copies = new Set<Channel>();
-	for (const ch of channels) {
-		let merged = seen.get(ch.name);
-		if (!merged) {
-			seen.set(ch.name, ch);
-			continue;
-		}
-		if (!copies.has(merged)) {
-			merged = { ...merged, sources: [...merged.sources] };
-			copies.add(merged);
-			seen.set(ch.name, merged);
-		}
-		merged.sources.push(ch.url, ...ch.sources);
-		if (!merged.logoUrl && ch.logoUrl) merged.logoUrl = ch.logoUrl;
-	}
-	return Array.from(seen.values());
-};
+export const dedupeByTitle = (channels: Channel[]): Channel[] =>
+	Array.from(groupChannels(channels, (ch) => ch.name).values(), ([first, ...others]) =>
+		others.length === 0
+			? first
+			: {
+					...first,
+					logoUrl: [first, ...others].find((ch) => ch.logoUrl)?.logoUrl,
+					sources: [...first.sources, ...others.flatMap((ch) => [ch.url, ...ch.sources])],
+				}
+	);
 
 /**
  * The show a series episode belongs to. The channel's own seriesTitle wins,

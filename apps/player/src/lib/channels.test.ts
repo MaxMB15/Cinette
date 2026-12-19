@@ -7,6 +7,7 @@ import {
 	categoriesByCount,
 	channelCountFor,
 	dedupeByTitle,
+	groupChannels,
 	isXtreamSeries,
 	seriesTitleOf,
 	titleKey,
@@ -68,12 +69,26 @@ describe("Channel type", () => {
 	});
 });
 
+describe("groupChannels", () => {
+	it("puts the channels with the same key together, in their order", () => {
+		const [a, b, c] = ["News", "Sport", "News"].map((groupTitle, i) =>
+			makeChannel({ id: `ch-${i}`, groupTitle })
+		);
+		const groups = groupChannels([a, b, c], (ch) => ch.groupTitle);
+		expect([...groups]).toEqual([
+			["News", [a, c]],
+			["Sport", [b]],
+		]);
+	});
+});
+
 describe("dedupeByTitle", () => {
 	it("keeps single entry unchanged", () => {
 		const ch = makeChannel({ contentType: "movie", name: "The Matrix" });
 		const result = dedupeByTitle([ch]);
 		expect(result).toHaveLength(1);
-		expect(result[0].sources).toEqual([]);
+		// Copying every movie of a big library would slow a TV stick down.
+		expect(result[0]).toBe(ch);
 	});
 
 	it("merges two entries with same title into one with alternate source", () => {
