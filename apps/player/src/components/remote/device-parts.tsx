@@ -3,7 +3,7 @@
 
 /** What the dialogs between two devices are made of. */
 
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { createElement, useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { Laptop, Monitor, Smartphone, Tablet, Tv, type LucideIcon } from "lucide-react";
 import { DIALOG_MUTED, DialogButton, DialogCard } from "@/components/ui/dialog-card";
 import { formatCount } from "@/lib/format";
@@ -22,11 +22,11 @@ const ICONS: Partial<Record<string, LucideIcon>> = {
 	"fire-tv": Tv,
 };
 
-/** The icon of a device of `type`, as the protocol spells it. */
-export const DeviceIcon = ({ type, className }: { type?: string; className?: string }) => {
-	const Icon = (type && ICONS[type]) || Smartphone;
-	return <Icon className={className} strokeWidth={1.8} aria-hidden />;
-};
+/** The icon for a device of `type`, as the protocol spells it. */
+export const deviceIcon = (type?: string): LucideIcon => (type && ICONS[type]) || Smartphone;
+
+export const DeviceIcon = ({ type, className }: { type?: string; className?: string }) =>
+	createElement(deviceIcon(type), { className, strokeWidth: 1.8, "aria-hidden": true });
 
 /** A device's icon in a tile, blue for the one that asks or sends. */
 export const DeviceTile = ({

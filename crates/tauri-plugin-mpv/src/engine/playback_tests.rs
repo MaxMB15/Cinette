@@ -137,6 +137,7 @@ fn every_command_needs_a_player() {
     assert_eq!(engine.sub_remove(-1), missing);
     assert_eq!(engine.restore_subtitles("/subs/en.srt", true, 0.0), missing);
     assert_eq!(engine.set_sub_delay(0.5), missing);
+    assert_eq!(engine.set_sub_pos(72.0), missing);
     assert_eq!(engine.select_subtitle(Some(1)), missing);
     assert_eq!(engine.select_audio(1), missing);
     assert_eq!(engine.set_speed(1.5), missing);
@@ -321,6 +322,16 @@ fn sets_the_subtitle_delay() {
     let engine = engine(&[]);
     engine.set_sub_delay(-1.5).unwrap();
     assert_eq!(mpv(&engine).get_property::<f64>("sub-delay").unwrap(), -1.5);
+}
+
+#[test]
+fn moves_the_subtitles_mpv_draws() {
+    let engine = engine(&[]);
+    let pos = || mpv(&engine).get_property::<f64>("sub-pos").unwrap();
+    // Where the frontend puts them back to.
+    assert_eq!(pos(), 100.0);
+    engine.set_sub_pos(72.0).unwrap();
+    assert_eq!(pos(), 72.0);
 }
 
 #[test]

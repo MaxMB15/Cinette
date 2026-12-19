@@ -595,6 +595,16 @@ impl MpvEngine {
             .map_err(|e| e.to_string())
     }
 
+    /// Moves the subtitles mpv draws. At 100 they're at mpv's own place near
+    /// the bottom, and at 0 they're at the top.
+    pub fn set_sub_pos(&self, pos: f64) -> Result<(), String> {
+        self.mpv
+            .as_ref()
+            .ok_or_else(|| "no mpv instance".to_string())?
+            .set_property("sub-pos", pos)
+            .map_err(|e| e.to_string())
+    }
+
     /// Shows subtitle track `id` of the item, or none. mpv draws it. A file
     /// `sub_add` added goes, as it does when another file takes its place,
     /// and mpv no longer adds it when it reloads the stream.

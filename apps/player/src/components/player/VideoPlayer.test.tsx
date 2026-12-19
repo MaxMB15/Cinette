@@ -116,6 +116,7 @@ const tauri = vi.hoisted(() => ({
 	mpvSubAdd: vi.fn<typeof Bridge.mpvSubAdd>(async () => {}),
 	mpvSubRemove: vi.fn<typeof Bridge.mpvSubRemove>(async () => {}),
 	mpvSetSubDelay: vi.fn<typeof Bridge.mpvSetSubDelay>(async () => {}),
+	mpvSetSubPos: vi.fn<typeof Bridge.mpvSetSubPos>(async () => {}),
 	mpvSetSpeed: vi.fn<typeof Bridge.mpvSetSpeed>(async () => {}),
 	recordPlayStart: vi.fn<typeof Bridge.recordPlayStart>(async () => {}),
 	recordPlayEnd: vi.fn<typeof Bridge.recordPlayEnd>(async () => {}),
@@ -2981,6 +2982,11 @@ describe("subtitles", () => {
 		expect(tauri.mpvSetSubDelay).toHaveBeenCalledWith(1.5);
 	});
 
+	it("leaves the subtitles mpv draws at mpv's own place off a TV", async () => {
+		await openItem(lanternKeeper());
+		expect(tauri.mpvSetSubPos).not.toHaveBeenCalled();
+	});
+
 	it("starts a cue on time between the positions mpv reports", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
 		tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
@@ -5424,6 +5430,24 @@ describe("the TV player", () => {
 			await press("Escape");
 			await press("ArrowUp");
 			expect(subtitleBox("Mind the lantern").style.top).toBe("24%");
+		});
+
+		it("has mpv draw its own subtitles above the bar too, and back down once it hides", async () => {
+			fakeTimers();
+			await openItem(lanternKeeper());
+			expect(tauri.mpvSetSubPos).toHaveBeenLastCalledWith(72);
+			await press("ArrowDown");
+			expect(tauri.mpvSetSubPos).toHaveBeenLastCalledWith(58);
+			wait(6000);
+			expect(tauri.mpvSetSubPos).toHaveBeenLastCalledWith(100);
+		});
+
+		it("tells each new mpv where the subtitles go, and goes on when it can't", async () => {
+			tauri.mpvSetSubPos.mockRejectedValue("no mpv instance");
+			await openItem(lanternKeeper());
+			tauri.mpvSetSubPos.mockClear();
+			await setMpv({ loadId: 1 });
+			expect(tauri.mpvSetSubPos).toHaveBeenCalledExactlyOnceWith(72);
 		});
 
 		it("leaves subtitles the viewer raised past the bar where they are", async () => {

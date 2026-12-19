@@ -58,6 +58,7 @@ import {
 	mpvSubAdd,
 	mpvSubRemove,
 	mpvSetSubDelay,
+	mpvSetSubPos,
 	mpvGetState,
 	deletePlaybackPosition,
 	handOffProgress,
@@ -1844,6 +1845,12 @@ export const PlayerView = () => {
 	const tvBarChanged = useChanged(tvBarVisible);
 	if (tvBarChanged && !tvBarVisible) tvPlayer.setView("none");
 	const tvView = tvBarVisible ? tvPlayer.view : "none";
+	// The lowest the subtitles go, so they stay above a TV's bar.
+	const subtitleLimit = tvBarVisible ? tvSubtitleTop(tvView) : 100;
+	// mpv draws the tracks in the stream itself, and each load is a new mpv.
+	useEffect(() => {
+		if (remote) mpvSetSubPos(subtitleLimit).catch(() => {});
+	}, [remote, subtitleLimit, mpv.loadId]);
 
 	// --- A TV's tray ---
 	const liveRewind = usePlayerPref(readLiveRewind, LIVE_REWIND_EVENT);
@@ -2532,11 +2539,7 @@ export const PlayerView = () => {
 					fontSize={subtitleFontSize}
 					fontFamily={subtitleFontFamily}
 					posX={remote && showSubtitlePicker ? TV_SUBTITLE_BESIDE_PANEL : subtitlePos.x}
-					posY={
-						tvBarVisible
-							? Math.min(subtitlePos.y, tvSubtitleTop(tvView))
-							: subtitlePos.y
-					}
+					posY={Math.min(subtitlePos.y, subtitleLimit)}
 					delay={subtitleDelay}
 					editMode={subtitleEditMode}
 					onPositionChange={(x, y) => setSubtitlePos({ x, y })}
