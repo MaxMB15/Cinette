@@ -62,10 +62,11 @@ describe("TvSearch", () => {
 	const search = (
 		memory = new Map<string, unknown>(),
 		onOpen: (item: Channel) => void = () => {},
-		kinds: readonly TvKind[] = KINDS
+		kinds: readonly TvKind[] = KINDS,
+		loadingRest = false
 	) => (
 		<TvNavContext.Provider value={{ section: "search", openSection: () => {}, memory }}>
-			<TvSearch kinds={kinds} onOpen={onOpen} />
+			<TvSearch kinds={kinds} loadingRest={loadingRest} onOpen={onOpen} />
 		</TvNavContext.Provider>
 	);
 
@@ -175,6 +176,21 @@ describe("TvSearch", () => {
 		render(search(startingAt({ text: " sport " })));
 		expect(screen.getByText('Nothing called "sport"')).toBeInTheDocument();
 		expect(screen.queryByRole("listbox", { name: "Kinds" })).not.toBeInTheDocument();
+	});
+
+	it("finds channels while the movies and shows load, and says so when it found none yet", () => {
+		const live: TvKind[] = [{ name: "Live TV", items: [NEWS] }];
+		const view = render(search(startingAt({ text: "news" }), undefined, live, true));
+		expect(names(results("Live TV"))).toEqual(["NNews"]);
+		view.unmount();
+
+		const none = startingAt({ text: "newsreel" });
+		const waiting = render(search(none, undefined, live, true));
+		expect(screen.getByText("Loading movies and series")).toBeInTheDocument();
+		expect(screen.queryByText(/^Nothing called/)).not.toBeInTheDocument();
+		waiting.rerender(search(none, undefined, KINDS));
+		expect(screen.queryByText("Loading movies and series")).not.toBeInTheDocument();
+		expect(names(results("Movies"))).toEqual(["NNewsreel"]);
 	});
 
 	it("shows neither results nor a message for spaces alone", () => {

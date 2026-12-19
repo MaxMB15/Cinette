@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { Channel as IpcChannel } from "@tauri-apps/api/core";
 import { invoke } from "./invoke";
 import type { AirPlayRoute } from "@/lib/airplay";
 import type { Container } from "@/lib/route";
@@ -213,7 +214,30 @@ export const airplayStop = (): Promise<void> => invoke("plugin:mpv|airplay_stop"
 
 export const removeProvider = (id: string): Promise<void> => invoke("remove_provider", { id });
 
-export const getAllChannels = (): Promise<Channel[]> => invoke("get_all_channels");
+/**
+ * Every channel, by name. They come in parts, since the page stands still
+ * while it reads an answer, and a big library takes a TV stick seconds.
+ */
+export const getAllChannels = async (): Promise<Channel[]> => {
+	const channels: Channel[] = [];
+	let onPart = () => {};
+	const parts = new IpcChannel<Channel[]>((part) => {
+		channels.push(...part);
+		onPart();
+	});
+	const count = await invoke<number>("get_all_channels", { parts });
+	// The answer can be here before the last parts are.
+	await new Promise<void>((resolve) => {
+		onPart = () => {
+			if (channels.length === count) resolve();
+		};
+		onPart();
+	});
+	return channels;
+};
+
+/** The live channels, by name, which a TV shows while the rest loads. */
+export const getLiveChannels = (): Promise<Channel[]> => invoke("get_live_channels");
 
 export const toggleFavorite = (channelId: string): Promise<boolean> =>
 	invoke("toggle_favorite", { channelId });

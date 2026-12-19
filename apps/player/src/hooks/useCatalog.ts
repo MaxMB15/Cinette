@@ -2,20 +2,11 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useCallback, useMemo } from "react";
-import { dedupeByTitle, seriesTitleOf } from "@/lib/channels";
+import { dedupeByTitle, isXtreamSeries, seriesTitleOf, titleKey } from "@/lib/channels";
 import { findEpisode } from "@/lib/episodes";
 import { libraryOf } from "@/lib/library";
 import { useLibrarySource } from "@/hooks/useLibrary";
 import type { Channel, WatchHistoryEntry } from "@/lib/types";
-
-/** Grouping key for series titles, tolerant of case and spacing differences. */
-export const seriesKey = (title: string): string => title.trim().toLowerCase().replace(/\s+/g, " ");
-
-/** Whether a channel belongs to a show, whose spellings share one card. */
-const isOfShow = (channel: Channel, showName: string): boolean =>
-	seriesKey(seriesTitleOf(channel)) === seriesKey(showName);
-
-const XTREAM_SERIES = "xtream://series/";
 
 /** What opening a watch history entry leads to. */
 export interface HistoryActions {
@@ -51,56 +42,60 @@ export const useCatalog = (channels: Channel[]) => {
 		return map;
 	}, [channels]);
 
-	const seriesShows = useMemo(() => {
-		const seen = new Map<string, Channel>();
-		for (const ch of byType.series) {
-			const title = seriesTitleOf(ch);
-			const key = seriesKey(title);
-			if (!seen.has(key)) seen.set(key, { ...ch, name: title, sources: [] });
-		}
-		return Array.from(seen.values());
-	}, [byType.series]);
-
-	// Xtream lists the same show as separate series entries (other categories,
-	// languages, servers). They're shown as one card, so keep every entry per
-	// title to load all their episodes — the duplicates become extra sources.
-	const xtreamSeriesByTitle = useMemo(() => {
+	/** The entries of each show, whose spellings and, on Xtream, whose copies
+	 *  in other categories, languages and servers share one card. */
+	const shows = useMemo(() => {
 		const map = new Map<string, Channel[]>();
 		for (const ch of byType.series) {
-			if (!ch.url.startsWith(XTREAM_SERIES)) continue;
-			const key = seriesKey(seriesTitleOf(ch));
-			const list = map.get(key);
-			if (list) list.push(ch);
+			const key = titleKey(seriesTitleOf(ch));
+			const entries = map.get(key);
+			if (entries) entries.push(ch);
 			else map.set(key, [ch]);
 		}
 		return map;
 	}, [byType.series]);
 
+	const entriesOf = useCallback(
+		(showName: string): Channel[] => shows.get(titleKey(showName)) ?? [],
+		[shows]
+	);
+
+	const seriesShows = useMemo(
+		() =>
+			Array.from(shows.values(), ([first]): Channel => ({
+				...first,
+				name: seriesTitleOf(first),
+				sources: [],
+			})),
+		[shows]
+	);
+
 	/** Episodes of every Xtream series entry sharing this show's title. */
 	const fetchXtreamShowEpisodes = useCallback(
 		async (showName: string, container: Channel): Promise<Channel[]> => {
-			const containers = xtreamSeriesByTitle.get(seriesKey(showName)) ?? [];
 			// The clicked entry first so its episodes stay the default source.
-			const ordered = [container, ...containers.filter((c) => c.id !== container.id)];
+			const others = entriesOf(showName).filter(
+				(c) => isXtreamSeries(c) && c.id !== container.id
+			);
 			const results = await Promise.allSettled(
-				ordered.map((c) => libraryOf(source).getXtreamSeriesEpisodes(c.id))
+				[container, ...others].map((c) => libraryOf(source).getXtreamSeriesEpisodes(c.id))
 			);
 			const first = results[0];
 			if (first.status === "rejected") throw first.reason;
 			return results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
 		},
-		[xtreamSeriesByTitle, source]
+		[entriesOf, source]
 	);
 
 	/** A show's episodes, which an Xtream provider only hands out on request. */
 	const episodesOf = useCallback(
 		(show: Channel): Promise<Channel[]> => {
 			const showName = seriesTitleOf(show);
-			return show.url.startsWith(XTREAM_SERIES)
+			return isXtreamSeries(show)
 				? fetchXtreamShowEpisodes(showName, show)
-				: Promise.resolve(byType.series.filter((ep) => isOfShow(ep, showName)));
+				: Promise.resolve(entriesOf(showName));
 		},
-		[byType.series, fetchXtreamShowEpisodes]
+		[entriesOf, fetchXtreamShowEpisodes]
 	);
 
 	const movieTitles = useMemo(() => dedupeByTitle(byType.movie), [byType.movie]);
@@ -112,7 +107,8 @@ export const useCatalog = (channels: Channel[]) => {
 				// The history names the show the same way the Recently Played row does.
 				const seriesName = entry.seriesTitle ?? seriesTitleOf({ name: entry.channelName });
 				// Find the series container to handle Xtream lazy-load
-				const seriesContainer = byType.series.find((s) => isOfShow(s, seriesName));
+				const entries = entriesOf(seriesName);
+				const seriesContainer: Channel | undefined = entries[0];
 				const seriesChannelId = seriesContainer?.id ?? entry.channelId;
 				// Play the watched episode directly; if it's no longer listed, fall
 				// back to the series picker.
@@ -122,7 +118,7 @@ export const useCatalog = (channels: Channel[]) => {
 					else if (eps.length > 0) actions.pickEpisode(seriesName, eps, seriesChannelId);
 					else actions.onMissing();
 				};
-				if (seriesContainer && seriesContainer.url.startsWith(XTREAM_SERIES)) {
+				if (seriesContainer && isXtreamSeries(seriesContainer)) {
 					actions.setLoading(true);
 					fetchXtreamShowEpisodes(seriesName, seriesContainer)
 						.then(playOrPick)
@@ -132,7 +128,7 @@ export const useCatalog = (channels: Channel[]) => {
 						})
 						.finally(() => actions.setLoading(false));
 				} else {
-					playOrPick(byType.series.filter((ep) => isOfShow(ep, seriesName)));
+					playOrPick(entries);
 				}
 			} else if (entry.contentType === "movie") {
 				const movie = byType.movie.find((ch) => ch.name === entry.channelName);
@@ -142,7 +138,7 @@ export const useCatalog = (channels: Channel[]) => {
 				actions.playOther(entry);
 			}
 		},
-		[byType.series, byType.movie, fetchXtreamShowEpisodes]
+		[entriesOf, byType.movie, fetchXtreamShowEpisodes]
 	);
 
 	return {

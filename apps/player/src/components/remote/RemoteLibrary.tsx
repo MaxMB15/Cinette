@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,6 @@ import { commandError, remoteControlMessage } from "@/lib/cinette-destination";
 import { ChannelsContext, useChannels } from "@/hooks/useChannels";
 import { NoDownloadsProvider } from "@/hooks/useDownloads";
 import { LibraryProvider, type PlayState } from "@/hooks/useLibrary";
-import { deriveCategories } from "@/lib/channels";
 import { remotePlaybackItem, remoteSource, type Source } from "@/lib/library";
 import { placeToResume, resumePlace } from "@/lib/playback";
 import { REMOTE_KEEP_MS, channelsQuery, providersQuery, toggleFavoriteIn } from "@/lib/queries";
@@ -75,7 +74,6 @@ export const RemoteLibrary = ({ link, onLeave }: { link: Link; onLeave: () => vo
 		[link.deviceId, link.id]
 	);
 	const list = channels.data ?? NO_CHANNELS;
-	const categories = useMemo(() => deriveCategories(list), [list]);
 	const [message, setMessage] = useState<string | null>(null);
 	// The latest item picked; one a newer pick replaced, or that answers
 	// after the screens closed, opens nothing.
@@ -167,7 +165,7 @@ export const RemoteLibrary = ({ link, onLeave }: { link: Link; onLeave: () => vo
 				value={{
 					...own,
 					channels: list,
-					categories,
+					loadingRest: false,
 					providers: providers.data ?? NO_PROVIDERS,
 					loading: false,
 					toggleFavorite,

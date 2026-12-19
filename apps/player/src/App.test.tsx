@@ -12,10 +12,14 @@ import type { Provider } from "@/lib/types";
 import { resetFakeWindow } from "@/test/fake-window";
 import { fakeUpdate, makeProvider } from "@/test/app-fixtures";
 import { makeChannel } from "@/test/channel-fixtures";
+import { answerInParts } from "@/test/ipc-channel";
 import App from "./App";
 
 const invoke = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/core", async () => ({
+	invoke,
+	Channel: (await import("@/test/ipc-channel")).FakeIpcChannel,
+}));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock("@tauri-apps/api/window", () => import("@/test/fake-window"));
 vi.mock("@tauri-apps/plugin-os", () => ({ platform: vi.fn() }));
@@ -48,11 +52,13 @@ vi.mock("./components/remote/HandOff", () => ({ HandOff: () => <p>Hand-off</p> }
 let providers: Provider[] = [];
 
 /** What the Rust side answers, by command. */
-const backend = (command: string): unknown => {
+const backend = (command: string, args: Record<string, unknown>): unknown => {
 	switch (command) {
 		case "get_providers":
 			return providers;
 		case "get_all_channels":
+			return answerInParts(args, []);
+		case "get_live_channels":
 		case "list_downloads":
 			return [];
 		case "get_download_retention":
@@ -94,7 +100,7 @@ beforeEach(() => {
 	providers = [];
 	sessionStorage.clear();
 	localStorage.clear();
-	invoke.mockImplementation(async (command: string) => backend(command));
+	invoke.mockImplementation(async (command: string, args = {}) => backend(command, args));
 	vi.mocked(osPlatform).mockReturnValue("macos");
 	vi.mocked(check).mockResolvedValue(null);
 });

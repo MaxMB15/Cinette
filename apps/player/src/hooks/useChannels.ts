@@ -11,7 +11,8 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
-import type { Channel, Category, Provider } from "@/lib/types";
+import { getPlatform } from "@/lib/platform";
+import type { Channel, Provider } from "@/lib/types";
 import {
 	createRefreshTracker,
 	findDueRefreshes,
@@ -19,10 +20,16 @@ import {
 	type RefreshLookups,
 	type RefreshTracker,
 } from "@/lib/refresh-schedule";
-import { deriveCategories } from "@/lib/channels";
 import { readStorage, writeStorage } from "@/lib/storage";
 import { useLatestRef } from "@/hooks/useLatestRef";
-import { LOCAL, channelsQuery, historyKey, providersQuery, toggleFavoriteIn } from "@/lib/queries";
+import {
+	LOCAL,
+	channelsQuery,
+	historyKey,
+	liveChannelsQuery,
+	providersQuery,
+	toggleFavoriteIn,
+} from "@/lib/queries";
 import {
 	loadM3uPlaylist,
 	loadM3uFile as loadM3uFileApi,
@@ -152,7 +159,8 @@ const refreshGuide = (tracker: RefreshTracker, id: string) =>
 
 interface ChannelsContextValue {
 	channels: Channel[];
-	categories: Category[];
+	/** Only the live channels are in `channels` yet, which a TV shows first. */
+	loadingRest: boolean;
 	providers: Provider[];
 	initialized: boolean;
 	loading: boolean;
@@ -192,17 +200,25 @@ const NO_PROVIDERS: Provider[] = [];
 
 export const useChannelsProvider = (): ChannelsContextValue => {
 	const queryClient = useQueryClient();
-	const channelsResult = useQuery(channelsQuery());
+	// A big library takes a TV stick many seconds, so it shows its live
+	// channels first. Anywhere else it's there too fast for that.
+	const liveFirst = getPlatform() === "tv";
+	const live = useQuery({ ...liveChannelsQuery(), enabled: liveFirst });
+	const channelsResult = useQuery({
+		...channelsQuery(),
+		enabled: !liveFirst || live.isFetched,
+	});
 	const providersResult = useQuery(providersQuery());
-	const channels = channelsResult.data ?? NO_CHANNELS;
+	const channels = channelsResult.data ?? live.data ?? NO_CHANNELS;
+	const loadingRest = channelsResult.data === undefined && live.data !== undefined;
 	const providers = providersResult.data ?? NO_PROVIDERS;
-	const categories = useMemo<Category[]>(() => deriveCategories(channels), [channels]);
 	// Both lists must load, or fail to, before the splash screen can go, so it
 	// doesn't dismiss before the UI has data to display. isFetched stays true
 	// once a load has answered. isPending comes back while a list that failed
 	// its first load loads again, which would run the splash screen's steps
 	// again.
-	const initialized = channelsResult.isFetched && providersResult.isFetched;
+	const initialized =
+		(channelsResult.isFetched || live.data !== undefined) && providersResult.isFetched;
 	const [loading, setLoading] = useState(false);
 	// An action's error. A list that failed to load shows its own error below.
 	const [actionError, setActionError] = useState<string | null>(null);
@@ -370,7 +386,7 @@ export const useChannelsProvider = (): ChannelsContextValue => {
 
 	return {
 		channels,
-		categories,
+		loadingRest,
 		providers,
 		initialized,
 		loading,

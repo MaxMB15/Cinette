@@ -4,22 +4,6 @@
 import type { Category, Channel } from "@/lib/types";
 
 /**
- * Categories in the order their groups first appear, with ids cat-0, cat-1
- * and so on. This is the list useChannels exposes.
- */
-export const deriveCategories = (channels: Channel[]): Category[] => {
-	const counts = new Map<string, number>();
-	for (const ch of channels) {
-		counts.set(ch.groupTitle, (counts.get(ch.groupTitle) ?? 0) + 1);
-	}
-	return Array.from(counts.entries()).map(([name, channelCount], i) => ({
-		id: `cat-${i}`,
-		name,
-		channelCount,
-	}));
-};
-
-/**
  * The channel list's categories. Each id is the group name, a channel with
  * no group counts under "", and the largest group comes first.
  */
@@ -44,15 +28,22 @@ export const channelCountFor = (categories: Category[], groupName: string): numb
  */
 export const dedupeByTitle = (channels: Channel[]): Channel[] => {
 	const seen = new Map<string, Channel>();
+	// Only a title with more than one entry is copied. Copying every movie of
+	// a big library takes a TV stick a noticeable time.
+	const copies = new Set<Channel>();
 	for (const ch of channels) {
-		const existing = seen.get(ch.name);
-		if (!existing) {
-			seen.set(ch.name, { ...ch, sources: [...ch.sources] });
-		} else {
-			existing.sources.push(ch.url);
-			existing.sources.push(...ch.sources);
-			if (!existing.logoUrl && ch.logoUrl) existing.logoUrl = ch.logoUrl;
+		let merged = seen.get(ch.name);
+		if (!merged) {
+			seen.set(ch.name, ch);
+			continue;
 		}
+		if (!copies.has(merged)) {
+			merged = { ...merged, sources: [...merged.sources] };
+			copies.add(merged);
+			seen.set(ch.name, merged);
+		}
+		merged.sources.push(ch.url, ...ch.sources);
+		if (!merged.logoUrl && ch.logoUrl) merged.logoUrl = ch.logoUrl;
 	}
 	return Array.from(seen.values());
 };

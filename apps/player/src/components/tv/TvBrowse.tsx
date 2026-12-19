@@ -3,10 +3,10 @@
 
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { seriesKey, useCatalog } from "@/hooks/useCatalog";
+import { useCatalog } from "@/hooks/useCatalog";
 import { useChannels } from "@/hooks/useChannels";
 import { useHistoryStaleOnLeave } from "@/hooks/useWatchHistory";
-import { seriesTitleOf } from "@/lib/channels";
+import { seriesTitleOf, titleKey } from "@/lib/channels";
 import { sortEpisodes } from "@/lib/episodes";
 import { setZapList } from "@/lib/tv-zap";
 import type { Channel, WatchHistoryEntry } from "@/lib/types";
@@ -22,7 +22,8 @@ import { useRemembered, useTvNav } from "./tv-nav";
 /** The channels page on a TV: the section the rail has open, and a movie or show opened from it. */
 export const TvBrowse = () => {
 	const { section, openSection } = useTvNav();
-	const { channels, loading, loadFailed, refreshProviders, refreshChannels } = useChannels();
+	const { channels, loadingRest, loading, loadFailed, refreshProviders, refreshChannels } =
+		useChannels();
 	const { byType, movieTitles, seriesShows, episodesOf, openHistoryEntry } = useCatalog(channels);
 	const navigate = useNavigate();
 	const [details, setDetails] = useRemembered<Channel | null>("details", null);
@@ -41,11 +42,11 @@ export const TvBrowse = () => {
 
 	const favorites = useMemo(() => {
 		const favoriteShows = new Set(
-			byType.series.filter((ch) => ch.isFavorite).map((ch) => seriesKey(seriesTitleOf(ch)))
+			byType.series.filter((ch) => ch.isFavorite).map((ch) => titleKey(seriesTitleOf(ch)))
 		);
 		// A show counts if any of its episodes is a favorite.
 		const isFavorite = (ch: Channel) =>
-			ch.contentType === "series" ? favoriteShows.has(seriesKey(ch.name)) : ch.isFavorite;
+			ch.contentType === "series" ? favoriteShows.has(titleKey(ch.name)) : ch.isFavorite;
 		return kinds.map((kind) => ({ ...kind, items: kind.items.filter(isFavorite) }));
 	}, [kinds, byType.series]);
 
@@ -92,8 +93,12 @@ export const TvBrowse = () => {
 		});
 	};
 
-	if (channels.length === 0) {
-		if (loading) return <TvEmpty title="Loading channels" />;
+	// The live channels are here first. Live TV shows them, and the search finds
+	// them, while the rest loads.
+	const waiting = loadingRest && section !== "live" && section !== "search";
+	if (channels.length === 0 || waiting) {
+		const busy = <TvEmpty title={waiting ? "Loading your library" : "Loading channels"} />;
+		if (loading) return busy;
 		if (loadFailed) {
 			return (
 				<TvEmpty title="Couldn't load your channels">
@@ -108,6 +113,7 @@ export const TvBrowse = () => {
 				</TvEmpty>
 			);
 		}
+		if (loadingRest) return busy;
 		return (
 			<TvEmpty title="Add a provider to see channels here">
 				<TvButton onClick={() => openSection("settings")}>Go to Settings</TvButton>
@@ -117,7 +123,9 @@ export const TvBrowse = () => {
 
 	return (
 		<>
-			{section === "search" && <TvSearch kinds={kinds} onOpen={(item) => open(item)} />}
+			{section === "search" && (
+				<TvSearch kinds={kinds} loadingRest={loadingRest} onOpen={(item) => open(item)} />
+			)}
 			{section === "live" && <TvLive live={byType.live} onPlay={playChannel} />}
 			{section === "movie" && (
 				<TvPosters

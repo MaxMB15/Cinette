@@ -4,9 +4,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const invoke = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/core", async () => ({
+	invoke,
+	Channel: (await import("@/test/ipc-channel")).FakeIpcChannel,
+}));
 
 import { deferred } from "@/test/deferred";
+import { FakeIpcChannel } from "@/test/ipc-channel";
 import { mpvLoad, mpvStop } from "./tauri";
 import * as tauri from "./tauri";
 import type { Channel } from "./types";
@@ -335,7 +339,17 @@ describe("backend commands", () => {
 		],
 		["airplayStop", () => tauri.airplayStop(), "plugin:mpv|airplay_stop"],
 		["removeProvider", () => tauri.removeProvider("p1"), "remove_provider", { id: "p1" }],
-		["getAllChannels", () => tauri.getAllChannels(), "get_all_channels"],
+		[
+			"getAllChannels",
+			() => {
+				// It waits for as many channels as the answer says.
+				invoke.mockResolvedValue(0);
+				return tauri.getAllChannels();
+			},
+			"get_all_channels",
+			{ parts: expect.any(FakeIpcChannel) },
+		],
+		["getLiveChannels", () => tauri.getLiveChannels(), "get_live_channels"],
 		[
 			"toggleFavorite",
 			() => tauri.toggleFavorite("c1"),
@@ -923,10 +937,10 @@ describe("backend commands", () => {
 		);
 	});
 
-	// These read the bytes the backend returns as JSON.
-	const decoded = new Set(["remoteLibrary"]);
+	// The tests below say what these make of the answer.
+	const read = new Set(["remoteLibrary", "getAllChannels"]);
 
-	it.each(rows.filter(({ name }) => !decoded.has(name)))(
+	it.each(rows.filter(({ name }) => !read.has(name)))(
 		"$name resolves to what the backend returns",
 		async ({ call }) => {
 			const answer = { from: "backend" };
@@ -938,6 +952,43 @@ describe("backend commands", () => {
 	it("remoteLibrary resolves to the JSON in the bytes the backend returns", async () => {
 		invoke.mockResolvedValue(new TextEncoder().encode('[{"id":"c1"}]').buffer);
 		await expect(tauri.remoteLibrary(5, { name: "channels" })).resolves.toEqual([{ id: "c1" }]);
+	});
+
+	describe("getAllChannels", () => {
+		const ch = (id: string) => ({ id }) as Channel;
+		const send = (...ids: string[]) =>
+			(invoke.mock.lastCall![1].parts as FakeIpcChannel<Channel[]>).onmessage(ids.map(ch));
+
+		it("puts the parts together, whether they arrive before the answer or after", async () => {
+			const answer = deferred<number>();
+			invoke.mockReturnValue(answer.promise);
+			const settled = vi.fn();
+			const loaded = tauri.getAllChannels();
+			void loaded.then(settled);
+
+			send("a", "b");
+			answer.resolve(4);
+			await flush();
+			send("c");
+			await flush();
+			expect(settled).not.toHaveBeenCalled();
+			send("d");
+			await expect(loaded).resolves.toEqual([ch("a"), ch("b"), ch("c"), ch("d")]);
+		});
+
+		it("is there with the answer when every part came first", async () => {
+			const answer = deferred<number>();
+			invoke.mockReturnValue(answer.promise);
+			const loaded = tauri.getAllChannels();
+			send("a");
+			answer.resolve(1);
+			await expect(loaded).resolves.toEqual([ch("a")]);
+		});
+
+		it("fails when the backend can't read them", async () => {
+			invoke.mockRejectedValueOnce("database is locked");
+			await expect(tauri.getAllChannels()).rejects.toBe("database is locked");
+		});
 	});
 
 	it("passes a backend error on to the caller", async () => {

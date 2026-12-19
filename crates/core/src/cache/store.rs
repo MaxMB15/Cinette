@@ -1021,29 +1021,10 @@ impl CacheStore {
     }
 
     pub fn get_channels(&self, provider_id: &str) -> Result<Vec<Channel>, CacheError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, name, url, logo_url, group_title, tvg_id, tvg_name, is_favorite, content_type, sources, series_title, season, episode
-             FROM channels WHERE provider_id = ?1 ORDER BY name"
-        )?;
-        let mut channels = stmt.query_map(params![provider_id], |row| {
-            let sources_json: String = row.get(9).unwrap_or_else(|_| "[]".to_string());
-            let sources: Vec<String> = serde_json::from_str(&sources_json).unwrap_or_default();
-            Ok(Channel {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                url: row.get(2)?,
-                logo_url: row.get(3)?,
-                group_title: row.get(4)?,
-                tvg_id: row.get(5)?,
-                tvg_name: row.get(6)?,
-                is_favorite: row.get::<_, i32>(7)? != 0,
-                content_type: row.get(8)?,
-                sources,
-                series_title: row.get(10)?,
-                season: row.get::<_, Option<i64>>(11)?.map(|s| s as u32),
-                episode: row.get::<_, Option<i64>>(12)?.map(|e| e as u32),
-            })
-        })?.collect::<SqlResult<Vec<_>>>()?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CHANNEL_COLUMNS} FROM channels WHERE provider_id = ?1 ORDER BY name"
+        ))?;
+        let mut channels = stmt.query_map(params![provider_id], channel_from_row)?.collect::<SqlResult<Vec<_>>>()?;
         enrich_stale_series(&mut channels);
         Ok(channels)
     }
@@ -1068,32 +1049,26 @@ impl CacheStore {
         Ok(counts)
     }
 
-    /// Every channel, by name. SQLite would sort a big library by writing all
-    /// of it to a temporary file, so it's sorted here.
+    /// Every channel, by name.
     pub fn get_all_channels(&self) -> Result<Vec<Channel>, CacheError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, name, url, logo_url, group_title, tvg_id, tvg_name, is_favorite, content_type, sources, series_title, season, episode
-             FROM channels"
-        )?;
-        let mut channels = stmt.query_map([], |row| {
-            let sources_json: String = row.get(9).unwrap_or_else(|_| "[]".to_string());
-            let sources: Vec<String> = serde_json::from_str(&sources_json).unwrap_or_default();
-            Ok(Channel {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                url: row.get(2)?,
-                logo_url: row.get(3)?,
-                group_title: row.get(4)?,
-                tvg_id: row.get(5)?,
-                tvg_name: row.get(6)?,
-                is_favorite: row.get::<_, i32>(7)? != 0,
-                content_type: row.get(8)?,
-                sources,
-                series_title: row.get(10)?,
-                season: row.get::<_, Option<i64>>(11)?.map(|s| s as u32),
-                episode: row.get::<_, Option<i64>>(12)?.map(|e| e as u32),
-            })
-        })?.collect::<SqlResult<Vec<_>>>()?;
+        self.channels_by_name("")
+    }
+
+    /// The live channels, by name. A TV shows these while the rest of a big
+    /// library loads.
+    pub fn get_live_channels(&self) -> Result<Vec<Channel>, CacheError> {
+        self.channels_by_name("WHERE content_type = 'live'")
+    }
+
+    /// The channels `filter` picks, by name. SQLite would sort a big library
+    /// by writing all of it to a temporary file, so it's sorted here.
+    fn channels_by_name(&self, filter: &str) -> Result<Vec<Channel>, CacheError> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("SELECT {CHANNEL_COLUMNS} FROM channels {filter}"))?;
+        let mut channels = stmt
+            .query_map([], channel_from_row)?
+            .collect::<SqlResult<Vec<_>>>()?;
         channels.sort_by(|a, b| a.name.cmp(&b.name));
         enrich_stale_series(&mut channels);
         Ok(channels)
@@ -1102,28 +1077,9 @@ impl CacheStore {
     /// Look up a single channel by its ID. Used to resolve Xtream series metadata.
     pub fn get_channel_by_id(&self, channel_id: &str) -> Result<Option<Channel>, CacheError> {
         let result = self.conn.query_row(
-            "SELECT id, name, url, logo_url, group_title, tvg_id, tvg_name, is_favorite, content_type, sources, series_title, season, episode
-             FROM channels WHERE id = ?1",
+            &format!("SELECT {CHANNEL_COLUMNS} FROM channels WHERE id = ?1"),
             params![channel_id],
-            |row| {
-                let sources_json: String = row.get(9).unwrap_or_else(|_| "[]".to_string());
-                let sources: Vec<String> = serde_json::from_str(&sources_json).unwrap_or_default();
-                Ok(Channel {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    url: row.get(2)?,
-                    logo_url: row.get(3)?,
-                    group_title: row.get(4)?,
-                    tvg_id: row.get(5)?,
-                    tvg_name: row.get(6)?,
-                    is_favorite: row.get::<_, i32>(7)? != 0,
-                    content_type: row.get(8)?,
-                    sources,
-                    series_title: row.get(10)?,
-                    season: row.get::<_, Option<i64>>(11)?.map(|s| s as u32),
-                    episode: row.get::<_, Option<i64>>(12)?.map(|e| e as u32),
-                })
-            },
+            channel_from_row,
         );
         match result {
             Ok(ch) => Ok(Some(ch)),
@@ -2319,6 +2275,29 @@ fn normalize_title(title: &str) -> String {
     crate::remote::transfer::refs::normalize_title(title)
 }
 
+/// What [`channel_from_row`] reads, in its order.
+const CHANNEL_COLUMNS: &str = "id, name, url, logo_url, group_title, tvg_id, tvg_name, \
+    is_favorite, content_type, sources, series_title, season, episode";
+
+fn channel_from_row(row: &rusqlite::Row) -> SqlResult<Channel> {
+    let sources: String = row.get(9).unwrap_or_else(|_| "[]".to_string());
+    Ok(Channel {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        url: row.get(2)?,
+        logo_url: row.get(3)?,
+        group_title: row.get(4)?,
+        tvg_id: row.get(5)?,
+        tvg_name: row.get(6)?,
+        is_favorite: row.get::<_, i32>(7)? != 0,
+        content_type: row.get(8)?,
+        sources: serde_json::from_str(&sources).unwrap_or_default(),
+        series_title: row.get(10)?,
+        season: row.get::<_, Option<i64>>(11)?.map(|s| s as u32),
+        episode: row.get::<_, Option<i64>>(12)?.map(|e| e as u32),
+    })
+}
+
 /// For series channels loaded from an older cache that has NULL series_title/season/episode,
 /// re-parse the channel name in memory so the frontend always gets enriched metadata.
 /// Does not modify the database — the next playlist refresh will persist the correct values.
@@ -2502,6 +2481,31 @@ mod tests {
 
         let all = store.get_all_channels().unwrap();
         assert_eq!(all.len(), 3);
+    }
+
+    #[test]
+    fn live_channels_are_the_live_ones_by_name() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "P")).unwrap();
+        let of_kind = |id: &str, name: &str, kind: &str| Channel {
+            content_type: kind.into(),
+            ..make_channel(id, name, "G")
+        };
+        let channels = [
+            of_kind("ch1", "Z", "live"),
+            of_kind("ch2", "M", "movie"),
+            of_kind("ch3", "S", "series"),
+            of_kind("ch4", "A", "live"),
+        ];
+        store.save_channels("p1", &channels).unwrap();
+        store.toggle_favorite("ch1").unwrap();
+
+        let live = store.get_live_channels().unwrap();
+        let mut all = store.get_all_channels().unwrap();
+        all.retain(|ch| ch.content_type == "live");
+        assert_eq!(live, all);
+        assert_eq!(live.iter().map(|ch| ch.id.as_str()).collect::<Vec<_>>(), ["ch4", "ch1"]);
+        assert!(live[1].is_favorite);
     }
 
     #[test]

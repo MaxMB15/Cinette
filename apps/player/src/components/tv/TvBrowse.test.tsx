@@ -166,6 +166,59 @@ describe("TvBrowse", () => {
 		});
 	});
 
+	describe("while only the live channels have loaded", () => {
+		const liveOnly = (context: Partial<ReturnType<typeof useChannels>> = {}) =>
+			vi.mocked(useChannels).mockReturnValue({
+				channels: [NEWS, SPORT],
+				loadingRest: true,
+				loading: false,
+				loadFailed: false,
+				...context,
+			} as unknown as ReturnType<typeof useChannels>);
+
+		it("shows Live TV and the search", () => {
+			liveOnly();
+			const view = show("live");
+			expect(propsOf(TvLive).live).toEqual([NEWS, SPORT]);
+			view.unmount();
+			show("search");
+			expect(propsOf(TvSearch).loadingRest).toBe(true);
+		});
+
+		it.each<TvSection>(["movie", "series", "favorites", "history"])(
+			"says the library loads in %s, then shows it",
+			(section) => {
+				liveOnly();
+				const memory = new Map();
+				const view = show(section, memory);
+				expect(screen.getByText("Loading your library")).toBeInTheDocument();
+				expect(screen.queryByText(/ screen$/)).not.toBeInTheDocument();
+				channelsAre(CHANNELS);
+				view.rerender(browse(section, memory));
+				expect(screen.queryByText("Loading your library")).not.toBeInTheDocument();
+				expect(screen.getByText(/ screen$/)).toBeInTheDocument();
+			}
+		);
+
+		it("says the channels load when the library has no live ones", () => {
+			liveOnly({ channels: [] });
+			show("live");
+			expect(screen.getByText("Loading channels")).toBeInTheDocument();
+			expect(
+				screen.queryByText("Add a provider to see channels here")
+			).not.toBeInTheDocument();
+		});
+
+		it("offers to load the rest again when it failed, and keeps Live TV", () => {
+			liveOnly({ loadFailed: true });
+			const view = show("movie");
+			expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+			view.unmount();
+			show("live");
+			expect(screen.getByText("Live screen")).toBeInTheDocument();
+		});
+	});
+
 	describe("the sections", () => {
 		it.each<[TvSection, string]>([
 			["search", "Search screen"],

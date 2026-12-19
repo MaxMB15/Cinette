@@ -37,10 +37,13 @@ export const searchItems = (items: readonly Channel[], text: string): Channel[] 
  */
 export const TvSearch = ({
 	kinds,
+	loadingRest,
 	onOpen,
 }: {
 	/** The channels, the movies and the shows. */
 	kinds: readonly TvKind[];
+	/** The movies and shows aren't there yet. */
+	loadingRest: boolean;
 	onOpen: (item: Channel) => void;
 }) => {
 	const [place, setPlace] = useRemembered("search", { key: 0, text: "", results: KINDS_START });
@@ -99,7 +102,13 @@ export const TvSearch = ({
 						</div>
 					) : (
 						<div className="min-w-0 flex-1">
-							<TvEmpty title={`Nothing called "${place.text.trim()}"`} />
+							<TvEmpty
+								title={
+									loadingRest
+										? "Loading movies and series"
+										: `Nothing called "${place.text.trim()}"`
+								}
+							/>
 						</div>
 					)
 				) : null}

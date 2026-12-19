@@ -16,7 +16,7 @@ vi.mock("@/components/channels/ChannelList", async () => {
 	const { useDownloads } = await import("@/hooks/useDownloads");
 	return {
 		ChannelList: () => {
-			const { channels, categories, providers, loading, toggleFavorite, guideVersion } =
+			const { channels, loadingRest, providers, loading, toggleFavorite, guideVersion } =
 				useChannels();
 			const play = usePlay();
 			const { downloads } = useDownloads();
@@ -26,8 +26,8 @@ vi.mock("@/components/channels/ChannelList", async () => {
 						{useLibrarySource()} {loading ? "loading" : "loaded"} guide {guideVersion}
 					</p>
 					<p>
-						{providers.length} providers, {downloads.length} downloads, categories{" "}
-						{categories.map((c) => c.name).join(",")}
+						{providers.length} providers, {downloads.length} downloads,{" "}
+						{loadingRest ? "more to come" : "all here"}
 					</p>
 					{channels.map((ch) => (
 						<div key={ch.id}>
@@ -96,7 +96,7 @@ const leave = vi.fn();
 /** This device's own channels, which the page keeps everything else of. */
 const own = {
 	channels: [channel("mine", "Mine")],
-	categories: [],
+	loadingRest: false,
 	providers: [],
 	loading: false,
 	toggleFavorite: vi.fn(),
@@ -151,9 +151,7 @@ describe("RemoteLibrary", () => {
 		expect(screen.getByRole("button", { name: "Loading 9" })).toBeInTheDocument();
 		expect(await screen.findByText("remote:9 loaded guide 0")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Loading 9" })).not.toBeInTheDocument();
-		expect(
-			screen.getByText("1 providers, 0 downloads, categories UK,Sports")
-		).toBeInTheDocument();
+		expect(screen.getByText("1 providers, 0 downloads, all here")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "News" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Mine" })).not.toBeInTheDocument();
 	});
@@ -210,12 +208,8 @@ describe("RemoteLibrary", () => {
 		show(client, linkTo(10));
 		// Shown at once, before the new link's own copy answers.
 		expect(screen.getByRole("button", { name: "Sport" })).toBeInTheDocument();
-		expect(
-			screen.getByText("1 providers, 0 downloads, categories UK,Sports")
-		).toBeInTheDocument();
-		expect(
-			await screen.findByText("2 providers, 0 downloads, categories UK,Sports")
-		).toBeInTheDocument();
+		expect(screen.getByText("1 providers, 0 downloads, all here")).toBeInTheDocument();
+		expect(await screen.findByText("2 providers, 0 downloads, all here")).toBeInTheDocument();
 		await act(async () => fresh.resolve([news]));
 		expect(screen.queryByRole("button", { name: "Sport" })).not.toBeInTheDocument();
 		expect(channelCalls(10)).toBe(1);

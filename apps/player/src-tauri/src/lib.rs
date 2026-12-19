@@ -192,6 +192,7 @@ register_commands![
     commands::get_content_counts,
     commands::remove_provider,
     commands::get_all_channels,
+    commands::get_live_channels,
     commands::toggle_favorite,
     commands::refresh_provider,
     commands::update_provider,

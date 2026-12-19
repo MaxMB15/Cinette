@@ -5,6 +5,7 @@
 // It answers like the Rust side would for one Xtream provider of about the
 // size a real one has, and never reaches a network.
 
+import { answerInParts } from "@/test/ipc-channel";
 import type {
 	Channel,
 	DownloadRecord,
@@ -162,7 +163,7 @@ export const createPerfBackend = () => {
 			case "get_providers":
 				return [PERF_PROVIDER];
 			case "get_all_channels":
-				return channels;
+				return answerInParts(args, channels);
 			case "get_group_hierarchy":
 			case "get_pinned_groups":
 			case "get_cached_series_episodes":

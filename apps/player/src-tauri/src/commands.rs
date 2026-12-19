@@ -252,12 +252,40 @@ pub async fn remove_provider<R: Runtime>(
     Ok(())
 }
 
+/// How many channels [`get_all_channels`] sends at once. A TV stick takes
+/// about 50 ms to read these, so its remote keeps working meanwhile.
+const CHANNELS_PER_PART: usize = 5_000;
+
+/// Sends every channel, by name, to `parts`, and says how many there are. A
+/// big library in one answer is over 50 MB, and the page stands still while
+/// it reads that.
 #[command]
-pub async fn get_all_channels(state: State<'_, AppState>) -> Result<Vec<Channel>, String> {
-    let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    let channels = cache.get_all_channels().map_err(|e| e.to_string())?;
+pub async fn get_all_channels(
+    state: State<'_, AppState>,
+    parts: tauri::ipc::Channel<Vec<Channel>>,
+) -> Result<usize, String> {
+    // This holds the database only while it reads.
+    let channels = state
+        .cache
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get_all_channels()
+        .map_err(|e| e.to_string())?;
     tracing::debug!("[IPTV] get_all_channels -> {} channels", channels.len());
-    Ok(channels)
+    let count = channels.len();
+    let mut rest = channels.into_iter().peekable();
+    while rest.peek().is_some() {
+        let part = rest.by_ref().take(CHANNELS_PER_PART).collect();
+        parts.send(part).map_err(|e| e.to_string())?;
+    }
+    Ok(count)
+}
+
+/// The live channels, which a TV shows while the rest loads.
+#[command]
+pub async fn get_live_channels(state: State<'_, AppState>) -> Result<Vec<Channel>, String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache.get_live_channels().map_err(|e| e.to_string())
 }
 
 #[command]
