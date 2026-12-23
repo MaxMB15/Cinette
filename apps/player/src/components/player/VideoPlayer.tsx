@@ -145,6 +145,7 @@ import {
 	isMobilePlatform,
 } from "@/lib/platform";
 import { hasFullscreenButton } from "@/lib/fullscreen";
+import { cn } from "@/lib/utils";
 import { zapListFor } from "@/lib/tv-zap";
 import { TvChannelPanel } from "@/components/tv/TvChannelPanel";
 import { TvControls, tvSubtitleTop, type TvBar } from "@/components/tv/TvControls";
@@ -1284,10 +1285,16 @@ export const PlayerView = () => {
 	// menu takes a moment to read, so the controls stay up for those, and the
 	// wait starts again after them.
 	const [controlsHeld, setControlsHeld] = useState(false);
+	// The mouse cursor hides with the controls, and only a moving mouse
+	// brings it back. A key that shows the controls leaves it hidden.
+	const [cursorIdle, setCursorIdle] = useState(false);
 	useEffect(() => {
 		if (!showControls || controlsHeld) return;
 		const timer = setTimeout(
-			() => setShowControls(false),
+			() => {
+				setShowControls(false);
+				setCursorIdle(true);
+			},
 			remote ? TV_CONTROLS_HIDE_MS : CONTROLS_HIDE_MS
 		);
 		return () => clearTimeout(timer);
@@ -1304,6 +1311,7 @@ export const PlayerView = () => {
 		const now = performance.now();
 		if (now - mouseMovedRef.current < MOUSE_MOVE_MS) return;
 		mouseMovedRef.current = now;
+		setCursorIdle(false);
 		revealControls();
 	};
 	// A tap on a touch screen also sends a mousemove, which would undo the
@@ -1311,6 +1319,11 @@ export const PlayerView = () => {
 	const handlePointerMove = (e: React.PointerEvent) => {
 		if (e.pointerType === "mouse") handleMouseMove();
 	};
+	// The bar that fades. A TV and mpv's own window have their own controls,
+	// and another device's view keeps its buttons on screen.
+	const controlsBar = !remote && !mpv.fallbackActive && !tv;
+	// In full screen the cursor fades with the bar.
+	const hideCursor = isFullscreen && controlsBar && cursorIdle;
 
 	// --- Skipping ---
 	const skip = usePlayerPref(readSkipIntervals, SKIP_INTERVALS_EVENT);
@@ -2172,11 +2185,13 @@ export const PlayerView = () => {
 	return (
 		<div
 			ref={containerRef}
-			className={
+			className={cn(
 				isFullscreen
 					? "player-container fixed inset-0 z-9999 bg-transparent focus:outline-hidden"
-					: "player-container relative h-full w-full bg-transparent focus:outline-hidden"
-			}
+					: "player-container relative h-full w-full bg-transparent focus:outline-hidden",
+				// Buttons set their own cursor, so it's hidden on them too.
+				hideCursor && "cursor-none **:cursor-none"
+			)}
 			onMouseMove={touchDevice ? undefined : handleMouseMove}
 			onPointerMove={touchDevice ? handlePointerMove : undefined}
 			onClick={revealControls}
@@ -2431,7 +2446,7 @@ export const PlayerView = () => {
 				/>
 			)}
 
-			{!remote && !mpv.fallbackActive && !tv && (
+			{controlsBar && (
 				<Controls
 					state={{
 						isPlaying: mpv.state.isPlaying,
