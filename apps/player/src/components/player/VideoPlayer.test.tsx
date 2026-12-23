@@ -2890,6 +2890,44 @@ describe("showing and hiding the controls", () => {
 	});
 });
 
+describe("the mouse cursor in full screen", () => {
+	beforeEach(() => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	});
+
+	it("hides with the controls and comes back when the mouse moves", async () => {
+		await openItem(lanternKeeper(), { fullscreen: true });
+		act(() => vi.advanceTimersByTime(3999));
+		expect(playerArea()).not.toHaveClass("cursor-none");
+		act(() => vi.advanceTimersByTime(1));
+		expect(playerArea()).toHaveClass("cursor-none", "**:cursor-none");
+		fireEvent.mouseMove(playerArea());
+		expect(playerArea()).not.toHaveClass("cursor-none");
+	});
+
+	it("stays hidden when a key brings the controls back", async () => {
+		await openItem(lanternKeeper(), { fullscreen: true });
+		act(() => vi.advanceTimersByTime(4000));
+		await press("ArrowUp");
+		expect(controlBar()).toHaveClass("opacity-100");
+		expect(playerArea()).toHaveClass("cursor-none");
+	});
+
+	it("stays on screen in a window", async () => {
+		await openItem(lanternKeeper());
+		act(() => vi.advanceTimersByTime(4000));
+		expect(controlBar()).toHaveClass("opacity-0");
+		expect(playerArea()).not.toHaveClass("cursor-none");
+	});
+
+	it("stays on screen while the video plays in mpv's own window", async () => {
+		await openItem(lanternKeeper(), { fullscreen: true });
+		await setMpv({ fallbackActive: true });
+		act(() => vi.advanceTimersByTime(4000));
+		expect(playerArea()).not.toHaveClass("cursor-none");
+	});
+});
+
 describe("full screen and leaving", () => {
 	it("goes in and out of full screen with the button", async () => {
 		await openItem(lanternKeeper());

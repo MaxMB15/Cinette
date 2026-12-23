@@ -20,6 +20,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - A movie or episode watched to the end now counts as watched, rather than being forgotten, so a history transfer carries that too. It still isn't offered to resume.
 - Pointing at the seek bar with a mouse or trackpad shows the time at that spot, which is where a click there goes. On a touch screen, the time follows your finger while you drag the bar.
 - The details of a movie or series, and a live channel's info in the player, have a heart that adds the item to favorites or takes it out, as the heart on its card does. While you control another device, the heart changes that device's favorites.
+- On macOS and Linux, the mouse pointer now hides with the player's controls in full screen, and comes back as soon as you move the mouse. A key that brings the controls back leaves it hidden.
 
 ### Changed
 
