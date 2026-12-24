@@ -135,7 +135,8 @@ export const CategoryManager = ({
 	// uncategorized.
 	const entries =
 		saved.data?.length === 0
-			? unsortedGroups({ providerId, contentType }, titles)
+			? // Stryker disable next-line ObjectLiteral: the manager reads only the groups' names, categories and order, and saves them with its own provider and type.
+				unsortedGroups({ providerId, contentType }, titles)
 			: withUnsavedGroups(savedEntries, titles);
 
 	// Remove empty categories that now have groups in DB. It's cheap, and

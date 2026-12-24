@@ -1214,6 +1214,15 @@ describe("ChannelList category hierarchy", () => {
 		expect(screen.getByText("Misc")).toBeInTheDocument();
 	});
 
+	it("shows a group that a refresh adds", async () => {
+		const { rerender } = await renderList();
+		expect(screen.queryByText("Golf")).toBeNull();
+		const putt = makeChannel({ id: "putt", name: "Putt TV", groupTitle: "Golf" });
+		state.channels = [goal, pitch, court, odd, putt];
+		rerender(<ChannelList />);
+		expect(screen.getByText("Golf")).toBeInTheDocument();
+	});
+
 	it("goes into a category and a group, and back out with the breadcrumb", async () => {
 		await renderList();
 

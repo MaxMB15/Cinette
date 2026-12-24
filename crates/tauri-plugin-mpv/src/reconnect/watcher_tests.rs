@@ -596,14 +596,15 @@ fn a_retry_waits_out_its_backoff() {
 
 /// A live channel whose server goes away after six seconds, and the player
 /// that has played all of it. `ranges` is whether the server offers byte
-/// ranges.
-fn lost_live_stream(ranges: bool) -> (Server, Mpv) {
+/// ranges. It refuses the next `refusals` requests.
+fn lost_live_stream(ranges: bool, refusals: usize) -> (Server, Mpv) {
     let lost = Reply::Live {
         n: after_seconds(6),
         ranges,
     };
-    // Offering ranges gets FFmpeg to ask for the rest, which isn't there.
-    let server = Server::start(live_wav(20), vec![lost, Reply::Status(404)]);
+    let mut replies = vec![lost];
+    replies.extend((0..refusals).map(|_| Reply::Status(404)));
+    let server = Server::start(live_wav(20), replies);
     let player = player(&[SPEED]);
     loadfile(&player, &server.url(), None).unwrap();
     wait_until("the buffer to play out", || {
@@ -619,7 +620,8 @@ fn lost_live_stream(ranges: bool) -> (Server, Mpv) {
 #[test]
 fn a_live_channel_that_played_out_its_buffer_was_lost() {
     for ranges in [false, true] {
-        let (_server, player) = lost_live_stream(ranges);
+        // With ranges, FFmpeg asks for the rest several times by itself.
+        let (_server, player) = lost_live_stream(ranges, 50);
         assert!(dropped(&player, true), "ranges {ranges}");
         assert!(!dropped(&player, false), "ranges {ranges}");
     }
@@ -627,7 +629,7 @@ fn a_live_channel_that_played_out_its_buffer_was_lost() {
 
 #[test]
 fn reloads_a_live_channel_that_played_out_its_buffer() {
-    let (server, player) = lost_live_stream(false);
+    let (server, player) = lost_live_stream(false, 1);
     let app = TestApp::new();
     let events = app.record(&[EVENT_RECONNECTING, EVENT_RECONNECTED]);
     let watcher = watcher(&app, &player, &server.url());
