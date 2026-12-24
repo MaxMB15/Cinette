@@ -89,6 +89,9 @@ pub struct MpvState {
     /// exits the next time it wakes from `wait_event`, dropping its client
     /// and releasing the core.
     reconnect_kill: Mutex<Option<Arc<AtomicBool>>>,
+    /// The engine's `live` flag, kept here so setting it doesn't wait for
+    /// `inner`.
+    live: Arc<AtomicBool>,
     /// Held through each whole `load()` and `stop()`, and while subtitles
     /// change. These are async commands, so without it they can run at once,
     /// and a stop could stop the engine that a newer load had just created.
@@ -109,8 +112,10 @@ impl Default for MpvState {
 
 impl MpvState {
     pub fn new() -> Self {
+        let engine = MpvEngine::new();
         Self {
-            inner: Mutex::new(MpvEngine::new()),
+            live: engine.live.clone(),
+            inner: Mutex::new(engine),
             renderer: Mutex::new(None),
             bounds: Mutex::new(None),
             fallback_active: AtomicBool::new(false),
@@ -262,7 +267,7 @@ impl MpvState {
         // would have nothing to trip and the watcher would keep its client
         // handle alive — leaking the libmpv core on the next load.
         *lock_or_recover(&self.reconnect_kill) = Some(kill.clone());
-        crate::reconnect::spawn(c, url.to_string(), app.clone(), kill);
+        crate::reconnect::spawn(c, url.to_string(), app.clone(), kill, self.live.clone());
     }
 
     #[cfg(target_os = "macos")]
@@ -629,13 +634,15 @@ impl MpvState {
         }
     }
 
-    /// The channel name, live flag and logo address for the lock screen.
-    /// Only iOS shows them.
+    /// The channel name, live flag and logo address. Only iOS shows them, on
+    /// the lock screen. `live` also tells a lost live stream from a movie
+    /// that ended.
     pub fn set_media_info(&self, title: Option<String>, live: bool, artwork: Option<String>) {
+        self.live.store(live, Ordering::Release);
         #[cfg(target_os = "ios")]
         crate::ios::set_media_info(title, live, artwork);
         #[cfg(not(target_os = "ios"))]
-        let _ = (title, live, artwork);
+        let _ = (title, artwork);
     }
 
     /// How many seconds the lock screen's skip buttons jump back and

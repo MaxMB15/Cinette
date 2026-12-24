@@ -1203,6 +1203,17 @@ describe("ChannelList category hierarchy", () => {
 		expect(screen.queryByText("Channels not categorized yet.")).toBeNull();
 	});
 
+	it("keeps showing the groups that aren't saved with a category", async () => {
+		// Football was the first group to go into a category.
+		tauri.getGroupHierarchy.mockResolvedValue([hierarchyEntry("Football", "Sports")]);
+		await renderList();
+		expect(screen.getByText("1 group · 2 ch")).toBeInTheDocument();
+		fireEvent.click(screen.getByText("Tennis"));
+		expect(screen.getByText("1 channel")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "All Categories" }));
+		expect(screen.getByText("Misc")).toBeInTheDocument();
+	});
+
 	it("goes into a category and a group, and back out with the breadcrumb", async () => {
 		await renderList();
 

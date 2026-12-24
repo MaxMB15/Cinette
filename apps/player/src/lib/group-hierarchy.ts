@@ -18,6 +18,40 @@ export const groupTitles = (channels: Channel[], contentType: string): string[] 
 ];
 
 /**
+ * The saved groups, and after them the provider's groups that aren't saved,
+ * without a category. A move saves only the group it moves, and a provider can
+ * add groups at any refresh. An empty `saved` stays empty, since nothing is
+ * sorted yet.
+ */
+export const withUnsavedGroups = (
+	saved: GroupHierarchyEntry[],
+	titles: string[]
+): GroupHierarchyEntry[] => {
+	const last = saved[saved.length - 1];
+	if (!last) return saved;
+	const names = new Set(saved.map((e) => e.groupName));
+	return [...saved, ...unsortedGroups(last, titles, last.sortOrder + 1, names)];
+};
+
+/** Entries for the groups in `titles` that aren't in `skip`, in no category. */
+export const unsortedGroups = (
+	{ providerId, contentType }: Pick<GroupHierarchyEntry, "providerId" | "contentType">,
+	titles: string[],
+	firstOrder = 0,
+	skip: ReadonlySet<string> = new Set()
+): GroupHierarchyEntry[] =>
+	titles
+		.filter((name) => !skip.has(name))
+		.map((groupName, i) => ({
+			providerId,
+			contentType,
+			groupName,
+			superCategory: null,
+			sortOrder: firstOrder + i,
+			isUserOverride: false,
+		}));
+
+/**
  * Pairs each group with the names of its first few channels, so Gemini can
  * judge a group by what it holds and not only by its title. Only channels of
  * the given content type count, since a provider can reuse a group title

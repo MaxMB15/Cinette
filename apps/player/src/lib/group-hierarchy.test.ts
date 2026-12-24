@@ -3,7 +3,13 @@
 
 import { describe, it, expect } from "vitest";
 import type { Channel, GroupHierarchyEntry } from "./types";
-import { groupSamples, groupTitles, superCategoryNames } from "./group-hierarchy";
+import {
+	groupSamples,
+	groupTitles,
+	superCategoryNames,
+	unsortedGroups,
+	withUnsavedGroups,
+} from "./group-hierarchy";
 
 const channel = (name: string, groupTitle: string, contentType: Channel["contentType"]) =>
 	({
@@ -52,6 +58,32 @@ describe("groupTitles", () => {
 		];
 		expect(groupTitles(channels, "movie")).toEqual(["Action", "Comedy"]);
 		expect(groupTitles(channels, "series")).toEqual([]);
+	});
+});
+
+describe("withUnsavedGroups", () => {
+	const saved = [entry("Action", "Films"), { ...entry("Misc", null), sortOrder: 7 }];
+
+	it("puts the groups that aren't saved last, in no category", () => {
+		expect(withUnsavedGroups(saved, ["Comedy", "Action", "Drama", "Misc"])).toEqual([
+			...saved,
+			{ ...entry("Comedy", null), sortOrder: 8 },
+			{ ...entry("Drama", null), sortOrder: 9 },
+		]);
+	});
+
+	it("stays empty when nothing is saved", () => {
+		expect(withUnsavedGroups([], ["Comedy"])).toEqual([]);
+	});
+});
+
+describe("unsortedGroups", () => {
+	it("lists every group in order without a category", () => {
+		const owner = { providerId: "p1", contentType: "movie" };
+		expect(unsortedGroups(owner, ["Comedy", "Drama"])).toEqual([
+			entry("Comedy", null),
+			{ ...entry("Drama", null), sortOrder: 1 },
+		]);
 	});
 });
 

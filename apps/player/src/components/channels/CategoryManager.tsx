@@ -29,7 +29,13 @@ import {
 	deleteSuperCategory,
 } from "@/lib/tauri";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { groupSamples, groupTitles, superCategoryNames } from "@/lib/group-hierarchy";
+import {
+	groupSamples,
+	groupTitles,
+	superCategoryNames,
+	unsortedGroups,
+	withUnsavedGroups,
+} from "@/lib/group-hierarchy";
 import type { Channel, GroupHierarchyEntry } from "@/lib/types";
 import { formatCount } from "@/lib/format";
 import { groupHierarchyQuery } from "@/lib/queries";
@@ -122,24 +128,15 @@ export const CategoryManager = ({
 	const [aiPromptCategory, setAiPromptCategory] = useState<string | null>(null);
 	const [aiPromptLoading, setAiPromptLoading] = useState(false);
 
-	// No hierarchy yet, so show all provider groups as uncategorized.
-	const unsorted = useMemo(
-		() =>
-			groupTitles(channels, contentType).map((g, i): GroupHierarchyEntry => ({
-				providerId,
-				contentType,
-				groupName: g,
-				superCategory: null,
-				sortOrder: i,
-				// Stryker disable next-line BooleanLiteral: only categorized groups show the badge, and these are all uncategorized.
-				isUserOverride: false,
-			})),
-		[channels, contentType, providerId]
-	);
+	const titles = useMemo(() => groupTitles(channels, contentType), [channels, contentType]);
+	const savedEntries = saved.data ?? NO_ENTRIES;
 	// Empty while it loads, and when it can't be read. A reload that fails
-	// keeps the last list it read.
+	// keeps the last list it read. With nothing saved yet, every group shows as
+	// uncategorized.
 	const entries =
-		saved.data === undefined ? NO_ENTRIES : saved.data.length > 0 ? saved.data : unsorted;
+		saved.data?.length === 0
+			? unsortedGroups({ providerId, contentType }, titles)
+			: withUnsavedGroups(savedEntries, titles);
 
 	// Remove empty categories that now have groups in DB. It's cheap, and
 	// does nothing once they're gone, so it runs on every render.
@@ -340,8 +337,9 @@ export const CategoryManager = ({
 					);
 				}
 			}
-			// Uncategorized groups go at the end
-			const uncatEntries = entries.filter((e) => !e.superCategory);
+			// Uncategorized groups go at the end. The ones that aren't saved have
+			// no order to change, and always come last.
+			const uncatEntries = savedEntries.filter((e) => !e.superCategory);
 			for (const [i, entry] of uncatEntries.entries()) {
 				await reorderGroupHierarchyEntry(
 					providerId,

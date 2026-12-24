@@ -8,11 +8,12 @@
 
 use crate::loadfile::{loadfile, resume_option};
 use crate::log_url::origin_for_log;
-use crate::reconnect::ended_early;
+use crate::reconnect::dropped;
 use libmpv2::Mpv;
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Once};
 
 /// What the item playing is made of, for deciding whether a Cast or AirPlay
 /// receiver can play it, without asking the provider again.
@@ -122,6 +123,9 @@ pub struct MpvEngine {
     /// open. mpv reads the list early on as it opens a file, and can open
     /// the file without one that came later. `get_state` adds that one.
     sub_on_open: Option<String>,
+    /// Whether the item is a live channel. `MpvState` and its reconnect
+    /// watcher share it.
+    pub(crate) live: Arc<AtomicBool>,
 }
 
 impl MpvEngine {
@@ -132,6 +136,7 @@ impl MpvEngine {
             audio_logged_playing: false,
             playback_started: false,
             sub_on_open: None,
+            live: Arc::default(),
         }
     }
 
@@ -154,7 +159,7 @@ impl MpvEngine {
                 match init.set_option(k.as_str(), v.as_str()) {
                     Ok(()) => {}
                     Err(e) if can_skip(k, &e) => {
-                        tracing::info!("[MPV] option {k} skipped, this libmpv has no Lua");
+                        tracing::info!("[MPV] option {k} skipped, this libmpv doesn't have it: {e}");
                     }
                     Err(e) => {
                         failed = Some(k.as_str());
@@ -610,7 +615,7 @@ impl MpvEngine {
                 (self.playback_started, state.open_failed) =
                     open_status(started, read("seeking"), read("idle-active"));
                 state.reached_end = mpv.get_property::<bool>("eof-reached").unwrap_or(false)
-                    && !ended_early(Some(state.position), Some(state.duration));
+                    && !dropped(mpv, self.live.load(Ordering::Acquire));
             }
             state.playback_started = self.playback_started;
         }
@@ -633,9 +638,13 @@ const LUA_OPTIONS: [&str; 2] = ["osc", "ytdl"];
 /// of the Lua options on a libmpv built without Lua, which doesn't know them.
 /// The fallback window then has no on-screen controls, and with no Lua there
 /// is no `ytdl_hook` to turn off.
+///
+/// It can also go on without `deinterlace`. The .deb and .rpm use the system's
+/// libmpv, and one from before 0.38 doesn't take `auto`.
 fn can_skip(key: &str, error: &libmpv2::Error) -> bool {
-    LUA_OPTIONS.contains(&key)
-        && matches!(error, libmpv2::Error::Raw(code) if *code == libmpv2::mpv_error::OptionNotFound)
+    key == "deinterlace"
+        || LUA_OPTIONS.contains(&key)
+            && matches!(error, libmpv2::Error::Raw(code) if *code == libmpv2::mpv_error::OptionNotFound)
 }
 
 /// A local path as a `file://` URI, so mpv can't read it as anything else.
@@ -801,7 +810,7 @@ mod tests {
     }
 
     #[test]
-    fn can_skip_only_a_lua_option_mpv_does_not_know() {
+    fn can_skip_only_what_an_mpv_may_lack() {
         let unknown = libmpv2::Error::Raw(mpv_error::OptionNotFound);
         assert!(can_skip("osc", &unknown));
         assert!(can_skip("ytdl", &unknown));
@@ -809,6 +818,8 @@ mod tests {
         let bad_value = libmpv2::Error::Raw(mpv_error::OptionFormat);
         assert!(!can_skip("osc", &bad_value));
         assert!(!can_skip("osc", &libmpv2::Error::Null));
+        // An mpv from before 0.38 knows the option but not its `auto`.
+        assert!(can_skip("deinterlace", &bad_value));
     }
 
     #[test]

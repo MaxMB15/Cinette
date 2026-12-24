@@ -3692,9 +3692,9 @@ describe("phones, tablets and TV boxes", () => {
 		expect(tauri.mpvSetMediaInfo).toHaveBeenLastCalledWith("News 24", true, logo);
 	});
 
-	it("leaves the lock screen alone on the desktop", async () => {
+	it("tells mpv on the desktop that a channel is live", async () => {
 		await openItem(makeNewsChannel());
-		expect(tauri.mpvSetMediaInfo).not.toHaveBeenCalled();
+		expect(tauri.mpvSetMediaInfo).toHaveBeenLastCalledWith("News 24", true, null);
 	});
 
 	it("leaves out the volume slider and the shortcut list on an iPad", async () => {

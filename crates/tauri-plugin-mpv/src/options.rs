@@ -21,7 +21,7 @@ const LAVF_RECONNECT_OPTS: &str =
 ///
 /// Each platform puts its own video and audio options in front and its
 /// `msg-level` after.
-pub(crate) fn shared_options() -> [(&'static str, &'static str); 9] {
+pub(crate) fn shared_options() -> [(&'static str, &'static str); 10] {
     [
         ("cache", "yes"),
         ("cache-secs", "30"),
@@ -29,6 +29,10 @@ pub(crate) fn shared_options() -> [(&'static str, &'static str); 9] {
         ("demuxer-max-back-bytes", "75MiB"),
         ("stream-lavf-o", LAVF_RECONNECT_OPTS),
         ("network-timeout", "30"),
+        // Show both fields of interlaced video, such as 1080i sports, at 50 or
+        // 60 pictures a second. Only video marked as interlaced gets the
+        // filter. `MpvEngine::create` skips it on an mpv from before 0.38.
+        ("deinterlace", "auto"),
         // Hold the last frame at the end instead of going idle. The end the
         // frontend sees (`reached_end`) and `reconnect.rs` both read
         // `eof-reached`, which mpv only leaves set while the file stays open.
@@ -79,6 +83,7 @@ mod tests {
                 ("demuxer-max-back-bytes", "75MiB"),
                 ("stream-lavf-o", LAVF),
                 ("network-timeout", "30"),
+                ("deinterlace", "auto"),
                 ("keep-open", "yes"),
                 ("ytdl", "no"),
                 ("terminal", "yes"),
@@ -97,6 +102,7 @@ mod tests {
                 ("demuxer-max-back-bytes", "75MiB"),
                 ("stream-lavf-o", LAVF),
                 ("network-timeout", "30"),
+                ("deinterlace", "auto"),
                 ("keep-open", "yes"),
                 ("ytdl", "no"),
                 ("terminal", "yes"),
@@ -126,6 +132,7 @@ mod tests {
                 ("demuxer-max-back-bytes", "75MiB"),
                 ("stream-lavf-o", LAVF),
                 ("network-timeout", "30"),
+                ("deinterlace", "auto"),
                 ("keep-open", "yes"),
                 ("ytdl", "no"),
                 ("terminal", "yes"),
@@ -145,6 +152,7 @@ mod tests {
                 ("demuxer-max-back-bytes", "75MiB"),
                 ("stream-lavf-o", LAVF),
                 ("network-timeout", "30"),
+                ("deinterlace", "auto"),
                 ("keep-open", "yes"),
                 ("ytdl", "no"),
                 ("terminal", "yes"),

@@ -7,7 +7,7 @@
 use super::*;
 use crate::loadfile::loadfile;
 use crate::test_support::{
-    after_seconds, player, wait_until, wav, MediaDir, Reply, Server, TestApp,
+    after_seconds, live_wav, player, wait_until, wav, MediaDir, Reply, Server, TestApp,
 };
 use serde_json::json;
 use std::sync::mpsc;
@@ -29,6 +29,7 @@ fn watcher(app: &TestApp, player: &Mpv, url: &str) -> Watcher<MockRuntime> {
         url.to_string(),
         app.handle(),
         Arc::new(AtomicBool::new(false)),
+        Arc::default(),
     )
 }
 
@@ -127,7 +128,13 @@ fn spawn_starts_a_watcher_for_the_stream() {
     let player = player(&[SPEED]);
     let kill = Arc::new(AtomicBool::new(false));
     let client = player.create_client(None).expect("create a client");
-    spawn(client, url.clone(), app.handle(), kill.clone());
+    spawn(
+        client,
+        url.clone(),
+        app.handle(),
+        kill.clone(),
+        Arc::default(),
+    );
 
     loadfile(&player, &url, None).unwrap();
     assert_eq!(
@@ -585,4 +592,61 @@ fn a_retry_waits_out_its_backoff() {
     let after = Instant::now();
     let retry_at = watcher.next_retry_at.expect("a reload is scheduled");
     assert!(retry_at >= before + retry_delay(3) && retry_at <= after + retry_delay(3));
+}
+
+/// A live channel whose server goes away after six seconds, and the player
+/// that has played all of it. `ranges` is whether the server offers byte
+/// ranges.
+fn lost_live_stream(ranges: bool) -> (Server, Mpv) {
+    let lost = Reply::Live {
+        n: after_seconds(6),
+        ranges,
+    };
+    // Offering ranges gets FFmpeg to ask for the rest, which isn't there.
+    let server = Server::start(live_wav(20), vec![lost, Reply::Status(404)]);
+    let player = player(&[SPEED]);
+    loadfile(&player, &server.url(), None).unwrap();
+    wait_until("the buffer to play out", || {
+        player.get_property::<bool>("eof-reached").unwrap_or(false)
+    });
+    // mpv's own numbers look like a movie's end.
+    let pos = player.get_property::<f64>("time-pos").unwrap();
+    let duration = player.get_property::<f64>("duration").unwrap();
+    assert!(!ended_early(Some(pos), Some(duration)), "{pos} {duration}");
+    (server, player)
+}
+
+#[test]
+fn a_live_channel_that_played_out_its_buffer_was_lost() {
+    for ranges in [false, true] {
+        let (_server, player) = lost_live_stream(ranges);
+        assert!(dropped(&player, true), "ranges {ranges}");
+        assert!(!dropped(&player, false), "ranges {ranges}");
+    }
+}
+
+#[test]
+fn reloads_a_live_channel_that_played_out_its_buffer() {
+    let (server, player) = lost_live_stream(false);
+    let app = TestApp::new();
+    let events = app.record(&[EVENT_RECONNECTING, EVENT_RECONNECTED]);
+    let watcher = watcher(&app, &player, &server.url());
+    watcher.live.store(true, Ordering::Release);
+    let running = Running::start(watcher);
+
+    events.wait_for(EVENT_RECONNECTED);
+
+    player.command("quit", &[]).unwrap();
+    running.wait_for_exit();
+}
+
+#[test]
+fn a_movie_listed_as_a_live_channel_still_ends() {
+    let server = Server::start(wav(10), vec![]);
+    let player = player(&[SPEED]);
+    loadfile(&player, &server.url(), Some("start=9")).unwrap();
+    wait_until("the end of the movie", || {
+        player.get_property::<bool>("eof-reached").unwrap_or(false)
+    });
+    assert!(!dropped(&player, true));
 }

@@ -285,6 +285,11 @@ pub async fn refresh_provider(
         }
     };
 
+    // A panel or a playlist address can answer without any channels for a while,
+    // such as during maintenance. Saving that would delete the library.
+    if channels.is_empty() {
+        return Err("Your provider sent no channels, so the ones you have stay as they are".into());
+    }
     prefix_channel_ids(&id, &mut channels);
 
     if !kept.is_empty() {

@@ -177,6 +177,16 @@ pub(crate) fn wav(seconds: usize) -> Vec<u8> {
     out
 }
 
+/// `wav` with a header that gives no length, as a live stream has none. mpv
+/// then takes the end of what it has read for the duration.
+pub(crate) fn live_wav(seconds: usize) -> Vec<u8> {
+    let mut out = wav(seconds);
+    for size_at in [4, 40] {
+        out[size_at..size_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    }
+    out
+}
+
 /// Where a WAV body is cut after `seconds` of audio. Six seconds is more than
 /// FFmpeg reads to work out the format, so the stream starts playing.
 pub(crate) fn after_seconds(seconds: usize) -> usize {
@@ -232,6 +242,10 @@ pub(crate) enum Reply {
     /// Like `CutAfter`, but the connection stays open and the rest of the
     /// body follows once the receiver gets a message or its sender drops.
     HoldAfter(usize, Receiver<()>),
+    /// The first `n` bytes and then a close, with no size, as when a live
+    /// stream's server goes away. `ranges` offers byte ranges, which some
+    /// servers do even for live streams.
+    Live { n: usize, ranges: bool },
     /// An empty reply with this status code.
     Status(u16),
 }
@@ -342,6 +356,18 @@ fn serve(
             // A test that fails drops its sender, which ends the wait too.
             let _ = release.recv();
             stream.write_all(&body[n..])
+        }
+        Reply::Live { n, ranges } => {
+            let ranges = if ranges {
+                "Accept-Ranges: bytes\r\n"
+            } else {
+                ""
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n{ranges}Connection: close\r\n\r\n"
+            );
+            stream.write_all(head.as_bytes())?;
+            stream.write_all(&body[..n])
         }
         Reply::Status(code) => {
             let head = format!(
