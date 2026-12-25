@@ -25,6 +25,7 @@ import { useTvTasks } from "@/hooks/useTvTasks";
 import { parseDateMs, timeAgo } from "@/lib/date";
 import { displayUrl, isFileUrl } from "@/lib/file-url";
 import { formatCount } from "@/lib/format";
+import { sourceChanged } from "@/lib/provider-source";
 import { contentCountsQuery } from "@/lib/queries";
 import { detectEpgUrl, setEpgUrl } from "@/lib/tauri";
 import type { ContentCounts, Provider } from "@/lib/types";
@@ -194,15 +195,18 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 			setChanged((now) => ({ ...now, [p.id]: next }));
 		};
 		const edit = (change: Partial<Provider>) =>
-			tasks.run(key("details"), () => {
+			tasks.run(key("details"), async () => {
 				const next = { ...p, ...change };
-				return updateProvider(
+				await updateProvider(
 					p.id,
 					next.name,
 					next.url,
 					isXtream ? (next.username ?? "") : undefined,
 					isXtream ? (next.password ?? "") : undefined
 				);
+				// The address and the login are in every channel's own address.
+				if (sourceChanged(p, next.url, next.username, next.password))
+					tasks.run(key("refresh"), () => refreshProvider(p.id));
 			});
 		const setGuideUrl = async (url: string | null) => {
 			await setEpgUrl(p.id, url);

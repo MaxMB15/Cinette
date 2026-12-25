@@ -625,6 +625,84 @@ async fn refreshing_an_xtream_provider_keeps_the_movies_its_panel_failed_to_list
     assert_eq!(only_provider(&app).await.channel_count, 3);
 }
 
+/// A server that answers its one request with `body` once it's told to.
+fn serve_when_told(body: String) -> (String, std::sync::mpsc::Sender<()>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/list.m3u", listener.local_addr().unwrap());
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = stream.read(&mut [0; 4096]);
+        told.recv().unwrap();
+        let length = body.len();
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close");
+        stream.write_all(format!("{head}\r\n\r\n{body}").as_bytes()).unwrap();
+    });
+    (url, tell)
+}
+
+/// Add a playlist at `url` with one channel, without fetching it.
+fn add_saved(app: &TestApp, url: &str) {
+    let state = app.state();
+    let cache = state.cache.lock().unwrap();
+    let provider = Provider {
+        id: "p".into(),
+        name: "Home".into(),
+        provider_type: ProviderType::M3u,
+        url: url.into(),
+        username: None,
+        password: None,
+        last_updated: None,
+        channel_count: 0,
+        epg_url: None,
+    };
+    cache.upsert_provider(&provider).unwrap();
+}
+
+#[tokio::test]
+async fn a_new_name_given_during_a_refresh_stays() {
+    let app = TestApp::new();
+    let (url, tell) = serve_when_told(playlist(None, &["Alpha"]));
+    add_saved(&app, &url);
+    let rename = async {
+        let (id, name) = ("p".into(), "Living room".into());
+        update_provider(app.handle(), app.state(), id, name, url.clone(), None, None)
+            .await
+            .unwrap();
+        tell.send(()).unwrap();
+    };
+    let (refreshed, ()) = tokio::join!(
+        refresh_provider(app.handle(), app.state(), "p".into()),
+        rename
+    );
+    refreshed.unwrap();
+    let saved = only_provider(&app).await;
+    assert_eq!((saved.name.as_str(), saved.channel_count), ("Living room", 1));
+}
+
+#[tokio::test]
+async fn a_refresh_is_dropped_when_the_address_changes_meanwhile() {
+    let app = TestApp::new();
+    let (url, tell) = serve_when_told(playlist(None, &["Old"]));
+    add_saved(&app, &url);
+    let change = async {
+        let (id, name, new) = ("p".into(), "Home".into(), "http://new.test/list.m3u".into());
+        update_provider(app.handle(), app.state(), id, name, new, None, None)
+            .await
+            .unwrap();
+        tell.send(()).unwrap();
+    };
+    let (refreshed, ()) = tokio::join!(
+        refresh_provider(app.handle(), app.state(), "p".into()),
+        change
+    );
+    refreshed.unwrap();
+    let saved = only_provider(&app).await;
+    assert_eq!(saved.url, "http://new.test/list.m3u");
+    assert_eq!((saved.channel_count, saved.last_updated), (0, None));
+}
+
 #[tokio::test]
 async fn refreshing_a_missing_provider_is_an_error() {
     let app = TestApp::new();

@@ -127,6 +127,19 @@ export const setEpgLastRefresh = (id: string, runsOut: number | null) => {
 };
 
 /**
+ * Forgets when every guide was refreshed, once their programs are gone. The
+ * poll then fetches the ones that refresh by themselves within a minute.
+ */
+export const forgetGuideRefreshes = () => {
+	const stored = Object.keys(localStorage).filter(
+		(key) => key.startsWith(epgLastRefreshKey("")) || key.startsWith(epgRunsOutKey(""))
+	);
+	for (const key of stored) localStorage.removeItem(key);
+	epgLastRefreshThisSession.clear();
+	epgRunsOutThisSession.clear();
+};
+
+/**
  * Downloads a provider's guide, records the refresh and when the guide runs
  * out, and resolves to how many programs it saved.
  */

@@ -338,10 +338,18 @@ pub async fn refresh_provider<R: Runtime>(
     }
 
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    // The user can change the provider while its lists load, which can take
+    // minutes, so only what the refresh found out is saved.
+    let mut updated = cache.get_provider(&id).map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Provider not found: {id}"))?;
+    let source = |p: &Provider| (p.url.clone(), p.username.clone(), p.password.clone());
+    if source(&updated) != source(&provider) {
+        tracing::info!("[IPTV] provider={id} changed during its refresh, which is dropped");
+        return Ok(());
+    }
     let channel_count = cache
         .save_channels_keeping(&id, &channels, &kept)
         .map_err(|e| e.to_string())?;
-    let mut updated = provider;
     updated.last_updated = Some(now_rfc3339());
     updated.channel_count = channel_count;
     if refreshed_epg_url.is_some() {

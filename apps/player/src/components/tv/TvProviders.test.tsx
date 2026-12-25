@@ -537,6 +537,16 @@ describe("useTvProviderSections", () => {
 			);
 		});
 
+		it("refreshes the channels after a new login, but not after a new name", async () => {
+			show(XTREAM);
+			typeInto("Live", "Name", "Den");
+			await settle();
+			expect(channels.refreshProvider).not.toHaveBeenCalled();
+			typeInto("Live", "Username", "someone");
+			await settle();
+			expect(channels.refreshProvider).toHaveBeenCalledExactlyOnceWith("xt");
+		});
+
 		it("sends an empty login for an Xtream provider that has none", async () => {
 			show(makeProvider({ id: "xt", name: "Live", type: "xtream" }));
 

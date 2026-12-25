@@ -7,6 +7,7 @@ import { createTestQueryClient, wrapperFor } from "@/test/query";
 import {
 	loadProviderSettings,
 	saveProviderSettings,
+	forgetGuideRefreshes,
 	getEpgLastRefresh,
 	getEpgRunsOut,
 	setEpgLastRefresh,
@@ -127,6 +128,23 @@ describe("saveProviderSettings", () => {
 		};
 		saveProviderSettings("p1", settings);
 		expect(loadProviderSettings("p1")).toEqual(settings);
+	});
+});
+
+describe("forgetGuideRefreshes", () => {
+	it("makes every guide due again, and leaves other settings alone", () => {
+		setEpgLastRefresh("a", Date.now() + 5000);
+		setEpgLastRefresh("b", null);
+		localStorage.setItem("epg-last-refresh-old", "5");
+		localStorage.setItem("provider-settings-a", "{}");
+
+		forgetGuideRefreshes();
+
+		for (const id of ["a", "b", "old"]) {
+			expect(getEpgLastRefresh(id)).toBe(0);
+			expect(getEpgRunsOut(id)).toBeNull();
+		}
+		expect(localStorage.getItem("provider-settings-a")).toBe("{}");
 	});
 });
 

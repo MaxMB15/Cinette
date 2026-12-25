@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { forgetGuideRefreshes } from "@/hooks/useChannels";
 import { useState, useEffect, useId, useRef } from "react";
 import { openUrl } from "@/lib/openUrl";
 import bmcQr from "@/assets/bmc-qr.png";
@@ -276,6 +277,7 @@ export const Settings = ({ updateState }: SettingsProps) => {
 		if (!confirmed) return;
 		try {
 			await clearCacheData(queryClient);
+			forgetGuideRefreshes();
 			setCacheStatus("cleared");
 			setCacheError(null);
 			if (cacheTimerRef.current) clearTimeout(cacheTimerRef.current);

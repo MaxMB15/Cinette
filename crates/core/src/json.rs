@@ -63,6 +63,26 @@ where
     Ok(v.as_ref().and_then(number_or_string))
 }
 
+/// [`deserialize_number_or_string`] for text that has to be there.
+pub(crate) fn deserialize_text<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    deserialize_number_or_string(deserializer)?
+        .ok_or_else(|| serde::de::Error::custom("expected text or a number"))
+}
+
+/// A serde `deserialize_with` function for an optional part of a reply that
+/// counts as missing when it has another shape. PHP writes `[]` for an empty
+/// object.
+pub(crate) fn deserialize_if_fits<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let v = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(v).ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

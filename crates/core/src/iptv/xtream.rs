@@ -4,7 +4,9 @@
 //! A client for Xtream Codes panels, which serve live channels, movies and
 //! series through `player_api.php`.
 
-use crate::json::number_or_string;
+use crate::json::{
+    deserialize_if_fits, deserialize_number_or_string, deserialize_text, number_or_string,
+};
 use crate::models::channel::Channel;
 use futures_util::{stream, StreamExt, TryStreamExt};
 use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
@@ -131,7 +133,8 @@ struct AuthResponse {
 
 #[derive(Debug, Deserialize)]
 struct UserInfo {
-    auth: Option<u8>,
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
+    auth: Option<u64>,
     status: Option<String>,
     /// Such as `["m3u8", "ts", "rtmp"]`. Read loosely, since panels differ.
     #[serde(default)]
@@ -140,16 +143,22 @@ struct UserInfo {
 
 #[derive(Debug, Deserialize)]
 struct XtreamCategory {
+    #[serde(deserialize_with = "deserialize_text")]
     category_id: String,
+    #[serde(deserialize_with = "deserialize_text")]
     category_name: String,
 }
 
 #[derive(Debug, Deserialize)]
 struct XtreamStream {
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     stream_id: Option<u64>,
     stream_icon: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     epg_channel_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     category_id: Option<String>,
     #[serde(default)]
     container_extension: Option<String>,
@@ -157,9 +166,12 @@ struct XtreamStream {
 
 #[derive(Debug, Deserialize)]
 struct XtreamSeries {
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     series_id: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     name: Option<String>,
     cover: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     category_id: Option<String>,
 }
 
@@ -167,8 +179,28 @@ struct XtreamSeries {
 
 #[derive(Debug, Deserialize)]
 struct XtreamSeriesInfoResponse {
+    #[serde(default, deserialize_with = "deserialize_if_fits")]
     info: Option<XtreamSeriesInfoMeta>,
+    #[serde(default, deserialize_with = "deserialize_seasons")]
     episodes: Option<HashMap<String, Vec<XtreamEpisode>>>,
+}
+
+/// The episodes by season. PHP writes a list in place of an object when the
+/// seasons count up from 0, and for a show that has none.
+fn deserialize_seasons<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<HashMap<String, Vec<XtreamEpisode>>>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Seasons {
+        ByName(HashMap<String, Vec<XtreamEpisode>>),
+        InOrder(Vec<Vec<XtreamEpisode>>),
+    }
+    let seasons = Option::<Seasons>::deserialize(deserializer)?;
+    Ok(seasons.map(|seasons| match seasons {
+        Seasons::ByName(seasons) => seasons,
+        Seasons::InOrder(seasons) => (0..).map(|n: usize| n.to_string()).zip(seasons).collect(),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -181,8 +213,36 @@ struct XtreamSeriesInfoMeta {
 struct XtreamEpisode {
     id: Option<serde_json::Value>,
     episode_num: Option<serde_json::Value>,
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     title: Option<String>,
     container_extension: Option<String>,
+}
+
+/// The entries of one of the panel's lists. One the app can't read is left
+/// out, rather than the whole list. A reply that isn't a list, or has none the
+/// app can read, is an error.
+fn parse_list<T: DeserializeOwned>(reply: &[u8]) -> Result<Vec<T>, XtreamError> {
+    // Nearly every reply reads in one go, which is much faster for a big list.
+    if let Ok(list) = serde_json::from_slice(reply) {
+        return Ok(list);
+    }
+    // The reason can quote the reply, so it isn't passed on.
+    let unreadable = || XtreamError::InvalidResponse("the list can't be read".into());
+    let entries: Vec<serde_json::Value> =
+        serde_json::from_slice(reply).map_err(|_| unreadable())?;
+    let all = entries.len();
+    let list: Vec<T> = entries
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect();
+    if list.is_empty() {
+        return Err(unreadable());
+    }
+    tracing::warn!(
+        "[Xtream] left out {} of {all} entries it couldn't read",
+        all - list.len()
+    );
+    Ok(list)
 }
 
 /// How many category lists to ask for at once, for a panel that only lists
@@ -261,14 +321,8 @@ impl XtreamClient {
         extra: &[(&str, &str)],
     ) -> Result<Vec<T>, XtreamError> {
         let url = self.credentials.api_url(action, extra);
-        Ok(self
-            .client
-            .get(&url)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?)
+        let reply = self.client.get(&url).send().await?.error_for_status()?;
+        parse_list(&reply.bytes().await?)
     }
 
     /// `list`, unless the panel sent it empty and has `categories`. Some
@@ -1049,6 +1103,58 @@ mod tests {
     }
 
     #[test]
+    fn a_show_without_episodes_can_come_as_empty_lists() {
+        let resp: XtreamSeriesInfoResponse =
+            serde_json::from_str(r#"{ "info": [], "episodes": [] }"#).unwrap();
+        assert!(resp.info.is_none());
+        assert!(resp.episodes.unwrap().is_empty());
+    }
+
+    #[test]
+    fn seasons_in_a_list_count_from_zero() {
+        let json = r#"{ "episodes": [[{ "id": 1, "title": 1917 }], [{ "id": "2" }]] }"#;
+        let resp: XtreamSeriesInfoResponse = serde_json::from_str(json).unwrap();
+        let episodes = resp.episodes.unwrap();
+        assert_eq!(episodes["0"][0].title.as_deref(), Some("1917"));
+        assert_eq!(episodes["1"].len(), 1);
+    }
+
+    #[test]
+    fn a_list_takes_numbers_and_text_for_the_same_field() {
+        let reply = br#"[
+            { "name": "One", "stream_id": 1, "category_id": "5", "epg_channel_id": "one.nl" },
+            { "name": 24, "stream_id": "2", "category_id": 5, "epg_channel_id": null },
+            { "stream_id": 3 }
+        ]"#;
+        let list: Vec<XtreamStream> = parse_list(reply).unwrap();
+        let ids: Vec<_> = list.iter().map(|s| s.stream_id).collect();
+        assert_eq!(ids, [Some(1), Some(2), Some(3)]);
+        assert_eq!(list[1].name.as_deref(), Some("24"));
+        assert_eq!(list[1].category_id, list[0].category_id);
+        assert_eq!(list[1].epg_channel_id, None);
+
+        let categories: Vec<XtreamCategory> =
+            parse_list(br#"[{ "category_id": 5, "category_name": "News" }]"#).unwrap();
+        assert_eq!(categories[0].category_id, "5");
+    }
+
+    #[test]
+    fn an_entry_the_app_cant_read_doesnt_cost_the_rest() {
+        let reply = br#"[
+            { "name": "One", "stream_id": 1 },
+            { "name": "Odd", "stream_id": 2, "stream_icon": { "url": "x" } },
+            "not an entry"
+        ]"#;
+        let list: Vec<XtreamStream> = parse_list(reply).unwrap();
+        assert_eq!(list.len(), 1);
+        assert!(parse_list::<XtreamStream>(b"[]").unwrap().is_empty());
+        for bad in [&b"[1, 2]"[..], b"{ \"error\": \"no\" }", b"<html>"] {
+            let error = parse_list::<XtreamStream>(bad).unwrap_err().to_string();
+            assert_eq!(error, "invalid response: the list can't be read");
+        }
+    }
+
+    #[test]
     fn test_deserialize_series_info_empty_episodes() {
         let data = json!({
             "info": { "name": "Test Show" },
@@ -1456,11 +1562,20 @@ mod tests {
                 r#"{"user_info":{"auth":1,"allowed_output_formats":["m3u8"," TS ",""]}}"#,
                 vec!["m3u8", "ts"],
             ),
-            (r#"{"user_info":{"auth":1,"allowed_output_formats":["ts",3]}}"#, vec!["ts"]),
-            (r#"{"user_info":{"auth":1,"allowed_output_formats":"ts"}}"#, vec![]),
+            (
+                r#"{"user_info":{"auth":1,"allowed_output_formats":["ts",3]}}"#,
+                vec!["ts"],
+            ),
+            (
+                r#"{"user_info":{"auth":1,"allowed_output_formats":"ts"}}"#,
+                vec![],
+            ),
             (r#"{"user_info":{"auth":1}}"#, vec![]),
         ] {
-            let formats = panel(&serve_once("200 OK", body)).output_formats().await.unwrap();
+            let formats = panel(&serve_once("200 OK", body))
+                .output_formats()
+                .await
+                .unwrap();
             assert_eq!(formats, expected, "{body}");
         }
         let refused = r#"{"user_info":{"auth":0,"allowed_output_formats":["ts"]}}"#;

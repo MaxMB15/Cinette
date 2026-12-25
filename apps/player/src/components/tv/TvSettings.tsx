@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { forgetGuideRefreshes } from "@/hooks/useChannels";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
@@ -361,7 +362,10 @@ export const TvSettings = () => {
 				"caches",
 				"Clear caches",
 				"This clears cached movie and series details, guide data, episode lists and downloaded subtitles. It can't be undone.",
-				() => clearCacheData(queryClient),
+				async () => {
+					await clearCacheData(queryClient);
+					forgetGuideRefreshes();
+				},
 				"Caches cleared.",
 				"Couldn't clear the caches. Try again."
 			),

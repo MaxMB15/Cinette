@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/downloads/ConfirmDialog";
 import { AddProvider } from "./AddProvider";
 import { ProviderSettingsModal } from "./ProviderSettingsModal";
 import { useChannels } from "@/hooks/useChannels";
+import { sourceChanged } from "@/lib/provider-source";
 import { displayUrl, isFileUrl } from "@/lib/file-url";
 import type { Provider } from "@/lib/types";
 import { formatCount } from "@/lib/format";
@@ -63,6 +64,17 @@ export const PlaylistManager = () => {
 
 	// The card already shows the error, so the click has nothing left to handle.
 	const handleRefresh = (id: string) => refreshNow(id).catch(() => {});
+
+	/**
+	 * Saves a provider's changes. The address and the login are in every
+	 * channel's own address, so a new one refreshes the channels too, which
+	 * the card shows once the settings close.
+	 */
+	const handleUpdate: typeof updateProvider = async (id, name, url, username, password) => {
+		const before = providers.find((p) => p.id === id);
+		await updateProvider(id, name, url, username, password);
+		if (before && sourceChanged(before, url, username, password)) void handleRefresh(id);
+	};
 
 	return (
 		<div className="flex flex-col gap-6 p-4 max-w-2xl mx-auto h-full overflow-y-auto">
@@ -160,7 +172,7 @@ export const PlaylistManager = () => {
 					provider={settingsProvider}
 					onClose={() => setSettingsProvider(null)}
 					onRefreshNow={refreshNow}
-					onUpdateProvider={updateProvider}
+					onUpdateProvider={handleUpdate}
 				/>
 			)}
 
