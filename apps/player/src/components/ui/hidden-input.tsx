@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { NO_CORRECTIONS } from "@/lib/text-input";
 import { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { Input, type InputProps } from "@/components/ui/input";
@@ -22,10 +23,7 @@ export const HiddenInput = ({ name, className, ...props }: HiddenInputProps) => 
 		<div className="relative flex-1">
 			<Input
 				type={visible ? "text" : "password"}
-				autoComplete="off"
-				autoCapitalize="none"
-				autoCorrect="off"
-				spellCheck={false}
+				{...NO_CORRECTIONS}
 				className={cn("pr-10", className)}
 				{...props}
 			/>

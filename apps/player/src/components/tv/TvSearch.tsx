@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useDeferredValue, useMemo } from "react";
+import { NO_CORRECTIONS } from "@/lib/text-input";
+import { searchByName } from "@/lib/search";
 import type { Channel } from "@/lib/types";
 import { BACKSPACE, CLEAR, SPACE, TvKeys, applyKey } from "./TvKeyboard";
 import { KINDS_START, TvKinds, type TvKind } from "./TvKinds";
@@ -12,22 +14,9 @@ const KEY_COLUMNS = 6;
 const FIELD_HEIGHT = 3.25;
 /** The most results of one kind. */
 const MAX_RESULTS = 200;
+const START = { key: 0, text: "", results: KINDS_START, kind: null as string | null };
 
 const KEYS = [..."abcdefghijklmnopqrstuvwxyz0123456789", SPACE, BACKSPACE, CLEAR];
-
-/** The items whose name has the text, those that start with it first. */
-export const searchItems = (items: readonly Channel[], text: string): Channel[] => {
-	const term = text.trim().toLowerCase();
-	if (!term) return [];
-	const starts: Channel[] = [];
-	const within: Channel[] = [];
-	for (const item of items) {
-		const name = item.name.toLowerCase();
-		if (name.startsWith(term)) starts.push(item);
-		else if (name.includes(term)) within.push(item);
-	}
-	return [...starts, ...within].slice(0, MAX_RESULTS);
-};
 
 /**
  * Search, with letters on the screen for the D-pad, and a field above them
@@ -43,15 +32,25 @@ export const TvSearch = ({
 	kinds: readonly TvKind[];
 	onOpen: (item: Channel) => void;
 }) => {
-	const [place, setPlace] = useRemembered("search", { key: 0, text: "", results: KINDS_START });
+	const [place, setPlace] = useRemembered("search", START);
 	const deferred = useDeferredValue(place.text);
-	const found = useMemo(
-		() =>
+	const found = useMemo(() => {
+		const search = (typos: boolean) =>
 			kinds
-				.map((kind) => ({ name: kind.name, items: searchItems(kind.items, deferred) }))
-				.filter((kind) => kind.items.length > 0),
-		[kinds, deferred]
-	);
+				.map((kind) => ({
+					name: kind.name,
+					items: searchByName(kind.items, deferred, typos).slice(0, MAX_RESULTS),
+				}))
+				.filter((kind) => kind.items.length > 0);
+		// Not kind by kind, so what's only a movie doesn't bring up channels
+		// that are spelled a little like it.
+		const exact = search(false);
+		return exact.length > 0 ? exact : search(true);
+	}, [kinds, deferred]);
+	// A new search stays on the kind the viewer picked. While that kind has no
+	// results, the first one with some shows, and the pick comes back later.
+	const picked = found.findIndex((kind) => kind.name === place.kind);
+	const results = { ...place.results, kind: Math.max(picked, 0) };
 
 	return (
 		<div className="flex h-full flex-col">
@@ -62,6 +61,7 @@ export const TvSearch = ({
 						type="search"
 						aria-label="Search for a channel, movie or show"
 						placeholder="Channel, movie or show"
+						{...NO_CORRECTIONS}
 						value={place.text}
 						onChange={(e) =>
 							setPlace({ ...place, text: e.target.value, results: KINDS_START })
@@ -90,8 +90,10 @@ export const TvSearch = ({
 						<div className="flex min-w-0 flex-1 gap-[1rem]">
 							<TvKinds
 								kinds={found}
-								place={place.results}
-								onPlaceChange={(results) => setPlace({ ...place, results })}
+								place={results}
+								onPlaceChange={(results) =>
+									setPlace({ ...place, results, kind: found[results.kind].name })
+								}
 								onOpen={onOpen}
 								itemsClassName="min-w-0 flex-1"
 								start={false}

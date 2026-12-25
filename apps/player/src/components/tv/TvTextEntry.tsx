@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { NO_CORRECTIONS } from "@/lib/text-input";
 import { useEffect, useRef, useState } from "react";
 import { ArrowBigUp, Check, Delete, Space, X, type LucideIcon } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
@@ -105,10 +106,7 @@ export const TvTextEntry = ({
 					aria-label={title}
 					value={text}
 					onChange={(e) => setText(e.target.value)}
-					autoComplete="off"
-					autoCapitalize="none"
-					autoCorrect="off"
-					spellCheck={false}
+					{...NO_CORRECTIONS}
 					className="h-[3rem] w-full rounded-[0.5rem] bg-white/10 px-[0.75rem] text-[1.125rem] font-medium"
 				/>
 			</div>

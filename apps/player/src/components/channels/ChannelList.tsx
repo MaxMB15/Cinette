@@ -19,6 +19,7 @@ import { CategoryFilter } from "./CategoryFilter";
 import { ChannelCard, COMPACT_ROW_HEIGHT, ROW_CARD_LEFT_WIDTH } from "./ChannelCard";
 import { ChannelLogo } from "./ChannelLogo";
 import { useGroupHierarchy } from "@/hooks/useGroupHierarchy";
+import { groupsNamed, searchByName } from "@/lib/search";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useHistoryStaleOnLeave } from "@/hooks/useWatchHistory";
 import { RecentlyPlayedRow } from "./RecentlyPlayedRow";
@@ -256,14 +257,14 @@ export const ChannelList = () => {
 
 	// Filtering uses the debounced search, so typing doesn't re-render the
 	// list on every key. Spaces around the search don't count.
-	const searchQuery = debouncedSearch.trim().toLowerCase();
+	const searchQuery = debouncedSearch.trim();
 	const filtered = useMemo(() => {
 		let result = activeChannels;
 		if (effectiveCategory && activeTab !== "series" && activeTab !== "favorites") {
 			result = result.filter((ch) => ch.groupTitle === effectiveCategory);
 		}
 		if (searchQuery) {
-			result = result.filter((ch) => ch.name.toLowerCase().includes(searchQuery));
+			result = searchByName(result, searchQuery);
 		}
 		if (showFavoritesOnly && activeTab !== "favorites") {
 			result = result.filter((ch) => ch.isFavorite === true);
@@ -734,13 +735,10 @@ export const ChannelList = () => {
 									]}
 								/>
 								<GroupList
-									groups={hierarchy
-										.getGroupsForCategory(navState.name)
-										.filter(
-											(g) =>
-												!searchQuery ||
-												g.toLowerCase().includes(searchQuery)
-										)}
+									groups={groupsNamed(
+										hierarchy.getGroupsForCategory(navState.name),
+										searchQuery
+									)}
 									categories={categories}
 									onSelectGroup={(name) =>
 										setNavState({

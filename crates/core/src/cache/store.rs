@@ -11,6 +11,8 @@ use crate::iptv::whatson::WhatsonData;
 use crate::iptv::xtream;
 use crate::models::channel::Channel;
 use crate::models::playlist::{ContentCounts, Provider, ProviderType};
+use crate::search::Search;
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Result as SqlResult};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -1378,13 +1380,23 @@ impl CacheStore {
     }
 
     /// Search EPG programmes by title/description, joining with channels for display info.
+    /// `crate::search` says what fits.
     /// Only returns current and future programmes (end_time > range_start).
     pub fn search_epg_programmes(
         &self,
         query: &str,
         range_start: i64,
     ) -> Result<Vec<StoredEpgProgramWithChannel>, CacheError> {
-        let pattern = format!("%{query}%");
+        let search = Search::new(query);
+        self.conn.create_scalar_function(
+            "fits_search",
+            2,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            move |row| {
+                let title = row.get_raw(0).as_str()?;
+                Ok(search.fits(title, row.get_raw(1).as_str_or_null()?))
+            },
+        )?;
         let mut stmt = self.conn.prepare(
             "SELECT e.channel_id, e.title, e.description, e.start_time, e.end_time,
                     COALESCE(c.name, e.channel_id) AS channel_name,
@@ -1392,8 +1404,7 @@ impl CacheStore {
              FROM (
                  SELECT channel_id, MIN(start_time) AS min_start
                  FROM epg_programmes
-                 WHERE (LOWER(title) LIKE LOWER(?1) OR LOWER(description) LIKE LOWER(?1))
-                   AND end_time > ?2
+                 WHERE end_time > ?1 AND fits_search(title, description)
                  GROUP BY channel_id
              ) best
              JOIN epg_programmes e ON e.channel_id = best.channel_id
@@ -1402,7 +1413,7 @@ impl CacheStore {
              ORDER BY e.start_time ASC
              LIMIT 50",
         )?;
-        let rows = stmt.query_map(params![pattern, range_start], |row| {
+        let rows = stmt.query_map(params![range_start], |row| {
             Ok(StoredEpgProgramWithChannel {
                 channel_id: row.get(0)?,
                 title: row.get(1)?,
@@ -5206,6 +5217,24 @@ mod tests {
         store.save_epg_programmes("p2", &[other]).unwrap();
         assert_eq!(store.epg_runs_out("p1").unwrap(), Some(200));
         assert_eq!(store.epg_runs_out("p2").unwrap(), Some(50));
+    }
+
+    #[test]
+    fn a_guide_search_ignores_accents_and_word_order() {
+        let store = CacheStore::open_in_memory().unwrap();
+        let named = |title: &str| StoredEpgProgram {
+            title: title.into(),
+            ..programme("tf1.fr", "p1")
+        };
+        store
+            .save_epg_programmes("p1", &[named("Le Journal de l'Été")])
+            .unwrap();
+        for text in ["ete journal", "L'ÉTÉ"] {
+            let found = store.search_epg_programmes(text, 0).unwrap();
+            assert_eq!(found.len(), 1, "{text}");
+        }
+        // A percent sign was a wildcard once.
+        assert!(store.search_epg_programmes("%", 0).unwrap().is_empty());
     }
 
     #[test]

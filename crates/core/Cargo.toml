@@ -21,8 +21,11 @@ memmap2 = "0.9"
 quick-xml = "0.42"
 # fallible_uint reads and writes usize and u64, with an error when a value
 # doesn't fit, as rusqlite did by default before 0.38. hooks reports changed
-# rows, which tells when a kept copy of the library is out of date.
-rusqlite = { version = "0.40", features = ["bundled", "fallible_uint", "hooks"] }
+# rows, which tells when a kept copy of the library is out of date. functions
+# lets the guide search compare text in Rust.
+rusqlite = { version = "0.40", features = ["bundled", "fallible_uint", "functions", "hooks"] }
+# Takes accents off for the guide search. Already in the build through url.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 chrono = { version = "0.4", features = ["serde"] }
 url = { version = "2", features = ["serde"] }
 percent-encoding = "2"

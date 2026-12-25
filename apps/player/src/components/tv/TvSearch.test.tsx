@@ -7,46 +7,13 @@ import { TV_START_ATTRIBUTE } from "@/lib/tv-focus";
 import type { Channel } from "@/lib/types";
 import { makeChannel } from "@/test/channel-fixtures";
 import { KINDS_START, type TvKind, type TvKindsPlace } from "./TvKinds";
-import { TvSearch, searchItems } from "./TvSearch";
+import { TvSearch } from "./TvSearch";
 import { TvNavContext } from "./tv-nav";
 
 vi.mock("@/hooks/useNow", () => ({ useNow: () => 1_800_000_000 }));
 
 const named = (name: string, overrides: Partial<Channel> = {}): Channel =>
 	makeChannel({ id: name, name, ...overrides });
-
-describe("searchItems", () => {
-	const ITEMS = [named("Sky News"), named("News 24"), named("Weather"), named("Newsround")];
-
-	it("finds nothing for no text, or only spaces", () => {
-		expect(searchItems(ITEMS, "")).toEqual([]);
-		expect(searchItems(ITEMS, "   ")).toEqual([]);
-	});
-
-	it("puts the names that start with the text first, each kind in its own order", () => {
-		expect(searchItems(ITEMS, "news").map((item) => item.name)).toEqual([
-			"News 24",
-			"Newsround",
-			"Sky News",
-		]);
-	});
-
-	it("ignores case and the spaces around the text", () => {
-		expect(searchItems(ITEMS, "  WEATH ").map((item) => item.name)).toEqual(["Weather"]);
-		expect(searchItems([named("WEATHER")], "weath")).toHaveLength(1);
-	});
-
-	it("leaves out names without the text", () => {
-		expect(searchItems(ITEMS, "sport")).toEqual([]);
-	});
-
-	it("stops at 200 results", () => {
-		const many = Array.from({ length: 201 }, (_, i) => named(`Item ${i}`));
-		const results = searchItems(many, "item");
-		expect(results).toHaveLength(200);
-		expect(results[199].name).toBe("Item 199");
-	});
-});
 
 describe("TvSearch", () => {
 	const NEWS = named("News", { contentType: "live" });
@@ -71,7 +38,16 @@ describe("TvSearch", () => {
 
 	const startingAt = (place: { key?: number; text?: string; results?: TvKindsPlace }) =>
 		new Map<string, unknown>([
-			["search", { key: 0, text: "", results: KINDS_START, ...place }],
+			[
+				"search",
+				{
+					key: 0,
+					text: "",
+					results: KINDS_START,
+					kind: place.results ? KINDS[place.results.kind].name : null,
+					...place,
+				},
+			],
 		]);
 
 	const field = () =>
@@ -191,6 +167,7 @@ describe("TvSearch", () => {
 			key: 0,
 			text: "news",
 			results: { kind: 1, item: 0, inKinds: true },
+			kind: "Movies",
 		});
 		fireEvent.keyDown(active(results("Movies")), { key: "ArrowDown" });
 		fireEvent.keyDown(active(letters()), { key: "ArrowRight" });
@@ -198,6 +175,7 @@ describe("TvSearch", () => {
 			key: 1,
 			text: "news",
 			results: { kind: 1, item: 1, inKinds: false },
+			kind: "Movies",
 		});
 	});
 
@@ -210,20 +188,56 @@ describe("TvSearch", () => {
 		expect(active(results("Movies"))).toHaveTextContent("Newsdesk");
 	});
 
-	it("goes back to the first result when the text changes from the letters", () => {
+	it("goes back to the first movie when the text changes from the letters", () => {
 		const at = { kind: 1, item: 1, inKinds: false };
 		const memory = startingAt({ key: 13, text: "news", results: at });
 		render(search(memory));
 		fireEvent.keyDown(active(letters()), { key: "Enter" });
-		expect(memory.get("search")).toEqual({ key: 13, text: "newsn", results: KINDS_START });
+		expect(memory.get("search")).toEqual({
+			key: 13,
+			text: "newsn",
+			results: KINDS_START,
+			kind: "Movies",
+		});
 	});
 
-	it("goes back to the first result when the text changes in the field", () => {
+	it("goes back to the first movie when the text changes in the field", () => {
 		const at = { kind: 1, item: 1, inKinds: false };
 		const memory = startingAt({ key: 2, text: "news", results: at });
 		render(search(memory));
 		type("new");
-		expect(memory.get("search")).toEqual({ key: 2, text: "new", results: KINDS_START });
+		expect(memory.get("search")).toEqual({
+			key: 2,
+			text: "new",
+			results: KINDS_START,
+			kind: "Movies",
+		});
+		expect(active(kinds())).toHaveTextContent("Movies");
+		expect(active(results("Movies"))).toHaveTextContent("Newsreel");
+	});
+
+	it("comes back to the kind the viewer picked once it has results again", () => {
+		render(search(startingAt({ text: "news", results: { ...KINDS_START, kind: 2 } })));
+		expect(active(kinds())).toHaveTextContent("Series");
+		type("newsre");
+		expect(active(kinds())).toHaveTextContent("Movies");
+		type("newsro");
+		expect(active(kinds())).toHaveTextContent("Series");
+	});
+
+	it("puts a typo right only when no kind has the text", () => {
+		render(search());
+		type("newsrel");
+		expect(names(kinds())).toEqual(["Movies1"]);
+		// "Newsroom" is close to "newsreel", but a movie has that name.
+		type("newsreel");
+		expect(names(kinds())).toEqual(["Movies1"]);
+	});
+
+	it("keeps the system's keyboard from changing the text", () => {
+		render(search());
+		expect(field()).toHaveAttribute("autocorrect", "off");
+		expect(field()).toHaveAttribute("spellcheck", "false");
 	});
 
 	it("follows a new list of items", () => {

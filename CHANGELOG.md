@@ -20,6 +20,9 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - A movie or episode watched to the end now counts as watched, rather than being forgotten, so a history transfer carries that too. It still isn't offered to resume.
 - Pointing at the seek bar with a mouse or trackpad shows the time at that spot, which is where a click there goes. On a touch screen, the time follows your finger while you drag the bar.
 - The details of a movie or series, and a live channel's info in the player, have a heart that adds the item to favorites or takes it out, as the heart on its card does. While you control another device, the heart changes that device's favorites.
+- The player has an Audio button on computers, phones and tablets when what plays has more than one audio track. On a phone held upright, it's in the More (⋯) menu.
+- Closing Cinette, or updating it, asks first while a recording or a download is running, or when a recording is set for the next 12 hours, and says what would be lost.
+- Search forgives more. Accents, the order of the words and signs such as hyphens don't matter, so "amelie" finds "Amélie" and "hd bbc" finds "BBC One HD". When nothing has the words you typed, it looks for names that are a typo or two away. The guide search ignores accents and word order too, but doesn't guess at typos.
 
 ### Changed
 
@@ -28,6 +31,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - Going back to a tab, opening a movie's or a show's details again and opening a channel's schedule again show what the app already loaded, instead of asking for it again. A guide refresh, a new playlist or an edit still loads what it changed (#308, #310, #311, #313, #314, #315).
 - Dialogs have a new look: a clear title, bigger buttons, and on a phone a sheet at the bottom of the screen, within reach. Resuming a movie or episode shows its poster, when you stopped and how much is left.
 - On phones and tablets, the player's buttons are bigger and stay on one line. The source, the audio track, autoplay and sound are in a More (⋯) menu at the end.
+- Search on a TV stays on Live TV, Movies or Series when you picked one, while you go on typing. Auto-correct is off in every search field.
 
 ### Fixed
 
