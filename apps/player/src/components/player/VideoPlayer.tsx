@@ -2478,6 +2478,14 @@ export const PlayerView = () => {
 					sources={availableSources}
 					currentSource={activeChannel?.url ?? null}
 					onSelectSource={switchSource}
+					// Named as in a TV's list, with the title or codec underneath.
+					audioTracks={audioPicks(audioTracks).map(({ key, label, detail }) => ({
+						id: key,
+						label,
+						language: detail,
+					}))}
+					audioId={String(audioTrack?.id)}
+					onSelectAudio={(id) => pickAudio(Number(id))}
 					onShortcuts={touchDevice ? undefined : () => setShowShortcuts((v) => !v)}
 					showVolumeSlider={!touchDevice}
 					downloadSlot={downloadSlot}

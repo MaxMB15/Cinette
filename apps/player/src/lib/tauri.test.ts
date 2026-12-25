@@ -636,6 +636,7 @@ describe("backend commands", () => {
 		// Install and updates
 		["getInstallInfo", () => tauri.getInstallInfo(), "get_install_info"],
 		["packageUpdate", () => tauri.packageUpdate(), "package_update"],
+		["quitRisk", () => tauri.quitRisk(), "quit_risk"],
 		["checkAndroidUpdate", () => tauri.checkAndroidUpdate(), "check_android_update"],
 		// Downloads
 		[

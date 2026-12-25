@@ -92,6 +92,7 @@
 	"delete_super_category": { "required": ["providerId", "contentType", "categoryName"] },
 	"get_install_info": {},
 	"package_update": {},
+	"quit_risk": {},
 	"check_android_update": {},
 	"enqueue_movie_download": { "required": ["channelId"] },
 	"enqueue_episode_download": { "required": ["episode", "seriesChannelId", "seriesTitle"] },

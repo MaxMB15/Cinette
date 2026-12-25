@@ -1825,6 +1825,19 @@ async fn download_package<R: Runtime>(
     Ok(tmp_path)
 }
 
+/// What restarting the app now would end, such as a recording, in words for
+/// the user. None when nothing. A phone or a TV has no downloads.
+#[command]
+pub async fn quit_risk<R: Runtime>(app: AppHandle<R>) -> Option<String> {
+    #[cfg(desktop)]
+    return crate::quit::risk_now(&app);
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        None
+    }
+}
+
 /// Fetch latest.json, download the appropriate package, and install it via
 /// pkexec, or on Android with Android's installer.
 /// Emits "package-update://progress" events with { percent: u8 } payloads.

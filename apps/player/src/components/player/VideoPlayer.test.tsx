@@ -4311,6 +4311,35 @@ describe("when the app's backend fails", () => {
 	});
 });
 
+describe("the audio track", () => {
+	const track = (id: number, lang: string, channels: number, selected: boolean): MpvTrack => ({
+		id,
+		type: "audio",
+		title: null,
+		lang,
+		codec: "ac3",
+		default: false,
+		selected,
+		external: false,
+		channels,
+	});
+
+	it("can be picked on a computer", async () => {
+		await openItem(lanternKeeper());
+		await setMpv({ state: { tracks: [track(1, "en", 6, true)] } });
+		expect(screen.queryByRole("button", { name: "Audio" })).not.toBeInTheDocument();
+
+		await setMpv({ state: { tracks: [track(1, "en", 6, true), track(2, "fr", 2, false)] } });
+		fireEvent.click(screen.getByRole("button", { name: "Audio" }));
+		const menu = within(screen.getByRole("menu"));
+		expect(menu.getByRole("menuitemradio", { checked: true })).toHaveTextContent(
+			"English 5.1AC3"
+		);
+		fireEvent.click(menu.getByRole("menuitemradio", { name: /^French Stereo/ }));
+		expect(fakeMpv.actions.selectAudio).toHaveBeenCalledExactlyOnceWith(2);
+	});
+});
+
 describe("phones, tablets and TV boxes", () => {
 	it("tells the lock screen what plays on a phone", async () => {
 		env.os = "ios";

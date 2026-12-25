@@ -561,6 +561,9 @@ export interface InstallInfo {
 
 export const getInstallInfo = (): Promise<InstallInfo> => invoke<InstallInfo>("get_install_info");
 
+/** What restarting now would end, such as a recording, in words for the user. */
+export const quitRisk = (): Promise<string | null> => invoke("quit_risk");
+
 /** Downloads the update and installs it, or for the Android build opens Android's installer. */
 export const packageUpdate = (): Promise<void> => invoke("package_update");
 

@@ -5,7 +5,14 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { listen } from "@tauri-apps/api/event";
-import { checkAndroidUpdate, getInstallInfo, packageUpdate, type AndroidUpdate } from "@/lib/tauri";
+import { ask } from "@tauri-apps/plugin-dialog";
+import {
+	checkAndroidUpdate,
+	getInstallInfo,
+	packageUpdate,
+	quitRisk,
+	type AndroidUpdate,
+} from "@/lib/tauri";
 import { updatesItself } from "@/lib/platform";
 
 /** Tauri's update on a computer, or the newest release for the Android build from GitHub. */
@@ -27,6 +34,22 @@ export interface UpdateState {
 	install: () => Promise<void>;
 	checkForUpdates: () => Promise<AvailableUpdate | null>;
 }
+
+/**
+ * Whether an update, which restarts the app, can go ahead. Asks first while
+ * that would end something, such as a recording.
+ */
+const canRestart = async (): Promise<boolean> => {
+	// Not knowing doesn't keep anyone from updating.
+	const risk = await quitRisk().catch(() => null);
+	if (!risk) return true;
+	return ask(risk, {
+		title: "Restart Cinette to update?",
+		kind: "warning",
+		okLabel: "Update",
+		cancelLabel: "Not now",
+	});
+};
 
 export const useUpdateChecker = (): UpdateState => {
 	const [update, setUpdate] = useState<AvailableUpdate | null>(null);
@@ -112,6 +135,7 @@ export const useUpdateChecker = (): UpdateState => {
 		if (!update) return;
 		// Outside the try, where the React Compiler can't take a condition yet.
 		const tauriUpdate = "downloadAndInstall" in update && !packageInstall ? update : null;
+		if (!(await canRestart())) return;
 
 		setInstalling(true);
 		setProgress(0);

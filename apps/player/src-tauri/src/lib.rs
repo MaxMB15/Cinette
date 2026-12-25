@@ -22,6 +22,8 @@ mod keep_awake;
 mod lan_server;
 mod logging;
 mod progress;
+#[cfg(desktop)]
+mod quit;
 mod remote;
 mod streams;
 #[cfg(any(target_os = "ios", target_os = "macos", test))]
@@ -255,6 +257,7 @@ register_commands![
     commands::get_install_info,
     commands::check_android_update,
     commands::package_update,
+    commands::quit_risk,
     commands::enqueue_movie_download,
     commands::enqueue_episode_download,
     commands::enqueue_episodes_batch,
@@ -336,6 +339,10 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(quit::menu::build)
+        .on_menu_event(quit::menu::on_event);
 
     // Metadata and subtitle lookups name the app's version in their user agent.
     mvp_core::http::set_app_version(env!("CARGO_PKG_VERSION"));
@@ -523,6 +530,16 @@ pub fn run() {
                         crate::remote::set_foreground(app, crate::remote::Lifecycle::Foreground)
                     }
                     _ => {}
+                }
+            }
+            #[cfg(desktop)]
+            if let tauri::RunEvent::WindowEvent {
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } = &event
+            {
+                if !quit::can_quit(app) {
+                    api.prevent_close();
                 }
             }
             if let tauri::RunEvent::Exit = event {

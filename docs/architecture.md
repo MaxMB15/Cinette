@@ -106,6 +106,10 @@ is still ahead. `keep_awake.rs` keeps the computer awake while ffmpeg records, o
 converts a stream for a TV, with `caffeinate` on macOS and `systemd-inhibit` on Linux. The commands are
 `schedule_recording` and `stop_recording`, and both refuse on iOS and Android.
 
+`quit.rs` asks before closing the app while that would end a recording or a download,
+or miss a recording that starts soon. Installing an update asks the same through
+`quit_risk`.
+
 `cast/` lists the Google Cast receivers on the local network. The first
 `get_cast_receivers` call starts one `_googlecast._tcp` browse through `discovery/`,
 which runs until the app quits. Changes go to the frontend as `cast://receivers`, at
