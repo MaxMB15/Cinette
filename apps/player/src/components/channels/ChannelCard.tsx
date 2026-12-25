@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { useStartDownload } from "@/components/downloads/StartDownload";
 import { memo } from "react";
 import { Play, TvMinimal, Heart, Film } from "lucide-react";
 import type { Channel, EpgProgram } from "@/lib/types";
@@ -259,6 +260,7 @@ const PosterCard = ({
 	const showFallback = !channel.logoUrl || imgError;
 
 	const { byChannel, bySeries } = useDownloads();
+	const startDownload = useStartDownload();
 	const isSeries = channel.contentType === "series";
 	const dl = byChannel.get(channel.id);
 	const seriesEps = isSeries ? (bySeries.get(channel.id) ?? []) : [];
@@ -329,7 +331,11 @@ const PosterCard = ({
 			<DownloadButton
 				state={iconState}
 				onStart={() => {
-					if (!isSeries) enqueueMovieDownload(channel.id);
+					if (!isSeries)
+						return startDownload({
+							url: channel.url,
+							start: (audio) => enqueueMovieDownload(channel.id, audio),
+						});
 					// Whole-series enqueue is driven from the series detail drawer
 					// (it needs the resolved episode list); no-op from the card.
 				}}

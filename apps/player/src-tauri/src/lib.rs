@@ -259,6 +259,7 @@ register_commands![
     commands::package_update,
     commands::quit_risk,
     commands::enqueue_movie_download,
+    commands::get_download_audio,
     commands::enqueue_episode_download,
     commands::enqueue_episodes_batch,
     commands::list_downloads,
@@ -537,10 +538,9 @@ pub fn run() {
                 event: tauri::WindowEvent::CloseRequested { api, .. },
                 ..
             } = &event
+                && !quit::can_quit(app)
             {
-                if !quit::can_quit(app) {
-                    api.prevent_close();
-                }
+                api.prevent_close();
             }
             if let tauri::RunEvent::Exit = event {
                 crate::downloads::manager::stop_all_for_exit(app);

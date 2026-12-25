@@ -83,6 +83,8 @@ pub(crate) fn record(id: &str, status: DownloadStatus, dest_path: &str) -> Downl
         program_title: None,
         program_start: None,
         program_end: None,
+        audio: None,
+        missing_audio: None,
     }
 }
 
@@ -228,7 +230,7 @@ fn server() -> &'static str {
 
 /// A WAV file of 8-bit mono samples at 8 kHz, all the same value. The test
 /// server sends text, and every byte of this one is ASCII.
-fn wav(samples: usize) -> String {
+pub(crate) fn wav(samples: usize) -> String {
     let mut bytes = b"RIFF".to_vec();
     bytes.extend_from_slice(&(36 + samples as u32).to_le_bytes());
     bytes.extend_from_slice(b"WAVEfmt ");

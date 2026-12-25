@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { AudioNote } from "@/components/downloads/AudioNote";
+import { useStartDownload } from "@/components/downloads/StartDownload";
 import { useState, useMemo, useEffect } from "react";
 import {
 	X,
@@ -111,6 +113,7 @@ export const SeriesDetailModal = ({
 	const { sheetRef, handleProps } = useSheetDrag({ onClose: handleClose, enabled: visible });
 
 	const { bySeries } = useDownloads();
+	const startDownload = useStartDownload();
 	// Episode channelId → its download record, for this series.
 	const episodeDownloadMap = useMemo(() => {
 		const map = new Map<string, DownloadRecord>();
@@ -131,18 +134,22 @@ export const SeriesDetailModal = ({
 		if (missing.length === 0) return;
 		const run = () => {
 			persistEpisodeList();
-			void enqueueEpisodesBatch(missing, seriesChannelId, showTitle);
+			return startDownload({
+				url: missing[0].url,
+				many: missing.length > 1,
+				start: (audio) => enqueueEpisodesBatch(missing, seriesChannelId, showTitle, audio),
+			});
 		};
 		if (missing.length >= 10) {
 			setBatchConfirm({
 				count: missing.length,
 				onConfirm: () => {
 					setBatchConfirm(null);
-					run();
+					void run();
 				},
 			});
 		} else {
-			run();
+			return run();
 		}
 	};
 
@@ -504,6 +511,9 @@ export const SeriesDetailModal = ({
 										</button>
 									)}
 									{epDl && (
+										<AudioNote record={epDl} compact className="shrink-0" />
+									)}
+									{epDl && (
 										<RetentionNote
 											records={[epDl]}
 											compact
@@ -514,11 +524,16 @@ export const SeriesDetailModal = ({
 										state={epState}
 										onStart={() => {
 											persistEpisodeList();
-											void enqueueEpisodeDownload(
-												ep,
-												seriesChannelId,
-												showTitle
-											);
+											return startDownload({
+												url: ep.url,
+												start: (audio) =>
+													enqueueEpisodeDownload(
+														ep,
+														seriesChannelId,
+														showTitle,
+														audio
+													),
+											});
 										}}
 										onStop={() => epDl && void stopDownload(epDl.id)}
 										onRemove={() => epDl && removeDownload(epDl.id)}

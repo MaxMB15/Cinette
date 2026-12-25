@@ -20,8 +20,9 @@ interface DownloadButtonProps {
 	itemId?: string;
 	state: DownloadIconState;
 	/** Start (idle/partial). For a series or season this downloads all missing episodes.
-	 *  Any large-batch confirm is handled by the parent. */
-	onStart: () => void;
+	 *  Any large-batch confirm is handled by the parent. Until a promise it gives
+	 *  settles, as while the provider is asked about the audio, the button is busy. */
+	onStart: () => Promise<unknown> | void;
 	/** Stop in-progress (downloading). */
 	onStop: () => void;
 	stopCount?: number;
@@ -46,6 +47,7 @@ export const DownloadButton = ({
 }: DownloadButtonProps) => {
 	const [confirm, setConfirm] = useState<null | "stop" | "remove">(null);
 	const [removeError, setRemoveError] = useState<string | null>(null);
+	const [starting, setStarting] = useState(false);
 	// A confirm left open for the last item closes during render, not in an
 	// effect, so it never shows for the new one. A removal still running can
 	// still report a failure.
@@ -53,21 +55,33 @@ export const DownloadButton = ({
 	if (confirmItemId !== itemId) {
 		setConfirmItemId(itemId);
 		setConfirm(null);
+		setStarting(false);
 	}
 	// This device downloads only from its own library.
 	const remote = useRemoteLibrary();
 
 	if (!DOWNLOADS_SUPPORTED || remote) return null;
 
+	const start = () => {
+		if (starting) return;
+		const added = onStart();
+		if (!added) return;
+		setStarting(true);
+		added
+			.catch((err: unknown) => console.error("[Downloads] couldn't start:", err))
+			.finally(() => setStarting(false));
+	};
+
 	const handleClick = (e: React.MouseEvent) => {
 		e.stopPropagation();
 		// "failed" behaves like idle: clicking retries the download.
-		if (state === "idle" || state === "partial" || state === "failed") onStart();
+		if (state === "idle" || state === "partial" || state === "failed") start();
 		else if (state === "downloading") setConfirm("stop");
 		else setConfirm("remove"); // complete → remove
 	};
 
-	const { Icon, color, label } = iconFor(state);
+	const { Icon, color, label } = starting ? STARTING : iconFor(state);
+	const busy = starting || state === "downloading";
 
 	return (
 		<>
@@ -82,9 +96,7 @@ export const DownloadButton = ({
 				aria-label={label}
 				className={`flex items-center gap-1.5 ${className}`}
 			>
-				<Icon
-					className={`h-3.5 w-3.5 ${color} ${state === "downloading" ? "animate-pulse" : ""}`}
-				/>
+				<Icon className={`h-3.5 w-3.5 ${color} ${busy ? "animate-pulse" : ""}`} />
 				{showLabel && <span className={`text-xs ${color}`}>{label}</span>}
 			</button>
 
@@ -132,6 +144,9 @@ export const DownloadButton = ({
 		</>
 	);
 };
+
+/** While the provider or the user is asked about the audio. */
+const STARTING = { Icon: LoaderCircle, color: "text-muted-foreground", label: "Starting" };
 
 const iconFor = (state: DownloadIconState) => {
 	switch (state) {

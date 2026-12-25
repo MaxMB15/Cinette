@@ -250,6 +250,17 @@ vi.mock("@/hooks/usePlatform", () => ({
 
 vi.mock("@/hooks/useChannels", () => ({ useChannels: () => ({ channels: env.channels }) }));
 
+// What each test does with a download. Without a question, as here, it starts.
+const download = vi.hoisted(() => ({
+	requests: [] as import("@/components/downloads/StartDownload").DownloadRequest[],
+}));
+vi.mock("@/components/downloads/StartDownload", () => ({
+	useStartDownload: () => (request: (typeof download.requests)[number]) => {
+		download.requests.push(request);
+		return request.start(null);
+	},
+}));
+
 vi.mock("@/hooks/useDownloads", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@/hooks/useDownloads")>();
 	return {
@@ -4137,7 +4148,7 @@ describe("downloading from the player", () => {
 	it("downloads the movie playing", async () => {
 		await openItem(lanternKeeper());
 		fireEvent.click(screen.getByRole("button", { name: "Download" }));
-		expect(tauri.enqueueMovieDownload).toHaveBeenCalledWith("mv1");
+		expect(tauri.enqueueMovieDownload).toHaveBeenCalledWith("mv1", null);
 	});
 
 	it("downloads the episode playing under its series", async () => {
@@ -4147,7 +4158,8 @@ describe("downloading from the player", () => {
 		expect(tauri.enqueueEpisodeDownload).toHaveBeenCalledWith(
 			expect.objectContaining({ id: "s1e1" }),
 			"series-show",
-			"Show"
+			"Show",
+			null
 		);
 	});
 
@@ -4337,6 +4349,20 @@ describe("the audio track", () => {
 		);
 		fireEvent.click(menu.getByRole("menuitemradio", { name: /^French Stereo/ }));
 		expect(fakeMpv.actions.selectAudio).toHaveBeenCalledExactlyOnceWith(2);
+	});
+
+	it("goes with a download without asking the provider for the tracks", async () => {
+		await openItem(lanternKeeper());
+		const ask = async () => {
+			download.requests.length = 0;
+			fireEvent.click(screen.getByRole("button", { name: "Download" }));
+			await flush();
+			return download.requests[0].tracks?.map((t) => t.language);
+		};
+		// mpv lists none while the stream opens.
+		expect(await ask()).toBeUndefined();
+		await setMpv({ state: { tracks: [track(1, "en", 6, true), track(2, "fr", 2, false)] } });
+		expect(await ask()).toEqual(["en", "fr"]);
 	});
 });
 

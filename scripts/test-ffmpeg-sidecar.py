@@ -45,7 +45,7 @@ from pathlib import Path
 # crates/core/src/downloads/recording.rs return. A test there fails when these
 # lines no longer match.
 DOWNLOAD_ARGS = "-hide_banner -loglevel warning -reconnect 1 -reconnect_delay_max 30 -rw_timeout 15000000 -reconnect_on_network_error 1 -reconnect_delay_total_max 3 -i URL -c copy -movflags +faststart -f mp4 -progress pipe:1 -nostats -y DEST"
-RECORDING_ARGS = "-hide_banner -loglevel error -reconnect 1 -reconnect_delay_max 30 -rw_timeout 15000000 -reconnect_on_network_error 1 -stats_period 5 -i URL -c copy -f mpegts -progress pipe:1 -nostats -t 60 -y DEST"
+RECORDING_ARGS = "-hide_banner -loglevel error -reconnect 1 -reconnect_delay_max 30 -rw_timeout 15000000 -reconnect_on_network_error 1 -stats_period 5 -i URL -c copy -f mpegts -progress pipe:1 -nostats -t 60 -map 0:V:0? -map 0:a? -y DEST"
 # What converting a stream for a Cast receiver runs, from
 # mvp_core::convert::args with a server's URL, copying the video and turning
 # the audio into AAC. A file is read at its own pace after a 10-second burst,

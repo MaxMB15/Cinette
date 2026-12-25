@@ -87,6 +87,12 @@ MPEG-TS instead, cuts it into HLS segments in memory and serves them to the Mac'
 with the same window and pacer as the iPhone's converter in `hls_out.rs`. While the
 pacer waits, nothing reads ffmpeg's output, which holds it back.
 
+A download keeps one audio track. `components/downloads/StartDownload.tsx` asks which,
+with the tracks `get_download_audio` finds or the ones mpv already plays. Just before a
+download starts, `downloads/checks.rs` looks at what its file has, and
+`mvp-core`'s `downloads/tracks.rs` picks the tracks, by language rather than place, since
+a season's episodes can differ.
+
 Recordings of live channels share the downloads table, with the kind `recording`.
 Besides `completed` and `failed`, they have three states of their own, `scheduled`,
 `recording` and `missed`. Each has its own `channel_id`, and `source_channel_id` names

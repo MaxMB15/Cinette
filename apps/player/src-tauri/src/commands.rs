@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-use crate::downloads::manager::{self, DownloadManager};
+use crate::downloads::checks::{self, DownloadTrack};
+use crate::downloads::manager::{self, DownloadManager, Series};
 use crate::downloads::recordings;
 use crate::downloads::retention;
 use mvp_core::cache::store::{
@@ -9,6 +10,7 @@ use mvp_core::cache::store::{
 };
 use mvp_core::downloads::model::{DownloadKind, DownloadRecord};
 use mvp_core::downloads::recording::GuideProgram;
+use mvp_core::downloads::tracks::AudioChoice;
 use mvp_core::iptv::m3u::{fetch_and_parse_m3u_with_epg, parse_m3u_file};
 use mvp_core::iptv::mdblist::MdbListData;
 use mvp_core::iptv::omdb::{fetch_omdb, OmdbData, OmdbError};
@@ -1957,6 +1959,7 @@ pub async fn enqueue_movie_download<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
     channel_id: String,
+    audio: Option<AudioChoice>,
 ) -> Result<String, String> {
     ensure_downloads_supported()?;
     let (title, url) = {
@@ -1968,7 +1971,7 @@ pub async fn enqueue_movie_download<R: Runtime>(
         (ch.name, ch.url)
     };
     let id = manager::enqueue_record(
-        &app, &channel_id, &title, &url, DownloadKind::Movie, None, None,
+        &app, &channel_id, &title, &url, DownloadKind::Movie, None, audio,
     )?;
     manager::pump(&app)?;
     Ok(id)
@@ -1983,6 +1986,7 @@ pub async fn enqueue_episode_download<R: Runtime>(
     episode: Channel,
     series_channel_id: String,
     series_title: String,
+    audio: Option<AudioChoice>,
 ) -> Result<String, String> {
     ensure_downloads_supported()?;
     {
@@ -1996,8 +2000,8 @@ pub async fn enqueue_episode_download<R: Runtime>(
         &episode.name,
         &episode.url,
         DownloadKind::Episode,
-        Some(series_channel_id),
-        Some(&series_title),
+        Some(Series { channel_id: &series_channel_id, title: &series_title }),
+        audio,
     )?;
     manager::pump(&app)?;
     Ok(id)
@@ -2012,6 +2016,7 @@ pub async fn enqueue_episodes_batch<R: Runtime>(
     episodes: Vec<Channel>,
     series_channel_id: String,
     series_title: String,
+    audio: Option<AudioChoice>,
 ) -> Result<Vec<String>, String> {
     ensure_downloads_supported()?;
     let mut ids = Vec::new();
@@ -2026,14 +2031,27 @@ pub async fn enqueue_episodes_batch<R: Runtime>(
             &ep.name,
             &ep.url,
             DownloadKind::Episode,
-            Some(series_channel_id.clone()),
-            Some(&series_title),
+            Some(Series { channel_id: &series_channel_id, title: &series_title }),
+            audio.clone(),
         )?;
         ids.push(id);
     }
     crate::remote::library_changed(&app, LibraryChange::Channels);
     manager::pump(&app)?;
     Ok(ids)
+}
+
+/// The audio tracks a download of `url` can keep, for the user to choose from.
+/// Empty when ffmpeg picks.
+#[command]
+pub async fn get_download_audio<R: Runtime>(
+    app: AppHandle<R>,
+    url: String,
+) -> Result<Vec<DownloadTrack>, String> {
+    ensure_downloads_supported()?;
+    let manager = app.state::<DownloadManager>();
+    let tracks = checks::audio_tracks(&app, &manager.checks, &url).await;
+    tracks.map_err(|e| e.to_string())
 }
 
 #[command]

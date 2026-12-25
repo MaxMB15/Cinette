@@ -215,16 +215,19 @@ fn parses_a_live_ts_probe() {
                 AudioTrack {
                     codec: "mp2".into(),
                     language: Some("deu".into()),
+                    title: None,
                     default: false,
                     layout: Some("stereo".into())
                 },
                 AudioTrack {
                     codec: "ac3".into(),
                     language: Some("eng".into()),
+                    title: None,
                     default: false,
                     layout: Some("5.1(side)".into())
                 },
             ],
+            subtitles: vec![],
             duration: None,
         }
     );
@@ -238,9 +241,19 @@ fn parses_a_film_with_cover_art_and_a_default_track() {
   Duration: 01:42:10.50, start: 0.000000, bitrate: 4000 kb/s
   Stream #0:0: Video: mjpeg (Baseline), yuvj420p(pc, bt470bg/unknown/unknown), 600x900, 90k tbr (attached pic)
   Stream #0:1: Video: hevc (Main 10), yuv420p10le(tv, bt2020nc/bt2020/smpte2084, progressive), 3840x2160, 23.98 fps
+    Metadata:
+      title           : Film grain intact
   Stream #0:2(eng): Audio: dts (DTS-HD MA), 48000 Hz, 5.1(side), s32p (24 bit)
+    Metadata:
+      BPS             : 1509000
+      title           : Commentary: the director
   Stream #0:3(eng): Audio: eac3, 48000 Hz, 5.1(side), fltp, 640 kb/s (default)
+    Metadata:
+      title           :
   Stream #0:4(eng): Subtitle: subrip
+    Metadata:
+      title           : For the hard of hearing
+  Stream #0:5(fra): Subtitle: hdmv_pgs_subtitle (pgssub), 1920x1080
 At least one output file must be specified
 ";
     let probed = probe::parse(text).unwrap();
@@ -254,17 +267,20 @@ At least one output file must be specified
             AudioTrack {
                 codec: "dts".into(),
                 language: Some("eng".into()),
+                title: Some("Commentary: the director".into()),
                 default: false,
                 layout: Some("5.1(side)".into())
             },
             AudioTrack {
                 codec: "eac3".into(),
                 language: Some("eng".into()),
+                title: None,
                 default: true,
                 layout: Some("5.1(side)".into())
             },
         ]
     );
+    assert_eq!(probed.subtitles, ["subrip", "hdmv_pgs_subtitle"]);
     assert_eq!(probed.duration, Some(6130.5));
 }
 

@@ -23,7 +23,9 @@ import type {
 	GroupHierarchyEntry,
 	PinnedGroup,
 	PlaybackPosition,
+	AudioChoice,
 	DownloadRecord,
+	DownloadTrack,
 	GuideProgram,
 } from "./types";
 
@@ -579,21 +581,30 @@ export const checkAndroidUpdate = (): Promise<AndroidUpdate | null> =>
 
 // --- Downloads ---
 
-export const enqueueMovieDownload = (channelId: string): Promise<string> =>
-	invoke("enqueue_movie_download", { channelId });
+/** The audio tracks a download of this stream can keep, or none when ffmpeg picks. */
+export const getDownloadAudio = (url: string): Promise<DownloadTrack[]> =>
+	invoke("get_download_audio", { url });
+
+export const enqueueMovieDownload = (
+	channelId: string,
+	audio: AudioChoice | null
+): Promise<string> => invoke("enqueue_movie_download", { channelId, audio });
 
 export const enqueueEpisodeDownload = (
 	episode: Channel,
 	seriesChannelId: string,
-	seriesTitle: string
-): Promise<string> => invoke("enqueue_episode_download", { episode, seriesChannelId, seriesTitle });
+	seriesTitle: string,
+	audio: AudioChoice | null
+): Promise<string> =>
+	invoke("enqueue_episode_download", { episode, seriesChannelId, seriesTitle, audio });
 
 export const enqueueEpisodesBatch = (
 	episodes: Channel[],
 	seriesChannelId: string,
-	seriesTitle: string
+	seriesTitle: string,
+	audio: AudioChoice | null
 ): Promise<string[]> =>
-	invoke("enqueue_episodes_batch", { episodes, seriesChannelId, seriesTitle });
+	invoke("enqueue_episodes_batch", { episodes, seriesChannelId, seriesTitle, audio });
 
 export const listDownloads = (): Promise<DownloadRecord[]> => invoke("list_downloads");
 

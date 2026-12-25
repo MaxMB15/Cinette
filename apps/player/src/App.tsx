@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { StartDownloadProvider } from "./components/downloads/StartDownload";
 import { useEffect, useState } from "react";
 import { Navigate, Routes, Route, useLocation } from "react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -48,7 +49,9 @@ const AppProviders = () => {
 		<ChannelsContext.Provider value={channelsValue}>
 			<FullscreenProvider>
 				<DownloadsProvider>
-					<AppRoutes updateState={updateState} />
+					<StartDownloadProvider>
+						<AppRoutes updateState={updateState} />
+					</StartDownloadProvider>
 				</DownloadsProvider>
 			</FullscreenProvider>
 		</ChannelsContext.Provider>

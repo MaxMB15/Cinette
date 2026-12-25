@@ -12,17 +12,29 @@ export interface PlaybackPick {
 	detail?: string;
 }
 
-const LAYOUTS: Readonly<Record<number, string>> = { 1: "Mono", 2: "Stereo", 6: "5.1", 8: "7.1" };
+/** How many channels a layout has, by its usual name. */
+export const CHANNEL_LAYOUTS: Readonly<Record<number, string>> = {
+	1: "Mono",
+	2: "Stereo",
+	6: "5.1",
+	8: "7.1",
+};
 
 /**
  * What an audio track is called: its language, or else its title or number,
- * with its channels, as "English 5.1".
+ * with its channel layout, as "English 5.1".
  */
-export const audioTrackName = (track: MpvTrack): string => {
-	const name = track.lang ? languageName(track.lang) : track.title || `Track ${track.id}`;
-	const layout = LAYOUTS[track.channels ?? 0];
+export const trackName = (
+	{ id, lang, title }: Pick<MpvTrack, "id" | "lang" | "title">,
+	layout: string | null | undefined
+): string => {
+	const name = lang ? languageName(lang) : title || `Track ${id}`;
 	return layout ? `${name} ${layout}` : name;
 };
+
+/** `trackName` for a track mpv lists. */
+export const audioTrackName = (track: MpvTrack): string =>
+	trackName(track, CHANNEL_LAYOUTS[track.channels ?? 0]);
 
 /** The audio tracks, each with its title or codec under its name. */
 export const audioPicks = (tracks: readonly MpvTrack[]): PlaybackPick[] =>

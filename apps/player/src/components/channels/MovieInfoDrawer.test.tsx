@@ -287,7 +287,7 @@ describe("MovieInfoDrawer", () => {
 			renderDrawer();
 			await loaded();
 			fireEvent.click(screen.getByRole("button", { name: "Download" }));
-			expect(tauri.enqueueMovieDownload).toHaveBeenCalledExactlyOnceWith("mv1");
+			expect(tauri.enqueueMovieDownload).toHaveBeenCalledExactlyOnceWith("mv1", null);
 		});
 
 		it("stops a running download after asking", async () => {
@@ -324,7 +324,7 @@ describe("MovieInfoDrawer", () => {
 			renderDrawer();
 			await loaded();
 			fireEvent.click(screen.getByRole("button", { name: "Download failed — retry" }));
-			expect(tauri.enqueueMovieDownload).toHaveBeenCalledExactlyOnceWith("mv1");
+			expect(tauri.enqueueMovieDownload).toHaveBeenCalledExactlyOnceWith("mv1", null);
 		});
 
 		it("says when a finished download gets deleted and can keep it", async () => {

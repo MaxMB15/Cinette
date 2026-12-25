@@ -171,7 +171,7 @@ describe("ChannelCard poster variant", () => {
 		const onPlay = vi.fn();
 		render(<ChannelCard channel={makeMovie()} onPlay={onPlay} variant="poster" />);
 		fireEvent.click(screen.getByRole("button", { name: "Download" }));
-		expect(tauri.enqueueMovieDownload).toHaveBeenCalledExactlyOnceWith("mv1");
+		expect(tauri.enqueueMovieDownload).toHaveBeenCalledExactlyOnceWith("mv1", null);
 		expect(onPlay).not.toHaveBeenCalled();
 	});
 
@@ -217,7 +217,7 @@ describe("ChannelCard poster variant", () => {
 		withDownload({ status: "failed" });
 		render(<ChannelCard channel={makeMovie()} onPlay={vi.fn()} variant="poster" />);
 		fireEvent.click(screen.getByRole("button", { name: "Download failed — retry" }));
-		expect(tauri.enqueueMovieDownload).toHaveBeenCalledExactlyOnceWith("mv1");
+		expect(tauri.enqueueMovieDownload).toHaveBeenCalledExactlyOnceWith("mv1", null);
 	});
 
 	it("shows a series' episode downloads but leaves starting and stopping them to its page", () => {

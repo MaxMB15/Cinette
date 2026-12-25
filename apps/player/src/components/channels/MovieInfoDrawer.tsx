@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { AudioNote } from "@/components/downloads/AudioNote";
+import { useStartDownload } from "@/components/downloads/StartDownload";
 import { useState, useEffect } from "react";
 import { X, Play, Clapperboard, LoaderCircle } from "lucide-react";
 import { Select } from "@/components/ui/select";
@@ -55,6 +57,7 @@ export const MovieInfoDrawer = ({
 	}, []);
 
 	const { byChannel } = useDownloads();
+	const startDownload = useStartDownload();
 	const dl = byChannel.get(movie.id);
 	const downloadState = downloadIconState(dl);
 
@@ -230,12 +233,18 @@ export const MovieInfoDrawer = ({
 							<DownloadButton
 								showLabel
 								state={downloadState}
-								onStart={() => void enqueueMovieDownload(movie.id)}
+								onStart={() =>
+									startDownload({
+										url: movie.url,
+										start: (audio) => enqueueMovieDownload(movie.id, audio),
+									})
+								}
 								onStop={() => dl && void stopDownload(dl.id)}
 								onRemove={() => dl && removeDownload(dl.id)}
 								className="w-full justify-center rounded-xl border border-border py-2.5 text-sm font-semibold hover:bg-accent"
 							/>
 						)}
+						{dl && <AudioNote record={dl} className="px-1" />}
 						{dl && <RetentionNote records={[dl]} className="px-1" />}
 					</div>
 				</div>

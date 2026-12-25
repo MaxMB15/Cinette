@@ -158,6 +158,7 @@ describe("backend commands", () => {
 
 	const episode = { id: "ep-1", name: "Pilot" } as Channel;
 	const episodes = [episode, { id: "ep-2", name: "Second" } as Channel];
+	const audio = { language: "dut", track: 1, of: 2 };
 	const samples: [string, string[]][] = [["News", ["CNN", "BBC"]]];
 
 	type Case = [name: string, call: () => Promise<unknown>, command: string, args?: object];
@@ -641,21 +642,27 @@ describe("backend commands", () => {
 		// Downloads
 		[
 			"enqueueMovieDownload",
-			() => tauri.enqueueMovieDownload("m1"),
+			() => tauri.enqueueMovieDownload("m1", audio),
 			"enqueue_movie_download",
-			{ channelId: "m1" },
+			{ channelId: "m1", audio },
+		],
+		[
+			"getDownloadAudio",
+			() => tauri.getDownloadAudio("http://x"),
+			"get_download_audio",
+			{ url: "http://x" },
 		],
 		[
 			"enqueueEpisodeDownload",
-			() => tauri.enqueueEpisodeDownload(episode, "s1", "Lost"),
+			() => tauri.enqueueEpisodeDownload(episode, "s1", "Lost", audio),
 			"enqueue_episode_download",
-			{ episode, seriesChannelId: "s1", seriesTitle: "Lost" },
+			{ episode, seriesChannelId: "s1", seriesTitle: "Lost", audio },
 		],
 		[
 			"enqueueEpisodesBatch",
-			() => tauri.enqueueEpisodesBatch(episodes, "s1", "Lost"),
+			() => tauri.enqueueEpisodesBatch(episodes, "s1", "Lost", audio),
 			"enqueue_episodes_batch",
-			{ episodes, seriesChannelId: "s1", seriesTitle: "Lost" },
+			{ episodes, seriesChannelId: "s1", seriesTitle: "Lost", audio },
 		],
 		["listDownloads", () => tauri.listDownloads(), "list_downloads"],
 		[

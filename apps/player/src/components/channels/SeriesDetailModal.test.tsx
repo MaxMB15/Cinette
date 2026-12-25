@@ -429,7 +429,8 @@ describe("SeriesDetailModal", () => {
 			expect(tauri.enqueueEpisodesBatch).toHaveBeenCalledExactlyOnceWith(
 				[second, comeback, bonus],
 				SERIES,
-				"Show"
+				"Show",
+				null
 			);
 			expect(tauri.cacheSeriesEpisodes.mock.invocationCallOrder[0]).toBeLessThan(
 				tauri.enqueueEpisodesBatch.mock.invocationCallOrder[0]
@@ -448,7 +449,8 @@ describe("SeriesDetailModal", () => {
 			expect(tauri.enqueueEpisodesBatch).toHaveBeenCalledExactlyOnceWith(
 				nine,
 				SERIES,
-				"Show"
+				"Show",
+				null
 			);
 		});
 
@@ -474,7 +476,8 @@ describe("SeriesDetailModal", () => {
 			expect(tauri.enqueueEpisodesBatch).toHaveBeenCalledExactlyOnceWith(
 				many,
 				SERIES,
-				"Show"
+				"Show",
+				null
 			);
 		});
 
@@ -485,7 +488,8 @@ describe("SeriesDetailModal", () => {
 			expect(tauri.enqueueEpisodesBatch).toHaveBeenCalledExactlyOnceWith(
 				[comeback],
 				SERIES,
-				"Show"
+				"Show",
+				null
 			);
 			expect(screen.getByText("Seasons")).toBeInTheDocument();
 		});
@@ -557,7 +561,8 @@ describe("SeriesDetailModal", () => {
 			expect(tauri.enqueueEpisodeDownload).toHaveBeenCalledExactlyOnceWith(
 				second,
 				SERIES,
-				"Show"
+				"Show",
+				null
 			);
 			expect(onPlay).not.toHaveBeenCalled();
 		});
@@ -591,7 +596,8 @@ describe("SeriesDetailModal", () => {
 			expect(tauri.enqueueEpisodeDownload).toHaveBeenCalledExactlyOnceWith(
 				second,
 				SERIES,
-				"Show"
+				"Show",
+				null
 			);
 		});
 

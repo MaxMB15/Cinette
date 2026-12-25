@@ -305,6 +305,32 @@ export type DownloadStatus =
 	| "recording"
 	| "missed";
 
+/** An audio track a download can keep. */
+export interface DownloadTrack {
+	language: string | null;
+	title: string | null;
+	codec: string;
+	/** ffmpeg's name for the channel layout, such as "stereo" or "5.1(side)". */
+	layout: string | null;
+	default: boolean;
+}
+
+/** The audio a download keeps. The other episodes of a season follow its language. */
+export interface AudioChoice {
+	language: string | null;
+	/** Its place among the tracks, from 0. */
+	track: number;
+	/** How many tracks there were to choose from. */
+	of: number;
+}
+
+/** A download that couldn't keep the audio the user chose. */
+export interface MissingAudio {
+	wanted: string | null;
+	/** The language it has instead, or null when nobody knows. */
+	kept: string | null;
+}
+
 export interface DownloadRecord {
 	id: string;
 	channelId: string;
@@ -336,6 +362,7 @@ export interface DownloadRecord {
 	programStart?: number | null;
 	/** For a recording of a program, when the program itself ends, in Unix seconds. */
 	programEnd?: number | null;
+	missingAudio?: MissingAudio | null;
 }
 
 /** A program from the guide that a recording is for, with its times in Unix seconds. */

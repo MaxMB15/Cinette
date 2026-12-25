@@ -45,6 +45,9 @@ pub struct Probed {
     pub audio: Option<AudioCodec>,
     /// Every audio track, in order, so a converter can pick one to copy.
     pub audio_tracks: Vec<AudioTrack>,
+    /// ffmpeg's name for the codec of every subtitle track, in order, such as
+    /// `subrip` or `hdmv_pgs_subtitle`.
+    pub subtitles: Vec<String>,
     /// Seconds, when the input has a length.
     pub duration: Option<f64>,
 }
@@ -56,6 +59,8 @@ pub struct AudioTrack {
     pub codec: String,
     /// The language tag, such as `eng`, when the stream has one.
     pub language: Option<String>,
+    /// Its name, such as `Commentary`, when the file gives one.
+    pub title: Option<String>,
     pub default: bool,
     /// ffmpeg's name for the channel layout, such as `stereo` or
     /// `5.1(side)`, when it gives one.
@@ -82,8 +87,17 @@ pub fn parse(stderr: &str) -> Result<Probed, ProbeError> {
     let mut interlaced = false;
     let mut hdr = false;
     let mut audio_tracks: Vec<AudioTrack> = Vec::new();
+    let mut subtitles = Vec::new();
+    // The lines after a stream's own are about it, until the next one's.
+    let mut in_audio = false;
     for line in stderr.lines() {
         let line = line.trim();
+        if in_audio
+            && let Some(title) = tag(line, "title")
+            && let Some(track) = audio_tracks.last_mut()
+        {
+            track.title = Some(title.to_string());
+        }
         if let Some(rest) = line.strip_prefix("Input #0, ") {
             // Demuxer names can have commas in them, as `mov,mp4,m4a,…` does.
             let demuxer = rest.split(", from '").next().unwrap_or(rest);
@@ -91,6 +105,7 @@ pub fn parse(stderr: &str) -> Result<Probed, ProbeError> {
         } else if let Some(rest) = line.strip_prefix("Duration: ") {
             duration = parse_duration(rest.split(',').next().unwrap_or(""));
         } else if line.starts_with("Stream #0:") {
+            in_audio = false;
             // Cover art shows up as a video stream.
             if line.contains("(attached pic)") {
                 continue;
@@ -115,9 +130,13 @@ pub fn parse(stderr: &str) -> Result<Probed, ProbeError> {
                 audio_tracks.push(AudioTrack {
                     codec: first_word(rest).to_string(),
                     language: language(line),
+                    title: None,
                     default: line.ends_with("(default)"),
                     layout: layout(rest),
                 });
+                in_audio = true;
+            } else if let Some(rest) = after(line, "Subtitle: ") {
+                subtitles.push(first_word(rest).to_string());
             }
         }
     }
@@ -138,8 +157,16 @@ pub fn parse(stderr: &str) -> Result<Probed, ProbeError> {
         hdr,
         audio: played.map(|t| audio_codec(&t.codec)),
         audio_tracks,
+        subtitles,
         duration,
     })
+}
+
+/// The value of a metadata line such as `title           : Commentary`.
+fn tag<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    let value = line.strip_prefix(name)?.trim_start().strip_prefix(':')?;
+    let value = value.trim();
+    (!value.is_empty()).then_some(value)
 }
 
 /// The language in a stream line such as `Stream #0:1[0x101](deu): Audio: …`.

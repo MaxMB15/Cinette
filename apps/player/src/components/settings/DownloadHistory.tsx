@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { AudioNote } from "@/components/downloads/AudioNote";
 import { DialogButton, DialogCard } from "@/components/ui/dialog-card";
 import { useDownloads } from "@/hooks/useDownloads";
 import { useNow } from "@/hooks/useNow";
@@ -92,7 +93,10 @@ export const DownloadHistory = () => {
 								)}
 							</td>
 							<td className="pr-2 whitespace-nowrap">{fmtTime(d.finishedAt)}</td>
-							<td>{statusCell(d, now)}</td>
+							<td>
+								{statusCell(d, now)}
+								<AudioNote record={d} />
+							</td>
 							{retentionDays !== null && (
 								<td className="pl-2 whitespace-nowrap text-muted-foreground">
 									{deletesCell(d, retentionDays)}

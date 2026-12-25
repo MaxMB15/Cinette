@@ -94,9 +94,16 @@
 	"package_update": {},
 	"quit_risk": {},
 	"check_android_update": {},
-	"enqueue_movie_download": { "required": ["channelId"] },
-	"enqueue_episode_download": { "required": ["episode", "seriesChannelId", "seriesTitle"] },
-	"enqueue_episodes_batch": { "required": ["episodes", "seriesChannelId", "seriesTitle"] },
+	"enqueue_movie_download": { "required": ["channelId"], "optional": ["audio"] },
+	"get_download_audio": { "required": ["url"] },
+	"enqueue_episode_download": {
+		"required": ["episode", "seriesChannelId", "seriesTitle"],
+		"optional": ["audio"]
+	},
+	"enqueue_episodes_batch": {
+		"required": ["episodes", "seriesChannelId", "seriesTitle"],
+		"optional": ["audio"]
+	},
 	"list_downloads": {},
 	"cache_series_episodes": { "required": ["seriesChannelId", "episodes"] },
 	"get_cached_series_episodes": { "required": ["seriesChannelId"] },

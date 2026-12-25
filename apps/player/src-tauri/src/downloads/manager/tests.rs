@@ -614,7 +614,7 @@ fn a_download_stopped_while_it_starts_is_killed_at_once() {
     let events = Events::watch(&app);
     stop_one(&handle, &id).unwrap();
 
-    start_process(&handle, claimed).unwrap();
+    start_process(&handle, claimed, None).unwrap();
     assert!(!is_running(&app, &id));
     // The stop and the start each send the record, and so does the end of
     // ffmpeg, which never comes unless it was killed.
@@ -648,7 +648,7 @@ fn quitting_kills_ffmpeg_and_leaves_its_download_for_the_next_launch() {
     assert_eq!(status(&app, &waiting), DownloadStatus::Queued);
 
     // One that was already starting is killed rather than tracked.
-    start_process(&handle, claim(&app, &waiting)).unwrap();
+    start_process(&handle, claim(&app, &waiting), None).unwrap();
     assert!(manager.running().is_empty());
     wait_until("the starting ffmpeg ends", || {
         !ffmpeg_writes_into(&app.downloads_dir())
@@ -953,7 +953,11 @@ fn renaming_a_folder_saves_no_download_folder_when_none_was_saved() {
     let app = TestApp::new();
     let handle = app.handle();
     move_saved_folder(&handle, Path::new("/data/old"), Path::new("/data/new")).unwrap();
-    assert!(handle.store(SETTINGS_STORE_FILE).unwrap().get(FOLDER_KEY).is_none());
+    assert!(handle
+        .store(SETTINGS_STORE_FILE)
+        .unwrap()
+        .get(FOLDER_KEY)
+        .is_none());
 }
 
 #[test]

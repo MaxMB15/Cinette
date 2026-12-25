@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 use crate::downloads::recording::StreamError;
+use crate::downloads::tracks::Kept;
 
 /// The ffmpeg muxer for each container extension. Any other extension gets
 /// [`DEFAULT_MUXER`]. scripts/build-ffmpeg.sh builds only these muxers and
@@ -47,14 +48,21 @@ pub fn container_from_part_path(dest_path: &str) -> &str {
 /// Build the ffmpeg argument vector for a stream-copy download.
 /// `dest_part` is the temporary `.part` path written during download.
 /// `container` is the final file extension (e.g. `mkv`, `mp4`) used to select
-/// the output muxer explicitly via `-f`.
-pub fn build_ffmpeg_args(url: &str, dest_part: &str, container: &str) -> Vec<String> {
+/// the output muxer explicitly via `-f`. Without `kept`, ffmpeg picks the
+/// tracks: one video, one audio and at most one subtitle track.
+pub fn build_ffmpeg_args(
+    url: &str,
+    dest_part: &str,
+    container: &str,
+    kept: Option<&Kept>,
+) -> Vec<String> {
     // Stop trying again once the waits add up to more than 3 seconds. ffmpeg
     // goes through these waits several times for one file, so a source that's
     // gone for good takes from 16 seconds to about a minute to fail.
     let input = ["-reconnect_delay_total_max", "3"].map(String::from);
     // `MissingPart` needs the warnings.
-    stream_copy_args(url, dest_part, container, "warning", &input, &[])
+    let output = kept.map(Kept::args).unwrap_or_default();
+    stream_copy_args(url, dest_part, container, "warning", &input, &output)
 }
 
 /// The ffmpeg arguments for copying the streams of `url` into `dest` without
@@ -194,7 +202,7 @@ mod tests {
 
     #[test]
     fn args_use_stream_copy_and_progress_pipe() {
-        let args = build_ffmpeg_args("http://h/movie/u/p/1.mkv", "/tmp/1.mkv.part", "mkv");
+        let args = build_ffmpeg_args("http://h/movie/u/p/1.mkv", "/tmp/1.mkv.part", "mkv", None);
         let joined = args.join(" ");
         assert!(joined.contains("-c copy"));
         assert!(joined.contains("-progress pipe:1"));
@@ -207,6 +215,21 @@ mod tests {
         // URL is the argument right after -i.
         let i = args.iter().position(|a| a == "-i").unwrap();
         assert_eq!(args[i + 1], "http://h/movie/u/p/1.mkv");
+    }
+
+    #[test]
+    fn names_the_tracks_to_keep_just_before_the_file() {
+        let kept = Kept {
+            audio: Some(1),
+            subtitles: vec![],
+            missing: None,
+        };
+        let args = build_ffmpeg_args("http://h/1.mkv", "/tmp/1.mkv.part", "mkv", Some(&kept));
+        let joined = args.join(" ");
+        assert!(
+            joined.ends_with("-map 0:V:0? -map 0:a:1 -y /tmp/1.mkv.part"),
+            "{joined}"
+        );
     }
 
     #[test]
@@ -229,14 +252,14 @@ mod tests {
 
     #[test]
     fn does_not_reconnect_when_a_file_ends() {
-        let args = build_ffmpeg_args("http://h/movie/u/p/1.m3u8", "/tmp/1.mkv.part", "mkv");
+        let args = build_ffmpeg_args("http://h/movie/u/p/1.m3u8", "/tmp/1.mkv.part", "mkv", None);
         assert!(!args.iter().any(|a| a == "-reconnect_at_eof"));
         assert!(args.windows(2).any(|w| w[0] == "-reconnect" && w[1] == "1"));
     }
 
     #[test]
     fn gives_up_on_a_source_that_sends_nothing_or_stays_away() {
-        let args = build_ffmpeg_args("http://h/movie/u/p/1.ts", "/tmp/1.ts.part", "ts");
+        let args = build_ffmpeg_args("http://h/movie/u/p/1.ts", "/tmp/1.ts.part", "ts", None);
         let input = args.iter().position(|a| a == "-i").unwrap();
         for (flag, value) in [
             ("-rw_timeout", "15000000"),
@@ -310,13 +333,13 @@ mod tests {
 
     #[test]
     fn does_not_start_a_file_again_from_the_first_byte() {
-        let args = build_ffmpeg_args("http://h/movie/u/p/1.ts", "/tmp/1.ts.part", "ts");
+        let args = build_ffmpeg_args("http://h/movie/u/p/1.ts", "/tmp/1.ts.part", "ts", None);
         assert!(!args.iter().any(|a| a == "-reconnect_streamed"));
     }
 
     #[test]
     fn mp4_container_gets_faststart_and_mp4_muxer() {
-        let args = build_ffmpeg_args("http://h/movie/u/p/1.mp4", "/tmp/1.mp4.part", "mp4");
+        let args = build_ffmpeg_args("http://h/movie/u/p/1.mp4", "/tmp/1.mp4.part", "mp4", None);
         let joined = args.join(" ");
         assert!(joined.contains("-movflags +faststart"));
         assert!(joined.contains("-f mp4"));
@@ -324,7 +347,7 @@ mod tests {
 
     #[test]
     fn mov_container_gets_faststart_and_mov_muxer() {
-        let args = build_ffmpeg_args("http://h/movie/u/p/1.mov", "/tmp/1.mov.part", "mov");
+        let args = build_ffmpeg_args("http://h/movie/u/p/1.mov", "/tmp/1.mov.part", "mov", None);
         let joined = args.join(" ");
         assert!(joined.contains("-movflags +faststart"));
         assert!(joined.contains("-f mov"));
@@ -397,7 +420,7 @@ mod tests {
         // scripts/test-ffmpeg-sidecar.py tests each ffmpeg build with a copy
         // of the arguments a download and a recording use.
         let script = include_str!("../../../../scripts/test-ffmpeg-sidecar.py");
-        let download = build_ffmpeg_args("URL", "DEST", "mp4").join(" ");
+        let download = build_ffmpeg_args("URL", "DEST", "mp4", None).join(" ");
         let recording = crate::downloads::recording::ffmpeg_args("URL", "DEST", 60).join(" ");
         for line in [
             format!("DOWNLOAD_ARGS = \"{download}\""),

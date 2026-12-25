@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { playingTracks } from "@/lib/download-audio";
+import { useStartDownload } from "@/components/downloads/StartDownload";
 import { Controls } from "./Controls";
 import { ConnectionStatusOverlay } from "./ConnectionStatusOverlay";
 import { OpeningIndicator } from "./OpeningIndicator";
@@ -269,6 +271,7 @@ export const PlayerView = () => {
 	const mpv = useMpv();
 	const { channels } = useChannels();
 	const { byChannel } = useDownloads();
+	const startDownload = useStartDownload();
 
 	const location = useLocation();
 	const navigate = useNavigate();
@@ -1942,15 +1945,21 @@ export const PlayerView = () => {
 			state={playerDownloadState}
 			onStart={() => {
 				if (!activeChannel) return;
-				if (activeChannel.contentType === "series") {
-					void enqueueEpisodeDownload(
-						activeChannel,
-						seriesContainerId,
-						showTitleForDrawer
-					);
-				} else {
-					void enqueueMovieDownload(activeChannel.id);
-				}
+				const tracks = playingTracks(mpv.state.tracks);
+				return startDownload({
+					url: activeChannel.url,
+					// While the stream opens, mpv lists none yet.
+					tracks: tracks.length > 0 ? tracks : undefined,
+					start: (audio) =>
+						activeChannel.contentType === "series"
+							? enqueueEpisodeDownload(
+									activeChannel,
+									seriesContainerId,
+									showTitleForDrawer,
+									audio
+								)
+							: enqueueMovieDownload(activeChannel.id, audio),
+				});
 			}}
 			onStop={() => playerDl && void stopDownload(playerDl.id)}
 			onRemove={() => playerDl && removeDownload(playerDl.id)}

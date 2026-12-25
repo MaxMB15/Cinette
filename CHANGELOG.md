@@ -23,6 +23,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - The player has an Audio button on computers, phones and tablets when what plays has more than one audio track. On a phone held upright, it's in the More (⋯) menu.
 - Closing Cinette, or updating it, asks first while a recording or a download is running, or when a recording is set for the next 12 hours, and says what would be lost.
 - Search forgives more. Accents, the order of the words and signs such as hyphens don't matter, so "amelie" finds "Amélie" and "hd bbc" finds "BBC One HD". When nothing has the words you typed, it looks for names that are a typo or two away. The guide search ignores accents and word order too, but doesn't guess at typos.
+- A download asks which audio to keep when a movie or episode has more than one track, and offers the language you chose last time. A season asks once and looks for that language in each episode. An episode that doesn't have it keeps its main audio, and says so.
 
 ### Changed
 
@@ -46,6 +47,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - A playlist's address on its card, and in its settings, could show your provider login to anyone looking at the screen. The card now shows only the server's name, and the address fields in a playlist's settings stay hidden until you press the eye button.
 - After you downloaded an episode, a provider called `__downloads__` showed under Your Providers in Playlists and in Send providers. It's a placeholder the app keeps for downloaded episodes, and it no longer shows there.
 - On macOS and Linux, a download showed as finished with part of the video missing when the provider went away partway, refused to go on after the connection dropped, or left out a piece of the stream. It now shows as failed, with the reason. A download from a provider that stops answering fails too, where it used to wait for good.
+- A download kept one audio track and at most one subtitle track, and ffmpeg chose which, so it could be in the wrong language. It now keeps the audio you choose and every text subtitle. Subtitles that are pictures, as on Blu-ray, are left out, since they can be large. A recording keeps every audio track of the channel, except from an HLS stream.
 
 ## [0.8.0] - 2026-10-17
 

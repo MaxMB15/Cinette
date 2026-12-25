@@ -41,6 +41,39 @@ describe("DownloadButton", () => {
 		expect(screen.queryByRole("button")).toBeNull();
 	});
 
+	it("is busy until the download is added, and starts it once", async () => {
+		let added = () => {};
+		const onStart = vi.fn(() => new Promise<void>((resolve) => (added = resolve)));
+		render(
+			<DownloadButton state="idle" onStart={onStart} onStop={vi.fn()} onRemove={vi.fn()} />
+		);
+		const button = screen.getByRole("button");
+		const idle = button.getAttribute("aria-label");
+		fireEvent.click(button);
+		expect(button).toHaveAttribute("aria-label", "Starting");
+		fireEvent.click(button);
+		expect(onStart).toHaveBeenCalledOnce();
+		expect(screen.queryByRole("dialog")).toBeNull();
+
+		await act(async () => added());
+		expect(button).toHaveAttribute("aria-label", idle);
+	});
+
+	it("can start again after a download that couldn't be added", async () => {
+		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+		const onStart = vi.fn(() => Promise.reject("no such channel"));
+		render(
+			<DownloadButton state="failed" onStart={onStart} onStop={vi.fn()} onRemove={vi.fn()} />
+		);
+		for (const times of [1, 2]) {
+			fireEvent.click(screen.getByRole("button"));
+			await act(async () => {});
+			expect(onStart).toHaveBeenCalledTimes(times);
+		}
+		expect(logged).toHaveBeenCalledWith("[Downloads] couldn't start:", "no such channel");
+		logged.mockRestore();
+	});
+
 	it("removes once the user confirms", async () => {
 		const onRemove = vi.fn(() => Promise.resolve());
 		renderComplete(onRemove);

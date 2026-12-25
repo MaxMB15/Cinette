@@ -213,6 +213,7 @@ fn track(codec: &str, language: Option<&str>, default: bool) -> AudioTrack {
     AudioTrack {
         codec: codec.into(),
         language: language.map(String::from),
+        title: None,
         default,
         layout,
     }
