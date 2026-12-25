@@ -48,30 +48,35 @@ export const StartDownloadProvider = ({ children }: { children: ReactNode }) => 
 	/** Lets go of the last question, answered or not. */
 	const backOut = useRef<() => void>(() => {});
 
-	const startDownload = useCallback<StartDownload>(async (request) => {
-		// Stryker disable next-line ArrowFunction: undefined counts as no answer just as null does.
-		const tracks = request.tracks ?? (await getDownloadAudio(request.url).catch(() => null));
-		if (!tracks) {
-			// The download checks again when its turn comes, for the language
-			// the user chose before.
-			const language = readDownloadLanguage();
-			return request.start(language ? { language, track: 0, of: 0 } : null);
-		}
-		if (tracks.length === 0) return request.start(null);
-		if (tracks.length === 1) return request.start(chooseTrack(tracks, 0));
-		const track = await new Promise<number | null>((resolve) => {
-			// A question still open is for a download the user went past.
-			backOut.current();
-			backOut.current = () => resolve(null);
-			const answer = (picked: number | null) => {
-				setQuestion(null);
-				resolve(picked);
-			};
-			setQuestion({ request, tracks, answer });
-		});
-		return track === null ? undefined : request.start(chooseTrack(tracks, track));
+	const startDownload = useCallback<StartDownload>(
+		async (request) => {
+			const ask = () =>
+				// Stryker disable next-line ArrowFunction: undefined counts as no answer just as null does.
+				getDownloadAudio(request.url).catch(() => null);
+			const tracks = request.tracks ?? (await ask());
+			if (!tracks) {
+				// The download checks again when its turn comes, for the language
+				// the user chose before.
+				const language = readDownloadLanguage();
+				return request.start(language ? { language, track: 0, of: 0 } : null);
+			}
+			if (tracks.length === 0) return request.start(null);
+			if (tracks.length === 1) return request.start(chooseTrack(tracks, 0));
+			const track = await new Promise<number | null>((resolve) => {
+				// A question still open is for a download the user went past.
+				backOut.current();
+				backOut.current = () => resolve(null);
+				const answer = (picked: number | null) => {
+					setQuestion(null);
+					resolve(picked);
+				};
+				setQuestion({ request, tracks, answer });
+			});
+			return track === null ? undefined : request.start(chooseTrack(tracks, track));
+		},
 		// Stryker disable next-line ArrayDeclaration: it uses only a ref and a state setter, so it's the same function with any deps.
-	}, []);
+		[]
+	);
 
 	return (
 		<StartDownloadContext.Provider value={startDownload}>

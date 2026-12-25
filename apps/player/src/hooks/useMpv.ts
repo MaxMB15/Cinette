@@ -370,12 +370,15 @@ export const useMpv = () => {
 	// done, as the plugin runs one at a time, or false when the viewer went past
 	// it, as when changing channels fast.
 	const nextLoadRef = useRef<((goes: boolean) => void) | null>(null);
-	const answerNextLoad = useCallback((goes: boolean) => {
-		const answer = nextLoadRef.current;
-		nextLoadRef.current = null;
-		answer?.(goes);
+	const answerNextLoad = useCallback(
+		(goes: boolean) => {
+			const answer = nextLoadRef.current;
+			nextLoadRef.current = null;
+			answer?.(goes);
+		},
 		// Stryker disable next-line ArrayDeclaration: it only reads a ref, so it's the same function with any deps.
-	}, []);
+		[]
+	);
 	useEffect(
 		() => () => answerNextLoad(false),
 		// Stryker disable next-line ArrayDeclaration: answerNextLoad never changes, so this runs once with any deps.
@@ -578,22 +581,25 @@ export const useMpv = () => {
 		}
 	}, []);
 
-	const stop = useCallback(async () => {
-		console.log("[useMpv] stop called");
-		answerNextLoad(false);
-		setTriesLeft(NO_TRIES);
-		try {
-			await mpvStop();
-			requestedUrlRef.current = null;
-			setState(DEFAULT_STATE);
-			// Nothing draws under the page now, so it goes black again, as
-			// when the player stops for another device it controls.
-			setFirstFrameReady(false);
-		} catch (e) {
-			console.error("[useMpv] mpvStop failed:", e);
-		}
+	const stop = useCallback(
+		async () => {
+			console.log("[useMpv] stop called");
+			answerNextLoad(false);
+			setTriesLeft(NO_TRIES);
+			try {
+				await mpvStop();
+				requestedUrlRef.current = null;
+				setState(DEFAULT_STATE);
+				// Nothing draws under the page now, so it goes black again, as
+				// when the player stops for another device it controls.
+				setFirstFrameReady(false);
+			} catch (e) {
+				console.error("[useMpv] mpvStop failed:", e);
+			}
+		},
 		// Stryker disable next-line ArrayDeclaration: answerNextLoad never changes, so it's the same function with any deps.
-	}, [answerNextLoad]);
+		[answerNextLoad]
+	);
 
 	const seek = useCallback(
 		async (position: number) => {

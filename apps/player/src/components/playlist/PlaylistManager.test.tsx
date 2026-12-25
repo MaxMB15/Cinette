@@ -305,7 +305,7 @@ describe("PlaylistManager actions", () => {
 			password: "old",
 		});
 		const save = async (name: string, url: string, password: string) => {
-			state.providers = [panel];
+			state.providers = [makeProvider({ id: "first", name: "Home" }), panel];
 			state.updateProvider.mockResolvedValue(undefined);
 			state.refreshProvider.mockResolvedValue(undefined);
 			render(<PlaylistManager />);

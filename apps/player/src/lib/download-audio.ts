@@ -13,7 +13,8 @@ export const readDownloadLanguage = (): string | null => readStorage(LANGUAGE_KE
 /** One tag for a language, since files say "nl", "nld" or "dut" for the same one. */
 const languageOf = (tag: string | null): string | null => {
 	try {
-		return new Intl.Locale(tag ?? "").language;
+		// No tag throws, just as one that means nothing does.
+		return new Intl.Locale(tag as string).language;
 	} catch {
 		return tag;
 	}

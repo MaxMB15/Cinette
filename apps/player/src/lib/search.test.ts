@@ -52,7 +52,8 @@ describe("searchByName", () => {
 	});
 
 	it("ignores the spaces around the text without help from typos", () => {
-		expect(search(list("Weather"), " weath ", false)).toEqual(["Weather"]);
+		const names = list("Old Weather", "Weather");
+		expect(search(names, " weath ", false)).toEqual(["Weather", "Old Weather"]);
 	});
 
 	it("reads each name once for as long as the list is the same", () => {
@@ -84,7 +85,11 @@ describe("searchByName", () => {
 
 	it("keeps a name with a line break as one name", () => {
 		expect(search(list("Two\nLines", "Second"), "second")).toEqual(["Second"]);
-		expect(search(list("Two\nLines"), "two lines", false)).toHaveLength(1);
+		// The second line still starts a word.
+		expect(search(list("Fishlines", "Two\nLines"), "lines")).toEqual([
+			"Two\nLines",
+			"Fishlines",
+		]);
 	});
 
 	it("puts typos right only when no name has the text", () => {

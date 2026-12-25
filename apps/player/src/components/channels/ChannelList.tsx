@@ -374,7 +374,8 @@ export const ChannelList = () => {
 				}
 				// A show whose playlist was removed has only its downloads left.
 				if (cacheFallback && eps.length === 0) {
-					eps = (bySeries.get(channel.id) ?? []).map(downloadChannel);
+					// It shows in Downloads because it has some.
+					eps = bySeries.get(channel.id)!.map(downloadChannel);
 				}
 				setSeriesModalData({
 					showTitle: showName,

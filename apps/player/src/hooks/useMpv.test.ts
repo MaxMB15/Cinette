@@ -233,6 +233,19 @@ describe("useMpv", () => {
 		});
 	});
 
+	it("keeps the stream when stopping fails, and logs why", async () => {
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const failure = new Error("no player");
+		mockMpvStop.mockRejectedValue(failure);
+		const { result } = renderHook(() => useMpv());
+		await act(() => result.current.load("http://stream.url"));
+		await act(() => result.current.stop());
+		expect(log).toHaveBeenCalledWith("[useMpv] stop called");
+		expect(error).toHaveBeenCalledWith("[useMpv] mpvStop failed:", failure);
+		expect(result.current.state.currentUrl).toBe("http://stream.url");
+	});
+
 	it("sets error on load failure", async () => {
 		mockMpvLoad.mockRejectedValue(new Error("codec not found"));
 
