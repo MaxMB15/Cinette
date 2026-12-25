@@ -16,6 +16,8 @@ const BMC_URL = "https://buymeacoffee.com/MaxMB15";
 
 /** The least a TV shows this screen, so the QR code doesn't flash past on a quick start. */
 export const TV_SPLASH_HOLD_MS = 4000;
+/** How long a TV with a library waits for the refreshes. They go on after that. */
+export const TV_SPLASH_WAIT_MS = 15_000;
 
 interface SplashScreenProps {
 	splash: SplashScreenState;
@@ -34,16 +36,21 @@ export const SplashScreen = ({ splash, updateState }: SplashScreenProps) => {
 	// keeps the remote's presses from reaching the page behind.
 	useFocusTrap(trapRef);
 	const [held, setHeld] = useState(false);
+	const [waited, setWaited] = useState(false);
 	useEffect(
 		() => {
 			if (!tv) return;
-			const timer = setTimeout(() => setHeld(true), TV_SPLASH_HOLD_MS);
-			return () => clearTimeout(timer);
+			const hold = setTimeout(() => setHeld(true), TV_SPLASH_HOLD_MS);
+			const wait = setTimeout(() => setWaited(true), TV_SPLASH_WAIT_MS);
+			return () => {
+				clearTimeout(hold);
+				clearTimeout(wait);
+			};
 		},
 		// Stryker disable next-line ArrayDeclaration: the platform never changes, so the effect runs once with or without it.
 		[tv]
 	);
-	const moveOn = tv && allDone && held;
+	const moveOn = tv && ((allDone && held) || (hasProviders && waited));
 	useEffect(() => {
 		if (moveOn) dismiss();
 	}, [moveOn, dismiss]);
@@ -202,7 +209,8 @@ const LeftPanel = ({
 						<button
 							type="button"
 							onClick={onDismiss}
-							disabled={!allDone}
+							// The saved library is there to use while it refreshes.
+							disabled={!allDone && !hasProviders}
 							className="text-sm font-semibold bg-primary text-primary-foreground px-6 py-2.5 rounded-xl hover:bg-primary/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
 						>
 							Get Started →

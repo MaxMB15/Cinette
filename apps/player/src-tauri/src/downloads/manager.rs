@@ -4,7 +4,7 @@
 use crate::commands::AppState;
 use crate::downloads::checks::{self, Checks};
 use crate::downloads::recordings;
-use crate::downloads::scheduler::{start_queued, waits_for_recording};
+use crate::downloads::scheduler::{start_queued, waits_for_recording, OneAtATime, REST_SECS};
 use crate::keep_awake;
 use mvp_core::cache::store::{CacheError, CacheStore};
 use mvp_core::downloads::ffmpeg::{
@@ -15,7 +15,7 @@ use mvp_core::downloads::model::{DownloadKind, DownloadRecord, DownloadStatus};
 use mvp_core::downloads::paths::{
     derive_dest_path, part_path, path_key, unique_dest_path, PART_SUFFIX,
 };
-use mvp_core::downloads::recording;
+use mvp_core::downloads::recording::{self, StreamError};
 use mvp_core::downloads::redact::redact_credentials;
 use mvp_core::downloads::size::media_size;
 use mvp_core::downloads::tracks::{keep, AudioChoice, Kept, MissingAudio};
@@ -24,6 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
@@ -62,6 +63,7 @@ pub struct DownloadManager {
     /// The downloads being deleted right now.
     pub(crate) deleting: Deleting,
     pub(crate) checks: Checks,
+    one_at_a_time: Mutex<OneAtATime>,
 }
 
 impl DownloadManager {
@@ -75,6 +77,7 @@ impl DownloadManager {
             pump_lock: Mutex::new(()),
             deleting: Deleting::default(),
             checks: Checks::default(),
+            one_at_a_time: Mutex::default(),
         }
     }
 
@@ -100,6 +103,12 @@ impl DownloadManager {
 
     pub fn set_retention_days(&self, days: Option<u32>) {
         *self.retention_days.lock().unwrap() = days;
+    }
+
+    fn one_at_a_time(&self) -> MutexGuard<'_, OneAtATime> {
+        self.one_at_a_time
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The running children. Nothing panics while holding this lock, but a
@@ -155,7 +164,7 @@ const CUT_SHORT: &str = "The download stopped before it was done.";
 pub fn check_folder(folder: &str) -> Result<(), String> {
     let folder = Path::new(folder);
     if !folder.is_absolute() {
-        return Err("Enter the whole path of the folder, from the start of the disk.".into());
+        return Err("Enter the folder's full path, starting with a slash.".into());
     }
     let test = folder.join(".cinette-check");
     std::fs::create_dir_all(folder)
@@ -359,20 +368,25 @@ pub fn pump<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
             let cache = app_state.cache.lock().map_err(|e| e.to_string())?;
             let active = cache.list_active_downloads().map_err(|e| e.to_string())?;
             let recording = recordings::recording_channels(&cache)?;
-            let providers = if recording.is_empty() {
+            let one_at_a_time = manager.one_at_a_time();
+            let providers = if recording.is_empty() && one_at_a_time.is_empty() {
                 Vec::new()
             } else {
                 recordings::provider_ids(&cache)?
             };
-            Ok(active
+            let active = active
                 .into_iter()
                 // A download that waits for a recording doesn't take a slot.
                 .filter(|r| {
                     r.status != DownloadStatus::Queued
                         || !waits_for_recording(&r.channel_id, &recording, &providers)
                 })
-                .map(|r| (r.id, r.status))
-                .collect())
+                .map(|r| {
+                    let provider = recording::provider_of(&r.channel_id, &providers);
+                    (r.id, r.status, provider)
+                })
+                .collect();
+            Ok(one_at_a_time.without_waiting(active, now_secs()))
         },
         |id| {
             let claimed = {
@@ -390,6 +404,48 @@ pub fn pump<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
             start_process(app, rec.clone(), None).inspect_err(|e| fail_to_start(app, &rec, e))
         },
     )
+}
+
+/// Notes that the provider of `channel_id` refused its download `id`. Returns
+/// whether that's because another download uses the only connection it allows,
+/// so this one should wait its turn.
+fn refused_for_another<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    channel_id: &str,
+) -> Result<bool, String> {
+    let app_state = app.state::<AppState>();
+    let cache = app_state.cache.lock().map_err(|e| e.to_string())?;
+    let providers = recordings::provider_ids(&cache)?;
+    let Some(provider) = recording::provider_of(channel_id, &providers) else {
+        return Ok(false);
+    };
+    let active = cache.list_active_downloads().map_err(|e| e.to_string())?;
+    let others = active.iter().any(|r| {
+        r.id != id
+            && r.status == DownloadStatus::Downloading
+            && recording::provider_of(&r.channel_id, &providers) == Some(provider)
+    });
+    let manager = app.state::<DownloadManager>();
+    let waits = manager
+        .one_at_a_time()
+        .refused(provider, others, now_secs());
+    Ok(waits)
+}
+
+/// Notes that a download of `channel_id` finished, so its provider's refusals
+/// are counted from the start again.
+fn note_finished<R: Runtime>(app: &AppHandle<R>, channel_id: &str) {
+    let app_state = app.state::<AppState>();
+    let Ok(cache) = app_state.cache.lock() else {
+        return;
+    };
+    let providers = recordings::provider_ids(&cache).unwrap_or_default();
+    if let Some(provider) = recording::provider_of(channel_id, &providers) {
+        app.state::<DownloadManager>()
+            .one_at_a_time()
+            .finished(provider);
+    }
 }
 
 /// Mark the queued download `id` as downloading and return it, or `None` when
@@ -644,6 +700,7 @@ fn start_process<R: Runtime>(
 
     let app = app.clone();
     let id = rec.id.clone();
+    let channel_id = rec.channel_id.clone();
     let url_for_probe = url.clone();
     // rec.dest_path is the ".part" path; the final path strips that suffix.
     let final_path = rec.dest_path.trim_end_matches(PART_SUFFIX).to_string();
@@ -744,6 +801,7 @@ fn start_process<R: Runtime>(
                 r.dest_path = final_path.clone();
                 r.finished_at = Some(now_secs());
             });
+            note_finished(&app, &channel_id);
         } else {
             // A download the user stopped is already Cancelled, and one put
             // back in the queue is Queued. Neither failed.
@@ -751,7 +809,25 @@ fn start_process<R: Runtime>(
                 current_status(&app, &id),
                 Some(DownloadStatus::Cancelled | DownloadStatus::Queued)
             );
-            if !was_stopped {
+            let refused = missing.is_none()
+                && matches!(&saved, Err(Some(e)) if StreamError::classify(e) == Some(StreamError::Refused));
+            let waits = !was_stopped
+                && refused
+                && refused_for_another(&app, &id, &channel_id).unwrap_or(false);
+            if waits {
+                update_record(&app, &id, |r| {
+                    r.status = DownloadStatus::Queued;
+                    r.downloaded_bytes = 0;
+                    r.avg_rate_bps = None;
+                });
+                // The next download to end starts it, or this does when there's
+                // none and its provider has to rest first.
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(REST_SECS as u64)).await;
+                    let _ = pump(&app);
+                });
+            } else if !was_stopped {
                 update_record(&app, &id, |r| {
                     r.status = DownloadStatus::Failed;
                     r.error = Some(missing.unwrap_or_else(|| {

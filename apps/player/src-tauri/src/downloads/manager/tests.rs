@@ -7,8 +7,8 @@
 use super::*;
 use crate::downloads::test_support::{
     add_channel, add_download, download, dropping_url, empty_url, ffmpeg_writes_into, finished,
-    missing_url, movie, no_segments_url, process_runs, record, stalls, video_url, wait_until,
-    DownloadEvent, Events, Rest, VIDEO_BYTES,
+    missing_url, movie, no_segments_url, one_connection_server, process_runs, record, stalls,
+    video_url, wait_until, DownloadEvent, Events, Rest, VIDEO_BYTES,
 };
 use crate::test_support::{poison, TestApp};
 use mvp_core::models::channel::Channel;
@@ -560,6 +560,44 @@ fn a_download_ffmpeg_cannot_open_keeps_ffmpegs_reason() {
     let (plain, detail) = error.split_once('\n').unwrap();
     assert_eq!(plain, CUT_SHORT);
     assert!(detail.starts_with("Error opening input files"), "{error}");
+}
+
+#[test]
+fn downloads_take_turns_on_an_account_with_one_connection() {
+    let app = TestApp::new();
+    let events = Events::watch(&app);
+    add_provider(&app, "p1");
+    let server = one_connection_server();
+    let ids = [1, 2, 3].map(|n| {
+        let url = format!("{server}/{n}.mkv");
+        enqueue(&app, &format!("p1-vod-{n}"), &format!("Part {n}"), &url)
+    });
+    pump(&app.handle()).unwrap();
+    for id in &ids {
+        let done = events.wait_for(id, DownloadStatus::Completed);
+        assert_eq!(done.error, None);
+        assert!(events
+            .progress(id)
+            .iter()
+            .all(|r| r.status != DownloadStatus::Failed));
+    }
+}
+
+#[test]
+fn a_refused_download_fails_when_no_other_one_runs() {
+    let app = TestApp::new();
+    let events = Events::watch(&app);
+    add_provider(&app, "p1");
+    let server = one_connection_server();
+    // Someone else, such as a TV, uses the connection.
+    let mut other = std::net::TcpStream::connect(server.trim_start_matches("http://")).unwrap();
+    std::io::Write::write_all(&mut other, b"GET / HTTP/1.1\r\n").unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let id = enqueue(&app, "p1-vod-1", "Dune (2021)", &format!("{server}/1.mkv"));
+    pump(&app.handle()).unwrap();
+    let failed = events.wait_for(&id, DownloadStatus::Failed);
+    let error = failed.error.unwrap();
+    assert!(error.starts_with("The provider refused the stream."), "{error}");
 }
 
 #[test]

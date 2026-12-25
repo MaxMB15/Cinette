@@ -1403,7 +1403,7 @@ impl CacheStore {
         )?;
         let mut stmt = self.conn.prepare(
             "SELECT e.channel_id, e.title, e.description, e.start_time, e.end_time,
-                    COALESCE(c.name, e.channel_id) AS channel_name,
+                    c.name AS channel_name,
                     c.logo_url AS channel_logo
              FROM (
                  SELECT channel_id, MIN(start_time) AS min_start
@@ -1413,7 +1413,7 @@ impl CacheStore {
              ) best
              JOIN epg_programmes e ON e.channel_id = best.channel_id
                                    AND e.start_time = best.min_start
-             LEFT JOIN channels c ON c.tvg_id = e.channel_id
+             JOIN channels c ON c.tvg_id = e.channel_id
              ORDER BY e.start_time ASC
              LIMIT 50",
         )?;
@@ -5280,6 +5280,10 @@ mod tests {
             title: title.into(),
             ..programme("tf1.fr", "p1")
         };
+        let mut tf1 = make_channel("p1-ch-0", "TF1", "FR");
+        tf1.tvg_id = Some("tf1.fr".into());
+        store.upsert_provider(&make_provider("p1", "P")).unwrap();
+        store.save_channels("p1", &[tf1]).unwrap();
         store
             .save_epg_programmes("p1", &[named("Le Journal de l'Été")])
             .unwrap();
@@ -5298,7 +5302,9 @@ mod tests {
         let mut bbc = make_channel("p1-ch-0", "BBC One", "UK");
         bbc.tvg_id = Some("bbc.uk".into());
         bbc.logo_url = Some("http://img.example.test/bbc.png".into());
-        store.save_channels("p1", &[bbc]).unwrap();
+        let mut cnn = make_channel("p1-ch-1", "CNN", "US");
+        cnn.tvg_id = Some("cnn.us".into());
+        store.save_channels("p1", &[bbc, cnn]).unwrap();
         let mut world = timed("cnn.us", "World Report", 250, 300);
         world.description = Some("All the NEWS from abroad".into());
         store
@@ -5310,7 +5316,7 @@ mod tests {
                     timed("bbc.uk", "Evening News", 100, 200),
                     world,
                     timed("cnn.us", "Cooking", 120, 180),
-                    timed("sky.uk", "News at Ten", 0, 120),
+                    timed("sky.uk", "News at Ten", 0, 420),
                 ],
             )
             .unwrap();
@@ -5327,7 +5333,8 @@ mod tests {
                 )
             })
             .collect();
-        // A channel with no match in the list is named by its guide id.
+        // A guide can have channels that aren't in the list, such as Sky here.
+        // Nothing plays them, so they stay out.
         assert_eq!(
             summary,
             [
@@ -5337,7 +5344,7 @@ mod tests {
                     "BBC One",
                     Some("http://img.example.test/bbc.png")
                 ),
-                ("cnn.us", "World Report", "cnn.us", None),
+                ("cnn.us", "World Report", "CNN", None),
             ]
         );
     }

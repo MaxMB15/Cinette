@@ -915,7 +915,8 @@ async fn a_guide_search_names_the_channel_and_skips_what_has_ended() {
     let found = search_epg_programmes(app.state(), "news".into(), NOON)
         .await
         .unwrap();
-    assert_eq!(found.len(), 2);
+    // The film's guide channel isn't in the list, so nothing could play it.
+    assert_eq!(found.len(), 1);
     assert_eq!(found[0].title, "Noon News");
     assert_eq!(found[0].channel_name, "News One");
     assert_eq!(
@@ -927,16 +928,11 @@ async fn a_guide_search_names_the_channel_and_skips_what_has_ended() {
         (found[0].start_time, found[0].end_time),
         (NOON, NOON + HOUR)
     );
-    // No saved channel has this guide id, so the id stands in for the name.
-    assert_eq!(found[1].channel_id, "film.test");
-    assert_eq!(found[1].channel_name, "film.test");
-    assert_eq!(found[1].channel_logo_url, None);
 
     let after_noon_news = search_epg_programmes(app.state(), "news".into(), NOON + HOUR)
         .await
         .unwrap();
-    assert_eq!(after_noon_news.len(), 1);
-    assert_eq!(after_noon_news[0].title, "Evening News Film");
+    assert!(after_noon_news.is_empty());
 
     let blank = search_epg_programmes(app.state(), "  ".into(), NOON)
         .await

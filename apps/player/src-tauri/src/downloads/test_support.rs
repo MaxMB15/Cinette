@@ -20,7 +20,8 @@ use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::Listener;
 
@@ -175,7 +176,47 @@ pub(crate) fn dropping_url(rest: Rest) -> String {
     format!("http://{addr}/video.mkv")
 }
 
-fn answer_halfway(stream: &mut TcpStream, rest: Rest, dropped: &mut bool) -> std::io::Result<()> {
+/// The address of a server that sends one video at a time, as a provider does
+/// for an account with one connection. It answers 403 to anyone else, and
+/// takes a moment over each video. Any path is a video.
+pub(crate) fn one_connection_server() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
+    let addr = listener.local_addr().expect("read the bound address");
+    let busy = Arc::new(AtomicBool::new(false));
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let busy = Arc::clone(&busy);
+            std::thread::spawn(move || {
+                let mine = !busy.swap(true, Ordering::SeqCst);
+                let _ = answer_slowly(&mut stream, mine);
+                if mine {
+                    busy.store(false, Ordering::SeqCst);
+                }
+            });
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn answer_slowly(stream: &mut TcpStream, sends: bool) -> std::io::Result<()> {
+    let request = read_request(stream)?;
+    if request.starts_with("HEAD") || !sends {
+        return stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+    }
+    let video = wav(SAMPLES);
+    let (first, second) = video.as_bytes().split_at(video.len() / 2);
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        video.len()
+    )?;
+    stream.write_all(first)?;
+    std::thread::sleep(Duration::from_millis(700));
+    stream.write_all(second)
+}
+
+/// Reads a request up to the end of its headers and returns its first line.
+fn read_request(stream: &TcpStream) -> std::io::Result<String> {
     let mut lines = BufReader::new(stream.try_clone()?).lines();
     let request = lines.next().transpose()?.unwrap_or_default();
     while lines
@@ -183,6 +224,11 @@ fn answer_halfway(stream: &mut TcpStream, rest: Rest, dropped: &mut bool) -> std
         .transpose()?
         .is_some_and(|line| !line.is_empty())
     {}
+    Ok(request)
+}
+
+fn answer_halfway(stream: &mut TcpStream, rest: Rest, dropped: &mut bool) -> std::io::Result<()> {
+    let request = read_request(stream)?;
     // The size probe gets no answer it can use.
     if request.starts_with("HEAD") || *dropped && matches!(rest, Rest::Refuses) {
         return stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");

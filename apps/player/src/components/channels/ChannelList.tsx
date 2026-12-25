@@ -29,6 +29,7 @@ import { GroupList } from "./GroupList";
 import { Breadcrumb } from "./Breadcrumb";
 import { CategoryManager } from "./CategoryManager";
 import { VirtualList } from "./VirtualList";
+import { ConfirmDialog } from "@/components/downloads/ConfirmDialog";
 import { SeriesDetailModal } from "./SeriesDetailModal";
 import { MovieInfoDrawer } from "./MovieInfoDrawer";
 import { HistoryTab } from "./HistoryTab";
@@ -137,6 +138,8 @@ export const ChannelList = () => {
 		isTab(initialBrowse.tab, tabs) ? initialBrowse.tab : "live"
 	);
 	const [search, setSearch] = useState(initialBrowse.search);
+	/** Why something that was clicked didn't open. */
+	const [notice, setNotice] = useState<{ title: string; text: string } | null>(null);
 	// Debounced search — updated 250ms after user stops typing to avoid per-keystroke re-renders
 	const [debouncedSearch, setDebouncedSearch] = useState(initialBrowse.search);
 
@@ -377,7 +380,13 @@ export const ChannelList = () => {
 			// Promise callbacks in place of try and finally, which the React
 			// Compiler can't compile yet.
 			return open()
-				.catch((e) => console.error("[ChannelList] failed to load series episodes:", e))
+				.catch((e) => {
+					console.error("[ChannelList] failed to load series episodes:", e);
+					setNotice({
+						title: `${showName} couldn't load`,
+						text: "The provider didn't send its episodes. Try again in a moment.",
+					});
+				})
 				.finally(() => setSeriesLoading(false));
 		},
 		[episodesOf, source]
@@ -403,8 +412,10 @@ export const ChannelList = () => {
 	);
 
 	const handleEpgResultPlay = useCallback(
-		(epgChannelId: string) => {
-			const ch = byType.live.find((c) => c.tvgId === epgChannelId);
+		({ channelId, channelName }: EpgSearchResult) => {
+			// Copies of a channel, such as in HD and 4K, share their guide.
+			const onIt = byType.live.filter((c) => c.tvgId === channelId);
+			const ch = onIt.find((c) => c.name === channelName) ?? onIt[0];
 			if (ch) handlePlay(ch);
 		},
 		[byType.live, handlePlay]
@@ -419,6 +430,11 @@ export const ChannelList = () => {
 
 	const handleHistoryPlay = useCallback(
 		(entry: WatchHistoryEntry) => {
+			const missing = () =>
+				setNotice({
+					title: `${entry.channelName} isn't available`,
+					text: "It isn't in your playlists any more, or it couldn't load.",
+				});
 			openHistoryEntry(entry, {
 				playEpisode: (ep, eps) =>
 					play({
@@ -431,18 +447,19 @@ export const ChannelList = () => {
 					setSeriesModalData({ showTitle, episodes, seriesChannelId }),
 				showMovie: setSelectedMovie,
 				setLoading: setSeriesLoading,
-				onMissing: () => {},
+				onMissing: missing,
 				playOther: (other) => {
 					if (other.contentType === "recording") {
 						// A recording plays from its file for as long as the app keeps it.
 						const rec = byChannel.get(other.channelId);
-						if (rec?.kind !== "recording" || rec.status !== "completed") return;
+						if (rec?.kind !== "recording" || rec.status !== "completed")
+							return missing();
 						const ch = recordingChannel(rec);
 						play({ url: ch.url, channelName: ch.name, channel: ch });
 						return;
 					}
 					const ch = byType.live.find((c) => c.id === other.channelId);
-					if (!ch) return;
+					if (!ch) return missing();
 					play({ url: ch.url, channelName: other.channelName, channel: ch });
 				},
 			});
@@ -511,7 +528,8 @@ export const ChannelList = () => {
 		[windowStart, windowEnd]
 	);
 
-	if (loading) {
+	// Adding another playlist loads too, with the list still there to use.
+	if (loading && channels.length === 0) {
 		return (
 			<div className="flex items-center justify-center h-full">
 				<LoaderCircle className="h-5 w-5 animate-spin text-primary" />
@@ -859,6 +877,14 @@ export const ChannelList = () => {
 				</div>
 			)}
 
+			<ConfirmDialog
+				open={notice !== null}
+				title={notice?.title ?? ""}
+				message={notice?.text ?? ""}
+				confirmLabel="OK"
+				onConfirm={() => setNotice(null)}
+			/>
+
 			{seriesModalData && (
 				<SeriesDetailModal
 					showTitle={seriesModalData.showTitle}
@@ -1047,7 +1073,7 @@ export const ChannelList = () => {
 								{epgSearchResults.map((result, i) => (
 									<button
 										key={`${result.channelId}-${i}`}
-										onClick={() => handleEpgResultPlay(result.channelId)}
+										onClick={() => handleEpgResultPlay(result)}
 										className="group flex items-center gap-3 w-full px-2 py-2 rounded-lg hover:bg-accent transition-colors text-left focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
 									>
 										<ChannelLogo

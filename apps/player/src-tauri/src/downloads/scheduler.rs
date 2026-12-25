@@ -3,7 +3,7 @@
 
 use mvp_core::downloads::model::DownloadStatus;
 use mvp_core::downloads::recording::provider_of;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Given the currently-active items (queued + downloading) ordered FIFO and a
 /// concurrency limit, return the ids that should be started now. An item should
@@ -74,6 +74,80 @@ pub fn waits_for_recording(
     recording
         .iter()
         .any(|c| provider_of(c, provider_ids) == Some(provider))
+}
+
+/// How long a provider that refused a download rests before the next try, in
+/// seconds. It can count a connection for a moment after it closed.
+pub const REST_SECS: i64 = 5;
+/// How often a provider can refuse in a row, with nothing else of its running,
+/// before its downloads fail.
+const REFUSALS: u32 = 3;
+
+/// The providers that turned out to allow one download at a time, by id. One
+/// gets here when it refuses a download while another of its runs, and stays
+/// until the app quits.
+#[derive(Debug, Default)]
+pub struct OneAtATime(HashMap<String, Turn>);
+
+#[derive(Debug, Default)]
+struct Turn {
+    /// When its next download may start, in Unix seconds.
+    from: i64,
+    refusals: u32,
+}
+
+impl OneAtATime {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Notes that `provider` refused a download at `now`, while `others` of
+    /// its downloads ran or not. Returns whether the download should go back
+    /// in the queue rather than fail.
+    pub fn refused(&mut self, provider: &str, others: bool, now: i64) -> bool {
+        if others {
+            self.0.entry(provider.into()).or_default();
+            return true;
+        }
+        let Some(turn) = self.0.get_mut(provider) else {
+            return false;
+        };
+        turn.refusals += 1;
+        turn.from = now + REST_SECS;
+        turn.refusals <= REFUSALS
+    }
+
+    /// Notes that a download from `provider` finished.
+    pub fn finished(&mut self, provider: &str) {
+        if let Some(turn) = self.0.get_mut(provider) {
+            turn.refusals = 0;
+        }
+    }
+
+    /// Leaves out the queued downloads that have to wait for their provider.
+    /// `active` is in the order they start, each with its provider.
+    pub fn without_waiting<T>(
+        &self,
+        active: Vec<(T, DownloadStatus, Option<&str>)>,
+        now: i64,
+    ) -> Vec<(T, DownloadStatus)> {
+        let mut taken: HashSet<&str> = active
+            .iter()
+            .filter(|(_, status, _)| *status == DownloadStatus::Downloading)
+            .filter_map(|(_, _, provider)| *provider)
+            .collect();
+        active
+            .into_iter()
+            .filter(|(_, status, provider)| {
+                let Some((provider, turn)) = provider.and_then(|p| Some((p, self.0.get(p)?)))
+                else {
+                    return true;
+                };
+                *status != DownloadStatus::Queued || (turn.from <= now && taken.insert(provider))
+            })
+            .map(|(item, status, _)| (item, status))
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -179,6 +253,63 @@ mod tests {
         let (result, attempts, _) = run(&["a", "b", "c"], 2, &[], true);
         assert_eq!(result, Ok(()));
         assert_eq!(attempts, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn a_provider_that_refuses_a_second_download_gets_one_at_a_time() {
+        let mut turns = OneAtATime::default();
+        let queue = || {
+            vec![
+                ("a", Queued, Some("p1")),
+                ("b", Queued, Some("p1")),
+                ("c", Queued, Some("p2")),
+                ("d", Queued, None),
+            ]
+        };
+        let starts = |turns: &OneAtATime, now| -> String {
+            let left = turns.without_waiting(queue(), now);
+            left.into_iter().map(|(id, _)| id).collect()
+        };
+        // A refusal with nothing else running has another reason.
+        assert!(!turns.refused("p1", false, 100));
+        assert!(turns.is_empty());
+        assert_eq!(starts(&turns, 100), "abcd");
+
+        assert!(turns.refused("p1", true, 100));
+        assert!(!turns.is_empty());
+        assert_eq!(starts(&turns, 100), "acd");
+
+        // While one of its runs, the rest wait.
+        let mut running = queue();
+        running.insert(1, ("r", Downloading, Some("p1")));
+        let left = turns.without_waiting(running, 100);
+        assert_eq!(
+            left,
+            [("r", Downloading), ("c", Queued), ("d", Queued)]
+        );
+    }
+
+    #[test]
+    fn a_provider_rests_after_a_refusal_and_fails_after_three() {
+        let mut turns = OneAtATime::default();
+        turns.refused("p1", true, 0);
+        let starts = |turns: &OneAtATime, now| {
+            !turns
+                .without_waiting(vec![("a", Queued, Some("p1"))], now)
+                .is_empty()
+        };
+        assert!(turns.refused("p1", false, 100));
+        assert!(!starts(&turns, 104));
+        assert!(starts(&turns, 105));
+        assert!(turns.refused("p1", false, 105));
+        // A download that finished starts the count over.
+        turns.finished("p1");
+        turns.finished("p2");
+        for _ in 0..3 {
+            assert!(turns.refused("p1", false, 200));
+        }
+        assert!(!turns.refused("p1", false, 200));
+        assert!(!turns.refused("p1", false, 200));
     }
 
     #[test]

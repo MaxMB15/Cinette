@@ -57,6 +57,11 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - Play did nothing at the end of a movie or episode. It now starts it over.
 - Autoplay, and the size and font of subtitles, went back to how they started for each video. They now stay as you set them.
 - With movies sorted into categories, the search box, the heart and the download filter did nothing on the first page. They now go through all your movies there.
+- Downloading a season on an account that allows one connection failed nearly every episode, because several started at once. Cinette now downloads one at a time from a provider that refuses a second one.
+- A program found by search could play another copy of its channel, such as the HD one in place of 4K, and one on a channel you don't have did nothing.
+- The start screen kept you waiting until every playlist and guide had refreshed. With a playlist saved, Get Started now works right away, and a TV moves on after 15 seconds. The refresh goes on meanwhile.
+- A show that couldn't load, or something in the history that's gone, did nothing. Cinette now says so.
+- Adding another playlist no longer hides your channels while it loads.
 - The download button on a show's card did nothing. It now opens the show, where you can download one episode or all, and stops the episodes that are downloading.
 - A failed download only showed a red icon. Press it to see why it failed, and to try again or remove it.
 - Downloads now keep the computer awake until they're done, as recordings do.

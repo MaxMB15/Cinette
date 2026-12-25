@@ -429,8 +429,16 @@ afterEach(() => {
 // ── Tests ────────────────────────────────────────────────────────────────
 
 describe("ChannelList before there is anything to list", () => {
+	it("keeps the list while another playlist is added", async () => {
+		state.loading = true;
+		const { container } = await renderList();
+		expect(screen.getByText("News 24")).toBeInTheDocument();
+		expect(container.querySelector(".animate-spin")).toBeNull();
+	});
+
 	it("shows only a spinner while the channels load", async () => {
 		state.loading = true;
+		state.channels = [];
 		const { container } = await renderList();
 		expect(container.querySelector(".animate-spin")).not.toBeNull();
 		expect(screen.queryByRole("button")).toBeNull();
@@ -903,6 +911,28 @@ describe("ChannelList search", () => {
 		expect(startOf("Weekend Review")).toBe(`${weekend} ${formatHHMM(NOW + 3 * 24 * 3600)}`);
 	});
 
+	it("plays the copy of a channel that a program result names", async () => {
+		const copy = (id: string, name: string) => makeChannel({ id, name, tvgId: "cnn.us" });
+		state.channels = [copy("hd", "CNN HD"), copy("4k", "CNN 4K")];
+		tauri.searchEpgProgrammes.mockResolvedValue(
+			["CNN 4K", "CNN Renamed"].map((channelName, i) => ({
+				channelId: "cnn.us",
+				channelName,
+				title: `World Report ${i}`,
+				startTime: NOW,
+				endTime: NOW + 60,
+			}))
+		);
+		await renderList();
+		typeSearch("world");
+		await waitForDebounce();
+		fireEvent.click(screen.getByRole("button", { name: /World Report 0/ }));
+		expect(playedWith()?.[1].state.channel.id).toBe("4k");
+		// A name that changed since still finds the channel.
+		fireEvent.click(screen.getByRole("button", { name: /World Report 1/ }));
+		expect(playedWith()?.[1].state.channel.id).toBe("hd");
+	});
+
 	it("searches the guide once for a search typed quickly", async () => {
 		tauri.searchEpgProgrammes.mockResolvedValue([]);
 		await renderList();
@@ -1354,13 +1384,18 @@ describe("ChannelList recently played", () => {
 		expect(history().every((q) => q.state.isInvalidated)).toBe(true);
 	});
 
-	it("does nothing for a channel that is no longer listed", async () => {
+	it("says so for a channel that is no longer listed", async () => {
 		tauri.getWatchHistory.mockResolvedValue([
 			makeHistoryEntry({ channelId: "closed", channelName: "Closed Channel" }),
 		]);
 		await renderList();
 		fireEvent.click(screen.getByText("Closed Channel"));
 		expect(state.navigate).not.toHaveBeenCalled();
+		expect(
+			screen.getByRole("dialog", { name: "Closed Channel isn't available" })
+		).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "OK" }));
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 });
 
@@ -1504,7 +1539,7 @@ describe("ChannelList series", () => {
 		expect(within(dialog).getAllByRole("button", { name: /^Episode/ })).toHaveLength(2);
 	});
 
-	it("logs and opens nothing when the clicked entry fails to load", async () => {
+	it("says so when the clicked entry fails to load", async () => {
 		const error = vi.spyOn(console, "error").mockImplementation(() => {});
 		state.channels = [xtreamShow, xtreamShowFr];
 		tauri.getXtreamSeriesEpisodes.mockImplementation(async (id: string) => {
@@ -1521,7 +1556,9 @@ describe("ChannelList series", () => {
 				new Error("server down")
 			)
 		);
-		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(
+			screen.getByRole("dialog", { name: "Harbor Lights couldn't load" })
+		).toBeInTheDocument();
 		expect(tauri.getCachedSeriesEpisodes).not.toHaveBeenCalled();
 	});
 
@@ -2103,10 +2140,12 @@ describe("ChannelList history tab", () => {
 		expect(within(dialog).getByText("Series card hl-2")).toBeInTheDocument();
 	});
 
-	it("does nothing for a show that is gone", async () => {
+	it("says so for a show that is gone", async () => {
 		await playFromHistory(watched("x-1", "Old Show S01E01", "series", "Old Show"));
 		expect(state.navigate).not.toHaveBeenCalled();
-		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(
+			screen.getByRole("dialog", { name: "Old Show S01E01 isn't available" })
+		).toBeInTheDocument();
 	});
 
 	it("loads an Xtream show before replaying the episode", async () => {
@@ -2140,9 +2179,9 @@ describe("ChannelList history tab", () => {
 		expect(screen.getByRole("dialog", { name: "About Dune" })).toBeInTheDocument();
 	});
 
-	it("ignores a watched movie that is no longer listed", async () => {
+	it("says so for a watched movie that is no longer listed", async () => {
 		await playFromHistory(watched("gone", "Solaris", "movie"));
-		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(screen.getByRole("dialog", { name: /isn't available$/ })).toBeInTheDocument();
 	});
 
 	it("plays a finished recording from its file", async () => {
