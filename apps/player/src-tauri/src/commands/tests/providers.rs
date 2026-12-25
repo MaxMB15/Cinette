@@ -487,6 +487,31 @@ async fn refreshing_a_file_provider_reads_the_file_again() {
 }
 
 #[tokio::test]
+async fn a_refresh_without_channels_keeps_the_saved_ones() {
+    let app = TestApp::new();
+    let (url, _requests) = test_server::serve_in_order(&[
+        ("200 OK", &playlist(None, &["Alpha", "Beta"])),
+        ("200 OK", "#EXTM3U\n"),
+    ]);
+    load_m3u_playlist(app.state(), "Home".into(), url)
+        .await
+        .unwrap();
+    let saved = only_provider(&app).await;
+    let favorite = get_all_channels(app.state()).await.unwrap()[0].id.clone();
+    toggle_favorite(app.state(), favorite).await.unwrap();
+
+    let err = refresh_provider(app.state(), saved.id.clone())
+        .await
+        .unwrap_err();
+    assert!(err.contains("sent no channels"), "{err}");
+
+    assert_eq!(channel_names(&app).await, ["Alpha", "Beta"]);
+    assert!(get_all_channels(app.state()).await.unwrap()[0].is_favorite);
+    // The refresh failed, so the card keeps the last one's time.
+    assert_eq!(only_provider(&app).await.last_updated, saved.last_updated);
+}
+
+#[tokio::test]
 async fn refreshing_a_url_provider_keeps_its_guide_address_unless_the_playlist_has_a_new_one() {
     let app = TestApp::new();
     let first = playlist(Some("http://example.test/old.xml"), &["Alpha"]);

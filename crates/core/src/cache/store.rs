@@ -347,6 +347,16 @@ impl CacheStore {
                 cache.table, cache.key
             ))?;
         }
+        // The favorites a refresh came back without. The name tells whether the
+        // channel that has the id later is the same one, since a playlist's
+        // ids are its channels' places in the list.
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS lost_favorites (
+                channel_id  TEXT PRIMARY KEY,
+                provider_id TEXT NOT NULL,
+                name        TEXT NOT NULL
+            );"
+        )?;
         self.conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS group_hierarchy (
                 provider_id TEXT NOT NULL,
@@ -862,6 +872,7 @@ impl CacheStore {
             "epg_programmes",
             "group_hierarchy",
             "pinned_groups",
+            "lost_favorites",
             "channels",
         ] {
             self.conn.execute(
@@ -959,6 +970,15 @@ impl CacheStore {
             .filter_map(|r| r.ok())
             .collect();
 
+        // Any of them can be missing this time. The ones that aren't leave this
+        // table again below.
+        self.conn.execute(
+            "INSERT OR REPLACE INTO lost_favorites (channel_id, provider_id, name)
+             SELECT id, provider_id, name FROM channels
+              WHERE provider_id = ?1 AND is_favorite = 1",
+            params![provider_id],
+        )?;
+
         // SQLite takes an empty list here, which keeps nothing.
         let placeholders = vec!["?"; kept.len()].join(", ");
         self.conn.execute(
@@ -995,6 +1015,18 @@ impl CacheStore {
                 ch.episode.map(|e| e as i64),
             ])?;
         }
+        self.conn.execute(
+            "UPDATE channels SET is_favorite = 1
+              WHERE id IN (SELECT l.channel_id FROM lost_favorites l
+                           JOIN channels c ON c.id = l.channel_id AND c.name = l.name
+                           WHERE l.provider_id = ?1)",
+            params![provider_id],
+        )?;
+        self.conn.execute(
+            "DELETE FROM lost_favorites
+              WHERE provider_id = ?1 AND channel_id IN (SELECT id FROM channels)",
+            params![provider_id],
+        )?;
 
         let count: usize = self.conn.query_row(
             "SELECT COUNT(*) FROM channels WHERE provider_id = ?1",
@@ -2422,6 +2454,64 @@ mod tests {
 
         let all = store.get_all_channels().unwrap();
         assert_eq!(all.len(), 3);
+    }
+
+    #[test]
+    fn a_favorite_comes_back_with_its_channel() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "Home")).unwrap();
+        let news = make_channel("p1-ch-0", "News", "News");
+        let sport = make_channel("p1-ch-1", "Sport", "Sport");
+        let both = [news.clone(), sport.clone()];
+        store.save_channels("p1", &both).unwrap();
+        store.toggle_favorite("p1-ch-1").unwrap();
+        let hearts = || -> Vec<String> {
+            let all = store.get_all_channels().unwrap();
+            all.into_iter()
+                .filter(|c| c.is_favorite)
+                .map(|c| c.id)
+                .collect()
+        };
+
+        // Two refreshes come back without the favorite, the third has it.
+        for _ in 0..2 {
+            store.save_channels("p1", std::slice::from_ref(&news)).unwrap();
+            assert!(hearts().is_empty());
+        }
+        store.save_channels("p1", &both).unwrap();
+        assert_eq!(hearts(), ["p1-ch-1"]);
+
+        // A heart taken off afterwards stays off.
+        store.toggle_favorite("p1-ch-1").unwrap();
+        store.save_channels("p1", std::slice::from_ref(&news)).unwrap();
+        store.save_channels("p1", &both).unwrap();
+        assert!(hearts().is_empty());
+    }
+
+    #[test]
+    fn another_channel_does_not_get_a_lost_favorite() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "Home")).unwrap();
+        let news = make_channel("p1-ch-0", "News", "News");
+        let sport = make_channel("p1-ch-1", "Sport", "Sport");
+        store
+            .save_channels("p1", &[news.clone(), sport.clone()])
+            .unwrap();
+        store.toggle_favorite("p1-ch-1").unwrap();
+        store.save_channels("p1", std::slice::from_ref(&news)).unwrap();
+
+        // A playlist's ids are places in the list, so another channel can
+        // take the lost one's id. Another provider's refresh changes nothing.
+        store.save_channels("p2", &[]).unwrap();
+        assert_eq!(count(&store, "SELECT COUNT(*) FROM lost_favorites"), 1);
+        let kids = make_channel("p1-ch-1", "Kids", "Kids");
+        store.save_channels("p1", &[news.clone(), kids]).unwrap();
+        store.save_channels("p1", &[news, sport]).unwrap();
+        assert!(store
+            .get_all_channels()
+            .unwrap()
+            .iter()
+            .all(|c| !c.is_favorite));
     }
 
     #[test]
@@ -4525,6 +4615,10 @@ mod tests {
         let film = format!("{id}-ch-1");
         let series = format!("{id}-ch-2");
         let episode = format!("{id}-ep-9");
+        // A favorite that the provider dropped.
+        let gone = make_channel(&format!("{id}-ch-3"), "Gone", "News");
+        store.save_channels(id, std::slice::from_ref(&gone)).unwrap();
+        store.toggle_favorite(&gone.id).unwrap();
         store
             .save_channels(
                 id,
@@ -4585,6 +4679,7 @@ mod tests {
             ("SELECT COUNT(*) FROM epg_programmes", 1),
             ("SELECT COUNT(*) FROM group_hierarchy", 1),
             ("SELECT COUNT(*) FROM pinned_groups", 1),
+            ("SELECT COUNT(*) FROM lost_favorites", 1),
             ("SELECT COUNT(*) FROM series_episode_cache", 1),
         ] {
             assert_eq!(count(&store, sql), left, "{sql}");
@@ -4751,6 +4846,7 @@ mod tests {
             "epg_programmes",
             "watch_history",
             "omdb_cache",
+            "lost_favorites",
             "group_hierarchy",
             "playback_positions",
             "pinned_groups",

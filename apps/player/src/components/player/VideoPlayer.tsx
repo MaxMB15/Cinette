@@ -844,12 +844,12 @@ export const PlayerView = () => {
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally keyed on URL only; re-running on mpv/channel refs would cause loops
 	}, [navState?.url]);
 
-	// mpv only knows the stream URL, so tell the lock screen the channel name,
-	// whether it's live, and the logo to show.
+	// mpv only knows the stream URL, so tell it whether that's a live channel,
+	// which it reloads when the stream ends. The name and logo are for the
+	// lock screen.
 	const activeIsLive = activeChannel?.contentType === "live";
 	const activeLogo = activeChannel?.logoUrl ?? null;
 	useEffect(() => {
-		if (!isMobilePlatform()) return;
 		mpvSetMediaInfo(activeChannelName, activeIsLive, activeLogo).catch(() => {});
 	}, [activeChannelName, activeIsLive, activeLogo]);
 

@@ -28,6 +28,10 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 ### Fixed
 
 - A subtitle file you picked while a stream was still opening, or while it reconnected, could fail to show, even though the player kept it as picked. The player now adds it as soon as the stream has opened (#340).
+- A live channel whose connection dropped for more than a few seconds could freeze on its last picture for good, with no message, and Play didn't help. It now reconnects by itself, and says so when the channel doesn't come back.
+- Moving one group into a category, or a provider adding a group later, hid every group that wasn't in a category yet, on the Channels page and in Manage Categories. They now all show, the new ones after the others.
+- A refresh that came back with no channels, as when a provider is down for maintenance, deleted all of that provider's channels and favorites. The refresh now fails and keeps what you have. A favorite that's missing from one refresh also gets its heart back when the channel returns.
+- Interlaced channels, common for sports and older broadcasts, played with comb lines and at half their smoothness. On macOS and Linux they now play with both fields, so at 50 or 60 pictures a second. The .deb and .rpm need mpv 0.38 or later for that.
 
 ## [0.8.0] - 2026-10-17
 

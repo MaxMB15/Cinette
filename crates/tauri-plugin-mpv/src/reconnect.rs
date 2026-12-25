@@ -14,8 +14,8 @@
 //! FFmpeg.
 //!
 //! A hard failure ends the file. That is an `EndFile` with an error reason,
-//! or an `EndFile(Eof)` well short of the duration, which is how mpv reports
-//! a server closing the connection early. libmpv2 turns every `END_FILE`
+//! or an `EndFile(Eof)` that `dropped` says isn't the real end, which is how
+//! mpv reports a server closing the connection early. libmpv2 turns every `END_FILE`
 //! that carries an error code into an `Err` from `wait_event`, so most of
 //! these never arrive as `EndFile`. The watcher also observes `eof-reached`
 //! and `idle-active`, which mpv sets whatever the error code. The first
@@ -138,8 +138,18 @@ struct UrlPayload<'a> {
 /// thread. A watcher left running keeps the core, the hardware decoder and
 /// the audio device busy while the next stream loads. The thread checks
 /// `kill` at least once a second.
-pub fn spawn<R: Runtime>(client: Mpv, url: String, app: AppHandle<R>, kill: Arc<AtomicBool>) {
-    let watcher = Watcher::new(client, url, app, kill);
+///
+/// `live` says whether the item is a live channel, for `dropped`. The
+/// frontend can set it after the load, so the thread reads it at each end of
+/// file.
+pub fn spawn<R: Runtime>(
+    client: Mpv,
+    url: String,
+    app: AppHandle<R>,
+    kill: Arc<AtomicBool>,
+    live: Arc<AtomicBool>,
+) {
+    let watcher = Watcher::new(client, url, app, kill, live);
     if let Err(e) = std::thread::Builder::new()
         .name("mpv-reconnect".into())
         .spawn(move || watcher.run())
@@ -194,6 +204,7 @@ struct Watcher<R: Runtime> {
     log_origin: String,
     app: AppHandle<R>,
     kill: Arc<AtomicBool>,
+    live: Arc<AtomicBool>,
     /// Retries armed since playback last recovered. Zero while healthy.
     attempt: u32,
     /// When the next `loadfile` goes out. While it is set, further triggers
@@ -218,13 +229,20 @@ struct Watcher<R: Runtime> {
 impl<R: Runtime> Watcher<R> {
     /// A watcher for a stream that is healthy so far. Tests build one this
     /// way and run it on a thread of their own.
-    fn new(client: Mpv, url: String, app: AppHandle<R>, kill: Arc<AtomicBool>) -> Self {
+    fn new(
+        client: Mpv,
+        url: String,
+        app: AppHandle<R>,
+        kill: Arc<AtomicBool>,
+        live: Arc<AtomicBool>,
+    ) -> Self {
         Self {
             client,
             log_origin: origin_for_log(&url),
             url,
             app,
             kill,
+            live,
             attempt: 0,
             next_retry_at: None,
             buffering_emitted: false,
@@ -405,14 +423,10 @@ impl<R: Runtime> Watcher<R> {
     }
 
     fn is_premature_eof(&self) -> bool {
-        let pos = self.client.get_property::<f64>("time-pos").ok();
-        let duration = self.client.get_property::<f64>("duration").ok();
-        let premature = ended_early(pos, duration);
+        let live = self.live.load(Ordering::Acquire);
+        let premature = dropped(&self.client, live);
         tracing::debug!(
-            "[MPV reconnect] EndFile(Eof) premature-check: pos={:?} duration={:?} premature={} origin={}",
-            pos,
-            duration,
-            premature,
+            "[MPV reconnect] EndFile(Eof) premature-check: live={live} premature={premature} origin={}",
             self.log_origin
         );
         premature
@@ -542,11 +556,51 @@ fn retry_delay(attempt: u32) -> Duration {
     Duration::from_secs(secs.min(BACKOFF_CAP_SECS))
 }
 
-/// Whether an end of file came before the stream's real end.
-///
-/// Without both a position and a positive duration, as on a live stream,
-/// any end of file counts as early.
-pub(crate) fn ended_early(pos: Option<f64>, duration: Option<f64>) -> bool {
+/// Whether the end of file `mpv` reports is a lost connection and not the end
+/// of the item. `live` is whether the item is listed as a live channel.
+pub(crate) fn dropped(mpv: &Mpv, live: bool) -> bool {
+    // mpv gives a live stream a duration too, the end of what it has read so
+    // far. Once a lost stream's buffer has played out, the position is there,
+    // as at the end of a movie.
+    if live && !has_an_end(mpv) {
+        return true;
+    }
+    ended_early(
+        mpv.get_property("time-pos").ok(),
+        mpv.get_property("duration").ok(),
+    )
+}
+
+/// Whether the item is a whole video that mpv has read to its end. Playlists
+/// often list movies as live channels, and those end for real.
+fn has_an_end(mpv: &Mpv) -> bool {
+    stream_has_an_end(
+        mpv.get_property("stream-pos").ok(),
+        mpv.get_property("stream-end").ok(),
+        mpv.get_property("seekable").unwrap_or(false),
+    )
+}
+
+/// `has_an_end` for how far mpv read, `pos`, and the size the server gave,
+/// `end`, both in bytes.
+fn stream_has_an_end(pos: Option<i64>, end: Option<i64>, seekable: bool) -> bool {
+    match (pos, end) {
+        // Some servers give a live stream a made-up size of many gigabytes.
+        // mpv can stop well before the end of a real one, as an MP4's index
+        // can come last.
+        // One that refuses the range mpv asks for has a size of 0.
+        (Some(pos), Some(end)) => end > 0 && pos >= end / 2,
+        // The size is the HLS playlist's, since the video is in other files.
+        // mpv can only seek in one that's complete. `seekable` says nothing
+        // about other streams, since servers offer ranges for live ones too.
+        (None, Some(_)) => seekable,
+        (_, None) => false,
+    }
+}
+
+/// Whether an end of file came well before the item's duration. Without both a
+/// position and a positive duration, any end of file counts as early.
+fn ended_early(pos: Option<f64>, duration: Option<f64>) -> bool {
     match (pos, duration) {
         (Some(p), Some(d)) if d > 0.0 => p < d - PREMATURE_EOF_SLACK_SECS,
         _ => true,
@@ -587,6 +641,24 @@ mod tests {
     fn end_of_file_short_of_the_duration_is_early() {
         assert!(ended_early(Some(94.9), Some(100.0)));
         assert!(ended_early(Some(10.0), Some(100.0)));
+    }
+
+    #[test]
+    fn a_stream_has_an_end_when_mpv_read_most_of_its_size() {
+        // A movie, and an MP4 whose index comes after the video.
+        assert!(stream_has_an_end(Some(998), Some(1_000), true));
+        assert!(stream_has_an_end(Some(500), Some(1_000), false));
+        // A live stream with a made-up size, and one without any.
+        assert!(!stream_has_an_end(Some(499), Some(1_000), true));
+        assert!(!stream_has_an_end(Some(998), None, true));
+        assert!(!stream_has_an_end(Some(998), Some(0), true));
+        assert!(!stream_has_an_end(None, None, true));
+    }
+
+    #[test]
+    fn an_hls_playlist_has_an_end_when_mpv_can_seek_in_it() {
+        assert!(stream_has_an_end(None, Some(164), true));
+        assert!(!stream_has_an_end(None, Some(149), false));
     }
 
     #[test]
