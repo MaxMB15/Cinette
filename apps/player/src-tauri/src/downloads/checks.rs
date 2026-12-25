@@ -343,6 +343,26 @@ mod tests {
         assert!(!std::path::Path::new(&part).exists());
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_user_can_choose_from_the_tracks_of_the_source() {
+        let app = TestApp::new();
+        let (url, _) = serve(film(&app, &["eng", "dut"]).await);
+        let tracks = crate::commands::get_download_audio(app.handle(), url)
+            .await
+            .unwrap();
+        let languages: Vec<_> = tracks.iter().map(|t| t.language.as_deref()).collect();
+        assert_eq!(languages, [Some("eng"), Some("dut")]);
+    }
+
+    #[test]
+    fn quitting_ends_every_check() {
+        let checks = Checks::default();
+        let (a, b) = (checks.begin("a"), checks.begin("b"));
+        checks.cancel_all();
+        assert!(!checks.finish(&a));
+        assert!(!checks.finish(&b));
+    }
+
     #[test]
     fn a_newer_check_takes_the_place_of_an_older_one() {
         let checks = Checks::default();

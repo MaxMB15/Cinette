@@ -143,7 +143,9 @@ pub(crate) mod menu {
         Ok(menu)
     }
 
+    // mutants: skip FnValue: It quits the app, which a test run wouldn't survive.
     pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
+        // mutants: skip BinaryOperator: It quits the app, which a test run wouldn't survive.
         if event.id() == QUIT && super::can_quit(app) {
             app.exit(0);
         }
@@ -250,6 +252,24 @@ mod tests {
             parts[2],
             "2 downloads are running. They start over next time."
         );
+    }
+
+    #[tokio::test]
+    async fn an_update_asks_about_the_same_risk() {
+        let app = TestApp::new();
+        assert_eq!(crate::commands::quit_risk(app.handle()).await, None);
+        add_download(&app, &recording("a", Some("The Final")));
+        let risk = crate::commands::quit_risk(app.handle()).await.unwrap();
+        assert!(risk.contains("The Final"), "{risk}");
+    }
+
+    #[test]
+    fn a_second_try_to_quit_waits_for_the_open_question() {
+        let app = TestApp::new();
+        add_download(&app, &recording("a", None));
+        // As if the dialog were open, which a test can't show.
+        ASKING.store(true, Ordering::SeqCst);
+        assert!(!can_quit(&app.handle()));
     }
 
     #[test]

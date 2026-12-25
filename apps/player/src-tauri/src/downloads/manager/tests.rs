@@ -601,6 +601,37 @@ fn a_refused_download_fails_when_no_other_one_runs() {
 }
 
 #[test]
+fn a_missing_file_fails_at_once_while_another_download_runs() {
+    let app = TestApp::new();
+    let events = Events::watch(&app);
+    add_provider(&app, "p1");
+    let running = enqueue(&app, "p1-vod-1", "Dune (2021)", stalls());
+    let gone = enqueue(&app, "p1-vod-2", "Gone", &missing_url("gone"));
+    pump(&app.handle()).unwrap();
+    events.wait_for(&gone, DownloadStatus::Failed);
+    // It didn't wait for the other one, as a refused download does.
+    assert_eq!(status(&app, &running), DownloadStatus::Downloading);
+    stop_one(&app.handle(), &running).unwrap();
+}
+
+#[test]
+fn a_finished_download_gives_its_provider_all_its_tries_back() {
+    let app = TestApp::new();
+    let events = Events::watch(&app);
+    add_provider(&app, "p1");
+    let handle = app.handle();
+    let manager = handle.state::<DownloadManager>();
+    let refused = |others| manager.one_at_a_time().refused("p1", others, 0);
+    assert!(refused(true));
+    while refused(false) {}
+
+    let id = enqueue(&app, "p1-vod-1", "Dune (2021)", &video_url("dune"));
+    pump(&handle).unwrap();
+    events.wait_for(&id, DownloadStatus::Completed);
+    assert!(refused(false));
+}
+
+#[test]
 fn a_download_whose_connection_drops_and_comes_back_is_whole() {
     let app = TestApp::new();
     let events = Events::watch(&app);
