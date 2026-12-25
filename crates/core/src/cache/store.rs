@@ -1323,7 +1323,7 @@ impl CacheStore {
             params![channel_id, range_start, range_end],
             Self::row_to_epg_programme,
         )?;
-        rows.collect::<SqlResult<Vec<_>>>().map_err(CacheError::Db)
+        Ok(one_guide_each(rows.collect::<SqlResult<_>>()?))
     }
 
     /// Fetch all EPG programmes across all channels within a time range.
@@ -1340,7 +1340,7 @@ impl CacheStore {
              ORDER BY channel_id ASC, start_time ASC",
         )?;
         let rows = stmt.query_map(params![range_start, range_end], Self::row_to_epg_programme)?;
-        rows.collect::<SqlResult<Vec<_>>>().map_err(CacheError::Db)
+        Ok(one_guide_each(rows.collect::<SqlResult<_>>()?))
     }
 
     /// The EPG programmes of the channels with these guide ids within a time
@@ -1366,7 +1366,7 @@ impl CacheStore {
             params![range_start, range_end, ids],
             Self::row_to_epg_programme,
         )?;
-        rows.collect::<SqlResult<Vec<_>>>().map_err(CacheError::Db)
+        Ok(one_guide_each(rows.collect::<SqlResult<_>>()?))
     }
 
     /// Reads a row whose columns are those of `StoredEpgProgram`, in order.
@@ -1414,6 +1414,7 @@ impl CacheStore {
              JOIN epg_programmes e ON e.channel_id = best.channel_id
                                    AND e.start_time = best.min_start
              JOIN channels c ON c.tvg_id = e.channel_id
+             GROUP BY c.id
              ORDER BY e.start_time ASC
              LIMIT 50",
         )?;
@@ -2376,6 +2377,29 @@ fn stale_series(
 
 mod library;
 mod transfer;
+
+/// Keeps one provider's programs for each channel. Two providers can have a
+/// guide for the same channel, and showing both would list every program twice.
+/// The one with the most programs stays, or the first by id when they're even.
+/// `programmes` is sorted by channel.
+fn one_guide_each(programmes: Vec<StoredEpgProgram>) -> Vec<StoredEpgProgram> {
+    let mut kept = Vec::with_capacity(programmes.len());
+    for channel in programmes.chunk_by(|a, b| a.channel_id == b.channel_id) {
+        let mut counts = std::collections::BTreeMap::new();
+        for p in channel {
+            *counts.entry(p.provider_id.as_str()).or_insert(0) += 1;
+        }
+        let most = counts.values().max();
+        let provider = counts.iter().find(|(_, count)| Some(*count) == most);
+        kept.extend(
+            channel
+                .iter()
+                .filter(|p| provider.is_some_and(|(id, _)| *id == p.provider_id))
+                .cloned(),
+        );
+    }
+    kept
+}
 
 #[cfg(test)]
 mod tests {
@@ -5293,6 +5317,65 @@ mod tests {
         }
         // A percent sign was a wildcard once.
         assert!(store.search_epg_programmes("%", 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn two_guides_for_a_channel_show_its_programs_once() {
+        let store = CacheStore::open_in_memory().unwrap();
+        for id in ["p1", "p2"] {
+            store.upsert_provider(&make_provider(id, id)).unwrap();
+            let mut bbc = make_channel(&format!("{id}-ch-0"), &format!("BBC {id}"), "UK");
+            bbc.tvg_id = Some("bbc.uk".into());
+            store.save_channels(id, &[bbc]).unwrap();
+        }
+        let from = |provider: &str, title: &str, start| StoredEpgProgram {
+            provider_id: provider.into(),
+            ..timed("bbc.uk", title, start, start + 100)
+        };
+        let guide = |provider: &str, extra: &[StoredEpgProgram]| {
+            let mut programmes = vec![
+                from(provider, "News", 0),
+                from(provider, "Film", 100),
+            ];
+            programmes.extend_from_slice(extra);
+            store.save_epg_programmes(provider, &programmes).unwrap();
+        };
+        let shown = |programmes: Vec<StoredEpgProgram>| -> Vec<(String, String)> {
+            programmes
+                .into_iter()
+                .map(|p| (p.provider_id, p.title))
+                .collect()
+        };
+        let of = |provider: &str, titles: &[&str]| -> Vec<(String, String)> {
+            titles
+                .iter()
+                .map(|t| (provider.to_string(), t.to_string()))
+                .collect()
+        };
+
+        guide("p1", &[]);
+        guide("p2", &[]);
+        let p1 = of("p1", &["News", "Film"]);
+        assert_eq!(shown(store.get_epg_programmes("bbc.uk", 0, 500).unwrap()), p1);
+        // A search still finds both providers' channels, each once.
+        let found = store.search_epg_programmes("news", 0).unwrap();
+        let mut names: Vec<_> = found.iter().map(|p| p.channel_name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["BBC p1", "BBC p2"]);
+
+        // The guide that knows more wins. Another channel keeps its own.
+        guide(
+            "p2",
+            &[from("p2", "Late", 200), timed("itv.uk", "Quiz", 0, 100)],
+        );
+        let mut both = of("p2", &["News", "Film", "Late"]);
+        let ids = ["bbc.uk".to_string()];
+        assert_eq!(
+            shown(store.get_epg_for_channels(&ids, 0, 500).unwrap()),
+            both
+        );
+        both.extend(of("p1", &["Quiz"]));
+        assert_eq!(shown(store.get_epg_all_channels(0, 500).unwrap()), both);
     }
 
     #[test]

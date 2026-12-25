@@ -4,6 +4,7 @@
 import { useChannels } from "@/hooks/useChannels";
 import { useDownloads } from "@/hooks/useDownloads";
 import { ChannelCard } from "./ChannelCard";
+import { downloadChannel, downloadShow } from "@/lib/download-channel";
 import { RetentionNote } from "@/components/downloads/RetentionNote";
 import { RecordingsSection } from "@/components/downloads/RecordingsSection";
 import { isMobilePlatform } from "@/lib/platform";
@@ -21,15 +22,19 @@ export const DownloadsTab = ({ onPlay, onToggleFavorite }: DownloadsTabProps) =>
 	const { downloads, byChannel, bySeries } = useDownloads();
 	const recordings = RECORDING_SUPPORTED ? downloads.filter((d) => d.kind === "recording") : [];
 
-	const ids = new Set<string>();
-	// Standalone cards only for movie downloads — individual episodes are
-	// represented by their parent series card (added from bySeries below).
+	// Cards to show for what's in no playlist any more, by id. Standalone cards
+	// are only for movie downloads: individual episodes are represented by their
+	// parent series card.
+	const gone = new Map<string, Channel>();
 	for (const [channelId, rec] of byChannel) {
-		if (rec.kind === "movie") ids.add(channelId);
+		if (rec.kind === "movie") gone.set(channelId, downloadChannel(rec));
 	}
-	for (const [seriesId] of bySeries) ids.add(seriesId);
+	for (const [seriesId, episodes] of bySeries) {
+		gone.set(seriesId, downloadShow(seriesId, episodes));
+	}
 
-	const items = channels.filter((c) => ids.has(c.id));
+	const listed = channels.filter((c) => gone.delete(c.id));
+	const items = [...listed, ...gone.values()];
 
 	if (items.length === 0 && recordings.length === 0) {
 		return (
@@ -58,7 +63,8 @@ export const DownloadsTab = ({ onPlay, onToggleFavorite }: DownloadsTabProps) =>
 									channel={c}
 									variant="poster"
 									onPlay={onPlay}
-									onToggleFavorite={onToggleFavorite}
+									// Only what's in a playlist can be a favorite.
+									onToggleFavorite={gone.has(c.id) ? undefined : onToggleFavorite}
 								/>
 								<RetentionNote records={records} />
 							</div>

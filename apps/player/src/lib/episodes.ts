@@ -64,6 +64,13 @@ export const dedupeEpisodes = (episodes: Channel[]): Channel[] => {
 	}));
 };
 
+/** Extract season/episode numbers from a channel name like "Show S01E05". */
+export const parseSeasonEpisode = (name: string): { season?: number; episode?: number } => {
+	const m = name.match(/S(\d{1,3})E(\d{1,3})/i);
+	if (m) return { season: parseInt(m[1], 10), episode: parseInt(m[2], 10) };
+	return {};
+};
+
 /**
  * Find a previously watched episode in a series' episode list, e.g. to replay
  * it from watch history. Matches by id first, then by the SxxEyy in `name`
@@ -73,9 +80,9 @@ export const dedupeEpisodes = (episodes: Channel[]): Channel[] => {
  */
 export const findEpisode = (episodes: Channel[], id: string, name: string): Channel | null => {
 	const exact = episodes.find((e) => e.id === id);
-	const m = name.match(/S(\d{1,3})E(\d{1,3})/i);
-	const season = exact?.season ?? (m ? parseInt(m[1], 10) : undefined);
-	const episode = exact?.episode ?? (m ? parseInt(m[2], 10) : undefined);
+	const named = parseSeasonEpisode(name);
+	const season = exact?.season ?? named.season;
+	const episode = exact?.episode ?? named.episode;
 	if (season == null || episode == null) return exact ?? null;
 	const merged = dedupeEpisodes(episodes).find(
 		(e) => e.season === season && e.episode === episode

@@ -52,6 +52,7 @@ import { useNow } from "@/hooks/useNow";
 import { useGuidePrograms, type GuideChannels } from "@/hooks/useGuidePrograms";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { LOCAL, libraryOf } from "@/lib/library";
+import { downloadChannel } from "@/lib/download-channel";
 import { guideSearchQuery } from "@/lib/queries";
 import { useLibrarySource, usePlay } from "@/hooks/useLibrary";
 import { consumeBrowseState, saveBrowseSearch, saveBrowseTab } from "@/lib/browse-state";
@@ -371,6 +372,10 @@ export const ChannelList = () => {
 				if (cacheFallback && eps.length === 0) {
 					eps = await libraryOf(source).getCachedSeriesEpisodes(channel.id);
 				}
+				// A show whose playlist was removed has only its downloads left.
+				if (cacheFallback && eps.length === 0) {
+					eps = (bySeries.get(channel.id) ?? []).map(downloadChannel);
+				}
 				setSeriesModalData({
 					showTitle: showName,
 					episodes: eps,
@@ -389,7 +394,7 @@ export const ChannelList = () => {
 				})
 				.finally(() => setSeriesLoading(false));
 		},
-		[episodesOf, source]
+		[episodesOf, source, bySeries]
 	);
 
 	// Shows open their episode list and movies with sources open their drawer.
@@ -537,7 +542,7 @@ export const ChannelList = () => {
 		);
 	}
 
-	if (channels.length === 0) {
+	if (channels.length === 0 && activeTab !== "downloads") {
 		return (
 			<div className="flex flex-col items-center justify-center h-full gap-3 p-8 text-center">
 				<p className="text-base font-semibold">No channels yet</p>
@@ -545,6 +550,11 @@ export const ChannelList = () => {
 				<Button onClick={() => navigate("/playlists")} size="sm" className="mt-1">
 					Add Playlist
 				</Button>
+				{byChannel.size > 0 && (
+					<Button onClick={() => setActiveTab("downloads")} size="sm" variant="secondary">
+						Downloads
+					</Button>
+				)}
 			</div>
 		);
 	}

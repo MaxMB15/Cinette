@@ -62,6 +62,9 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - The start screen kept you waiting until every playlist and guide had refreshed. With a playlist saved, Get Started now works right away, and a TV moves on after 15 seconds. The refresh goes on meanwhile.
 - A show that couldn't load, or something in the history that's gone, did nothing. Cinette now says so.
 - Adding another playlist no longer hides your channels while it loads.
+- A downloaded movie or show disappeared from Downloads when its playlist was removed or no longer listed it, though its file was still there. It now stays, so you can play it or delete it.
+- When two playlists had a guide for the same channel, each program showed twice. The guide that knows the most programs is now used.
+- The details of a movie or show with a year in its name could be those of another one with the same title. The year now counts (needs an OMDb key).
 - The download button on a show's card did nothing. It now opens the show, where you can download one episode or all, and stops the episodes that are downloading.
 - A failed download only showed a red icon. Press it to see why it failed, and to try again or remove it.
 - Downloads now keep the computer awake until they're done, as recordings do.

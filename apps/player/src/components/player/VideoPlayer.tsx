@@ -95,6 +95,7 @@ import {
 	episodeLabel,
 	episodeNeighbors,
 	isSameEpisode,
+	parseSeasonEpisode,
 	playerEpisodes,
 } from "@/lib/episodes";
 import { seriesTitleOf } from "@/lib/channels";
@@ -260,13 +261,6 @@ interface PendingResume extends Pick<
 	/** Starts it from the place picked, or with none from the beginning. */
 	start: (startAt?: number) => void;
 }
-
-/** Extract season/episode numbers from a channel name like "Show S01E05". */
-const parseSeasonEpisode = (name: string): { season?: number; episode?: number } => {
-	const m = name.match(/S(\d{1,3})E(\d{1,3})/i);
-	if (m) return { season: parseInt(m[1], 10), episode: parseInt(m[2], 10) };
-	return {};
-};
 
 /** Used in place of Settings while the skip prompt can't show. */
 const SKIPPING_OFF: SkipSegmentModes = { opening: "off", ending: "off" };

@@ -77,11 +77,24 @@ describe("DownloadsTab", () => {
 		expect(screen.getByText("No downloads yet.")).toBeInTheDocument();
 	});
 
-	it("leaves out downloads whose title is no longer in any playlist", () => {
+	it("keeps downloads whose title is no longer in any playlist", () => {
 		state.channels = [arrival];
-		state.downloads = [movieDownload("m1")];
-		renderTab();
-		expect(screen.getByText("No downloads yet.")).toBeInTheDocument();
+		state.downloads = [
+			movieDownload("m1", { title: "Dune", destPath: "/dl/Dune.mkv" }),
+			episodeDownload("e1", { title: "Harbor Lights S01E01" }),
+			movieDownload("m2"),
+		];
+		const { onPlay } = renderTab();
+
+		fireEvent.click(screen.getByText("Dune"));
+		expect(onPlay).toHaveBeenLastCalledWith(
+			expect.objectContaining({ id: "m1", url: "/dl/Dune.mkv" })
+		);
+		fireEvent.click(screen.getByText("Harbor Lights"));
+		expect(onPlay).toHaveBeenLastCalledWith(expect.objectContaining({ id: "s1" }));
+		// Only the one still in a playlist can be a favorite.
+		expect(screen.getByText("Arrival")).toBeInTheDocument();
+		expect(screen.getAllByRole("button", { name: "Add to favorites" })).toHaveLength(1);
 	});
 
 	it("shows a downloaded movie and the show of a downloaded episode, not the episode", () => {

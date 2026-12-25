@@ -450,6 +450,33 @@ describe("ChannelList before there is anything to list", () => {
 		expect(screen.getByText("No channels yet")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Add Playlist" }));
 		expect(state.navigate).toHaveBeenCalledWith("/playlists");
+		expect(screen.queryByRole("button", { name: "Downloads" })).toBeNull();
+	});
+
+	it("still reaches the downloads when every playlist is gone, and plays an episode", async () => {
+		state.channels = [];
+		state.downloads = [
+			makeDownload({
+				id: "d1",
+				channelId: "hl-1",
+				kind: "episode",
+				seriesChannelId: "hl",
+				title: "Harbor Lights S01E01",
+				destPath: "/dl/hl-1.mkv",
+			}),
+		];
+		tauri.getCachedSeriesEpisodes.mockResolvedValue([]);
+		await renderList();
+		fireEvent.click(screen.getByRole("button", { name: "Downloads" }));
+		await flush();
+		fireEvent.click(screen.getByText("Harbor Lights"));
+		const dialog = await screen.findByRole("dialog", { name: "Episodes of Harbor Lights" });
+		expect(tauri.getCachedSeriesEpisodes).toHaveBeenCalledWith("hl");
+		fireEvent.click(within(dialog).getByText("Episode Harbor Lights S01E01"));
+		expect(playedWith()?.[1].state).toMatchObject({
+			url: "/dl/hl-1.mkv",
+			channel: { id: "hl-1" },
+		});
 	});
 });
 
