@@ -11,6 +11,7 @@ import { makeMovieDownload, makeEpisode, makeMovie } from "@/test/detail-fixture
 const tauri = vi.hoisted(() => ({
 	enqueueMovieDownload: vi.fn<(id: string) => Promise<string>>(),
 	stopDownload: vi.fn<(id: string) => Promise<void>>(),
+	stopDownloads: vi.fn<(ids: string[]) => Promise<void>>(),
 	removeDownload: vi.fn<(id: string) => Promise<void>>(),
 }));
 
@@ -113,6 +114,7 @@ describe("ChannelCard poster variant", () => {
 		downloads.bySeries = new Map();
 		tauri.enqueueMovieDownload.mockResolvedValue("dl1");
 		tauri.stopDownload.mockResolvedValue();
+		tauri.stopDownloads.mockResolvedValue();
 		tauri.removeDownload.mockResolvedValue();
 	});
 
@@ -220,13 +222,15 @@ describe("ChannelCard poster variant", () => {
 		expect(tauri.enqueueMovieDownload).toHaveBeenCalledExactlyOnceWith("mv1", null);
 	});
 
-	it("shows a series' episode downloads but leaves starting and stopping them to its page", () => {
+	it("opens a series' page to download it, and stops the episodes that are downloading", () => {
 		const series = makeChannel({ id: "series-1", name: "Show", contentType: "series" });
 		const episode = makeEpisode(1, 1, "Pilot");
+		const onPlay = vi.fn();
 		const { rerender } = render(
-			<ChannelCard channel={series} onPlay={vi.fn()} variant="poster" />
+			<ChannelCard channel={series} onPlay={onPlay} variant="poster" />
 		);
 		fireEvent.click(screen.getByRole("button", { name: "Download" }));
+		expect(onPlay).toHaveBeenCalledExactlyOnceWith(series);
 		expect(tauri.enqueueMovieDownload).not.toHaveBeenCalled();
 
 		downloads.bySeries = new Map([
@@ -246,7 +250,7 @@ describe("ChannelCard poster variant", () => {
 		rerender(<ChannelCard channel={{ ...series }} onPlay={vi.fn()} variant="poster" />);
 		fireEvent.click(screen.getByRole("button", { name: "Downloading" }));
 		confirmIn("Stop");
-		expect(tauri.stopDownload).not.toHaveBeenCalled();
+		expect(tauri.stopDownloads).toHaveBeenCalledExactlyOnceWith(["dl-ep"]);
 		expect(screen.queryByRole("progressbar")).toBeNull();
 
 		// The card doesn't know how many episodes there are, so it never says all are done.

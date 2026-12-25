@@ -10,6 +10,7 @@ import {
 	type ReactNode,
 } from "react";
 import { useLatestRef } from "@/hooks/useLatestRef";
+import { listKeyTarget } from "@/lib/list-keys";
 import { cn } from "@/lib/utils";
 
 /** What the trigger needs: its toggle and the attributes that tie it to the menu. */
@@ -78,16 +79,7 @@ export const Menu = ({ open, onOpenChange, trigger, view, className, children }:
 		}
 		const items = [...menuRef.current!.querySelectorAll<HTMLElement>(ITEMS)];
 		const at = items.indexOf(document.activeElement as HTMLElement);
-		const to =
-			e.key === "ArrowDown"
-				? (at + 1) % items.length
-				: e.key === "ArrowUp"
-					? (at - 1 + items.length) % items.length
-					: e.key === "Home"
-						? 0
-						: e.key === "End"
-							? items.length - 1
-							: null;
+		const to = listKeyTarget(e.key, at, items.length);
 		if (to === null) return;
 		e.preventDefault();
 		e.stopPropagation();

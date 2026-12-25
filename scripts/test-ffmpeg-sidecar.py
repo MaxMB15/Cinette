@@ -40,12 +40,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# What build_ffmpeg_args("URL", "DEST", "mp4") in
-# crates/core/src/downloads/ffmpeg.rs and ffmpeg_args("URL", "DEST", 60) in
+# What build_ffmpeg_args("http://URL", "DEST", "mp4") in
+# crates/core/src/downloads/ffmpeg.rs and ffmpeg_args("http://URL", "DEST", 60) in
 # crates/core/src/downloads/recording.rs return. A test there fails when these
 # lines no longer match.
-DOWNLOAD_ARGS = "-hide_banner -loglevel warning -reconnect 1 -reconnect_delay_max 30 -rw_timeout 15000000 -reconnect_on_network_error 1 -reconnect_delay_total_max 3 -i URL -c copy -movflags +faststart -f mp4 -progress pipe:1 -nostats -y DEST"
-RECORDING_ARGS = "-hide_banner -loglevel error -reconnect 1 -reconnect_delay_max 30 -rw_timeout 15000000 -reconnect_on_network_error 1 -stats_period 5 -i URL -c copy -f mpegts -progress pipe:1 -nostats -t 60 -map 0:V:0? -map 0:a? -y DEST"
+DOWNLOAD_ARGS = "-hide_banner -loglevel warning -reconnect 1 -reconnect_delay_max 30 -reconnect_on_network_error 1 -rw_timeout 15000000 -reconnect_delay_total_max 3 -i http://URL -c copy -movflags +faststart -f mp4 -progress pipe:1 -nostats -y DEST"
+RECORDING_ARGS = "-hide_banner -loglevel error -reconnect 1 -reconnect_delay_max 30 -reconnect_on_network_error 1 -rw_timeout 15000000 -stats_period 5 -i http://URL -c copy -f mpegts -progress pipe:1 -nostats -t 60 -map 0:V:0? -map 0:a? -y DEST"
 # What converting a stream for a Cast receiver runs, from
 # mvp_core::convert::args with a server's URL, copying the video and turning
 # the audio into AAC. A file is read at its own pace after a 10-second burst,
@@ -513,7 +513,7 @@ def app_args(case: Case, url: str, dest: Path) -> list[str]:
         index = args.index("-movflags")
         del args[index : index + 2]
     args[args.index("-f") + 1] = muxer
-    return [url if arg == "URL" else str(dest) if arg == "DEST" else arg for arg in args]
+    return [url if arg == "http://URL" else str(dest) if arg == "DEST" else arg for arg in args]
 
 
 @dataclass

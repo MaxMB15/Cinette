@@ -684,6 +684,10 @@ describe("Settings download folder", () => {
 		expect(save("Failed")).toBeInTheDocument();
 		advance(1);
 		expect(save()).toBeEnabled();
+		// Why it failed stays until the folder is edited.
+		expect(screen.getByRole("alert")).toHaveTextContent("not writable");
+		typeInto(folderInput(), "/Volumes/Medi");
+		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
 	it("goes back to Save as soon as the folder is edited after a failure", async () => {

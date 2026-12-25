@@ -1241,6 +1241,37 @@ describe("ChannelList category hierarchy", () => {
 		expect(screen.queryByText("Odd Box")).toBeNull();
 	});
 
+	it("searches and filters every movie from the top of the categories", async () => {
+		const movie = (id: string, name: string, groupTitle: string) =>
+			makeChannel({ id, name, groupTitle, contentType: "movie" });
+		state.channels = [
+			movie("m1", "Moonfall", "Drama"),
+			{ ...movie("m2", "Moon Garden", "Family"), isFavorite: true },
+			movie("m3", "Tidewater", "Family"),
+		];
+		tauri.getGroupHierarchy.mockResolvedValue([
+			hierarchyEntry("Drama", "Films"),
+			hierarchyEntry("Family", "Films", 1),
+		]);
+		await renderList();
+		await openTab("Movies");
+		expect(screen.getByText("2 groups · 3 ch")).toBeInTheDocument();
+		expect(screen.queryByText("Moonfall")).toBeNull();
+
+		typeSearch("moon");
+		await waitForDebounce();
+		expect(screen.getByText("2 movies")).toBeInTheDocument();
+		expect(screen.queryByText("2 groups · 3 ch")).toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: "Show favorites only" }));
+		expect(screen.getByText("1 movie")).toBeInTheDocument();
+		typeSearch("");
+		await waitForDebounce();
+		expect(screen.getByText("1 movie")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+		expect(screen.getByText("2 groups · 3 ch")).toBeInTheDocument();
+	});
+
 	it("narrows a category's groups to the search", async () => {
 		await renderList();
 		fireEvent.click(screen.getByText("Sports"));

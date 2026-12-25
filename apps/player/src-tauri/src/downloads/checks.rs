@@ -322,7 +322,25 @@ mod tests {
         let id = add(&app, "Gone", &missing_url("gone"), "nld");
         pump(&app.handle()).unwrap();
         let failed = events.wait_for(&id, DownloadStatus::Failed);
-        assert!(failed.error.is_some_and(|e| e.contains("404")));
+        // In plain words, with ffmpeg's own after them.
+        let error = failed.error.unwrap();
+        assert!(error.starts_with("The provider couldn't find the "), "{error}");
+        assert!(error.contains("404"), "{error}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_that_cant_get_its_name_fails_the_download() {
+        let app = TestApp::new();
+        let events = Events::watch(&app);
+        let (url, _) = serve(film(&app, &["eng", "dut"]).await);
+        let id = add(&app, "Dune", &url, "dut");
+        let part = download(&app, &id).unwrap().dest_path;
+        // A folder with something in it can't be replaced by a file.
+        std::fs::create_dir_all(format!("{}/x", part.trim_end_matches(".part"))).unwrap();
+        pump(&app.handle()).unwrap();
+        let failed = events.wait_for(&id, DownloadStatus::Failed);
+        assert!(failed.error.unwrap().starts_with("The download stopped"));
+        assert!(!std::path::Path::new(&part).exists());
     }
 
     #[test]

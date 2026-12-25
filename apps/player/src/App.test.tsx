@@ -123,7 +123,22 @@ describe("App", () => {
 		expect(sessionStorage.getItem("splash-shown")).toBe("true");
 	});
 
+	it("asks for no donation before there's a playlist, or over the player", async () => {
+		const first = renderApp();
+		await waitForStartupChecks();
+		fireEvent.click(getStarted());
+		expect(screen.queryByText("Enjoying Cinette?")).not.toBeInTheDocument();
+		first.unmount();
+
+		providers = [makeProvider({ lastUpdated: new Date().toISOString() })];
+		renderApp("/player");
+		await waitFor(() => expect(callsTo("get_providers")).toHaveLength(2));
+		await act(async () => {});
+		expect(screen.queryByText("Enjoying Cinette?")).not.toBeInTheDocument();
+	});
+
 	it("asks desktop users for a donation once they leave the start screen", async () => {
+		providers = [makeProvider({ lastUpdated: new Date().toISOString() })];
 		renderApp();
 		await waitForStartupChecks();
 		expect(screen.queryByText("Enjoying Cinette?")).not.toBeInTheDocument();
@@ -301,6 +316,7 @@ describe("App", () => {
 		vi.mocked(check).mockResolvedValue(
 			fakeUpdate({ version: "2.1.0", body: "Faster startup" })
 		);
+		providers = [makeProvider({ lastUpdated: new Date().toISOString() })];
 		renderApp("/settings");
 
 		await screen.findByRole("button", { name: "Install Update" });

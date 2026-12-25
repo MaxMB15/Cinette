@@ -56,6 +56,15 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - Changing channels on an account that allows one connection at a time could fail, because the provider still counted the last channel. The player now tries again twice, over about 3 seconds, before it says the stream failed.
 - Play did nothing at the end of a movie or episode. It now starts it over.
 - Autoplay, and the size and font of subtitles, went back to how they started for each video. They now stay as you set them.
+- With movies sorted into categories, the search box, the heart and the download filter did nothing on the first page. They now go through all your movies there.
+- The download button on a show's card did nothing. It now opens the show, where you can download one episode or all, and stops the episodes that are downloading.
+- A failed download only showed a red icon. Press it to see why it failed, and to try again or remove it.
+- Downloads now keep the computer awake until they're done, as recordings do.
+- Recording a UDP, RTMP or RTSP channel from an M3U playlist always failed. UDP and RTMP channels now record.
+- The download folder in Settings took any text, and downloads then failed. Cinette now checks that it can save files there, and says why when it can't.
+- The lists in Settings, such as Skip back and Delete downloads after, now work from the keyboard, and screen readers read the chosen value.
+- Clear all above Recently Played asks first, as it does in History.
+- The donation message waits until you've added a playlist, and no longer covers the player's buttons.
 - On a TV, the remote's rewind and fast forward keys skipped in movies and episodes but not on live TV. They now do there too. The number keys no longer jump around in a movie.
 
 ## [0.8.0] - 2026-10-17

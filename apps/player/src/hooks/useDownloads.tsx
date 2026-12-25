@@ -17,7 +17,8 @@ export const aggregateForSeries = (
 	if (episodeDownloads.length === 0) return "none";
 	if (episodeDownloads.some(isActiveDownload)) return "downloading";
 	const completed = episodeDownloads.filter((d) => d.status === "completed").length;
-	if (completed === 0) return "none";
+	if (completed === 0)
+		return episodeDownloads.some((d) => d.status === "failed") ? "failed" : "none";
 	if (totalEpisodes > 0 && completed >= totalEpisodes) return "complete";
 	return "partial";
 };

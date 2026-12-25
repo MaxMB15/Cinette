@@ -201,6 +201,7 @@ export const Settings = ({ updateState }: SettingsProps) => {
 	const [downloadFolder, setDownloadFolderState] = useState("");
 	const [folderInput, setFolderInput] = useState("");
 	const [folderStatus, setFolderStatus] = useState<SaveStatus>("idle");
+	const [folderError, setFolderError] = useState<string | null>(null);
 	const [concurrency, setConcurrency] = useState(3);
 	// What's in the field, which can be blank or out of range while it's edited.
 	const [concurrencyText, setConcurrencyText] = useState("3");
@@ -297,7 +298,9 @@ export const Settings = ({ updateState }: SettingsProps) => {
 			setFolderStatus("saved");
 			if (folderTimerRef.current) clearTimeout(folderTimerRef.current);
 			folderTimerRef.current = setTimeout(() => setFolderStatus("idle"), 2000);
-		} catch {
+			setFolderError(null);
+		} catch (err) {
+			setFolderError(String(err));
 			setFolderStatus("error");
 			if (folderTimerRef.current) clearTimeout(folderTimerRef.current);
 			folderTimerRef.current = setTimeout(() => setFolderStatus("idle"), 3000);
@@ -599,6 +602,7 @@ export const Settings = ({ updateState }: SettingsProps) => {
 										onChange={(e) => {
 											setFolderInput(e.target.value);
 											setFolderStatus("idle");
+											setFolderError(null);
 										}}
 									/>
 									<Button
@@ -629,6 +633,11 @@ export const Settings = ({ updateState }: SettingsProps) => {
 										)}
 									</Button>
 								</div>
+								{folderError && (
+									<p role="alert" className="mt-2 text-xs text-destructive">
+										{folderError}
+									</p>
+								)}
 							</div>
 
 							{/* Concurrency */}
@@ -667,9 +676,9 @@ export const Settings = ({ updateState }: SettingsProps) => {
 							<div>
 								<p className="text-sm font-medium mb-1">Delete downloads after</p>
 								<p className="text-xs text-muted-foreground mb-2">
-									The app deletes a finished download this long after it was
-									downloaded or last played. Choose Keep on a download to hold on
-									to it.
+									The app deletes a finished download or recording this long after
+									it was saved or last played. Choose Keep on one to hold on to
+									it.
 								</p>
 								<Select
 									value={retentionDays ?? 0}

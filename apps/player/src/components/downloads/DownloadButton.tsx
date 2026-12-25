@@ -6,6 +6,7 @@ import { Download, CloudDownload, CircleCheck, LoaderCircle, CircleAlert } from 
 import { ConfirmDialog } from "./ConfirmDialog";
 import { isMobilePlatform } from "@/lib/platform";
 import { useRemoteLibrary } from "@/hooks/useLibrary";
+import { errorSummary } from "@/lib/recordings";
 import type { DownloadIconState } from "@/lib/types";
 
 /** The mobile apps can't run the ffmpeg sidecar, so they have no downloads. */
@@ -19,6 +20,8 @@ interface DownloadButtonProps {
 	 */
 	itemId?: string;
 	state: DownloadIconState;
+	/** Why it failed. A press then says so, and offers to try again or remove it. */
+	error?: string | null;
 	/** Start (idle/partial). For a series or season this downloads all missing episodes.
 	 *  Any large-batch confirm is handled by the parent. Until a promise it gives
 	 *  settles, as while the provider is asked about the audio, the button is busy. */
@@ -37,6 +40,7 @@ interface DownloadButtonProps {
 export const DownloadButton = ({
 	itemId,
 	state,
+	error,
 	onStart,
 	onStop,
 	stopCount,
@@ -45,7 +49,7 @@ export const DownloadButton = ({
 	showLabel = false,
 	className = "",
 }: DownloadButtonProps) => {
-	const [confirm, setConfirm] = useState<null | "stop" | "remove">(null);
+	const [confirm, setConfirm] = useState<null | "stop" | "remove" | "failed">(null);
 	const [removeError, setRemoveError] = useState<string | null>(null);
 	const [starting, setStarting] = useState(false);
 	// A confirm left open for the last item closes during render, not in an
@@ -74,10 +78,16 @@ export const DownloadButton = ({
 
 	const handleClick = (e: React.MouseEvent) => {
 		e.stopPropagation();
-		// "failed" behaves like idle: clicking retries the download.
-		if (state === "idle" || state === "partial" || state === "failed") start();
+		// Without a reason, "failed" behaves like idle: clicking retries the download.
+		if (state === "failed" && error) setConfirm("failed");
+		else if (state === "idle" || state === "partial" || state === "failed") start();
 		else if (state === "downloading") setConfirm("stop");
 		else setConfirm("remove"); // complete → remove
+	};
+
+	const remove = () => {
+		setConfirm(null);
+		onRemove()?.catch((err: unknown) => setRemoveError(String(err)));
 	};
 
 	const { Icon, color, label } = starting ? STARTING : iconFor(state);
@@ -124,12 +134,30 @@ export const DownloadButton = ({
 						: "Remove this download? This deletes the downloaded file."
 				}
 				confirmLabel="Remove"
-				onConfirm={() => {
-					setConfirm(null);
-					onRemove()?.catch((err: unknown) => setRemoveError(String(err)));
-				}}
+				onConfirm={remove}
 				onCancel={() => setConfirm(null)}
 			/>
+			<ConfirmDialog
+				open={confirm === "failed"}
+				title="Download failed"
+				message={errorSummary(error ?? "")}
+				confirmLabel="Try again"
+				destructive={false}
+				onConfirm={() => {
+					setConfirm(null);
+					start();
+				}}
+				cancelLabel="Close"
+				onCancel={() => setConfirm(null)}
+			>
+				<button
+					type="button"
+					onClick={remove}
+					className="text-sm text-muted-foreground underline hover:text-foreground"
+				>
+					Remove it from Downloads
+				</button>
+			</ConfirmDialog>
 			<ConfirmDialog
 				open={removeError !== null}
 				title={

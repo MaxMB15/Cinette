@@ -557,7 +557,9 @@ fn a_download_ffmpeg_cannot_open_keeps_ffmpegs_reason() {
     pump(&app.handle()).unwrap();
 
     let error = events.wait_for(&id, DownloadStatus::Failed).error.unwrap();
-    assert!(error.starts_with("Error opening input files"), "{error}");
+    let (plain, detail) = error.split_once('\n').unwrap();
+    assert_eq!(plain, CUT_SHORT);
+    assert!(detail.starts_with("Error opening input files"), "{error}");
 }
 
 #[test]

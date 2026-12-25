@@ -253,7 +253,12 @@ export const ChannelList = () => {
 		setNavState({ level: "home" });
 	};
 
-	const effectiveCategory = navState.level === "group" ? navState.name : selectedCategory;
+	const effectiveCategory =
+		navState.level === "group"
+			? navState.name
+			: hierarchy.hasHierarchy
+				? null
+				: selectedCategory;
 
 	// Filtering uses the debounced search, so typing doesn't re-render the
 	// list on every key. Spaces around the search don't count.
@@ -490,9 +495,13 @@ export const ChannelList = () => {
 	const hasSearch = searchQuery.length > 0;
 	const isLiveSearch = activeTab === "live" && hasSearch;
 	// Show channel list only when: no hierarchy (flat mode), or drilled into a group, or on favorites/history
+	// or searching or filtering at the top of the categories.
+	const narrowed = (hasSearch && activeTab !== "live") || showFavoritesOnly || showDownloadsOnly;
+	const searchesAll = hierarchy.hasHierarchy && navState.level === "home" && narrowed;
 	const showChannelList =
 		!hierarchy.hasHierarchy ||
 		navState.level === "group" ||
+		searchesAll ||
 		activeTab === "favorites" ||
 		activeTab === "history";
 
@@ -668,7 +677,7 @@ export const ChannelList = () => {
 									onSelectGroup={(name) => setNavState({ level: "group", name })}
 									onUnpin={hierarchy.unpinGroup}
 								/>
-								{hierarchy.hasHierarchy ? (
+								{searchesAll ? null : hierarchy.hasHierarchy ? (
 									<CategoryBrowser
 										superCategories={hierarchy.superCategories.map((name) => {
 											const groups = hierarchy.getGroupsForCategory(name);

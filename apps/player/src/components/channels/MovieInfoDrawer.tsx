@@ -233,6 +233,7 @@ export const MovieInfoDrawer = ({
 							<DownloadButton
 								showLabel
 								state={downloadState}
+								error={dl?.error}
 								onStart={() =>
 									startDownload({
 										url: movie.url,

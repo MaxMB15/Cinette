@@ -5,6 +5,7 @@ use crate::commands::AppState;
 use crate::downloads::checks::{self, Checks};
 use crate::downloads::recordings;
 use crate::downloads::scheduler::{start_queued, waits_for_recording};
+use crate::keep_awake;
 use mvp_core::cache::store::{CacheError, CacheStore};
 use mvp_core::downloads::ffmpeg::{
     build_ffmpeg_args, container_from_part_path, fold_progress_line, muxer_for_container,
@@ -14,6 +15,7 @@ use mvp_core::downloads::model::{DownloadKind, DownloadRecord, DownloadStatus};
 use mvp_core::downloads::paths::{
     derive_dest_path, part_path, path_key, unique_dest_path, PART_SUFFIX,
 };
+use mvp_core::downloads::recording;
 use mvp_core::downloads::redact::redact_credentials;
 use mvp_core::downloads::size::media_size;
 use mvp_core::downloads::tracks::{keep, AudioChoice, Kept, MissingAudio};
@@ -143,6 +145,23 @@ pub fn restore_settings<R: Runtime>(app: &AppHandle<R>) {
         // 0 is "never" in the app, so a hand-edited 0 mustn't mean "delete now".
         manager.set_retention_days(u32::try_from(days).ok().filter(|&d| d > 0));
     }
+}
+
+/// Why a download failed when ffmpeg's own reason isn't one the app knows.
+const CUT_SHORT: &str = "The download stopped before it was done.";
+
+/// Checks that downloads can go into `folder`, and makes it when it isn't
+/// there yet.
+pub fn check_folder(folder: &str) -> Result<(), String> {
+    let folder = Path::new(folder);
+    if !folder.is_absolute() {
+        return Err("Enter the whole path of the folder, from the start of the disk.".into());
+    }
+    let test = folder.join(".cinette-check");
+    std::fs::create_dir_all(folder)
+        .and_then(|()| std::fs::write(&test, ""))
+        .and_then(|()| std::fs::remove_file(&test))
+        .map_err(|e| format!("Cinette can't save files in that folder: {e}"))
 }
 
 /// Save the download folder so the next launch uses it.
@@ -610,6 +629,7 @@ fn start_process<R: Runtime>(
             let _ = child.kill();
         } else {
             running.insert(rec.id.clone(), RunningChildHandle { child });
+            keep_awake::hold_while_running(pid, keep_awake::Reason::Downloading);
         }
     }
     // A stop, or a recording putting the download back in the queue, between
@@ -710,9 +730,15 @@ fn start_process<R: Runtime>(
 
         // When ffmpeg says it failed, its last line is the reason.
         let missing = missing.error().filter(|_| exit_ok);
-        if exit_ok && missing.is_none() {
-            // Rename .part -> final.
-            let _ = std::fs::rename(format!("{final_path}{PART_SUFFIX}"), &final_path);
+        let part = format!("{final_path}{PART_SUFFIX}");
+        // The finished file gets its own name last. When that fails there's no
+        // file to play, so the download failed.
+        let saved = if exit_ok && missing.is_none() {
+            std::fs::rename(&part, &final_path).map_err(|e| Some(e.to_string()))
+        } else {
+            Err(err_text)
+        };
+        if saved.is_ok() {
             update_record(&app, &id, |r| {
                 r.status = DownloadStatus::Completed;
                 r.dest_path = final_path.clone();
@@ -728,13 +754,14 @@ fn start_process<R: Runtime>(
             if !was_stopped {
                 update_record(&app, &id, |r| {
                     r.status = DownloadStatus::Failed;
-                    r.error = missing
-                        .or(err_text)
-                        .or(Some("ffmpeg exited non-zero".into()));
+                    r.error = Some(missing.unwrap_or_else(|| {
+                        let detail = saved.err().flatten();
+                        recording::failure_message(CUT_SHORT, detail.as_deref())
+                    }));
                     r.finished_at = Some(now_secs());
                 });
             }
-            let _ = std::fs::remove_file(format!("{final_path}{PART_SUFFIX}"));
+            let _ = std::fs::remove_file(part);
         }
         emit_progress(&app, &id);
 

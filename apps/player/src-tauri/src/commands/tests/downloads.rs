@@ -394,6 +394,8 @@ async fn a_new_download_folder_is_saved_and_used() {
         .unwrap();
     assert_eq!(get_download_folder(app.downloads()).await, Ok(path.clone()));
     assert_eq!(saved_settings(&app)["download_folder"], path);
+    // The check leaves nothing behind.
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
 
     add_channel(&app, &movie("c1", "Dune (2021)", stalls()));
     let id = enqueue_movie_download(app.handle(), app.state(), "c1".into(), None)
@@ -401,6 +403,19 @@ async fn a_new_download_folder_is_saved_and_used() {
         .unwrap();
     let rec = download(&app, &id).unwrap();
     assert!(Path::new(&rec.dest_path).starts_with(&folder));
+}
+
+#[tokio::test]
+async fn a_folder_that_cant_hold_downloads_isnt_used() {
+    let app = TestApp::new();
+    let file = finished_file(&app, "a", "Dune (2021).mkv");
+    let before = get_download_folder(app.downloads()).await;
+    for folder in ["Movies", "~/Movies", &file.to_string_lossy()] {
+        set_download_folder(app.downloads(), app.handle(), folder.into())
+            .await
+            .unwrap_err();
+    }
+    assert_eq!(get_download_folder(app.downloads()).await, before);
 }
 
 #[tokio::test]
@@ -413,9 +428,13 @@ async fn a_setting_that_cant_be_saved_isnt_used() {
         .await
         .is_err());
     assert!(
-        set_download_folder(app.downloads(), app.handle(), "/Videos".into())
-            .await
-            .is_err()
+        set_download_folder(
+            app.downloads(),
+            app.handle(),
+            std::env::temp_dir().to_string_lossy().into_owned()
+        )
+        .await
+        .is_err()
     );
     assert!(
         set_download_retention(app.downloads(), app.handle(), Some(1))

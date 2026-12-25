@@ -59,10 +59,41 @@ pub fn build_ffmpeg_args(
     // Stop trying again once the waits add up to more than 3 seconds. ffmpeg
     // goes through these waits several times for one file, so a source that's
     // gone for good takes from 16 seconds to about a minute to fail.
-    let input = ["-reconnect_delay_total_max", "3"].map(String::from);
+    let input = if is_http(url) {
+        ["-reconnect_delay_total_max", "3"].map(String::from).into()
+    } else {
+        Vec::new()
+    };
     // `MissingPart` needs the warnings.
     let output = kept.map(Kept::args).unwrap_or_default();
     stream_copy_args(url, dest_part, container, "warning", &input, &output)
+}
+
+/// How ffmpeg picks an HTTP stream up again. It refuses to open any other kind
+/// of stream with these.
+const HTTP_OPTIONS: [&str; 6] = [
+    // Pick a file up where the connection broke off. That needs a server
+    // that takes byte ranges, and ffmpeg doesn't retry a broken HLS
+    // segment at all. There's no `-reconnect_streamed`: from a server
+    // without ranges it starts again at the first byte, which writes the
+    // start of the file twice, or loops for good when the server gave no
+    // size. There's no `-reconnect_at_eof` either. It takes the normal end
+    // of every file and HLS playlist for a drop and keeps retrying for
+    // close to a minute.
+    "-reconnect",
+    "1",
+    "-reconnect_delay_max",
+    "30",
+    // Connect again when connecting fails with a network error. ffmpeg
+    // 8.1 to 8.1.3 also needs this to get from the end of a file back to
+    // its start, when the server closes connections without saying so.
+    "-reconnect_on_network_error",
+    "1",
+];
+
+fn is_http(url: &str) -> bool {
+    let scheme = url.split("://").next().unwrap_or_default();
+    scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
 }
 
 /// The ffmpeg arguments for copying the streams of `url` into `dest` without
@@ -78,32 +109,15 @@ pub fn stream_copy_args(
     output_opts: &[String],
 ) -> Vec<String> {
     let muxer = muxer_for_container(container);
-    let mut args: Vec<String> = vec![
-        "-hide_banner".into(),
-        "-loglevel".into(),
-        log_level.into(),
-        // Pick a file up where the connection broke off. That needs a server
-        // that takes byte ranges, and ffmpeg doesn't retry a broken HLS
-        // segment at all. There's no `-reconnect_streamed`: from a server
-        // without ranges it starts again at the first byte, which writes the
-        // start of the file twice, or loops for good when the server gave no
-        // size. There's no `-reconnect_at_eof` either. It takes the normal end
-        // of every file and HLS playlist for a drop and keeps retrying for
-        // close to a minute.
-        "-reconnect".into(),
-        "1".into(),
-        "-reconnect_delay_max".into(),
-        "30".into(),
-        // A stream that sends nothing for 15 seconds counts as dropped, so
-        // ffmpeg doesn't wait on it for good. In microseconds.
-        "-rw_timeout".into(),
-        "15000000".into(),
-        // Connect again when connecting fails with a network error. ffmpeg
-        // 8.1 to 8.1.3 also needs this to get from the end of a file back to
-        // its start, when the server closes connections without saying so.
-        "-reconnect_on_network_error".into(),
-        "1".into(),
-    ];
+    let mut args: Vec<String> = ["-hide_banner", "-loglevel", log_level]
+        .map(String::from)
+        .into();
+    if is_http(url) {
+        args.extend(HTTP_OPTIONS.map(String::from));
+    }
+    // A stream that sends nothing for 15 seconds counts as dropped, so
+    // ffmpeg doesn't wait on it for good. In microseconds.
+    args.extend(["-rw_timeout", "15000000"].map(String::from));
     args.extend_from_slice(input_opts);
     args.extend(["-i".into(), url.into(), "-c".into(), "copy".into()]);
     // `+faststart` is a private option of the mp4/mov muxers; applying it to
@@ -199,6 +213,20 @@ pub fn fold_progress_line(acc: &mut ProgressUpdate, line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_http_streams_get_the_reconnect_options() {
+        let reconnects = |url: &str| {
+            let args = build_ffmpeg_args(url, "/d/a.ts.part", "ts", None);
+            assert!(args.windows(2).any(|w| w == ["-rw_timeout", "15000000"]));
+            args.iter().filter(|a| a.starts_with("-reconnect")).count()
+        };
+        assert_eq!(reconnects("http://h/a.ts"), 4);
+        assert_eq!(reconnects("HTTPS://h/a.ts"), 4);
+        for url in ["udp://@239.0.0.1:1234", "rtmp://h/live/a", "rtsp://h/a"] {
+            assert_eq!(reconnects(url), 0, "{url}");
+        }
+    }
 
     #[test]
     fn args_use_stream_copy_and_progress_pipe() {
@@ -420,8 +448,8 @@ mod tests {
         // scripts/test-ffmpeg-sidecar.py tests each ffmpeg build with a copy
         // of the arguments a download and a recording use.
         let script = include_str!("../../../../scripts/test-ffmpeg-sidecar.py");
-        let download = build_ffmpeg_args("URL", "DEST", "mp4", None).join(" ");
-        let recording = crate::downloads::recording::ffmpeg_args("URL", "DEST", 60).join(" ");
+        let download = build_ffmpeg_args("http://URL", "DEST", "mp4", None).join(" ");
+        let recording = crate::downloads::recording::ffmpeg_args("http://URL", "DEST", 60).join(" ");
         for line in [
             format!("DOWNLOAD_ARGS = \"{download}\""),
             format!("RECORDING_ARGS = \"{recording}\""),

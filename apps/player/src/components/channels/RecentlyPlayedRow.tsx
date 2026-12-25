@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useMemo } from "react";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { X } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useWatchHistory } from "@/hooks/useWatchHistory";
@@ -9,6 +10,9 @@ import type { WatchHistoryEntry } from "@/lib/types";
 
 /** How many of the newest entries of its type the row shows. */
 const ROW_LIMIT = 50;
+
+/** What Clear all empties, for its question. */
+const TYPE_NAMES = { live: "live channels", movie: "movies", series: "series" };
 
 interface RecentlyPlayedRowProps {
 	contentType: "live" | "movie" | "series";
@@ -68,6 +72,11 @@ export const RecentlyPlayedRow = ({ contentType, onPlay }: RecentlyPlayedRowProp
 	};
 
 	const handleClearAll = async () => {
+		const confirmed = await ask(`Clear the watch history of ${TYPE_NAMES[contentType]}?`, {
+			title: "Clear History",
+			kind: "warning",
+		});
+		if (!confirmed) return;
 		try {
 			await library.clearWatchHistoryOfType(contentType);
 			change((prev) => prev.filter((e) => e.contentType !== contentType));

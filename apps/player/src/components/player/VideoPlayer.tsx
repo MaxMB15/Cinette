@@ -1968,6 +1968,7 @@ export const PlayerView = () => {
 		<DownloadButton
 			itemId={activeChannel.id}
 			state={playerDownloadState}
+			error={playerDl?.error}
 			onStart={() => {
 				if (!activeChannel) return;
 				const tracks = playingTracks(mpv.state.tracks);

@@ -60,6 +60,12 @@ describe("aggregateForSeries", () => {
 	it("returns none when no episodes downloaded", () => {
 		expect(aggregateForSeries([], 24)).toBe("none");
 	});
+	it("returns failed when episodes failed and none is there", () => {
+		const recs = [rec({ status: "failed" }), rec({ status: "cancelled" })];
+		expect(aggregateForSeries(recs, 24)).toBe("failed");
+		expect(aggregateForSeries([rec({ status: "cancelled" })], 24)).toBe("none");
+		expect(aggregateForSeries([...recs, rec({ status: "completed" })], 24)).toBe("partial");
+	});
 	it("returns downloading when any in progress", () => {
 		const recs = [rec({ status: "downloading" }), rec({ status: "completed" })];
 		expect(aggregateForSeries(recs, 24)).toBe("downloading");

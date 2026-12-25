@@ -3,6 +3,7 @@
 
 import * as React from "react";
 import { ChevronDown, Check } from "lucide-react";
+import { listKeyTarget } from "@/lib/list-keys";
 import { cn } from "@/lib/utils";
 
 interface SelectOption<T extends string | number> {
@@ -19,6 +20,11 @@ interface SelectProps<T extends string | number> {
 	"aria-label"?: string;
 }
 
+/**
+ * A button that opens a list to pick one value from. The arrow keys, Home and
+ * End move through the list, Enter or Space picks, and Escape closes it. A
+ * pick or Escape puts focus back on the button.
+ */
 export const Select = <T extends string | number>({
 	value,
 	onChange,
@@ -29,6 +35,9 @@ export const Select = <T extends string | number>({
 }: SelectProps<T>) => {
 	const [open, setOpen] = React.useState(false);
 	const ref = React.useRef<HTMLDivElement>(null);
+	const buttonRef = React.useRef<HTMLButtonElement>(null);
+	const listRef = React.useRef<HTMLUListElement>(null);
+	const valueId = React.useId();
 
 	const selected = options.find((o) => o.value === value);
 
@@ -42,17 +51,55 @@ export const Select = <T extends string | number>({
 		return () => document.removeEventListener("mousedown", handler);
 	}, [open]);
 
+	// The chosen option, or else the first, takes the focus.
+	React.useEffect(() => {
+		if (!open) return;
+		const items = [...listRef.current!.children] as HTMLElement[];
+		(items.find((item) => item.ariaSelected === "true") ?? items[0])?.focus();
+	}, [open]);
+
+	const close = () => {
+		setOpen(false);
+		buttonRef.current!.focus();
+	};
+	const pick = (picked: T) => {
+		close();
+		onChange(picked);
+	};
+	// The keys it handles stay here, away from a dialog around it.
+	const onKeyDown = (e: React.KeyboardEvent) => {
+		// Tab moves on as it would, out of a list that's done.
+		if (e.key === "Tab") {
+			setOpen(false);
+			return;
+		}
+		const items = [...listRef.current!.children] as HTMLElement[];
+		const at = items.indexOf(document.activeElement as HTMLElement);
+		const to = listKeyTarget(e.key, at, items.length);
+		if (e.key === "Escape") close();
+		else if (e.key === "Enter" || e.key === " ") items[at]?.click();
+		else if (to !== null) items[to]?.focus();
+		else return;
+		e.preventDefault();
+		e.stopPropagation();
+	};
+
 	return (
 		<div ref={ref} className={cn("relative", className)}>
 			<button
+				ref={buttonRef}
 				type="button"
 				aria-label={ariaLabel}
+				// The label takes the place of the text, so the choice is read after it.
+				aria-describedby={valueId}
 				aria-expanded={open}
 				aria-haspopup="listbox"
 				onClick={() => setOpen((o) => !o)}
 				className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-secondary px-3 py-2.5 text-sm text-foreground transition-colors hover:bg-accent focus:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
 			>
-				<span className="truncate">{selected?.label ?? placeholder ?? "Select…"}</span>
+				<span id={valueId} className="truncate">
+					{selected?.label ?? placeholder ?? "Select…"}
+				</span>
 				<ChevronDown
 					className={cn(
 						"h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
@@ -67,8 +114,10 @@ export const Select = <T extends string | number>({
 			{open && (
 				<div className="absolute right-0 z-50 mt-1 w-max min-w-full max-w-[calc(100vw-2.5rem)] overflow-hidden rounded-xl border border-border bg-popover shadow-lg animate-in fade-in-0 zoom-in-95">
 					<ul
+						ref={listRef}
 						role="listbox"
 						aria-label={ariaLabel}
+						onKeyDown={onKeyDown}
 						className="py-1 max-h-48 overflow-auto"
 					>
 						{options.map((opt) => (
@@ -76,11 +125,9 @@ export const Select = <T extends string | number>({
 								key={opt.value}
 								role="option"
 								aria-selected={opt.value === value}
-								onClick={() => {
-									onChange(opt.value as T);
-									setOpen(false);
-								}}
-								className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm hover:bg-accent transition-colors"
+								tabIndex={-1}
+								onClick={() => pick(opt.value)}
+								className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm hover:bg-accent focus:bg-accent focus:outline-hidden transition-colors"
 							>
 								<Check
 									className={cn(

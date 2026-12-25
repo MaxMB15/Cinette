@@ -522,6 +522,7 @@ export const SeriesDetailModal = ({
 									)}
 									<DownloadButton
 										state={epState}
+										error={epDl?.error}
 										onStart={() => {
 											persistEpisodeList();
 											return startDownload({

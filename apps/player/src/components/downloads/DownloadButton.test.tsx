@@ -74,6 +74,53 @@ describe("DownloadButton", () => {
 		logged.mockRestore();
 	});
 
+	describe("after a failed download with a reason", () => {
+		const open = () => {
+			const onStart = vi.fn();
+			const onRemove = vi.fn(() => Promise.resolve());
+			render(
+				<DownloadButton
+					state="failed"
+					error={"The provider refused the stream.\n403 Forbidden"}
+					onStart={onStart}
+					onStop={vi.fn()}
+					onRemove={onRemove}
+				/>
+			);
+			fireEvent.click(screen.getByRole("button"));
+			const dialog = screen.getByRole("dialog", { name: "Download failed" });
+			expect(dialog).toHaveTextContent("The provider refused the stream.");
+			expect(dialog).not.toHaveTextContent("403 Forbidden");
+			expect(onStart).not.toHaveBeenCalled();
+			return { onStart, onRemove };
+		};
+		const press = (name: string) => {
+			fireEvent.click(screen.getByRole("button", { name }));
+			expect(screen.queryByRole("dialog")).toBeNull();
+		};
+
+		it("tries again", () => {
+			const { onStart, onRemove } = open();
+			press("Try again");
+			expect(onStart).toHaveBeenCalledOnce();
+			expect(onRemove).not.toHaveBeenCalled();
+		});
+
+		it("removes it", () => {
+			const { onStart, onRemove } = open();
+			press("Remove it from Downloads");
+			expect(onRemove).toHaveBeenCalledOnce();
+			expect(onStart).not.toHaveBeenCalled();
+		});
+
+		it("only closes", () => {
+			const { onStart, onRemove } = open();
+			press("Close");
+			expect(onStart).not.toHaveBeenCalled();
+			expect(onRemove).not.toHaveBeenCalled();
+		});
+	});
+
 	it("removes once the user confirms", async () => {
 		const onRemove = vi.fn(() => Promise.resolve());
 		renderComplete(onRemove);

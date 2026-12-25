@@ -64,7 +64,7 @@ interface AppRoutesProps {
 }
 
 const AppRoutes = ({ updateState }: AppRoutesProps) => {
-	const { refreshProviders, refreshChannels } = useChannels();
+	const { providers, refreshProviders, refreshChannels } = useChannels();
 	const splash = useSplashScreen({
 		updateState,
 		// After splash finishes any playlist/EPG refreshes, sync ChannelsContext so
@@ -92,8 +92,11 @@ const AppRoutes = ({ updateState }: AppRoutesProps) => {
 	// Changes to the library of the device this one controls.
 	useRemoteLibraryChanges();
 
-	// No donation prompt on mobile, where App Store rules don't allow one.
-	const donation = useDonationPrompt({ enabled: splash.dismissed && !isMobilePlatform() });
+	// No donation prompt on mobile, where App Store rules don't allow one. It
+	// also waits for a first playlist, and stays off the player's controls.
+	const donation = useDonationPrompt({
+		enabled: splash.dismissed && !isMobilePlatform() && !onPlayer && providers.length > 0,
+	});
 
 	return (
 		<>

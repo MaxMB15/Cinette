@@ -10,7 +10,7 @@ import { useDownloads, aggregateForSeries } from "@/hooks/useDownloads";
 import { useNow } from "@/hooks/useNow";
 import { DownloadButton } from "@/components/downloads/DownloadButton";
 import { DownloadProgressBar } from "@/components/downloads/DownloadProgressBar";
-import { enqueueMovieDownload, stopDownload, removeDownload } from "@/lib/tauri";
+import { enqueueMovieDownload, stopDownload, stopDownloads, removeDownload } from "@/lib/tauri";
 import { cn, isFromInnerButton } from "@/lib/utils";
 import { aggregateIconState, downloadIconState, isActiveDownload } from "@/lib/download-status";
 import { ChannelLogo, useImageFailed } from "./ChannelLogo";
@@ -264,6 +264,7 @@ const PosterCard = ({
 	const isSeries = channel.contentType === "series";
 	const dl = byChannel.get(channel.id);
 	const seriesEps = isSeries ? (bySeries.get(channel.id) ?? []) : [];
+	const activeIds = seriesEps.filter(isActiveDownload).map((d) => d.id);
 
 	const iconState = isSeries
 		? // totalEpisodes is unknown at the card level (resolved in the drawer),
@@ -330,18 +331,20 @@ const PosterCard = ({
 			)}
 			<DownloadButton
 				state={iconState}
+				error={dl?.error}
 				onStart={() => {
-					if (!isSeries)
-						return startDownload({
-							url: channel.url,
-							start: (audio) => enqueueMovieDownload(channel.id, audio),
-						});
-					// Whole-series enqueue is driven from the series detail drawer
-					// (it needs the resolved episode list); no-op from the card.
+					// The show's page lists its episodes, to download one or all.
+					if (isSeries) return onPlay(channel);
+					return startDownload({
+						url: channel.url,
+						start: (audio) => enqueueMovieDownload(channel.id, audio),
+					});
 				}}
 				onStop={() => {
-					if (!isSeries && dl) stopDownload(dl.id);
+					if (isSeries) void stopDownloads(activeIds);
+					else if (dl) void stopDownload(dl.id);
 				}}
+				stopCount={activeIds.length}
 				onRemove={() => (!isSeries && dl ? removeDownload(dl.id) : undefined)}
 				className="absolute top-1 left-9 z-10 h-7 w-7 justify-center rounded-full bg-black/50 hover:bg-black/70"
 			/>

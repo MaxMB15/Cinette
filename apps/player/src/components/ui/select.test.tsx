@@ -111,6 +111,62 @@ describe("Select", () => {
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
+	it("reads out the choice after its label", () => {
+		render(<Harness />);
+		expect(trigger()).toHaveAccessibleDescription("Every 12 hours");
+	});
+
+	it("picks with the keyboard, and puts focus back on the button", () => {
+		const onChange = vi.fn();
+		render(<Harness onChange={onChange} />);
+		const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+		const option = (name: string) => screen.getByRole("option", { name });
+
+		fireEvent.click(trigger());
+		expect(option("Every 12 hours")).toHaveFocus();
+		press("ArrowDown");
+		expect(option("Every day")).toHaveFocus();
+		press("Home");
+		expect(option("Every 6 hours")).toHaveFocus();
+		press("Enter");
+		expect(onChange).toHaveBeenCalledExactlyOnceWith(6);
+		expect(trigger()).toHaveFocus();
+
+		fireEvent.click(trigger());
+		press("End");
+		press(" ");
+		expect(onChange).toHaveBeenLastCalledWith(24);
+		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+	});
+
+	it("starts at the first option when nothing is chosen", () => {
+		render(<Harness initial={99} />);
+		fireEvent.click(trigger());
+		expect(screen.getByRole("option", { name: "Every 6 hours" })).toHaveFocus();
+	});
+
+	it("closes on Escape without closing what's around it, and on Tab", () => {
+		const onChange = vi.fn();
+		const onKeyDown = vi.fn();
+		render(
+			<div onKeyDown={onKeyDown}>
+				<Harness onChange={onChange} />
+			</div>
+		);
+		fireEvent.click(trigger());
+		expect(fireEvent.keyDown(document.activeElement!, { key: "Escape" })).toBe(false);
+		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		expect(trigger()).toHaveFocus();
+		expect(onKeyDown).not.toHaveBeenCalled();
+
+		fireEvent.click(trigger());
+		expect(fireEvent.keyDown(document.activeElement!, { key: "x" })).toBe(true);
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		expect(fireEvent.keyDown(document.activeElement!, { key: "Tab" })).toBe(true);
+		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		expect(onChange).not.toHaveBeenCalled();
+	});
+
 	it("lets a caller's class replace the default positioning", () => {
 		const { container } = render(
 			<Select value={6} options={hours} onChange={vi.fn()} className="absolute w-40" />

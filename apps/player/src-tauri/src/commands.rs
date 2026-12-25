@@ -2162,6 +2162,7 @@ pub async fn set_download_folder<R: Runtime>(
     app: AppHandle<R>,
     path: String,
 ) -> Result<(), String> {
+    manager::check_folder(&path)?;
     // Save first, so a failed write doesn't switch the folder for this session only.
     manager::save_folder(&app, &path)?;
     manager.set_root(std::path::PathBuf::from(&path));
