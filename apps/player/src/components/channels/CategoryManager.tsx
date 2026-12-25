@@ -133,11 +133,9 @@ export const CategoryManager = ({
 	// Empty while it loads, and when it can't be read. A reload that fails
 	// keeps the last list it read. With nothing saved yet, every group shows as
 	// uncategorized.
-	const entries =
-		saved.data?.length === 0
-			? // Stryker disable next-line ObjectLiteral: the manager reads only the groups' names, categories and order, and saves them with its own provider and type.
-				unsortedGroups({ providerId, contentType }, titles)
-			: withUnsavedGroups(savedEntries, titles);
+	// Stryker disable next-line ObjectLiteral: the manager reads only the groups' names, categories and order, and saves them with its own provider and type.
+	const unsorted = unsortedGroups({ providerId, contentType }, titles);
+	const entries = saved.data?.length === 0 ? unsorted : withUnsavedGroups(savedEntries, titles);
 
 	// Remove empty categories that now have groups in DB. It's cheap, and
 	// does nothing once they're gone, so it runs on every render.
