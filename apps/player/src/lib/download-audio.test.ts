@@ -27,6 +27,9 @@ describe("downloadTrackName", () => {
 	it("names the language and the layout the way the player does", () => {
 		expect(downloadTrackName(track("eng"), 0)).toBe("English 5.1");
 		expect(downloadTrackName(track("dut", { layout: "stereo" }), 1)).toBe("Dutch Stereo");
+		expect(downloadTrackName(track("dut", { layout: "2 channels" }), 1)).toBe(
+			"Dutch 2 channels"
+		);
 	});
 
 	it("falls back to the title and then to the place", () => {
@@ -43,6 +46,7 @@ describe("suggestedTrack", () => {
 	it("offers the language chosen last time, whichever tag it goes by", () => {
 		expect(suggestedTrack(tracks, "nld")).toBe(2);
 		expect(suggestedTrack(tracks, "fre")).toBe(0);
+		expect(suggestedTrack([track("eng"), track("not a tag")], "not a tag")).toBe(1);
 	});
 
 	it("offers the main track otherwise, or the first", () => {

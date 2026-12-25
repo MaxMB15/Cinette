@@ -244,6 +244,13 @@ describe("ChannelCard poster variant", () => {
 						seriesChannelId: "series-1",
 						status: "downloading",
 					}),
+					makeDownload({
+						id: "dl-done",
+						channelId: "done",
+						kind: "episode",
+						seriesChannelId: "series-1",
+						status: "completed",
+					}),
 				],
 			],
 		]);

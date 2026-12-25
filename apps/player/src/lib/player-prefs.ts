@@ -96,7 +96,8 @@ export interface SubtitleLook {
 
 export const readSubtitleLook = (): SubtitleLook => {
 	try {
-		const saved: unknown = JSON.parse(readStorage(SUBTITLE_LOOK_KEY) ?? "{}");
+		// Nothing saved reads as null, which has no fields and ends up below too.
+		const saved: unknown = JSON.parse(readStorage(SUBTITLE_LOOK_KEY) as string);
 		const { size, font } = saved as Record<string, unknown>;
 		return {
 			...(typeof size === "number" && size >= 8 && size <= 120 && { size }),

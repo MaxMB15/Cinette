@@ -688,6 +688,12 @@ describe("Settings download folder", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("not writable");
 		typeInto(folderInput(), "/Volumes/Medi");
 		expect(screen.queryByRole("alert")).toBeNull();
+
+		// A try that works takes the last reason away too.
+		await click(save());
+		vi.mocked(setDownloadFolder).mockResolvedValue(undefined);
+		await click(save("Failed"));
+		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
 	it("goes back to Save as soon as the folder is edited after a failure", async () => {
@@ -971,8 +977,11 @@ describe.each([
 	it(`clears ${what} after a yes and says so for two seconds`, async () => {
 		vi.useFakeTimers();
 		vi.mocked(ask).mockResolvedValue(true);
+		localStorage.setItem("epg-last-refresh-p1", "1");
 		await renderSettings();
 		await click(screen.getByRole("button", { name: button }));
+		// The guide is gone with the caches, so it's due again.
+		expect(localStorage.getItem("epg-last-refresh-p1")).toBe(what === "caches" ? null : "1");
 
 		expect(ask).toHaveBeenCalledExactlyOnceWith(
 			expect.stringContaining("This cannot be undone."),

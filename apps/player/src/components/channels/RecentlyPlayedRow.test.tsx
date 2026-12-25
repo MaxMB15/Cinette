@@ -123,15 +123,19 @@ describe("RecentlyPlayedRow", () => {
 		expect(client.getQueryData(all)).toEqual([entry("m", "Moonfall", "movie")]);
 	});
 
-	it("asks before it clears, and leaves everything when the answer is no", async () => {
+	it.each([
+		["live", "live channels"],
+		["movie", "movies"],
+		["series", "series"],
+	] as const)("asks before it clears %s, and leaves all on a no", async (type, name) => {
 		vi.mocked(ask).mockResolvedValue(false);
-		vi.mocked(getWatchHistory).mockResolvedValue([entry("m", "Moonfall", "movie")]);
-		render(<RecentlyPlayedRow contentType="movie" onPlay={() => {}} />);
+		vi.mocked(getWatchHistory).mockResolvedValue([entry("m", "Moonfall", type)]);
+		render(<RecentlyPlayedRow contentType={type} onPlay={() => {}} />);
 
 		fireEvent.click(await screen.findByText("Clear all"));
 
 		await waitFor(() =>
-			expect(ask).toHaveBeenCalledExactlyOnceWith("Clear the watch history of movies?", {
+			expect(ask).toHaveBeenCalledExactlyOnceWith(`Clear the watch history of ${name}?`, {
 				title: "Clear History",
 				kind: "warning",
 			})

@@ -49,6 +49,7 @@ export const StartDownloadProvider = ({ children }: { children: ReactNode }) => 
 	const backOut = useRef<() => void>(() => {});
 
 	const startDownload = useCallback<StartDownload>(async (request) => {
+		// Stryker disable next-line ArrowFunction: undefined counts as no answer just as null does.
 		const tracks = request.tracks ?? (await getDownloadAudio(request.url).catch(() => null));
 		if (!tracks) {
 			// The download checks again when its turn comes, for the language
@@ -69,6 +70,7 @@ export const StartDownloadProvider = ({ children }: { children: ReactNode }) => 
 			setQuestion({ request, tracks, answer });
 		});
 		return track === null ? undefined : request.start(chooseTrack(tracks, track));
+		// Stryker disable next-line ArrayDeclaration: it uses only a ref and a state setter, so it's the same function with any deps.
 	}, []);
 
 	return (

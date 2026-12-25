@@ -41,6 +41,7 @@ export interface UpdateState {
  */
 const canRestart = async (): Promise<boolean> => {
 	// Not knowing doesn't keep anyone from updating.
+	// Stryker disable next-line ArrowFunction: undefined counts as no risk just as null does.
 	const risk = await quitRisk().catch(() => null);
 	if (!risk) return true;
 	return ask(risk, {

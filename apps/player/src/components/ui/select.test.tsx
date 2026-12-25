@@ -139,6 +139,17 @@ describe("Select", () => {
 		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 	});
 
+	it("opens without options, and keeps its options out of the Tab order", () => {
+		render(<Select value={6} options={[]} onChange={vi.fn()} />);
+		fireEvent.click(screen.getByRole("button"));
+		expect(screen.getByRole("listbox")).toBeEmptyDOMElement();
+		cleanup();
+		render(<Harness />);
+		fireEvent.click(trigger());
+		for (const option of screen.getAllByRole("option"))
+			expect(option).toHaveAttribute("tabindex", "-1");
+	});
+
 	it("starts at the first option when nothing is chosen", () => {
 		render(<Harness initial={99} />);
 		fireEvent.click(trigger());

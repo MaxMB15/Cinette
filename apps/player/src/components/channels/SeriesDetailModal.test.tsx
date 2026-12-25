@@ -27,6 +27,15 @@ const tauri = vi.hoisted(() => ({
 	toggleFavorite: vi.fn<(id: string) => Promise<boolean>>(),
 }));
 
+const startDownload = vi.hoisted(() =>
+	vi.fn((request: { url: string; many?: boolean; start: (audio: null) => unknown }) =>
+		Promise.resolve(request.start(null))
+	)
+);
+vi.mock("@/components/downloads/StartDownload", () => ({
+	useStartDownload: () => startDownload,
+}));
+
 vi.mock("@/lib/tauri", () => tauri);
 
 const downloads = vi.hoisted(() => ({
@@ -435,6 +444,37 @@ describe("SeriesDetailModal", () => {
 			expect(tauri.cacheSeriesEpisodes.mock.invocationCallOrder[0]).toBeLessThan(
 				tauri.enqueueEpisodesBatch.mock.invocationCallOrder[0]
 			);
+		});
+
+		it("says whether the audio is for one episode or several", async () => {
+			const two = [pilot, second];
+			withDownloads(epDownload(pilot, "completed"));
+			renderModal({ episodes: two });
+			await loaded();
+			fireEvent.click(within(header()).getByRole("button", { name: "Partially downloaded" }));
+			expect(startDownload).toHaveBeenLastCalledWith(
+				expect.objectContaining({ url: second.url, many: false })
+			);
+			cleanup();
+
+			withDownloads();
+			renderModal({ episodes: two });
+			await loaded();
+			fireEvent.click(within(header()).getByRole("button", { name: "Download" }));
+			expect(startDownload).toHaveBeenLastCalledWith(expect.objectContaining({ many: true }));
+		});
+
+		it("says which audio an episode has in place of the one chosen", async () => {
+			withDownloads({
+				...epDownload(second, "completed"),
+				missingAudio: { wanted: "nld", kept: "eng" },
+			});
+			renderModal();
+			await loaded();
+			open("Season 1");
+			const note = "No Dutch audio, kept English";
+			expect(within(rowOf("Second")).getByText(note)).toBeInTheDocument();
+			expect(within(rowOf("Pilot")).queryByText(note)).toBeNull();
 		});
 
 		it("downloads nine episodes without asking", async () => {

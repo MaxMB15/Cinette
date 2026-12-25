@@ -1875,6 +1875,14 @@ describe("episodes", () => {
 		expect(fakeMpv.actions.play).toHaveBeenCalledTimes(1);
 	});
 
+	it("starts an address without details over at its end", async () => {
+		renderPlayer({ url: "http://vod.example.test/clip.mp4", channelName: "Clip" });
+		await flush();
+		await setMpv({ state: ended("http://vod.example.test/clip.mp4", 60) });
+		await press(" ");
+		expect(fakeMpv.actions.seek).toHaveBeenCalledWith(0);
+	});
+
 	it.each([
 		["a movie paused before its end", lanternKeeper, () => paused(MOVIE_URL, 60, 3600)],
 		["a channel", makeNewsChannel, () => ended(NEWS_URL, 3600)],

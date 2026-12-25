@@ -799,12 +799,16 @@ describe("TvSettings", () => {
 			["Clear watch history", "Watch history cleared.", clearWatchHistory, clearAllCaches],
 			["Clear caches", "Caches cleared.", clearAllCaches, clearWatchHistory],
 		])("runs %s once confirmed, and says it's done", async (label, done, clear, other) => {
+			localStorage.setItem("epg-last-refresh-p1", "1");
 			await showSection(SECTION);
 
 			pressOk(SECTION, label);
 			fireEvent.click(button("Clear"));
 			await settle();
 
+			// The guide is gone with the caches, so it's due again.
+			const due = clear === clearAllCaches ? null : "1";
+			expect(localStorage.getItem("epg-last-refresh-p1")).toBe(due);
 			expect(clear).toHaveBeenCalledOnce();
 			expect(other).not.toHaveBeenCalled();
 			expect(cursorTo(SECTION, label)).toBeInTheDocument();

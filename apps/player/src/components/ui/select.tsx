@@ -77,8 +77,8 @@ export const Select = <T extends string | number>({
 		const at = items.indexOf(document.activeElement as HTMLElement);
 		const to = listKeyTarget(e.key, at, items.length);
 		if (e.key === "Escape") close();
-		else if (e.key === "Enter" || e.key === " ") items[at]?.click();
-		else if (to !== null) items[to]?.focus();
+		else if (e.key === "Enter" || e.key === " ") items[at].click();
+		else if (to !== null) items[to].focus();
 		else return;
 		e.preventDefault();
 		e.stopPropagation();

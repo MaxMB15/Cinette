@@ -73,7 +73,7 @@ export const PlaylistManager = () => {
 	const handleUpdate: typeof updateProvider = async (id, name, url, username, password) => {
 		const before = providers.find((p) => p.id === id);
 		await updateProvider(id, name, url, username, password);
-		if (before && sourceChanged(before, url, username, password)) void handleRefresh(id);
+		if (sourceChanged(before, url, username, password)) void handleRefresh(id);
 	};
 
 	return (

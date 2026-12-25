@@ -518,7 +518,7 @@ export const ChannelList = () => {
 	const isLiveSearch = activeTab === "live" && hasSearch;
 	// Show channel list only when: no hierarchy (flat mode), or drilled into a group, or on favorites/history
 	// or searching or filtering at the top of the categories.
-	const narrowed = (hasSearch && activeTab !== "live") || showFavoritesOnly || showDownloadsOnly;
+	const narrowed = hasSearch || showFavoritesOnly || showDownloadsOnly;
 	const searchesAll = hierarchy.hasHierarchy && navState.level === "home" && narrowed;
 	const showChannelList =
 		!hierarchy.hasHierarchy ||
@@ -887,13 +887,15 @@ export const ChannelList = () => {
 				</div>
 			)}
 
-			<ConfirmDialog
-				open={notice !== null}
-				title={notice?.title ?? ""}
-				message={notice?.text ?? ""}
-				confirmLabel="OK"
-				onConfirm={() => setNotice(null)}
-			/>
+			{notice && (
+				<ConfirmDialog
+					open
+					title={notice.title}
+					message={notice.text}
+					confirmLabel="OK"
+					onConfirm={() => setNotice(null)}
+				/>
+			)}
 
 			{seriesModalData && (
 				<SeriesDetailModal

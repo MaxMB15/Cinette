@@ -112,6 +112,14 @@ describe("TvSearch", () => {
 		expect(field()).toHaveValue(after);
 	});
 
+	it("stops at two hundred of a kind", () => {
+		const items = Array.from({ length: 201 }, (_, i) =>
+			makeChannel({ id: `n${i}`, name: `News ${i}` })
+		);
+		render(search(startingAt({ text: "news" }), undefined, [{ name: "Live TV", items }]));
+		expect(names(kinds())).toEqual(["Live TV200"]);
+	});
+
 	it("takes text typed into the field, and leaves out the kinds with nothing", () => {
 		render(search());
 		type("newsr");

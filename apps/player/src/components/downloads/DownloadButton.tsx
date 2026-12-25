@@ -140,6 +140,7 @@ export const DownloadButton = ({
 			<ConfirmDialog
 				open={confirm === "failed"}
 				title="Download failed"
+				// Stryker disable next-line StringLiteral: it only opens with a reason, so the other text never shows.
 				message={errorSummary(error ?? "")}
 				confirmLabel="Try again"
 				destructive={false}

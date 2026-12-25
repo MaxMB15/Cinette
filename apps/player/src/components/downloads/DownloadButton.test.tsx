@@ -7,7 +7,7 @@ import { DownloadButton } from "./DownloadButton";
 import { LibraryProvider } from "@/hooks/useLibrary";
 import { remoteSource } from "@/lib/library";
 
-const renderComplete = (onRemove: () => Promise<unknown>, removeSummary?: string) =>
+const renderComplete = (onRemove: () => Promise<unknown> | undefined, removeSummary?: string) =>
 	render(
 		<DownloadButton
 			state="complete"
@@ -101,6 +101,10 @@ describe("DownloadButton", () => {
 
 		it("tries again", () => {
 			const { onStart, onRemove } = open();
+			// Red is for deleting.
+			expect(screen.getByRole("button", { name: "Try again" })).not.toHaveClass(
+				"text-red-300"
+			);
 			press("Try again");
 			expect(onStart).toHaveBeenCalledOnce();
 			expect(onRemove).not.toHaveBeenCalled();
@@ -119,6 +123,56 @@ describe("DownloadButton", () => {
 			expect(onStart).not.toHaveBeenCalled();
 			expect(onRemove).not.toHaveBeenCalled();
 		});
+	});
+
+	it("starts again after a download that was stopped, whatever its record says", () => {
+		const onStart = vi.fn();
+		render(
+			<DownloadButton
+				state="idle"
+				error="The disk is full."
+				onStart={onStart}
+				onStop={vi.fn()}
+				onRemove={vi.fn()}
+			/>
+		);
+		fireEvent.click(screen.getByRole("button"));
+		expect(onStart).toHaveBeenCalledOnce();
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("pulses only while it's busy", async () => {
+		let added = () => {};
+		const button = (state: "idle" | "downloading") => (
+			<DownloadButton
+				state={state}
+				onStart={() => new Promise<void>((resolve) => (added = resolve))}
+				onStop={vi.fn()}
+				onRemove={vi.fn()}
+			/>
+		);
+		const { container, rerender } = render(button("idle"));
+		const icon = () => container.querySelector("svg");
+		expect(icon()).not.toHaveClass("animate-pulse");
+		fireEvent.click(screen.getByRole("button"));
+		expect(icon()).toHaveClass("animate-pulse", "text-muted-foreground");
+		await act(async () => added());
+		expect(icon()).not.toHaveClass("animate-pulse");
+		rerender(button("downloading"));
+		expect(icon()).toHaveClass("animate-pulse");
+	});
+
+	it("keeps the download when the user cancels, or there's nothing to remove", () => {
+		const onRemove = vi.fn(() => undefined);
+		renderComplete(onRemove);
+		fireEvent.click(screen.getByRole("button", { name: "Downloaded" }));
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(onRemove).not.toHaveBeenCalled();
+
+		confirmRemove();
+		expect(onRemove).toHaveBeenCalledOnce();
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
 	it("removes once the user confirms", async () => {

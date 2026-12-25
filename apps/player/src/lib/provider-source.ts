@@ -3,13 +3,14 @@
 
 import type { Provider } from "./types";
 
-/** Whether a changed provider fetches its channels from another place or with another login. */
+/** Whether a changed provider fetches its channels from another place or with another login. One that was removed meanwhile doesn't. */
 export const sourceChanged = (
-	before: Provider,
+	before: Provider | undefined,
 	url: string,
 	username?: string,
 	password?: string
 ): boolean =>
-	url !== before.url ||
-	(username ?? "") !== (before.username ?? "") ||
-	(password ?? "") !== (before.password ?? "");
+	before !== undefined &&
+	(url !== before.url ||
+		(username ?? "") !== (before.username ?? "") ||
+		(password ?? "") !== (before.password ?? ""));

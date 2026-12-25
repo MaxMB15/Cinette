@@ -1395,6 +1395,7 @@ impl CacheStore {
         self.conn.create_scalar_function(
             "fits_search",
             2,
+            // mutants: skip BinaryOperator: The flags only help SQLite plan the query, which finds the same without them.
             FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
             move |row| {
                 let title = row.get_raw(0).as_str()?;

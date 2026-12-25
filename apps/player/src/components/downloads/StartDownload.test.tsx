@@ -22,9 +22,16 @@ const ENGLISH = track("eng", { default: true });
 const COMMENTARY = track("eng", { title: "Commentary" });
 const DUTCH = track("dut");
 
+/** Told which request ended, whether its download was added or not. */
+const settled = vi.fn<(label: string) => void>();
+
 const Starter = ({ request, label = "Go" }: { request: DownloadRequest; label?: string }) => {
 	const startDownload = useStartDownload();
-	return <button onClick={() => void startDownload(request)}>{label}</button>;
+	return (
+		<button onClick={() => void startDownload(request).then(() => settled(label))}>
+			{label}
+		</button>
+	);
 };
 
 const setUp = (extra: Partial<DownloadRequest> = {}) => {
@@ -78,8 +85,15 @@ describe("useStartDownload", () => {
 		answers([ENGLISH, DUTCH]);
 		const start = setUp();
 		await press("Go");
+		expect(screen.getByText(/^A download keeps one/)).toBeInTheDocument();
 		await press("Cancel");
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+		await press("Go");
+		fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+		await act(async () => {});
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(settled).toHaveBeenCalledTimes(2);
 		expect(start).not.toHaveBeenCalled();
 	});
 
@@ -125,6 +139,7 @@ describe("useStartDownload", () => {
 		fireEvent.click(screen.getByRole("radio", { name: /Dutch/ }));
 		fireEvent.click(screen.getByText("Other"));
 		await waitFor(() => expect(screen.getByRole("radio", { name: /English/ })).toBeChecked());
+		expect(settled).toHaveBeenCalledExactlyOnceWith("Go");
 		await press("Download");
 		expect(start).toHaveBeenCalledExactlyOnceWith({ language: "eng", track: 0, of: 2 });
 	});

@@ -1215,6 +1215,8 @@ describe("ChannelList categories without a hierarchy", () => {
 		expect(
 			screen.getByText("Try editing your search or removing the active filter.")
 		).toBeInTheDocument();
+		// The category stays there to take off.
+		expect(screen.getByRole("button", { name: /^Drama\s?1$/ })).toBeInTheDocument();
 	});
 
 	it("offers to organize the channels and opens the manager for this tab", async () => {
@@ -1329,6 +1331,26 @@ describe("ChannelList category hierarchy", () => {
 		expect(screen.getByText("2 groups · 3 ch")).toBeInTheDocument();
 	});
 
+	it("shows a live search in place of the category tiles", async () => {
+		await renderList();
+		typeSearch("goal");
+		await waitForDebounce();
+		expect(screen.getByText("Goal TV")).toBeInTheDocument();
+		expect(screen.queryByText("2 groups · 3 ch")).toBeNull();
+		// Spaces alone are no search.
+		typeSearch("   ");
+		await waitForDebounce();
+		expect(screen.getByText("2 groups · 3 ch")).toBeInTheDocument();
+	});
+
+	it("keeps to a category's groups while a filter is on", async () => {
+		await renderList();
+		fireEvent.click(screen.getByText("Sports"));
+		fireEvent.click(screen.getByRole("button", { name: "Show favorites only" }));
+		expect(screen.getByRole("button", { name: /^Tennis/ })).toBeInTheDocument();
+		expect(screen.queryByText("0 channels")).toBeNull();
+	});
+
 	it("narrows a category's groups to the search", async () => {
 		await renderList();
 		fireEvent.click(screen.getByText("Sports"));
@@ -1420,7 +1442,7 @@ describe("ChannelList recently played", () => {
 		expect(state.navigate).not.toHaveBeenCalled();
 		expect(
 			screen.getByRole("dialog", { name: "Closed Channel isn't available" })
-		).toBeInTheDocument();
+		).toHaveTextContent("It isn't in your playlists any more");
 		fireEvent.click(screen.getByRole("button", { name: "OK" }));
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
@@ -1585,7 +1607,7 @@ describe("ChannelList series", () => {
 		);
 		expect(
 			screen.getByRole("dialog", { name: "Harbor Lights couldn't load" })
-		).toBeInTheDocument();
+		).toHaveTextContent("The provider didn't send its episodes.");
 		expect(tauri.getCachedSeriesEpisodes).not.toHaveBeenCalled();
 	});
 

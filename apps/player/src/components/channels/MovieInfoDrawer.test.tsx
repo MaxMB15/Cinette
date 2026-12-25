@@ -327,6 +327,16 @@ describe("MovieInfoDrawer", () => {
 			expect(tauri.enqueueMovieDownload).toHaveBeenCalledExactlyOnceWith("mv1", null);
 		});
 
+		it("says which audio a download has in place of the one chosen", async () => {
+			withDownload({
+				status: "completed",
+				missingAudio: { wanted: "nld", kept: "eng" },
+			});
+			renderDrawer();
+			await loaded();
+			expect(screen.getByText("No Dutch audio, kept English")).toBeInTheDocument();
+		});
+
 		it("says when a finished download gets deleted and can keep it", async () => {
 			downloads.retentionDays = 30;
 			withDownload({ status: "completed" });

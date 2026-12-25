@@ -542,9 +542,15 @@ describe("useTvProviderSections", () => {
 			typeInto("Live", "Name", "Den");
 			await settle();
 			expect(channels.refreshProvider).not.toHaveBeenCalled();
+			const refreshing = deferred<void>();
+			channels.refreshProvider.mockReturnValueOnce(refreshing.promise);
 			typeInto("Live", "Username", "someone");
 			await settle();
 			expect(channels.refreshProvider).toHaveBeenCalledExactlyOnceWith("xt");
+			// It counts as the row's own work, so a press doesn't start another.
+			pressOk("Live", "Refresh now");
+			expect(channels.refreshProvider).toHaveBeenCalledOnce();
+			await act(async () => refreshing.resolve());
 		});
 
 		it("sends an empty login for an Xtream provider that has none", async () => {

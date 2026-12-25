@@ -22,6 +22,7 @@ it("tells a new address or login from other changes", () => {
 	expect(sourceChanged(provider(), "http://new.example.test", "user", "pass")).toBe(true);
 	expect(sourceChanged(provider(), url, "user", "new")).toBe(true);
 	expect(sourceChanged(provider(), url, "new", "pass")).toBe(true);
+	expect(sourceChanged(undefined, url, "new", "pass")).toBe(false);
 });
 
 it("takes a playlist without a login as it is", () => {

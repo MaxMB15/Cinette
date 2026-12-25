@@ -1316,6 +1316,28 @@ describe("useMpv", () => {
 				]);
 			});
 
+			it("shows as failed at once when the other stream never played", async () => {
+				const { result } = renderHook(() => useMpv());
+				mockMpvGetState.mockResolvedValue(polled({ currentUrl: "http://old.url" }));
+				await act(() => result.current.refresh());
+				mockMpvGetState.mockResolvedValue(polled({ openFailed: true }));
+				await act(() => result.current.load("http://live.url"));
+				await act(() => result.current.refresh());
+				expect(result.current.openFailed).toBe(true);
+			});
+
+			it("isn't tried again while a slow stop runs", async () => {
+				const result = await switchToRefused();
+				const stopping = deferred<void>();
+				mockMpvStop.mockReturnValue(stopping.promise);
+				await act(async () => {
+					void result.current.stop();
+				});
+				await wait(10_000);
+				expect(mockMpvLoad).not.toHaveBeenCalled();
+				await act(async () => stopping.resolve());
+			});
+
 			it("is left alone once playback was stopped", async () => {
 				const result = await switchToRefused();
 				await act(() => result.current.stop());

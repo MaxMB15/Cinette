@@ -12,9 +12,8 @@ export const readDownloadLanguage = (): string | null => readStorage(LANGUAGE_KE
 
 /** One tag for a language, since files say "nl", "nld" or "dut" for the same one. */
 const languageOf = (tag: string | null): string | null => {
-	if (!tag) return null;
 	try {
-		return new Intl.Locale(tag).language;
+		return new Intl.Locale(tag ?? "").language;
 	} catch {
 		return tag;
 	}
@@ -38,9 +37,7 @@ export const downloadTrackName = (
 	place: number
 ): string => {
 	// ffmpeg says "stereo" or "5.1(side)".
-	const plain = layout
-		?.replace(/\(.*\)$/, "")
-		.replace(/^[a-z]/, (letter) => letter.toUpperCase());
+	const plain = layout?.replace(/\(.*/, "").replace(/^[a-z]/, (letter) => letter.toUpperCase());
 	return trackName({ id: place + 1, lang: language, title }, plain);
 };
 

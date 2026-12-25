@@ -342,7 +342,7 @@ const PosterCard = ({
 				}}
 				onStop={() => {
 					if (isSeries) void stopDownloads(activeIds);
-					else if (dl) void stopDownload(dl.id);
+					else void stopDownload(dl!.id);
 				}}
 				stopCount={activeIds.length}
 				onRemove={() => (!isSeries && dl ? removeDownload(dl.id) : undefined)}

@@ -64,6 +64,7 @@ describe("resolvePlayerHotkey", () => {
 	});
 	it("leaves the digits alone on a TV", () => {
 		expect(resolvePlayerHotkey(key("5"), undefined, true)).toBeNull();
+		expect(resolvePlayerHotkey(key("5G"))).toBeNull();
 		expect(resolvePlayerHotkey(key("5"), undefined, false)).toEqual({
 			type: "seekToPercent",
 			percent: 50,

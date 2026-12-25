@@ -270,6 +270,14 @@ mod tests {
     }
 
     #[test]
+    fn a_place_past_the_last_track_goes_by_the_language() {
+        assert_eq!(
+            kept(&["eng*", "nld"], &choice("nld", 2, 2)),
+            (Some(1), false)
+        );
+    }
+
+    #[test]
     fn a_language_goes_by_several_tags() {
         for tag in ["dut", "nl", "NLD", "nl-BE"] {
             assert_eq!(

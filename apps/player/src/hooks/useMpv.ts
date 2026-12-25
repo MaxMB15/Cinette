@@ -374,8 +374,13 @@ export const useMpv = () => {
 		const answer = nextLoadRef.current;
 		nextLoadRef.current = null;
 		answer?.(goes);
+		// Stryker disable next-line ArrayDeclaration: it only reads a ref, so it's the same function with any deps.
 	}, []);
-	useEffect(() => () => answerNextLoad(false), [answerNextLoad]);
+	useEffect(
+		() => () => answerNextLoad(false),
+		// Stryker disable next-line ArrayDeclaration: answerNextLoad never changes, so this runs once with any deps.
+		[answerNextLoad]
+	);
 
 	// `load(url)` is a fresh start from 00:00 (used for channel switches /
 	// initial play). `load(url, startPos)` is a resume — used by the
@@ -468,6 +473,7 @@ export const useMpv = () => {
 				answerNextLoad(true);
 			}
 		},
+		// Stryker disable next-line ArrayDeclaration: none of these ever change, so it's the same function with any deps.
 		[loads, refresh, answerNextLoad]
 	);
 
@@ -484,6 +490,7 @@ export const useMpv = () => {
 			}
 			await loadNow(url, startPos, keepSubtitles);
 		},
+		// Stryker disable next-line ArrayDeclaration: none of these ever change, so it's the same function with any deps.
 		[loadNow, answerNextLoad]
 	);
 
@@ -585,6 +592,7 @@ export const useMpv = () => {
 		} catch (e) {
 			console.error("[useMpv] mpvStop failed:", e);
 		}
+		// Stryker disable next-line ArrayDeclaration: answerNextLoad never changes, so it's the same function with any deps.
 	}, [answerNextLoad]);
 
 	const seek = useCallback(
