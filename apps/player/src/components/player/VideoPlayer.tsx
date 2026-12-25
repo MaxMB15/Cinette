@@ -118,12 +118,16 @@ import {
 import { formatSkip, formatTime } from "@/lib/format";
 import {
 	LIVE_REWIND_EVENT,
+	readAutoplay,
 	readLiveRewind,
 	readSkipIntervals,
 	readSkipSegmentModes,
+	readSubtitleLook,
 	SKIP_INTERVALS_EVENT,
 	SKIP_SEGMENT_MODES_EVENT,
 	type SkipSegmentModes,
+	writeAutoplay,
+	writeSubtitleLook,
 } from "@/lib/player-prefs";
 import { nextSkip, videoBounds, type SkipBounds, type SkipRun } from "@/lib/skip";
 import { LIVE_SLACK, liveEdge } from "@/lib/live-seek";
@@ -300,12 +304,28 @@ export const PlayerView = () => {
 	const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
 	const [selectedSubtitleEntry, setSelectedSubtitleEntry] = useState<SubtitleEntry | null>(null);
 	// The text is read from across the room on a TV, so it starts larger there.
-	const [subtitleFontSize, setSubtitleFontSize] = useState(remote ? 26 : 18);
-	const [subtitleFontFamily, setSubtitleFontFamily] = useState("system-ui, sans-serif");
+	const [subtitleFontSize, setSubtitleFontSize] = useState(
+		() => readSubtitleLook().size ?? (remote ? 26 : 18)
+	);
+	const [subtitleFontFamily, setSubtitleFontFamily] = useState(
+		() => readSubtitleLook().font ?? "system-ui, sans-serif"
+	);
+	const changeSubtitleSize = (size: number) => {
+		setSubtitleFontSize(size);
+		writeSubtitleLook({ size });
+	};
+	const changeSubtitleFont = (font: string) => {
+		setSubtitleFontFamily(font);
+		writeSubtitleLook({ font });
+	};
 	const [subtitlePos, setSubtitlePos] = useState(DEFAULT_SUBTITLE_POSITION);
 	const [subtitleDelay, setSubtitleDelay] = useState(0);
 	const [subtitleEditMode, setSubtitleEditMode] = useState(false);
-	const [autoplay, setAutoplay] = useState(true);
+	const [autoplay, setAutoplay] = useState(readAutoplay);
+	const changeAutoplay = (on: boolean) => {
+		setAutoplay(on);
+		writeAutoplay(on);
+	};
 	const [pendingResume, setPendingResume] = useState<PendingResume | null>(null);
 	const [showShortcuts, setShowShortcuts] = useState(false);
 	// Brief centre-screen feedback for keyboard actions ("+10s", "Volume 80%", …).
@@ -708,7 +728,12 @@ export const PlayerView = () => {
 	 * or a channel live.
 	 */
 	const playRef = useLatestRef(async (): Promise<void> => {
-		if (!activeChannel || mpv.state.currentUrl || mpv.opening) return mpv.play();
+		if (!activeChannel || mpv.state.currentUrl || mpv.opening) {
+			// mpv holds the last frame at the end, and pauses there again.
+			const over = mpv.state.reachedEnd && activeChannel?.contentType !== "live";
+			if (over) await mpv.seek(0);
+			return mpv.play();
+		}
 		const requestId = ++startRequestRef.current;
 		// A page that opened after the stop has no place of its own.
 		const { position, duration } = progressRef.current;
@@ -2400,7 +2425,7 @@ export const PlayerView = () => {
 								: undefined,
 						onSource: () => setTvPanel("sources"),
 						autoplay: series ? autoplay : undefined,
-						onAutoplayChange: setAutoplay,
+						onAutoplayChange: changeAutoplay,
 						audio: audioTrack && audioTrackName(audioTrack),
 						onAudio: () => setTvPanel("audio"),
 						speed: activeIsLive ? undefined : speedLabel(speed),
@@ -2475,7 +2500,7 @@ export const PlayerView = () => {
 					onInfo={hasInfo ? () => setShowInfoDrawer(true) : undefined}
 					{...episodes}
 					autoplay={autoplay}
-					onAutoplayChange={setAutoplay}
+					onAutoplayChange={changeAutoplay}
 					// A track in the stream, or the subtitles another device sent,
 					// show as much as a file picked here.
 					hasSubtitles={
@@ -2514,8 +2539,8 @@ export const PlayerView = () => {
 									fontFamily: subtitleFontFamily,
 									delay: subtitleDelay,
 									position: subtitlePos,
-									onFontSizeChange: setSubtitleFontSize,
-									onFontFamilyChange: setSubtitleFontFamily,
+									onFontSizeChange: changeSubtitleSize,
+									onFontFamilyChange: changeSubtitleFont,
 									onDelayChange: changeSubtitleDelay,
 									onPositionChange: setSubtitlePos,
 								}}
@@ -2531,8 +2556,8 @@ export const PlayerView = () => {
 								subtitleFontSize={subtitleFontSize}
 								subtitleFontFamily={subtitleFontFamily}
 								subtitleDelay={subtitleDelay}
-								onFontSizeChange={setSubtitleFontSize}
-								onFontFamilyChange={setSubtitleFontFamily}
+								onFontSizeChange={changeSubtitleSize}
+								onFontFamilyChange={changeSubtitleFont}
 								onDelayChange={changeSubtitleDelay}
 								onSettingsModeChange={(active) => setSubtitleEditMode(active)}
 							/>

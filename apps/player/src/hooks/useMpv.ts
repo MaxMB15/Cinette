@@ -43,6 +43,12 @@ const DEFAULT_STATE: PolledMpvState = {
 	positionAt: 0,
 };
 
+/** How long after another stream was open a refusal can be about that one. */
+const RELEASE_WINDOW_MS = 5000;
+/** The waits before each new try, as for a cast (`RELEASE_RETRY_MS`). */
+const RELEASE_WAITS_MS: readonly number[] = [1000, 2000];
+const NO_TRIES: readonly number[] = [];
+
 export const useMpv = () => {
 	const [state, setState] = useState<PolledMpvState>(DEFAULT_STATE);
 	const [error, setError] = useState<string | null>(null);
@@ -92,6 +98,8 @@ export const useMpv = () => {
 	}, []);
 	const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 	const loadingRef = useRef(false);
+	/** When a poll last saw a stream open. */
+	const lastOpenRef = useRef(-Infinity);
 	// The volume the user last chose this session, or the default volume from
 	// Settings. mpv is recreated on every load and starts at 100, so this is
 	// re-applied after each load to keep volume / mute consistent across
@@ -138,6 +146,7 @@ export const useMpv = () => {
 				if (sent < pollTakenRef.current) return;
 				pollTakenRef.current = sent;
 				const readAt = performance.now();
+				if (s.currentUrl && s.playbackStarted) lastOpenRef.current = readAt;
 				setState((prev) => {
 					const seeking = seeks.isStale(seekMark);
 					return {
@@ -309,7 +318,16 @@ export const useMpv = () => {
 	const lastKnownPositionRef = useRef(0);
 	// The stream stopped before it ever played, for example because the server
 	// answered with an error. Reconnect and retries-exhausted states outrank it.
-	const openFailed = state.openFailed && !reconnecting && !loadFailed;
+	//
+	// Many accounts allow one connection, and a provider can count the last
+	// stream's for a second or two after it closed. So a stream that's refused
+	// right after another one was open is tried again first, and still shows as
+	// opening. `triesLeft` has the wait before each try.
+	const [triesLeft, setTriesLeft] = useState<readonly number[]>(NO_TRIES);
+	const tryingAgain = state.openFailed && triesLeft.length > 0;
+	const openFailed = state.openFailed && !tryingAgain && !reconnecting && !loadFailed;
+	/** Where the last load started, for trying it again. */
+	const startRef = useRef<number | undefined>(undefined);
 	// Refs that mirror state so the `online` listener (registered once)
 	// reads the latest values without re-binding on every poll.
 	const loadFailedRef = useLatestRef(loadFailed);
@@ -348,18 +366,29 @@ export const useMpv = () => {
 		};
 	}, []);
 
+	// Answers the newest load asked for while another ran: true once that one is
+	// done, as the plugin runs one at a time, or false when the viewer went past
+	// it, as when changing channels fast.
+	const nextLoadRef = useRef<((goes: boolean) => void) | null>(null);
+	const answerNextLoad = useCallback((goes: boolean) => {
+		const answer = nextLoadRef.current;
+		nextLoadRef.current = null;
+		answer?.(goes);
+	}, []);
+	useEffect(() => () => answerNextLoad(false), [answerNextLoad]);
+
 	// `load(url)` is a fresh start from 00:00 (used for channel switches /
 	// initial play). `load(url, startPos)` is a resume — used by the
 	// `online`-triggered auto-recovery and by the Retry button to preserve
 	// playback position across a hard restart of the mpv instance.
 	// `keepSubtitles` is for loading the same item again, see `mpvLoad`.
-	const load = useCallback(
-		async (url: string, startPos?: number, keepSubtitles = false) => {
-			if (loadingRef.current) return;
+	const loadNow = useCallback(
+		async (url: string, startPos: number | undefined, keepSubtitles: boolean) => {
 			loadingRef.current = true;
 			const loaded = loads.begin();
 			loadedThisMountRef.current = true;
 			requestedUrlRef.current = url;
+			startRef.current = startPos;
 			setLoadPending(true);
 			setLoadId((id) => id + 1);
 			setError(null);
@@ -436,10 +465,39 @@ export const useMpv = () => {
 					changedWhileLoadingRef.current = false;
 					refresh();
 				}
+				answerNextLoad(true);
 			}
 		},
-		[loads, refresh]
+		[loads, refresh, answerNextLoad]
 	);
+
+	const load = useCallback(
+		async (url: string, startPos?: number, keepSubtitles = false): Promise<void> => {
+			const justLeft = performance.now() - lastOpenRef.current < RELEASE_WINDOW_MS;
+			setTriesLeft(justLeft ? RELEASE_WAITS_MS : NO_TRIES);
+			answerNextLoad(false);
+			if (loadingRef.current) {
+				const goes = await new Promise<boolean>((resolve) => {
+					nextLoadRef.current = resolve;
+				});
+				if (!goes) return;
+			}
+			await loadNow(url, startPos, keepSubtitles);
+		},
+		[loadNow, answerNextLoad]
+	);
+
+	// `state.openFailed` clears as the load starts, which ends the wait here,
+	// as a stop or another load does.
+	useEffect(() => {
+		const url = requestedUrlRef.current;
+		if (!tryingAgain || !url) return;
+		const timer = setTimeout(() => {
+			setTriesLeft((left) => left.slice(1));
+			loadNow(url, startRef.current, true).catch(() => {});
+		}, triesLeft[0]);
+		return () => clearTimeout(timer);
+	}, [tryingAgain, triesLeft, loadNow]);
 
 	/**
 	 * Loads the current stream again from where it got to, for the Retry
@@ -515,6 +573,8 @@ export const useMpv = () => {
 
 	const stop = useCallback(async () => {
 		console.log("[useMpv] stop called");
+		answerNextLoad(false);
+		setTriesLeft(NO_TRIES);
 		try {
 			await mpvStop();
 			requestedUrlRef.current = null;
@@ -525,7 +585,7 @@ export const useMpv = () => {
 		} catch (e) {
 			console.error("[useMpv] mpvStop failed:", e);
 		}
-	}, []);
+	}, [answerNextLoad]);
 
 	const seek = useCallback(
 		async (position: number) => {

@@ -10,6 +10,8 @@
 // Storage can throw (private mode, quota), so every access is guarded and
 // falls back to the built-in defaults.
 
+import { readStorage, writeStorage } from "@/lib/storage";
+
 const VOLUME_KEY = "mvp_volume";
 const DEFAULT_VOLUME_KEY = "mvp_default_volume";
 const HWDEC_KEY = "mvp_hwdec";
@@ -72,6 +74,41 @@ export const writeVolumePreference = (pref: VolumePreference): void => {
 	try {
 		sessionStorage.setItem(VOLUME_KEY, JSON.stringify(pref));
 	} catch {}
+};
+
+const AUTOPLAY_KEY = "mvp_autoplay";
+
+/** Whether the next episode plays by itself. On until the viewer turns it off in the player. */
+export const readAutoplay = (): boolean => readStorage(AUTOPLAY_KEY) !== "off";
+
+export const writeAutoplay = (on: boolean): void => {
+	writeStorage(AUTOPLAY_KEY, on ? "on" : "off");
+};
+
+const SUBTITLE_LOOK_KEY = "mvp_subtitle_look";
+
+/** How the viewer last set the subtitles to look. What they never changed is left out. */
+export interface SubtitleLook {
+	/** In pixels. */
+	size?: number;
+	font?: string;
+}
+
+export const readSubtitleLook = (): SubtitleLook => {
+	try {
+		const saved: unknown = JSON.parse(readStorage(SUBTITLE_LOOK_KEY) ?? "{}");
+		const { size, font } = saved as Record<string, unknown>;
+		return {
+			...(typeof size === "number" && size >= 8 && size <= 120 && { size }),
+			...(typeof font === "string" && font && { font }),
+		};
+	} catch {
+		return {};
+	}
+};
+
+export const writeSubtitleLook = (change: SubtitleLook): void => {
+	writeStorage(SUBTITLE_LOOK_KEY, JSON.stringify({ ...readSubtitleLook(), ...change }));
 };
 
 /** Whether mpv may use hardware decoding. On unless turned off in Settings. */

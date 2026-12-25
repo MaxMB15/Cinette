@@ -3,6 +3,10 @@
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
+	readAutoplay,
+	writeAutoplay,
+	readSubtitleLook,
+	writeSubtitleLook,
 	readDefaultVolume,
 	writeDefaultVolume,
 	readVolumePreference,
@@ -54,6 +58,47 @@ describe("player-prefs", () => {
 		it("ignores a value that isn't a number", () => {
 			localStorage.setItem("mvp_default_volume", "loud");
 			expect(readDefaultVolume()).toBe(100);
+		});
+	});
+
+	it("keeps autoplay on until it's turned off", () => {
+		expect(readAutoplay()).toBe(true);
+		writeAutoplay(false);
+		expect(readAutoplay()).toBe(false);
+		expect(localStorage.getItem("mvp_autoplay")).toBe("off");
+		writeAutoplay(true);
+		expect(readAutoplay()).toBe(true);
+		expect(localStorage.getItem("mvp_autoplay")).toBe("on");
+	});
+
+	describe("how subtitles look", () => {
+		const save = (value: string) => localStorage.setItem("mvp_subtitle_look", value);
+
+		it("has nothing until the viewer changes something, then keeps each change", () => {
+			expect(readSubtitleLook()).toEqual({});
+			writeSubtitleLook({ size: 30 });
+			expect(readSubtitleLook()).toEqual({ size: 30 });
+			writeSubtitleLook({ font: "Georgia, serif" });
+			writeSubtitleLook({ size: 22 });
+			expect(readSubtitleLook()).toEqual({ size: 22, font: "Georgia, serif" });
+		});
+
+		it.each([8, 120])("takes a size of %d", (size) => {
+			save(JSON.stringify({ size }));
+			expect(readSubtitleLook()).toEqual({ size });
+		});
+
+		it.each([
+			'{"size":7}',
+			'{"size":121}',
+			'{"size":"30"}',
+			'{"font":""}',
+			'{"font":4}',
+			"null",
+			"not json",
+		])("leaves out what it can't use in %s", (saved) => {
+			save(saved);
+			expect(readSubtitleLook()).toEqual({});
 		});
 	});
 

@@ -48,6 +48,15 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - After you downloaded an episode, a provider called `__downloads__` showed under Your Providers in Playlists and in Send providers. It's a placeholder the app keeps for downloaded episodes, and it no longer shows there.
 - On macOS and Linux, a download showed as finished with part of the video missing when the provider went away partway, refused to go on after the connection dropped, or left out a piece of the stream. It now shows as failed, with the reason. A download from a provider that stops answering fails too, where it used to wait for good.
 - A download kept one audio track and at most one subtitle track, and ffmpeg chose which, so it could be in the wrong language. It now keeps the audio you choose and every text subtitle. Subtitles that are pictures, as on Blu-ray, are left out, since they can be large. A recording keeps every audio track of the channel, except from an HLS stream.
+- One channel, movie or series an Xtream provider sent in a form Cinette couldn't read made the whole list fail. It now leaves out only that one. A series whose seasons come as a list opens too.
+- A guide sent as a gzip file, or in an older text encoding such as Windows-1252, didn't load. Both do now.
+- A new address or login for a playlist only took effect at the next refresh. The playlist now refreshes as soon as you save one. Editing a playlist while it refreshed could also bring its old name or address back, and no longer does.
+- After Clear cache in Settings, the guide stayed empty until its next refresh was due. It now loads again within a minute, unless you turned automatic guide refreshes off.
+- When you changed channels faster than they opened, the player could end up on one you had already passed. It now plays the last one you picked.
+- Changing channels on an account that allows one connection at a time could fail, because the provider still counted the last channel. The player now tries again twice, over about 3 seconds, before it says the stream failed.
+- Play did nothing at the end of a movie or episode. It now starts it over.
+- Autoplay, and the size and font of subtitles, went back to how they started for each video. They now stay as you set them.
+- On a TV, the remote's rewind and fast forward keys skipped in movies and episodes but not on live TV. They now do there too. The number keys no longer jump around in a movie.
 
 ## [0.8.0] - 2026-10-17
 

@@ -1859,6 +1859,33 @@ describe("episodes", () => {
 		expect(fakeMpv.actions.stop).not.toHaveBeenCalled();
 	});
 
+	it("keeps autoplay off for the next show too", async () => {
+		await openItem(ep1, { episodes: [ep1, ep2] });
+		fireEvent.click(screen.getByRole("button", { name: "Autoplay on" }));
+		cleanup();
+		await openItem(ep1, { episodes: [ep1, ep2] });
+		expect(screen.getByRole("button", { name: "Autoplay off" })).toBeInTheDocument();
+	});
+
+	it("starts a movie over when Play is pressed at its end", async () => {
+		await openItem(lanternKeeper());
+		await setMpv({ state: ended(MOVIE_URL, 3600) });
+		await press(" ");
+		expect(fakeMpv.actions.seek).toHaveBeenCalledWith(0);
+		expect(fakeMpv.actions.play).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		["a movie paused before its end", lanternKeeper, () => paused(MOVIE_URL, 60, 3600)],
+		["a channel", makeNewsChannel, () => ended(NEWS_URL, 3600)],
+	])("only plays on from %s", async (_what, item, state) => {
+		await openItem(item());
+		await setMpv({ state: state() });
+		await press(" ");
+		expect(fakeMpv.actions.seek).not.toHaveBeenCalled();
+		expect(fakeMpv.actions.play).toHaveBeenCalledTimes(1);
+	});
+
 	describe("on a TV, when a video ends", () => {
 		beforeEach(() => {
 			env.os = "android";
@@ -2708,6 +2735,8 @@ describe("showing and hiding the controls", () => {
 		/** Moves the mouse along the bar for `ms`, up to the last move at the end of it. */
 		const moveOver = (ms: number) => {
 			const track = seekTrack();
+			// Found once, since looking it up for each move takes most of the test.
+			const bar = controlBar();
 			const move = (clientX: number) => {
 				fireEvent.pointerMove(track, { pointerType: "mouse", clientX });
 				fireEvent.mouseMove(track, { clientX });
@@ -2716,7 +2745,7 @@ describe("showing and hiding the controls", () => {
 			for (let at = 20; at <= ms; at += 20) {
 				act(() => vi.advanceTimersByTime(20));
 				// Before the next move, which would bring hidden controls back.
-				expect(controlBar()).toHaveClass("opacity-100");
+				expect(bar).toHaveClass("opacity-100");
 				move(100 + at / 20);
 			}
 		};
@@ -3381,6 +3410,24 @@ describe("subtitles", () => {
 		);
 		expect(screen.getByRole("button", { name: "Subtitles" })).toHaveClass("text-blue-400");
 		expect(tauri.mpvSubRemove).not.toHaveBeenCalled();
+	});
+
+	it("shows the next movie's subtitles in the size and font last picked", async () => {
+		tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
+		await openItem(lanternKeeper());
+		pickEnglishSubtitles();
+		fireEvent.click(screen.getByRole("button", { name: "Bigger subtitles" }));
+		fireEvent.click(screen.getByRole("button", { name: "Serif subtitles" }));
+		cleanup();
+		sessionStorage.clear();
+
+		await openItem(lanternKeeper());
+		pickEnglishSubtitles();
+		await setMpv({ state: playing(MOVIE_URL, 2, 3600) });
+		expect(screen.getByText("Mind the lantern").parentElement).toHaveStyle({
+			fontSize: "26px",
+			fontFamily: "Georgia, serif",
+		});
 	});
 
 	it("shows the subtitles as they were when the player is opened again from the sidebar", async () => {

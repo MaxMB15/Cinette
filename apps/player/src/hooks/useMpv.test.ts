@@ -165,37 +165,71 @@ describe("useMpv", () => {
 		expect(result.current.state.currentUrl).toBe("http://stream.url");
 	});
 
-	it("prevents double-load while loading", async () => {
-		let resolveLoad: () => void;
-		mockMpvLoad.mockImplementation(
-			() =>
-				new Promise<void>((r) => {
-					resolveLoad = r;
-				})
-		);
+	describe("a load asked for while another runs", () => {
+		/** Loads that end when the test says so, in the order they started. */
+		const holdLoads = () => {
+			const held: ReturnType<typeof deferred<void>>[] = [];
+			mockMpvLoad.mockImplementation(() => {
+				const load = deferred<void>();
+				held.push(load);
+				return load.promise;
+			});
+			return held;
+		};
+		const loaded = () => mockMpvLoad.mock.calls.map(([url]) => url);
 
-		const { result } = renderHook(() => useMpv());
-		await waitFor(() => expect(mockMpvGetState).toHaveBeenCalled());
+		it("starts once that one is done, and only the newest does", async () => {
+			const held = holdLoads();
+			const { result } = renderHook(() => useMpv());
+			await act(async () => {
+				result.current.load("http://first.url");
+				result.current.load("http://second.url");
+				result.current.load("http://third.url", 40, true);
+			});
+			expect(loaded()).toEqual(["http://first.url"]);
 
-		// Start first load
-		let loadPromise: Promise<void>;
-		act(() => {
-			loadPromise = result.current.load("http://first.url");
+			await act(async () => held[0].resolve());
+			expect(loaded()).toEqual(["http://first.url", "http://third.url"]);
+			expect(mockMpvLoad).toHaveBeenLastCalledWith("http://third.url", 40, true, true, 200);
+			await act(async () => held[1].resolve());
+			expect(loaded()).toHaveLength(2);
+			expect(result.current.state.currentUrl).toBe("http://third.url");
 		});
 
-		// Try second load while first is in progress
-		await act(async () => {
-			await result.current.load("http://second.url");
+		it("starts after one that failed too", async () => {
+			const held = holdLoads();
+			const { result } = renderHook(() => useMpv());
+			await act(async () => {
+				result.current.load("http://first.url").catch(() => {});
+				result.current.load("http://second.url");
+			});
+			await act(async () => held[0].reject(new Error("no such host")));
+			expect(loaded()).toEqual(["http://first.url", "http://second.url"]);
+			expect(result.current.error).toBeNull();
 		});
 
-		// Only one call should have been made
-		expect(mockMpvLoad).toHaveBeenCalledTimes(1);
-		expect(mockMpvLoad).toHaveBeenCalledWith("http://first.url", undefined, true, false, 200);
+		it("never starts once playback was stopped", async () => {
+			const held = holdLoads();
+			const { result } = renderHook(() => useMpv());
+			await act(async () => {
+				result.current.load("http://first.url");
+				result.current.load("http://second.url");
+				await result.current.stop();
+			});
+			await act(async () => held[0].resolve());
+			expect(loaded()).toEqual(["http://first.url"]);
+		});
 
-		// Resolve first load
-		await act(async () => {
-			resolveLoad!();
-			await loadPromise!;
+		it("never starts once the player closed", async () => {
+			const held = holdLoads();
+			const { result, unmount } = renderHook(() => useMpv());
+			await act(async () => {
+				result.current.load("http://first.url");
+				result.current.load("http://second.url");
+			});
+			unmount();
+			await act(async () => held[0].resolve());
+			expect(loaded()).toEqual(["http://first.url"]);
 		});
 	});
 
@@ -1214,6 +1248,87 @@ describe("useMpv", () => {
 			});
 			expect(result.current.openFailed).toBe(false);
 			expect(result.current.opening).toBe(false);
+		});
+
+		describe("refused right after another stream", () => {
+			beforeEach(() => {
+				vi.useFakeTimers();
+			});
+
+			afterEach(() => {
+				vi.useRealTimers();
+			});
+
+			const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+			/** Plays one stream, then `pause` later loads another that the server refuses. */
+			const switchToRefused = async (pause = 0) => {
+				const { result } = renderHook(() => useMpv());
+				mockMpvGetState.mockResolvedValue(
+					polled({ currentUrl: "http://old.url", playbackStarted: true })
+				);
+				await act(() => result.current.refresh());
+				mockMpvGetState.mockResolvedValue(polled({ currentUrl: null }));
+				await wait(pause);
+				await act(() => result.current.load("http://live.url", 90));
+				mockMpvLoad.mockClear();
+				mockMpvGetState.mockResolvedValue(polled({ openFailed: true }));
+				await act(() => result.current.refresh());
+				return result;
+			};
+
+			it("is tried again twice before it shows as failed", async () => {
+				const result = await switchToRefused();
+				expect(result.current.openFailed).toBe(false);
+				expect(result.current.opening).toBe(true);
+				await wait(999);
+				expect(mockMpvLoad).not.toHaveBeenCalled();
+				await wait(1);
+				expect(mockMpvLoad).toHaveBeenCalledTimes(1);
+				expect(mockMpvLoad).toHaveBeenCalledWith("http://live.url", 90, true, true, 200);
+
+				await act(() => result.current.refresh());
+				expect(result.current.openFailed).toBe(false);
+				await wait(1999);
+				expect(mockMpvLoad).toHaveBeenCalledTimes(1);
+				await wait(1);
+				expect(mockMpvLoad).toHaveBeenCalledTimes(2);
+
+				await act(() => result.current.refresh());
+				expect(result.current.openFailed).toBe(true);
+				expect(result.current.opening).toBe(false);
+				await wait(10_000);
+				expect(mockMpvLoad).toHaveBeenCalledTimes(2);
+			});
+
+			it("lets a channel picked during a new try start after it", async () => {
+				const result = await switchToRefused();
+				const held = deferred<void>();
+				mockMpvLoad.mockReturnValueOnce(held.promise);
+				await wait(1000);
+				await act(async () => {
+					result.current.load("http://next.url");
+				});
+				await act(async () => held.resolve());
+				expect(mockMpvLoad.mock.calls.map(([url]) => url)).toEqual([
+					"http://live.url",
+					"http://next.url",
+				]);
+			});
+
+			it("is left alone once playback was stopped", async () => {
+				const result = await switchToRefused();
+				await act(() => result.current.stop());
+				await wait(10_000);
+				expect(mockMpvLoad).not.toHaveBeenCalled();
+			});
+
+			it("shows as failed at once when the other stream closed a while ago", async () => {
+				const result = await switchToRefused(5000);
+				expect(result.current.openFailed).toBe(true);
+				await wait(10_000);
+				expect(mockMpvLoad).not.toHaveBeenCalled();
+			});
 		});
 
 		it("retries a stream that failed to open when the network comes back", async () => {
