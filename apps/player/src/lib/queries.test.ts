@@ -8,6 +8,7 @@ import { unhandledRejectionsDuring } from "@/test/unhandled-rejections";
 vi.mock("./tauri", () => ({
 	getProviders: vi.fn(async () => [{ id: "p1" }]),
 	getAllChannels: vi.fn(async () => [{ id: "c1" }]),
+	getLiveChannels: vi.fn(async () => [{ id: "live1" }]),
 	getContentCounts: vi.fn(async () => ({ live: 3, movies: 2, series: 1 })),
 	getGroupHierarchy: vi.fn(async () => [{ groupName: "News" }]),
 	getPinnedGroups: vi.fn(async () => [{ groupName: "Sport" }]),
@@ -33,6 +34,7 @@ import {
 	getEpgForLiveChannels,
 	getEpgProgrammes,
 	getGroupHierarchy,
+	getLiveChannels,
 	getPinnedGroups,
 	getProviders,
 	remoteLibrary,
@@ -50,6 +52,7 @@ import {
 	groupHierarchyQuery,
 	guideQuery,
 	guideSearchQuery,
+	liveChannelsQuery,
 	loadChannelGuide,
 	LOCAL,
 	omdbQuery,
@@ -247,6 +250,18 @@ describe("toggleFavoriteIn", () => {
 		expect(client.getQueryData(local)).toEqual([ch("a", true), ch("b"), ch("new")]);
 		// A big library isn't loaded a second time for it.
 		expect(getAllChannels).toHaveBeenCalledTimes(2);
+	});
+
+	it("marks the live channels a TV shows before the rest, only for this device", async () => {
+		const client = createTestQueryClient();
+		vi.mocked(getLiveChannels).mockResolvedValueOnce([ch("a"), ch("b")]);
+		await client.fetchQuery(liveChannelsQuery());
+		showFavorite(client, remoteSource(3), "b", true);
+		showFavorite(client, LOCAL, "a", true);
+		const { queryKey } = liveChannelsQuery();
+		expect(client.getQueryData(queryKey)).toEqual([ch("a", true), ch("b")]);
+		// A list that isn't there doesn't start with a mark.
+		expect(client.getQueryData(local)).toBeUndefined();
 	});
 
 	it("puts a mark only on the list of the device it changed on", async () => {

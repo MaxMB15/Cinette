@@ -32,8 +32,8 @@ export const SplashScreen = ({ splash, updateState }: SplashScreenProps) => {
 	const showSupport = tv || !isMobilePlatform();
 	const trapRef = useRef<HTMLDivElement>(null);
 	// A TV has nothing to do here and every press is a chore, so it moves on by
-	// itself. The app store updates it, so there's no update to offer. The trap
-	// keeps the remote's presses from reaching the page behind.
+	// itself. A notice offers an update after it. The trap keeps the remote's
+	// presses from reaching the page behind.
 	useFocusTrap(trapRef);
 	const [held, setHeld] = useState(false);
 	const [waited, setWaited] = useState(false);

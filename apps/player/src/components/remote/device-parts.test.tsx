@@ -34,6 +34,14 @@ describe("DeviceIcon", () => {
 		const { container } = render(<DeviceIcon type={type} />);
 		expect(iconOf(container)).toBe(icon);
 	});
+
+	it("takes a class, and stays quiet beside the device's name", () => {
+		const { container } = render(<DeviceIcon type="mac" className="size-4" />);
+		const icon = container.querySelector("svg");
+		expect(icon).toHaveClass("size-4");
+		expect(icon).toHaveAttribute("stroke-width", "1.8");
+		expect(icon).toHaveAttribute("aria-hidden", "true");
+	});
 });
 
 describe("DeviceLink", () => {

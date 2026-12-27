@@ -20,6 +20,7 @@ import {
 	readLiveRewind,
 	readSkipIntervals,
 	readSkipSegmentModes,
+	readLeveling,
 } from "@/lib/player-prefs";
 import {
 	clearAllCaches,
@@ -38,7 +39,8 @@ import {
 	testOpenSubtitlesApiKey,
 	type RemoteSettings,
 } from "@/lib/tauri";
-import { makeProvider } from "@/test/app-fixtures";
+import type { UpdateState } from "@/hooks/useUpdateChecker";
+import { fakeUpdate, makeProvider, makeUpdateState } from "@/test/app-fixtures";
 import { deferred } from "@/test/deferred";
 import { wrapperFor } from "@/test/query";
 import { emitTauriEvent } from "@/test/tauri-events";
@@ -112,12 +114,12 @@ const settle = () =>
 		await new Promise((resolve) => setTimeout(resolve, 0));
 	});
 
-const show = async () => {
+const show = async (updateState: UpdateState = makeUpdateState({ supported: false })) => {
 	render(
 		<TvNavContext.Provider
 			value={{ section: "live", openSection: () => {}, memory: new Map() }}
 		>
-			<TvSettings />
+			<TvSettings updateState={updateState} />
 		</TvNavContext.Provider>,
 		{ wrapper: wrapperFor() }
 	);
@@ -125,8 +127,8 @@ const show = async () => {
 };
 
 /** Shows the screen with the cursor on a section. */
-const showSection = async (name: string) => {
-	await show();
+const showSection = async (name: string, updateState?: UpdateState) => {
+	await show(updateState);
 	cursorTo("App", name);
 };
 
@@ -230,6 +232,7 @@ describe("TvSettings", () => {
 				[
 					"hwdec",
 					"volume",
+					"leveling",
 					"skip-back",
 					"skip-forward",
 					"live-rewind",
@@ -326,6 +329,19 @@ describe("TvSettings", () => {
 
 			expect(readSkipIntervals()[direction]).toBe(30);
 			expect(cursorTo("Playback", label)).toHaveTextContent("30 seconds");
+		});
+
+		it("saves how the volume is evened out, off unless changed", async () => {
+			await showSection("Playback");
+
+			expect(cursorTo("Playback", "Volume leveling")).toHaveTextContent("Off");
+			expect(screen.getByText(/makes quiet speech louder/)).toBeInTheDocument();
+			expect(rowLabels("Choices")).toEqual(["Off", "Same volume", "Clear speech"]);
+
+			answer("Playback", "Volume leveling", "Same volume");
+
+			expect(readLeveling()).toBe("same");
+			expect(cursorTo("Playback", "Volume leveling")).toHaveTextContent("Same volume");
 		});
 
 		it("saves how far back a live channel can go, five minutes unless changed", async () => {
@@ -914,6 +930,101 @@ describe("TvSettings", () => {
 
 			expect(openUrl).not.toHaveBeenCalled();
 			expect(dialog()).not.toBeInTheDocument();
+		});
+
+		it("has no row for updates where a store updates the app", async () => {
+			await showSection("About");
+
+			expect(rowLabels("About")).toEqual([
+				"Version1.2.3",
+				"License",
+				"Additional terms",
+				"Source code",
+				"Third-party notices",
+				"Privacy policy",
+			]);
+		});
+
+		it("checks for updates from a row under the version", async () => {
+			const updates = makeUpdateState();
+			await showSection("About", updates);
+
+			expect(rowLabels("About").slice(0, 2)).toEqual([
+				"Version1.2.3",
+				"Check for updatesUp to date",
+			]);
+			const { groups } = vi.mocked(TvSettingsColumns).mock.lastCall![0];
+			expect(groups[1].sections.find((s) => s.id === "about")!.settings[1].id).toBe(
+				"updates"
+			);
+
+			pressOk("About", "Check for updates");
+
+			expect(updates.checkForUpdates).toHaveBeenCalledOnce();
+			expect(updates.install).not.toHaveBeenCalled();
+			expect(spinner("About")).not.toBeInTheDocument();
+		});
+
+		it("says when it's checking", async () => {
+			await showSection("About", makeUpdateState({ checking: true }));
+
+			expect(cursorTo("About", "Check for updates")).toHaveTextContent("Checking…");
+			expect(spinner("About")).toBeInTheDocument();
+		});
+
+		it("says why a check failed, and checks again with OK", async () => {
+			const updates = makeUpdateState({ checkError: "No network" });
+			await showSection("About", updates);
+
+			expect(cursorTo("About", "Check for updates")).toHaveTextContent("Failed");
+			expect(screen.getByText("Couldn't check for updates: No network")).toBeInTheDocument();
+
+			pressOk("About", "Check for updates");
+			expect(updates.checkForUpdates).toHaveBeenCalledOnce();
+		});
+
+		it("installs a new version with OK, and says what Android does", async () => {
+			const updates = makeUpdateState({ update: fakeUpdate() });
+			await showSection("About", updates);
+
+			expect(cursorTo("About", "Install update")).toHaveTextContent("v2.0.0");
+			expect(screen.getByText(/^Android asks before it installs/)).toBeInTheDocument();
+
+			pressOk("About", "Install update");
+
+			expect(updates.install).toHaveBeenCalledOnce();
+			expect(updates.checkForUpdates).not.toHaveBeenCalled();
+		});
+
+		it("shows how far the download is, and starts no second one", async () => {
+			const updates = makeUpdateState({
+				update: fakeUpdate(),
+				installing: true,
+				progress: 42,
+			});
+			await showSection("About", updates);
+
+			expect(cursorTo("About", "Install update")).toHaveTextContent("Downloading… 42%");
+			expect(spinner("About")).toBeInTheDocument();
+
+			pressOk("About", "Install update");
+
+			expect(updates.install).not.toHaveBeenCalled();
+		});
+
+		it("says why an install failed, and tries again with OK", async () => {
+			const updates = makeUpdateState({
+				update: fakeUpdate(),
+				error: "Update failed: No network",
+			});
+			await showSection("About", updates);
+			cursorTo("About", "Install update");
+
+			expect(screen.getByText("Update failed: No network")).toBeInTheDocument();
+			expect(screen.queryByText(/^Android asks/)).not.toBeInTheDocument();
+
+			pressOk("About", "Install update");
+			expect(updates.install).toHaveBeenCalledOnce();
 		});
 	});
 });

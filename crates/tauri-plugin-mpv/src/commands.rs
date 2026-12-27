@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+use crate::leveling::Leveling;
 use crate::log_url::origin_for_log;
 use crate::mpv::{MediaInfo, MpvState, PlayerState};
 use tauri::{command, AppHandle, Runtime, State};
@@ -192,6 +193,24 @@ pub async fn mpv_set_sub_delay(
 ) -> Result<(), String> {
     tracing::info!("[MPV] set_sub_delay: {}", delay);
     state.set_sub_delay(delay)
+}
+
+/// Moves the subtitles mpv draws, from 100 at its own place near the bottom
+/// to 0 at the top, until the next load.
+#[command]
+pub async fn mpv_set_sub_pos(state: State<'_, MpvState>, pos: f64) -> Result<(), String> {
+    tracing::debug!("[MPV cmd] set_sub_pos pos={}", pos);
+    state.set_sub_pos(pos)
+}
+
+/// Evens out the volume, until the next load.
+#[command]
+pub async fn mpv_set_leveling(
+    state: State<'_, MpvState>,
+    leveling: Leveling,
+) -> Result<(), String> {
+    tracing::info!("[MPV cmd] set_leveling {:?}", leveling);
+    state.set_leveling(leveling)
 }
 
 #[command]

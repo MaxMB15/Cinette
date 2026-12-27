@@ -3,6 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
+import { platform } from "@tauri-apps/plugin-os";
 import { createTestQueryClient, wrapperFor } from "@/test/query";
 import {
 	loadProviderSettings,
@@ -217,6 +218,8 @@ describe("getEpgLastRefresh / getEpgRunsOut / setEpgLastRefresh", () => {
 
 // ── useChannelsProvider hook tests ────────────────────────────────────
 
+vi.mock("@tauri-apps/plugin-os", () => ({ platform: vi.fn() }));
+
 // Mock all Tauri API calls. Defaults are the mocks' own implementations, so
 // `vi.resetAllMocks()` before each test puts them back after a test overrides one.
 vi.mock("@/lib/tauri", () => ({
@@ -226,6 +229,7 @@ vi.mock("@/lib/tauri", () => ({
 	getProviders: vi.fn(async () => []),
 	removeProvider: vi.fn(async () => {}),
 	getAllChannels: vi.fn(async () => []),
+	getLiveChannels: vi.fn(async () => []),
 	refreshProvider: vi.fn(async () => {}),
 	refreshEpg: vi.fn(async () => ({ saved: 120, runsOut: null })),
 	updateProvider: vi.fn(async () => {}),
@@ -235,6 +239,7 @@ vi.mock("@/lib/tauri", () => ({
 import {
 	getProviders,
 	getAllChannels,
+	getLiveChannels,
 	toggleFavorite as toggleFavoriteApi,
 	loadM3uPlaylist,
 	refreshProvider as refreshProviderApi,
@@ -245,6 +250,7 @@ import { refreshProviderGuide, useChannelsProvider } from "./useChannels";
 
 const mockGetProviders = vi.mocked(getProviders);
 const mockGetAllChannels = vi.mocked(getAllChannels);
+const mockGetLiveChannels = vi.mocked(getLiveChannels);
 const mockToggleFavorite = vi.mocked(toggleFavoriteApi);
 const mockLoadM3u = vi.mocked(loadM3uPlaylist);
 const mockRefreshProvider = vi.mocked(refreshProviderApi);
@@ -273,23 +279,6 @@ describe("useChannelsProvider", () => {
 
 		expect(result.current.providers).toEqual(providers);
 		expect(result.current.channels).toEqual(channels);
-	});
-
-	it("derives categories from channels", async () => {
-		mockGetAllChannels.mockResolvedValue([
-			{ id: "c1", name: "CNN", groupTitle: "News", isFavorite: false },
-			{ id: "c2", name: "BBC", groupTitle: "News", isFavorite: false },
-			{ id: "c3", name: "ESPN", groupTitle: "Sports", isFavorite: false },
-		] as never[]);
-
-		const { result } = renderHook(() => useChannelsProvider(), { wrapper: wrapperFor() });
-		await waitFor(() => expect(result.current.initialized).toBe(true));
-
-		expect(result.current.categories).toHaveLength(2);
-		const news = result.current.categories.find((c) => c.name === "News");
-		const sports = result.current.categories.find((c) => c.name === "Sports");
-		expect(news?.channelCount).toBe(2);
-		expect(sports?.channelCount).toBe(1);
 	});
 
 	it("toggleFavorite updates the channel in place", async () => {
@@ -472,6 +461,64 @@ describe("useChannelsProvider provider changes", () => {
 		localStorage.clear();
 	});
 
+	it("asks for the live channels on a TV only", async () => {
+		const { result } = renderHook(() => useChannelsProvider(), { wrapper: wrapperFor() });
+		await waitFor(() => expect(result.current.initialized).toBe(true));
+		expect(mockGetLiveChannels).not.toHaveBeenCalled();
+		expect(result.current.loadingRest).toBe(false);
+	});
+
+	describe("on a TV", () => {
+		beforeEach(() => {
+			vi.stubGlobal("__CINETTE_TV__", true);
+			vi.mocked(platform).mockReturnValue("android");
+			mockGetProviders.mockResolvedValue([makeProvider()]);
+		});
+		afterEach(() => vi.unstubAllGlobals());
+
+		it("shows the live channels first, and everything once it's there", async () => {
+			const live = deferred<never[]>();
+			const all = deferred<never[]>();
+			mockGetLiveChannels.mockReturnValue(live.promise);
+			mockGetAllChannels.mockReturnValue(all.promise);
+			const { result } = renderHook(() => useChannelsProvider(), { wrapper: wrapperFor() });
+			await waitFor(() => expect(result.current.providers).toHaveLength(1));
+			// Reading everything would hold the live channels up.
+			expect(mockGetAllChannels).not.toHaveBeenCalled();
+			expect(result.current.initialized).toBe(false);
+			expect(result.current.loadingRest).toBe(false);
+
+			await act(async () => live.resolve([channel("news")]));
+			expect(result.current.channels).toEqual([channel("news")]);
+			expect(result.current.initialized).toBe(true);
+			expect(result.current.loadingRest).toBe(true);
+			expect(mockGetAllChannels).toHaveBeenCalledOnce();
+
+			await act(async () => all.resolve([channel("film"), channel("news")]));
+			expect(result.current.channels).toEqual([channel("film"), channel("news")]);
+			expect(result.current.loadingRest).toBe(false);
+		});
+
+		it("loads everything at once when the live channels don't load", async () => {
+			mockGetLiveChannels.mockRejectedValue("database is locked");
+			mockGetAllChannels.mockResolvedValue([channel("news")]);
+			const { result } = renderHook(() => useChannelsProvider(), { wrapper: wrapperFor() });
+			await waitFor(() => expect(result.current.channels).toEqual([channel("news")]));
+			expect(result.current.initialized).toBe(true);
+			expect(result.current.loadingRest).toBe(false);
+			expect(result.current.loadFailed).toBe(false);
+		});
+
+		it("keeps the live channels when the rest doesn't load", async () => {
+			mockGetLiveChannels.mockResolvedValue([channel("news")]);
+			mockGetAllChannels.mockRejectedValue("database is locked");
+			const { result } = renderHook(() => useChannelsProvider(), { wrapper: wrapperFor() });
+			await waitFor(() => expect(result.current.loadFailed).toBe(true));
+			expect(result.current.channels).toEqual([channel("news")]);
+			expect(result.current.loadingRest).toBe(true);
+		});
+	});
+
 	it("waits for both lists before it counts as loaded, and starts with none", async () => {
 		const channels = deferred<never[]>();
 		mockGetProviders.mockResolvedValue([makeProvider()]);
@@ -482,7 +529,6 @@ describe("useChannelsProvider provider changes", () => {
 
 		expect(result.current.initialized).toBe(false);
 		expect(result.current.channels).toEqual([]);
-		expect(result.current.categories).toEqual([]);
 		await act(async () => channels.resolve([channel("c1")]));
 		expect(result.current.initialized).toBe(true);
 	});

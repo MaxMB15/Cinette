@@ -24,6 +24,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - Closing Cinette, or updating it, asks first while a recording or a download is running, or when a recording is set for the next 12 hours, and says what would be lost.
 - Search forgives more. Accents, the order of the words and signs such as hyphens don't matter, so "amelie" finds "Amélie" and "hd bbc" finds "BBC One HD". When nothing has the words you typed, it looks for names that are a typo or two away. The guide search ignores accents and word order too, but doesn't guess at typos.
 - A download asks which audio to keep when a movie or episode has more than one track, and offers the language you chose last time. A season asks once and looks for that language in each episode. An episode that doesn't have it keeps its main audio, and says so.
+- Volume leveling evens out the sound, off unless you choose it. Same volume keeps one channel, movie or episode about as loud as the next. Clear speech also makes quiet speech louder and loud effects softer, for when you keep turning the volume up and down. Choose it in the player or in Settings > Playback. It works on macOS, Linux, Android, Fire TV and Google TV. The iPhone and iPad app doesn't have it yet, and it doesn't change what a TV plays over AirPlay or Google Cast.
 
 ### Changed
 

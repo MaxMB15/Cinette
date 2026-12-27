@@ -3,9 +3,12 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
+import { platform } from "@tauri-apps/plugin-os";
 import { useSplashScreen } from "./useSplashScreen";
 import { createRefreshTracker, type RefreshTracker } from "@/lib/refresh-schedule";
 import { makeUpdateState } from "@/test/app-fixtures";
+
+vi.mock("@tauri-apps/plugin-os", () => ({ platform: vi.fn(() => "macos") }));
 
 // Mock Tauri API calls
 vi.mock("@/lib/tauri", () => ({
@@ -460,6 +463,24 @@ describe("useSplashScreen", () => {
 		expect(result.current.progress).toBe(1);
 		expect(updateState.checkForUpdates).not.toHaveBeenCalled();
 		expect(onComplete).toHaveBeenCalledExactlyOnceWith(false);
+	});
+
+	it("doesn't wait for the update check on a TV, where a notice offers the update", async () => {
+		vi.mocked(platform).mockReturnValue("android");
+		vi.stubGlobal("__CINETTE_TV__", true);
+		const onComplete = vi.fn();
+		const updateState = makeUpdateState({
+			update: { version: "2.1.0", body: null } as never,
+			checkForUpdates: vi.fn(() => new Promise<null>(() => {})),
+		});
+		const { result } = renderHook(() => useSplashScreen({ updateState, onComplete }));
+
+		expect(result.current.steps.map((s) => s.id)).toEqual(["providers", "playlists", "epg"]);
+		await waitFor(() => expect(result.current.allDone).toBe(true));
+		expect(onComplete).toHaveBeenCalledExactlyOnceWith(false);
+		expect(result.current.update).toBeNull();
+		vi.unstubAllGlobals();
+		vi.mocked(platform).mockReturnValue("macos");
 	});
 
 	it("gives up on the update check after seven seconds", async () => {

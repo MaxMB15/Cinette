@@ -116,6 +116,8 @@ const tauri = vi.hoisted(() => ({
 	mpvSubAdd: vi.fn<typeof Bridge.mpvSubAdd>(async () => {}),
 	mpvSubRemove: vi.fn<typeof Bridge.mpvSubRemove>(async () => {}),
 	mpvSetSubDelay: vi.fn<typeof Bridge.mpvSetSubDelay>(async () => {}),
+	mpvSetSubPos: vi.fn<typeof Bridge.mpvSetSubPos>(async () => {}),
+	mpvSetLeveling: vi.fn<typeof Bridge.mpvSetLeveling>(async () => {}),
 	mpvSetSpeed: vi.fn<typeof Bridge.mpvSetSpeed>(async () => {}),
 	recordPlayStart: vi.fn<typeof Bridge.recordPlayStart>(async () => {}),
 	recordPlayEnd: vi.fn<typeof Bridge.recordPlayEnd>(async () => {}),
@@ -3029,6 +3031,46 @@ describe("subtitles", () => {
 		expect(tauri.mpvSetSubDelay).toHaveBeenCalledWith(1.5);
 	});
 
+	describe("volume leveling", () => {
+		it("goes to each new mpv as it was chosen, and changes while it plays", async () => {
+			localStorage.setItem("mvp_leveling", "same");
+			await openItem(lanternKeeper());
+			expect(tauri.mpvSetLeveling).toHaveBeenLastCalledWith("same");
+			await setMpv({ state: playing(MOVIE_URL, 5, 3600) });
+
+			fireEvent.click(screen.getByRole("button", { name: "Volume leveling" }));
+			expect(screen.getByRole("menuitemradio", { name: /^Same volume/ })).toBeChecked();
+			fireEvent.click(screen.getByRole("menuitemradio", { name: /^Clear speech/ }));
+			expect(localStorage.getItem("mvp_leveling")).toBe("speech");
+			expect(tauri.mpvSetLeveling).toHaveBeenLastCalledWith("speech");
+
+			tauri.mpvSetLeveling.mockClear();
+			await setMpv({ loadId: 1 });
+			expect(tauri.mpvSetLeveling).toHaveBeenCalledExactlyOnceWith("speech");
+		});
+
+		it("plays on when mpv can't do it", async () => {
+			tauri.mpvSetLeveling.mockRejectedValue("no such filter");
+			await openItem(lanternKeeper());
+			expect(screen.getByRole("button", { name: "Volume leveling" })).toBeInTheDocument();
+		});
+
+		it("isn't offered on an iPhone", async () => {
+			env.os = "ios";
+			await openItem(lanternKeeper());
+			expect(tauri.mpvSetLeveling).not.toHaveBeenCalled();
+			expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+			expect(
+				screen.queryByRole("button", { name: "Volume leveling" })
+			).not.toBeInTheDocument();
+		});
+	});
+
+	it("leaves the subtitles mpv draws at mpv's own place off a TV", async () => {
+		await openItem(lanternKeeper());
+		expect(tauri.mpvSetSubPos).not.toHaveBeenCalled();
+	});
+
 	it("starts a cue on time between the positions mpv reports", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
 		tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
@@ -5122,6 +5164,30 @@ describe("the TV player", () => {
 				await press("Enter");
 			};
 
+			it("evens out the volume as picked, and keeps that for what plays next", async () => {
+				await openItem(lanternKeeper());
+				await openTvTray();
+				expect(tvTile("Volume leveling")).toHaveTextContent("Off");
+				fireEvent.click(tvTile("Volume leveling"));
+				await flush();
+				expect(dialog("Volume leveling")).toBeInTheDocument();
+				expect(
+					screen.getByRole("heading", { name: "Volume leveling" })
+				).toBeInTheDocument();
+				expect(
+					screen.getByRole("listbox", { name: "Volume leveling" })
+				).toBeInTheDocument();
+				expect(cursor()).toHaveTextContent("Off");
+				await press("ArrowDown");
+				await press("Enter");
+				expect(dialog("Volume leveling")).not.toBeInTheDocument();
+				expect(tauri.mpvSetLeveling).toHaveBeenLastCalledWith("same");
+				expect(tauri.mpvSetSpeed).not.toHaveBeenCalled();
+				await setMpv({ loadId: 1 });
+				await openTvTray();
+				expect(tvTile("Volume leveling")).toHaveTextContent("Same volume");
+			});
+
 			it("plays at the speed picked, and says when it ends at that speed", async () => {
 				vi.spyOn(Date, "now").mockReturnValue(NOW_MS);
 				await openItem(lanternKeeper());
@@ -5534,6 +5600,24 @@ describe("the TV player", () => {
 			await press("Escape");
 			await press("ArrowUp");
 			expect(subtitleBox("Mind the lantern").style.top).toBe("24%");
+		});
+
+		it("has mpv draw its own subtitles above the bar too, and back down once it hides", async () => {
+			fakeTimers();
+			await openItem(lanternKeeper());
+			expect(tauri.mpvSetSubPos).toHaveBeenLastCalledWith(72);
+			await press("ArrowDown");
+			expect(tauri.mpvSetSubPos).toHaveBeenLastCalledWith(58);
+			wait(6000);
+			expect(tauri.mpvSetSubPos).toHaveBeenLastCalledWith(100);
+		});
+
+		it("tells each new mpv where the subtitles go, and goes on when it can't", async () => {
+			tauri.mpvSetSubPos.mockRejectedValue("no mpv instance");
+			await openItem(lanternKeeper());
+			tauri.mpvSetSubPos.mockClear();
+			await setMpv({ loadId: 1 });
+			expect(tauri.mpvSetSubPos).toHaveBeenCalledExactlyOnceWith(72);
 		});
 
 		it("leaves subtitles the viewer raised past the bar where they are", async () => {

@@ -24,7 +24,8 @@ const backend = vi.hoisted(() => ({
 }));
 const invokes = vi.hoisted(() => ({ add: (() => {}) as (cmd: string) => void }));
 
-vi.mock("@tauri-apps/api/core", () => ({
+vi.mock("@tauri-apps/api/core", async () => ({
+	Channel: (await import("@/test/ipc-channel")).FakeIpcChannel,
 	invoke: (cmd: string, args?: Record<string, unknown>) => {
 		invokes.add(cmd);
 		return backend.current!.invoke(cmd, args);

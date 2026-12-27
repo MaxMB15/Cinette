@@ -17,6 +17,7 @@ import {
 	Keyboard,
 	Check,
 	AudioLines,
+	AudioWaveform,
 	ChevronLeft,
 	Ellipsis,
 	ListVideo,
@@ -31,7 +32,8 @@ import { leaveSliderKeysToPlayer } from "@/lib/hotkeys";
 import { describeSource } from "@/lib/sources";
 import type { Track } from "@/lib/destination";
 import type { PlayerState } from "@/lib/types";
-import type { SkipIntervals } from "@/lib/player-prefs";
+import { LEVELING_CHOICES, levelingLabel } from "@/lib/playback-options";
+import type { Leveling, SkipIntervals } from "@/lib/player-prefs";
 import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { useChanged } from "@/hooks/useChanged";
@@ -74,6 +76,9 @@ interface ControlsProps {
 	audioTracks?: Track[];
 	audioId?: string | null;
 	onSelectAudio?: (id: string) => void;
+	/** How the volume is evened out. The picker shows with `onSelectLeveling`. */
+	leveling?: Leveling;
+	onSelectLeveling?: (mode: Leveling) => void;
 	onShortcuts?: () => void;
 	/** False on phones and tablets, where the hardware buttons set the volume. */
 	showVolumeSlider?: boolean;
@@ -101,7 +106,7 @@ interface ControlsProps {
 }
 
 interface ChoiceList {
-	id: "source" | "audio";
+	id: "source" | "audio" | "leveling";
 	/** The button's name and the list's heading. */
 	label: string;
 	icon: LucideIcon;
@@ -286,6 +291,8 @@ export const Controls = ({
 	audioTracks,
 	audioId,
 	onSelectAudio,
+	leveling = "off",
+	onSelectLeveling,
 	onShortcuts,
 	showVolumeSlider = true,
 	maxVolume = 150,
@@ -444,6 +451,20 @@ export const Controls = ({
 			current: audioId,
 			value: audioTracks!.find((track) => track.id === audioId)?.label,
 			onPick: onSelectAudio!,
+		});
+	if (onSelectLeveling)
+		lists.push({
+			id: "leveling",
+			label: "Volume leveling",
+			icon: AudioWaveform,
+			choices: LEVELING_CHOICES.map(({ value, label, detail }) => ({
+				key: value,
+				title: label,
+				detail,
+			})),
+			current: leveling,
+			value: levelingLabel(leveling),
+			onPick: (key) => onSelectLeveling(key as Leveling),
 		});
 
 	// The hardware buttons set the volume where there's no slider, so there

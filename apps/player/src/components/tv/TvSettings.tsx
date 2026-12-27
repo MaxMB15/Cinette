@@ -20,6 +20,7 @@ import {
 	SKIP_SEGMENT_CHOICES,
 } from "@/components/settings/Settings";
 import { useApiKey, type ApiKeyState } from "@/hooks/useApiKey";
+import { LEVELING_CHOICES } from "@/lib/playback-options";
 import { usePlayerPref } from "@/hooks/usePlayerPref";
 import {
 	ALWAYS_WARNING,
@@ -28,6 +29,7 @@ import {
 	useRemoteControlSettings,
 } from "@/hooks/useRemoteControlSettings";
 import { useTvTasks } from "@/hooks/useTvTasks";
+import type { UpdateState } from "@/hooks/useUpdateChecker";
 import {
 	LIVE_REWIND_EVENT,
 	LIVE_REWIND_OPTIONS,
@@ -44,6 +46,9 @@ import {
 	writeLiveRewind,
 	writeSkipInterval,
 	writeSkipSegmentMode,
+	LEVELING_EVENT,
+	readLeveling,
+	writeLeveling,
 } from "@/lib/player-prefs";
 import { clearCacheData, clearHistoryData } from "@/lib/queries";
 import { TvPrompt } from "./TvPrompt";
@@ -55,6 +60,7 @@ import {
 	type TvSetting,
 	type TvSettingsSection,
 } from "./TvSettingsColumns";
+import { downloadText, updateNote } from "./TvUpdateNotice";
 import { TvButton } from "./ui";
 
 const VOLUME_CHOICES = [25, 50, 75, 100, MAX_VOLUME].map((n) => ({ value: n, label: `${n}%` }));
@@ -94,15 +100,41 @@ const keyRow = (
 	},
 });
 
+/** The row that checks for updates, and installs the one it found. */
+const updateRow = (state: UpdateState): TvSetting => {
+	const { update, checking, checkError, installing } = state;
+	const row = { id: "updates", busy: checking || installing };
+	if (update) {
+		return {
+			...row,
+			label: "Install update",
+			value: installing ? downloadText(state) : `v${update.version}`,
+			hint: updateNote(state),
+			onSelect: () => {
+				if (!installing) void state.install();
+			},
+		};
+	}
+	return {
+		...row,
+		label: "Check for updates",
+		value: checking ? "Checking…" : checkError ? "Failed" : "Up to date",
+		hint: checkError && `Couldn't check for updates: ${checkError}`,
+		onSelect: () => void state.checkForUpdates(),
+	};
+};
+
 /**
  * Settings for the remote, in columns like every other TV screen. It leaves out
- * what a TV has no use for: downloads, updates and Manage Categories' AI key.
+ * what a TV has no use for: downloads and Manage Categories' AI key. Updates
+ * show only where the app updates itself.
  */
-export const TvSettings = () => {
+export const TvSettings = ({ updateState }: { updateState: UpdateState }) => {
 	const queryClient = useQueryClient();
 	const [hwdec, setHwdec] = useState(readHwdecEnabled);
 	const [volume, setVolume] = useState(readDefaultVolume);
 	const skips = usePlayerPref(readSkipIntervals, SKIP_INTERVALS_EVENT);
+	const leveling = usePlayerPref(readLeveling, LEVELING_EVENT);
 	const segments = usePlayerPref(readSkipSegmentModes, SKIP_SEGMENT_MODES_EVENT);
 	const rewind = usePlayerPref(readLiveRewind, LIVE_REWIND_EVENT);
 	const omdb = useApiKey(OMDB_KEY);
@@ -173,6 +205,14 @@ export const TvSettings = () => {
 					writeDefaultVolume(n);
 				},
 				"Playback starts at this volume."
+			),
+			choiceRow(
+				"leveling",
+				"Volume leveling",
+				LEVELING_CHOICES,
+				leveling,
+				writeLeveling,
+				"Same volume keeps one channel or video about as loud as the next. Clear speech also makes quiet speech louder and loud effects softer."
 			),
 			choiceRow(
 				"skip-back",
@@ -385,6 +425,7 @@ export const TvSettings = () => {
 		),
 		settings: [
 			{ id: "version", label: "Version", value: version },
+			...(updateState.supported ? [updateRow(updateState)] : []),
 			...legalLinks(version || undefined).map(({ label, url }) => ({
 				id: label,
 				label,

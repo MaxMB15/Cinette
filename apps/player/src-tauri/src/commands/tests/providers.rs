@@ -6,6 +6,7 @@
 use super::*;
 use crate::test_support::Logged;
 use mvp_core::http::test_server::{self, route};
+use std::sync::Arc;
 
 /// 12:00 UTC on 4 March 2026, when the first program in [`GUIDE`] starts.
 const NOON: i64 = 1_772_625_600;
@@ -130,15 +131,34 @@ async fn only_provider(app: &TestApp) -> Provider {
     providers.remove(0)
 }
 
+/// The parts the app sends every saved channel in.
+async fn channel_parts(app: &TestApp) -> Vec<Vec<Channel>> {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let received = sent.clone();
+    let parts = tauri::ipc::Channel::new(move |part| {
+        received.lock().unwrap().push(part.deserialize().unwrap());
+        Ok(())
+    });
+    let count = get_all_channels(app.state(), parts).await.unwrap();
+    let parts: Vec<Vec<Channel>> = std::mem::take(&mut *sent.lock().unwrap());
+    assert_eq!(parts.iter().map(Vec::len).sum::<usize>(), count);
+    parts
+}
+
+/// Every saved channel, put together from its parts as the page does.
+async fn all_channels(app: &TestApp) -> Vec<Channel> {
+    channel_parts(app).await.concat()
+}
+
 /// The names of every saved channel, in the order the app lists them.
 async fn channel_names(app: &TestApp) -> Vec<String> {
-    let channels = get_all_channels(app.state()).await.unwrap();
+    let channels = all_channels(app).await;
     channels.into_iter().map(|ch| ch.name).collect()
 }
 
 /// The ids of the channels marked as favorites.
 async fn favorite_ids(app: &TestApp) -> Vec<String> {
-    let channels = get_all_channels(app.state()).await.unwrap();
+    let channels = all_channels(app).await;
     channels
         .into_iter()
         .filter(|ch| ch.is_favorite)
@@ -249,7 +269,7 @@ async fn a_playlist_from_a_url_is_saved_with_its_guide_address() {
     let ids: Vec<&str> = channels.iter().map(|ch| ch.id.as_str()).collect();
     let expected = [format!("{}-ch-0", saved.id), format!("{}-ch-1", saved.id)];
     assert_eq!(ids, expected);
-    assert_eq!(get_all_channels(app.state()).await.unwrap(), channels);
+    assert_eq!(all_channels(&app).await, channels);
 }
 
 #[tokio::test]
@@ -529,7 +549,7 @@ async fn refreshing_a_file_provider_reads_the_file_again() {
     // Every list loaded, so no saved channels were kept in place of one.
     let log = logged.text();
     assert!(!log.contains("keeps its saved"), "{log}");
-    let channels = get_all_channels(app.state()).await.unwrap();
+    let channels = all_channels(&app).await;
     let prefix = format!("{id}-ch-");
     assert_eq!(channels.len(), 3);
     assert!(channels.iter().all(|ch| ch.id.starts_with(&prefix)));
@@ -1408,4 +1428,26 @@ async fn a_panel_whose_channels_cant_be_saved_leaves_no_provider() {
         .unwrap_err();
     assert_eq!(err, SAVE_REFUSED);
     assert!(get_providers(app.state()).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_big_library_arrives_in_parts_and_a_tv_gets_its_live_channels_first() {
+    let app = TestApp::new();
+    assert!(channel_parts(&app).await.is_empty());
+    let channel = |i: usize, content_type: &str| Channel {
+        id: format!("ch{i}"),
+        name: format!("{i:05}"),
+        content_type: content_type.into(),
+        ..Channel::default()
+    };
+    let provider = provider("p1", ProviderType::M3u, "http://example.test/list.m3u");
+    let mut channels: Vec<Channel> = (0..CHANNELS_PER_PART).map(|i| channel(i, "movie")).collect();
+    add_provider(&app, &provider, &channels);
+    assert_eq!(channel_parts(&app).await, [channels.clone()]);
+
+    channels.push(channel(CHANNELS_PER_PART, "live"));
+    cache(&app).save_channels("p1", &channels).unwrap();
+    let (full, last) = channels.split_at(CHANNELS_PER_PART);
+    assert_eq!(channel_parts(&app).await, [full, last]);
+    assert_eq!(get_live_channels(app.state()).await.unwrap(), last);
 }

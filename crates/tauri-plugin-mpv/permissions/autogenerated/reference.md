@@ -19,6 +19,8 @@ Allows all MPV player and AirPlay commands
 - `allow-mpv-select-subtitle`
 - `allow-mpv-select-audio`
 - `allow-mpv-set-sub-delay`
+- `allow-mpv-set-sub-pos`
+- `allow-mpv-set-leveling`
 - `allow-mpv-set-media-info`
 - `allow-mpv-set-skip-intervals`
 - `allow-mpv-set-speed`
@@ -539,6 +541,32 @@ Denies the mpv_set_bounds command without any pre-configured scope.
 <tr>
 <td>
 
+`mpv:allow-mpv-set-leveling`
+
+</td>
+<td>
+
+Enables the mpv_set_leveling command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`mpv:deny-mpv-set-leveling`
+
+</td>
+<td>
+
+Denies the mpv_set_leveling command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `mpv:allow-mpv-set-media-info`
 
 </td>
@@ -636,6 +664,32 @@ Enables the mpv_set_sub_delay command without any pre-configured scope.
 <td>
 
 Denies the mpv_set_sub_delay command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`mpv:allow-mpv-set-sub-pos`
+
+</td>
+<td>
+
+Enables the mpv_set_sub_pos command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`mpv:deny-mpv-set-sub-pos`
+
+</td>
+<td>
+
+Denies the mpv_set_sub_pos command without any pre-configured scope.
 
 </td>
 </tr>

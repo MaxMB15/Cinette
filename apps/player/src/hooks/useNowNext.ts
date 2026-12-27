@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useChannels } from "@/hooks/useChannels";
 import { useGuidePrograms } from "@/hooks/useGuidePrograms";
 import { useNow } from "@/hooks/useNow";
@@ -34,10 +34,16 @@ export const useNowNext = () => {
 	const now = useNow();
 	const [range, setRange] = useState<TimeRange | null>(null);
 	if (!(range && coversWindow(range, now, now))) setRange(guideRangeFor(now, now, now));
+	// The guide is for the live channels, so it doesn't load again when the
+	// rest of the library arrives.
+	const live = useMemo(
+		() => channels.filter((ch) => ch.contentType === "live").length,
+		[channels]
+	);
 	const { programs } = useGuidePrograms(
 		range,
-		channels.length > 0 ? "all" : null,
-		`${channels.length}:${guideVersion}`
+		live > 0 ? "all" : null,
+		`${live}:${guideVersion}`
 	);
 	const programsOf = (channel: Channel): readonly EpgProgram[] =>
 		(channel.tvgId && programs.get(channel.tvgId)) || NO_PROGRAMS;

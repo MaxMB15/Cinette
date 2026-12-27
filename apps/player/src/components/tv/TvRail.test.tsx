@@ -57,6 +57,22 @@ describe("TvRail", () => {
 		).toEqual(["Search", "Live TV", "Movies", "Series", "Favorites", "History", "Settings"]);
 	});
 
+	it("keeps Up on its first section and Down on its last, where the page would take them", () => {
+		const view = render(rail("search"));
+		act(() => option("Search").focus());
+		// An event that's taken doesn't reach the page's own handling of the arrows.
+		expect(fireEvent.keyDown(option("Search"), { key: "ArrowUp" })).toBe(false);
+		expect(cursor()).toHaveTextContent("Search");
+		expect(option("Search")).toHaveFocus();
+
+		view.rerender(rail("settings"));
+		act(() => option("Settings").focus());
+		expect(fireEvent.keyDown(option("Settings"), { key: "ArrowDown" })).toBe(false);
+		expect(option("Settings")).toHaveFocus();
+		// Left goes nowhere from here, and Back isn't the rail's.
+		expect(fireEvent.keyDown(option("Settings"), { key: "Escape" })).toBe(true);
+	});
+
 	it("is tall enough for all its rows", () => {
 		render(rail("live"));
 		expect(screen.getByRole("listbox").style.height).toBe("21rem");

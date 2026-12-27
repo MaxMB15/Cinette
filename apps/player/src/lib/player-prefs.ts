@@ -224,6 +224,30 @@ export const readSkipSegmentModes: () => SkipSegmentModes = skipSegmentModes.rea
 export const writeSkipSegmentMode: (group: keyof SkipSegmentModes, mode: SkipSegmentMode) => void =
 	skipSegmentModes.write;
 
+/**
+ * How the volume is evened out. "same" brings channels and videos to about
+ * the same volume, and "speech" also brings quiet speech up and loud effects
+ * down. The names are the backend's, in crates/tauri-plugin-mpv/src/leveling.rs.
+ */
+export type Leveling = "off" | "same" | "speech";
+
+/** Window event fired after the volume leveling changes. */
+export const LEVELING_EVENT = "mvp-leveling";
+
+const leveling = choiceGroup<"mode", Leveling>(
+	{ mode: "mvp_leveling" },
+	["off", "same", "speech"],
+	"off",
+	LEVELING_EVENT,
+	(raw) => raw
+);
+
+/** How the volume is evened out. It isn't unless chosen in Settings or the player. */
+export const readLeveling = (): Leveling => leveling.read().mode;
+
+/** Save the volume leveling. Unknown modes are ignored. */
+export const writeLeveling = (mode: Leveling): void => leveling.write("mode", mode);
+
 /** How many minutes of a live channel the player keeps to go back in. */
 export const LIVE_REWIND_OPTIONS: readonly number[] = [1, 2, 5, 10];
 

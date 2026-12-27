@@ -3,6 +3,7 @@
 
 import { describeSource } from "./sources";
 import { languageName } from "./subtitle-style";
+import type { Leveling } from "./player-prefs";
 import type { MpvTrack } from "./types";
 
 /** One choice in a list the viewer picks from, with a line under its name if it has one. */
@@ -61,3 +62,18 @@ export const speedLabel = (speed: number): string => (speed === 1 ? "Normal" : `
 /** The speeds, by name. */
 export const speedPicks = (): PlaybackPick[] =>
 	PLAYBACK_SPEEDS.map((s) => ({ key: String(s), label: speedLabel(s) }));
+
+/** The ways to even out the volume, as Settings and the player list them. */
+export const LEVELING_CHOICES: { value: Leveling; label: string; detail: string }[] = [
+	{ value: "off", label: "Off", detail: "The sound as it comes" },
+	{ value: "same", label: "Same volume", detail: "Channels and videos about as loud" },
+	{ value: "speech", label: "Clear speech", detail: "Louder speech, softer effects" },
+];
+
+/** A volume leveling as the viewer reads it. */
+export const levelingLabel = (mode: Leveling): string =>
+	LEVELING_CHOICES.find((c) => c.value === mode)!.label;
+
+/** The ways to even out the volume, by name. */
+export const levelingPicks = (): PlaybackPick[] =>
+	LEVELING_CHOICES.map(({ value, label, detail }) => ({ key: value, label, detail }));

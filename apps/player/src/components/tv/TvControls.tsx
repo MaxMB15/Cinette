@@ -49,9 +49,10 @@ export interface TvLiveBar {
 export type TvBar = TvVideoBar | TvLiveBar;
 
 /**
- * Where the subtitles go while the controls show, in percent of the player's
- * height from the top. Only a movie or an episode has subtitles of the app's
- * own, so the live details, which stand taller, need no place of their own.
+ * The lowest the subtitles go while the controls show, in percent of the
+ * player's height from the top. The app centers its own text there, and mpv
+ * ends its lines just above. Live TV only has the ones mpv draws, so they
+ * clear the live details too, which stand taller.
  */
 export const tvSubtitleTop = (view: TvView): number => {
 	if (view === "details") return 24;

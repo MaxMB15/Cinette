@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useMemo } from "react";
-import { categoriesByCount } from "@/lib/channels";
+import { categoriesByCount, groupChannels } from "@/lib/channels";
 import { moveFocus } from "@/lib/tv-focus";
 import type { Channel } from "@/lib/types";
 import { TvList } from "./TvList";
@@ -22,12 +22,7 @@ export interface TvGroup {
 /** The groups of `items`, largest first after one with all of them, and what's in a group. */
 export const useTvGroups = (items: readonly Channel[], allLabel: string) =>
 	useMemo(() => {
-		const byGroup = new Map<string, Channel[]>();
-		for (const ch of items) {
-			const list = byGroup.get(ch.groupTitle);
-			if (list) list.push(ch);
-			else byGroup.set(ch.groupTitle, [ch]);
-		}
+		const byGroup = groupChannels(items, (ch) => ch.groupTitle);
 		const groups: TvGroup[] = [
 			{ id: ALL, name: allLabel, channelCount: items.length },
 			...categoriesByCount([...items]).map((g) => ({

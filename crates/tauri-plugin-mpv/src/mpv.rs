@@ -7,6 +7,7 @@
 pub use crate::engine::{MediaInfo, PlayerState};
 use crate::engine::MpvEngine;
 use crate::idle_inhibit::IdleInhibitor;
+use crate::leveling::Leveling;
 use crate::lock::lock_or_recover;
 use crate::renderer::PlatformRenderer;
 use std::sync::{
@@ -738,6 +739,18 @@ impl MpvState {
             kept.delay = delay;
         }
         result
+    }
+
+    /// Moves the subtitles mpv draws, as `MpvEngine::set_sub_pos` does, until
+    /// the next load.
+    pub fn set_sub_pos(&self, pos: f64) -> Result<(), String> {
+        lock_or_recover(&self.inner).set_sub_pos(pos)
+    }
+
+    /// Evens out the volume, as `MpvEngine::set_leveling` does, until the
+    /// next load.
+    pub fn set_leveling(&self, leveling: Leveling) -> Result<(), String> {
+        lock_or_recover(&self.inner).set_leveling(leveling)
     }
 
     pub fn media_info(&self) -> MediaInfo {

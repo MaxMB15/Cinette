@@ -572,6 +572,53 @@ describe("Controls on a phone on its side", () => {
 	});
 });
 
+describe("Controls volume leveling", () => {
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	it("lists the modes with what each does, and the one in use checked", () => {
+		const onSelectLeveling = vi.fn();
+		const view = renderControls({ onSelectLeveling });
+		const open = () => fireEvent.click(screen.getByRole("button", { name: "Volume leveling" }));
+		open();
+		expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual([
+			"OffThe sound as it comes",
+			"Same volumeChannels and videos about as loud",
+			"Clear speechLouder speech, softer effects",
+		]);
+		expect(screen.getByRole("menuitemradio", { name: /^Off/ })).toBeChecked();
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /^Same volume/ }));
+		expect(onSelectLeveling).toHaveBeenCalledExactlyOnceWith("same");
+		view.rerender({ leveling: "same" });
+		open();
+		expect(screen.getByRole("menuitemradio", { name: /^Same volume/ })).toBeChecked();
+	});
+
+	it("closes with the controls, and stays closed when they come back", () => {
+		const view = renderControls({ onSelectLeveling: noop });
+		fireEvent.click(screen.getByRole("button", { name: "Volume leveling" }));
+		view.rerender({ visible: false });
+		view.rerender({ visible: true });
+		expect(screen.queryByRole("menu")).toBeNull();
+	});
+
+	it("is in the More menu on an upright phone, with the mode in use", () => {
+		setWidth(UPRIGHT);
+		renderControls({ touchLayout: true, leveling: "speech", onSelectLeveling: noop });
+		fireEvent.click(screen.getByRole("button", { name: "More" }));
+		expect(screen.getByRole("menuitem", { name: /^Volume leveling/ })).toHaveTextContent(
+			"Volume levelingClear speech"
+		);
+	});
+
+	it("isn't there where the sound plays on a TV", () => {
+		renderControls({ leveling: "same" });
+		expect(screen.queryByRole("button", { name: "Volume leveling" })).toBeNull();
+	});
+});
+
 describe("Controls More menu on touch layouts", () => {
 	beforeEach(() => setWidth(UPRIGHT));
 	afterEach(() => {

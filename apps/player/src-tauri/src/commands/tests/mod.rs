@@ -214,6 +214,7 @@ fn sample(argument: &str) -> Value {
         "keep" | "allow" | "restart" | "freed" => json!(true),
         "request" | "token" => json!(1),
         "outcome" => json!("ok"),
+        "parts" => json!("__CHANNEL__:1"),
         "direction" => json!("send"),
         "what" => json!({ "history": true }),
         "command" => json!({ "action": "stop" }),

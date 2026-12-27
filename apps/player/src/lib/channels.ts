@@ -4,22 +4,6 @@
 import type { Category, Channel } from "@/lib/types";
 
 /**
- * Categories in the order their groups first appear, with ids cat-0, cat-1
- * and so on. This is the list useChannels exposes.
- */
-export const deriveCategories = (channels: Channel[]): Category[] => {
-	const counts = new Map<string, number>();
-	for (const ch of channels) {
-		counts.set(ch.groupTitle, (counts.get(ch.groupTitle) ?? 0) + 1);
-	}
-	return Array.from(counts.entries()).map(([name, channelCount], i) => ({
-		id: `cat-${i}`,
-		name,
-		channelCount,
-	}));
-};
-
-/**
  * The channel list's categories. Each id is the group name, a channel with
  * no group counts under "", and the largest group comes first.
  */
@@ -38,24 +22,35 @@ export const categoriesByCount = (channels: Channel[]): Category[] => {
 export const channelCountFor = (categories: Category[], groupName: string): number =>
 	categories.find((c) => c.name === groupName)?.channelCount ?? 0;
 
+/** The channels under each key `keyOf` gives them, in the order they come. */
+export const groupChannels = (
+	channels: readonly Channel[],
+	keyOf: (channel: Channel) => string
+): Map<string, Channel[]> => {
+	const groups = new Map<string, Channel[]>();
+	for (const ch of channels) {
+		const key = keyOf(ch);
+		const group = groups.get(key);
+		if (group) group.push(ch);
+		else groups.set(key, [ch]);
+	}
+	return groups;
+};
+
 /**
  * Merges movies that share a title, so a film offered by several providers
  * shows once with the other streams as alternate sources.
  */
-export const dedupeByTitle = (channels: Channel[]): Channel[] => {
-	const seen = new Map<string, Channel>();
-	for (const ch of channels) {
-		const existing = seen.get(ch.name);
-		if (!existing) {
-			seen.set(ch.name, { ...ch, sources: [...ch.sources] });
-		} else {
-			existing.sources.push(ch.url);
-			existing.sources.push(...ch.sources);
-			if (!existing.logoUrl && ch.logoUrl) existing.logoUrl = ch.logoUrl;
-		}
-	}
-	return Array.from(seen.values());
-};
+export const dedupeByTitle = (channels: Channel[]): Channel[] =>
+	Array.from(groupChannels(channels, (ch) => ch.name).values(), ([first, ...others]) =>
+		others.length === 0
+			? first
+			: {
+					...first,
+					logoUrl: [first, ...others].find((ch) => ch.logoUrl)?.logoUrl,
+					sources: [...first.sources, ...others.flatMap((ch) => [ch.url, ...ch.sources])],
+				}
+	);
 
 /**
  * The show a series episode belongs to. The channel's own seriesTitle wins,

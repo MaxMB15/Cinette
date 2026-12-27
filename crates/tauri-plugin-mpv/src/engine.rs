@@ -6,6 +6,7 @@
 //! here is in `configure_audio`, which Linux needs after mpv starts, and in
 //! `loaded_libmpv`, which finds the libmpv file on Linux.
 
+use crate::leveling::Leveling;
 use crate::loadfile::{loadfile, resume_option};
 use crate::log_url::origin_for_log;
 use crate::reconnect::ended_early;
@@ -592,6 +593,26 @@ impl MpvEngine {
             .as_ref()
             .ok_or_else(|| "no mpv instance".to_string())?
             .set_property("sub-delay", delay)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Moves the subtitles mpv draws. At 100 they're at mpv's own place near
+    /// the bottom, and at 0 they're at the top.
+    pub fn set_sub_pos(&self, pos: f64) -> Result<(), String> {
+        self.mpv
+            .as_ref()
+            .ok_or_else(|| "no mpv instance".to_string())?
+            .set_property("sub-pos", pos)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Evens out the volume, or stops doing so. A new instance plays the
+    /// sound as it is.
+    pub fn set_leveling(&self, leveling: Leveling) -> Result<(), String> {
+        self.mpv
+            .as_ref()
+            .ok_or_else(|| "no mpv instance".to_string())?
+            .set_property("af", leveling.filters().as_str())
             .map_err(|e| e.to_string())
     }
 

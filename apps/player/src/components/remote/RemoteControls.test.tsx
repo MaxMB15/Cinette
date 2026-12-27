@@ -1064,7 +1064,7 @@ describe("ControllersNotice", () => {
 		connected,
 	});
 	const PHONE = session("s1", "Phone");
-	const LAPTOP = session("s2", "Laptop");
+	const LAPTOP = { ...session("s2", "Laptop"), deviceType: "mac" };
 
 	it("says nothing about the devices already there", () => {
 		render(<ControllersNotice sessions={[PHONE]} />);
@@ -1109,6 +1109,18 @@ describe("ControllersNotice", () => {
 		expect(screen.getByRole("status").querySelector(".lucide-smartphone")).not.toBeNull();
 		act(() => vi.advanceTimersByTime(NOTICE_LIFE + NOTICE_FADE));
 		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("has the icon of the device that came or went beside it on a TV", () => {
+		os.platform = "tv";
+		const { rerender } = render(<ControllersNotice sessions={[PHONE]} />);
+		const icon = (name: string) => screen.getByRole("status").querySelector(`.lucide-${name}`);
+		rerender(<ControllersNotice sessions={[PHONE, LAPTOP]} />);
+		expect(icon("laptop")).toBeInTheDocument();
+		rerender(<ControllersNotice sessions={[LAPTOP]} />);
+		expect(icon("smartphone")).toBeInTheDocument();
+		rerender(<ControllersNotice sessions={[]} />);
+		expect(icon("laptop")).toBeInTheDocument();
 	});
 
 	it("closes with its X off a TV", () => {

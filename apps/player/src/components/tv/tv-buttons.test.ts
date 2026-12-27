@@ -158,6 +158,8 @@ const tileOptions = (overrides: Partial<TvTileOptions> = {}): TvTileOptions => (
 	onSource: vi.fn(),
 	onAutoplayChange: vi.fn(),
 	onAudio: vi.fn(),
+	leveling: "Off",
+	onLeveling: vi.fn(),
 	onSpeed: vi.fn(),
 	...overrides,
 });
@@ -170,6 +172,7 @@ describe("tvTiles", () => {
 			["Source", "Source 2"],
 			["Autoplay", "On"],
 			["Audio", "English 5.1"],
+			["Volume leveling", "Off"],
 			["Speed", "Normal"],
 			["Download", "Needs storage"],
 		]);
@@ -180,18 +183,19 @@ describe("tvTiles", () => {
 			"source",
 			"autoplay",
 			"audio",
+			"leveling",
 			"speed",
 			"save",
 		]);
-		expect(tvTiles(tileOptions({ live: true })).map((t) => t.id)).toEqual(["save"]);
+		expect(tvTiles(tileOptions({ live: true })).map((t) => t.id)).toEqual(["leveling", "save"]);
 	});
 
 	it("records on live TV, and saving is off for now", () => {
 		const tiles = tvTiles(tileOptions({ live: true }));
-		expect(tiles.map((t) => t.label)).toEqual(["Record"]);
-		expect(tiles[0].disabled).toBe(true);
-		expect(() => tiles[0].onPress()).not.toThrow();
-		expect(tvTiles(tileOptions())[0].disabled).toBe(true);
+		expect(tiles.map((t) => t.label)).toEqual(["Volume leveling", "Record"]);
+		expect(tiles[1].disabled).toBe(true);
+		expect(() => tiles[1].onPress()).not.toThrow();
+		expect(tvTiles(tileOptions())[1].disabled).toBe(true);
 	});
 
 	it("opens what each option picks from", () => {
@@ -200,6 +204,7 @@ describe("tvTiles", () => {
 		expect(o.onSource).toHaveBeenCalledOnce();
 		expect(o.onAutoplayChange).toHaveBeenCalledExactlyOnceWith(false);
 		expect(o.onAudio).toHaveBeenCalledOnce();
+		expect(o.onLeveling).toHaveBeenCalledOnce();
 		expect(o.onSpeed).toHaveBeenCalledOnce();
 	});
 

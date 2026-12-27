@@ -7,15 +7,21 @@ use serde::{Deserialize, Serialize};
 
 /// A playable entry from a playlist, which may be a live channel, a movie or a
 /// series episode.
+///
+/// Its JSON leaves out what it doesn't have. A library has some 190,000 of
+/// these, and the empty fields were a quarter of what the page has to load.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Channel {
     pub id: String,
     pub name: String,
     pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub logo_url: Option<String>,
     pub group_title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tvg_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tvg_name: Option<String>,
     pub is_favorite: bool,
     /// Classified content type: "live", "movie", or "series"
@@ -25,13 +31,13 @@ pub struct Channel {
     #[serde(default)]
     pub sources: Vec<String>,
     /// Parsed show title for series content (e.g. "Breaking Bad" from "Breaking Bad S01E03").
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub series_title: Option<String>,
     /// Season number parsed from the episode name (e.g. 1 from S01E03).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub season: Option<u32>,
     /// Episode number parsed from the episode name (e.g. 3 from S01E03).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub episode: Option<u32>,
 }
 
@@ -75,6 +81,36 @@ mod tests {
             group_title: group.into(),
             ..Channel::default()
         }
+    }
+
+    #[test]
+    fn json_leaves_out_what_a_channel_does_not_have() {
+        let live = Channel {
+            id: "ch1".into(),
+            ..in_group("News")
+        };
+        let json = serde_json::to_value(&live).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "id": "ch1", "name": "", "url": "", "groupTitle": "News",
+                "isFavorite": false, "contentType": "", "sources": [],
+            })
+        );
+        assert_eq!(serde_json::from_value::<Channel>(json).unwrap(), live);
+
+        let episode = Channel {
+            logo_url: Some("logo".into()),
+            tvg_id: Some("id".into()),
+            tvg_name: Some("name".into()),
+            series_title: Some("Show".into()),
+            season: Some(1),
+            episode: Some(2),
+            ..live
+        };
+        let json = serde_json::to_value(&episode).unwrap();
+        assert_eq!(json.as_object().unwrap().len(), 13);
+        assert_eq!(serde_json::from_value::<Channel>(json).unwrap(), episode);
     }
 
     #[test]

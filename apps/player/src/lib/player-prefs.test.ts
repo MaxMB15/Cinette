@@ -30,6 +30,10 @@ import {
 	readBackBufferMib,
 	readLiveRewind,
 	writeLiveRewind,
+	LEVELING_EVENT,
+	readLeveling,
+	writeLeveling,
+	type Leveling,
 } from "./player-prefs";
 
 describe("player-prefs", () => {
@@ -221,6 +225,26 @@ describe("player-prefs", () => {
 			writeSkipInterval("back", 8);
 			window.removeEventListener(SKIP_INTERVALS_EVENT, listener);
 			expect(listener).toHaveBeenCalledTimes(1);
+		});
+	});
+
+	describe("volume leveling", () => {
+		it("is off when never set", () => {
+			expect(readLeveling()).toBe("off");
+		});
+
+		it("keeps the modes there are and nothing else, and says when it changed", () => {
+			const listener = vi.fn();
+			window.addEventListener(LEVELING_EVENT, listener);
+			for (const mode of ["same", "speech", "off"] as const) {
+				writeLeveling(mode);
+				expect(readLeveling()).toBe(mode);
+			}
+			writeLeveling("loud" as Leveling);
+			window.removeEventListener(LEVELING_EVENT, listener);
+			expect(readLeveling()).toBe("off");
+			expect(listener).toHaveBeenCalledTimes(3);
+			expect(LEVELING_EVENT).toBe("mvp-leveling");
 		});
 	});
 

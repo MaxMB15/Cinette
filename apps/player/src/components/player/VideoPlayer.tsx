@@ -60,6 +60,8 @@ import {
 	mpvSubAdd,
 	mpvSubRemove,
 	mpvSetSubDelay,
+	mpvSetSubPos,
+	mpvSetLeveling,
 	mpvGetState,
 	deletePlaybackPosition,
 	handOffProgress,
@@ -118,14 +120,18 @@ import {
 } from "@/lib/subtitle-session";
 import { formatSkip, formatTime } from "@/lib/format";
 import {
+	LEVELING_EVENT,
 	LIVE_REWIND_EVENT,
 	readAutoplay,
+	readLeveling,
 	readLiveRewind,
 	readSkipIntervals,
 	readSkipSegmentModes,
 	readSubtitleLook,
 	SKIP_INTERVALS_EVENT,
 	SKIP_SEGMENT_MODES_EVENT,
+	writeLeveling,
+	type Leveling,
 	type SkipSegmentModes,
 	writeAutoplay,
 	writeSubtitleLook,
@@ -135,6 +141,8 @@ import { LIVE_SLACK, liveEdge } from "@/lib/live-seek";
 import {
 	audioPicks,
 	audioTrackName,
+	levelingLabel,
+	levelingPicks,
 	sourcePicks,
 	speedLabel,
 	speedPicks,
@@ -150,6 +158,7 @@ import {
 	controlsOthers,
 	getPlatform,
 	isMobilePlatform,
+	levelsVolume,
 } from "@/lib/platform";
 import { hasFullscreenButton } from "@/lib/fullscreen";
 import { zapListFor } from "@/lib/tv-zap";
@@ -1866,6 +1875,17 @@ export const PlayerView = () => {
 	const tvBarChanged = useChanged(tvBarVisible);
 	if (tvBarChanged && !tvBarVisible) tvPlayer.setView("none");
 	const tvView = tvBarVisible ? tvPlayer.view : "none";
+	// The lowest the subtitles go, so they stay above a TV's bar.
+	const subtitleLimit = tvBarVisible ? tvSubtitleTop(tvView) : 100;
+	// mpv draws the tracks in the stream itself, and each load is a new mpv.
+	useEffect(() => {
+		if (remote) mpvSetSubPos(subtitleLimit).catch(() => {});
+	}, [remote, subtitleLimit, mpv.loadId]);
+	const leveling = usePlayerPref(readLeveling, LEVELING_EVENT);
+	const canLevel = levelsVolume(platform);
+	useEffect(() => {
+		if (canLevel) mpvSetLeveling(leveling).catch(() => {});
+	}, [canLevel, leveling, mpv.loadId]);
 
 	// --- A TV's tray ---
 	const liveRewind = usePlayerPref(readLiveRewind, LIVE_REWIND_EVENT);
@@ -1901,6 +1921,13 @@ export const PlayerView = () => {
 					picks: audioPicks(audioTracks),
 					current: String(audioTrack?.id),
 				};
+			case "leveling":
+				return {
+					title: "Volume leveling",
+					label: "Volume leveling",
+					picks: levelingPicks(),
+					current: leveling,
+				};
 			case "speed":
 				return {
 					title: "Speed",
@@ -1917,6 +1944,7 @@ export const PlayerView = () => {
 		setTvPanel(null);
 		if (tvPanel === "sources") switchSource(key);
 		else if (tvPanel === "audio") pickAudio(Number(key));
+		else if (tvPanel === "leveling") writeLeveling(key as Leveling);
 		else pickSpeed(Number(key));
 	};
 	const changeSubtitleDelay = (delay: number) => {
@@ -2423,6 +2451,8 @@ export const PlayerView = () => {
 						onAutoplayChange: changeAutoplay,
 						audio: audioTrack && audioTrackName(audioTrack),
 						onAudio: () => setTvPanel("audio"),
+						leveling: levelingLabel(leveling),
+						onLeveling: () => setTvPanel("leveling"),
 						speed: activeIsLive ? undefined : speedLabel(speed),
 						onSpeed: () => setTvPanel("speed"),
 					}}
@@ -2515,6 +2545,8 @@ export const PlayerView = () => {
 					}))}
 					audioId={String(audioTrack?.id)}
 					onSelectAudio={(id) => pickAudio(Number(id))}
+					leveling={leveling}
+					onSelectLeveling={canLevel ? writeLeveling : undefined}
 					onShortcuts={touchDevice ? undefined : () => setShowShortcuts((v) => !v)}
 					showVolumeSlider={!touchDevice}
 					downloadSlot={downloadSlot}
@@ -2569,11 +2601,7 @@ export const PlayerView = () => {
 					fontSize={subtitleFontSize}
 					fontFamily={subtitleFontFamily}
 					posX={remote && showSubtitlePicker ? TV_SUBTITLE_BESIDE_PANEL : subtitlePos.x}
-					posY={
-						tvBarVisible
-							? Math.min(subtitlePos.y, tvSubtitleTop(tvView))
-							: subtitlePos.y
-					}
+					posY={Math.min(subtitlePos.y, subtitleLimit)}
 					delay={subtitleDelay}
 					editMode={subtitleEditMode}
 					onPositionChange={(x, y) => setSubtitlePos({ x, y })}

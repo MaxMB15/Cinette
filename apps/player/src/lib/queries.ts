@@ -11,6 +11,7 @@ import {
 	clearWatchHistory,
 	getContentCounts,
 	getDownloadRetention,
+	getLiveChannels,
 	listDownloads,
 } from "./tauri";
 import { LOCAL, libraryOf, type Source } from "./library";
@@ -72,6 +73,10 @@ export const channelsQuery = (source: Source = LOCAL) =>
 		queryFn: () => loadChannels(source),
 	});
 
+/** This device's live channels, which a TV loads before the rest. */
+export const liveChannelsQuery = () =>
+	queryOptions({ queryKey: [LOCAL, "liveChannels"] as const, queryFn: () => getLiveChannels() });
+
 /**
  * How long the other device's lists stay loaded once no screen shows them,
  * so coming back from its player shows them straight away.
@@ -91,10 +96,9 @@ export const seriesEpisodesQuery = (seriesId: string, source: Source = LOCAL) =>
  */
 export const showFavorites = (client: QueryClient, source: Source, marks: Marks) => {
 	marks.forEach((mark, id) => marksSinceLoad.get(source)?.set(id, mark));
-	client.setQueryData(
-		channelsQuery(source).queryKey,
-		(prev: Channel[] | undefined) => prev && marked(prev, marks)
-	);
+	const mark = (prev: Channel[] | undefined) => prev && marked(prev, marks);
+	client.setQueryData(channelsQuery(source).queryKey, mark);
+	if (source === LOCAL) client.setQueryData(liveChannelsQuery().queryKey, mark);
 };
 
 /** Shows one channel's new favorite mark, as {@link showFavorites} does. */
