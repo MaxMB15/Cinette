@@ -6,14 +6,24 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { libraryOf } from "@/lib/library";
 import { groupHierarchyQuery, pinnedGroupsQuery } from "@/lib/queries";
 import { useLibrarySource } from "@/hooks/useLibrary";
-import { superCategoryNames } from "@/lib/group-hierarchy";
+import { superCategoryNames, withUnsavedGroups } from "@/lib/group-hierarchy";
 import type { GroupHierarchyEntry, PinnedGroup } from "@/lib/types";
 
 // The lists before they load, or when they fail to, kept the same between renders.
 const NO_ENTRIES: GroupHierarchyEntry[] = [];
 const NO_PINNED: PinnedGroup[] = [];
+const NO_TITLES: string[] = [];
 
-export const useGroupHierarchy = (providerId: string | null, contentType: string) => {
+/**
+ * The categories and pinned groups for one content type. `titles` are the
+ * groups that have channels, so the ones that aren't saved with a category
+ * still show. Keep the list the same between renders.
+ */
+export const useGroupHierarchy = (
+	providerId: string | null,
+	contentType: string,
+	titles: string[] = NO_TITLES
+) => {
 	const queryClient = useQueryClient();
 	const source = useLibrarySource();
 	// No provider is chosen yet, so nothing loads. The key is never fetched.
@@ -27,7 +37,8 @@ export const useGroupHierarchy = (providerId: string | null, contentType: string
 		...pinnedGroupsQuery(id, contentType, source),
 		enabled: providerId !== null,
 	});
-	const entries = hierarchyResult.data ?? NO_ENTRIES;
+	const savedEntries = hierarchyResult.data ?? NO_ENTRIES;
+	const entries = useMemo(() => withUnsavedGroups(savedEntries, titles), [savedEntries, titles]);
 	const pinnedGroups = pinnedResult.data ?? NO_PINNED;
 	// A list that failed to load counts as loaded, with no groups. Without a
 	// provider neither loads, so nothing counts as loaded. isFetched stays true

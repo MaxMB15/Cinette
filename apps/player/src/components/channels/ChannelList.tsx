@@ -21,6 +21,7 @@ import { ChannelLogo } from "./ChannelLogo";
 import { useGroupHierarchy } from "@/hooks/useGroupHierarchy";
 import { groupsNamed, searchByName } from "@/lib/search";
 import { useCatalog } from "@/hooks/useCatalog";
+import { groupTitles } from "@/lib/group-hierarchy";
 import { useHistoryStaleOnLeave } from "@/hooks/useWatchHistory";
 import { RecentlyPlayedRow } from "./RecentlyPlayedRow";
 import { PinnedGroupsRow } from "./PinnedGroupsRow";
@@ -163,7 +164,8 @@ export const ChannelList = () => {
 	const activeProviderId = providers.length > 0 ? providers[0].id : null;
 	const contentType =
 		activeTab === "movie" ? "movie" : activeTab === "series" ? "series" : "live";
-	const hierarchy = useGroupHierarchy(activeProviderId, contentType);
+	const titles = useMemo(() => groupTitles(channels, contentType), [channels, contentType]);
+	const hierarchy = useGroupHierarchy(activeProviderId, contentType, titles);
 	useHistoryStaleOnLeave();
 	const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
 	const [showDownloadsOnly, setShowDownloadsOnly] = useState(false);

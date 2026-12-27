@@ -87,6 +87,13 @@ fn hold_after_the_list(engine: &mut MpvEngine, path: &str) -> (Hook, u64) {
 }
 
 #[test]
+fn starts_without_a_deinterlace_choice_mpv_refuses() {
+    // An mpv from before 0.38 refuses `auto` as this one refuses `later`.
+    // `engine` panics when mpv doesn't start.
+    engine(&[("deinterlace", "later")]);
+}
+
+#[test]
 fn create_names_the_option_mpv_rejects() {
     let mut engine = MpvEngine::new();
     let error = engine

@@ -97,7 +97,10 @@ export const mpvSetSpeed = (speed: number): Promise<void> =>
 export const mpvSetVisible = (visible: boolean): Promise<void> =>
 	invoke("plugin:mpv|mpv_set_visible", { visible });
 
-/** The lock screen's title, live flag and logo address. Only iOS uses them. */
+/**
+ * The lock screen's title, live flag and logo address. Only iOS shows them. On
+ * every platform, `live` has mpv reload the stream when it ends.
+ */
 export const mpvSetMediaInfo = (
 	title: string | null,
 	live: boolean,
