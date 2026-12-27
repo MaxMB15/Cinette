@@ -5,7 +5,6 @@ use crate::commands::AppState;
 use crate::downloads::checks::{self, Checks};
 use crate::downloads::recordings;
 use crate::downloads::scheduler::{start_queued, waits_for_recording, OneAtATime, REST_SECS};
-use crate::keep_awake;
 use mvp_core::cache::store::{CacheError, CacheStore};
 use mvp_core::downloads::ffmpeg::{
     build_ffmpeg_args, container_from_part_path, fold_progress_line, muxer_for_container,
@@ -685,7 +684,8 @@ fn start_process<R: Runtime>(
             let _ = child.kill();
         } else {
             running.insert(rec.id.clone(), RunningChildHandle { child });
-            keep_awake::hold_while_running(pid, keep_awake::Reason::Downloading);
+            #[cfg(desktop)]
+            crate::keep_awake::hold_while_running(pid, crate::keep_awake::Reason::Downloading);
         }
     }
     // A stop, or a recording putting the download back in the queue, between
