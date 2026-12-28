@@ -469,6 +469,14 @@ export const savePlaybackPosition = (
 export const getPlaybackPosition = (contentKey: string): Promise<PlaybackPosition | null> =>
 	invoke<PlaybackPosition | null>("get_playback_position", { contentKey });
 
+/** Every saved position, for marking what's watched in the lists. */
+export const getPlaybackPositions = (): Promise<PlaybackPosition[]> =>
+	invoke<PlaybackPosition[]>("get_playback_positions");
+
+/** Marks movies and episodes as watched, or as not watched, by their resume keys. */
+export const setWatched = (contentKeys: string[], watched: boolean): Promise<void> =>
+	invoke<void>("set_watched", { contentKeys, watched });
+
 /** Saves that an item was watched to the end. It isn't offered to resume. */
 export const markPositionFinished = (contentKey: string, durationSeconds: number): Promise<void> =>
 	invoke<void>("mark_position_finished", { contentKey, durationSeconds });
@@ -1216,6 +1224,7 @@ export type LibraryCall =
 	| { name: "guideSearch"; query: string; from: number }
 	| { name: "history"; limit: number; contentType?: string }
 	| { name: "playbackPosition"; key: string }
+	| { name: "playbackPositions" }
 	| { name: "seriesEpisodes"; seriesId: string }
 	| { name: "omdb"; id: string; title: string; kind: string }
 	| { name: "whatson"; imdbId: string; kind: string }

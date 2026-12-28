@@ -11,6 +11,7 @@ import { TvSearch } from "./TvSearch";
 import { TvNavContext } from "./tv-nav";
 
 vi.mock("@/hooks/useNow", () => ({ useNow: () => 1_800_000_000 }));
+vi.mock("@/hooks/useWatchMarks", () => ({ useCardMarks: () => () => null }));
 
 const named = (name: string, overrides: Partial<Channel> = {}): Channel =>
 	makeChannel({ id: name, name, ...overrides });

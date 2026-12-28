@@ -32,6 +32,10 @@ import { aggregateIconState, downloadIconState, isActiveDownload } from "@/lib/d
 import { useDownloads, aggregateForSeries } from "@/hooks/useDownloads";
 import { useSheetDetails } from "@/hooks/useMediaDetails";
 import { useSheetDrag } from "@/hooks/useSheetDrag";
+import { useSetWatched, useWatchMarks } from "@/hooks/useWatchMarks";
+import { WatchBar, WatchedButton, WatchedIcon } from "@/components/ui/watch-mark";
+import { timeLeft, watchedOf } from "@/lib/watched";
+import { cn } from "@/lib/utils";
 import { DownloadButton } from "@/components/downloads/DownloadButton";
 import { RetentionNote } from "@/components/downloads/RetentionNote";
 import { ConfirmDialog } from "@/components/downloads/ConfirmDialog";
@@ -112,6 +116,8 @@ export const SeriesDetailModal = ({
 	};
 	const { sheetRef, handleProps } = useSheetDrag({ onClose: handleClose, enabled: visible });
 
+	const marks = useWatchMarks();
+	const setWatched = useSetWatched();
 	const { bySeries } = useDownloads();
 	const startDownload = useStartDownload();
 	// Episode channelId → its download record, for this series.
@@ -419,6 +425,7 @@ export const SeriesDetailModal = ({
 					<div className="overflow-y-auto overscroll-y-none flex-1 px-3 py-2">
 						{seasons.map(([s, eps]) => {
 							const season = episodeGroupDownloads(eps, episodeDownloadMap);
+							const watched = eps.filter((ep) => marks.ofItem(ep)?.done).length;
 							return (
 								<div
 									key={s}
@@ -438,9 +445,14 @@ export const SeriesDetailModal = ({
 												{s === 0 ? "Unknown Season" : `Season ${s}`}
 											</p>
 											<p className="text-xs text-muted-foreground mt-0.5">
-												{formatCount(eps.length, "episode")}
+												{watched > 0
+													? watchedOf(watched, eps.length)
+													: formatCount(eps.length, "episode")}
 											</p>
 										</div>
+										{watched === eps.length && (
+											<WatchedIcon className="h-4 w-4 text-muted-foreground" />
+										)}
 										<ChevronRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
 									</button>
 									<DownloadButton
@@ -473,10 +485,12 @@ export const SeriesDetailModal = ({
 							const sourceCount = channelSources(ep).length;
 							const epDl = episodeDownloadMap.get(ep.id);
 							const epState = downloadIconState(epDl);
+							const mark = marks.ofItem(ep);
+							const watched = mark?.done ?? false;
 							return (
 								<div
 									key={ep.id}
-									className="flex items-center gap-1 pr-2 rounded-xl hover:bg-accent transition-colors"
+									className="group flex items-center gap-1 pr-2 rounded-xl hover:bg-accent transition-colors"
 								>
 									<button
 										onClick={() => handleEpisodeClick(ep)}
@@ -490,9 +504,23 @@ export const SeriesDetailModal = ({
 											</span>
 										</div>
 										<div className="flex-1 min-w-0">
-											<p className="text-sm truncate">
+											<p
+												className={cn(
+													"text-sm truncate",
+													watched && "text-muted-foreground"
+												)}
+											>
 												{episodeTitle(ep.name)}
 											</p>
+											{mark && mark.share !== null && !watched && (
+												<div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+													<WatchBar share={mark.share} className="w-24" />
+													{timeLeft(mark.left)}
+												</div>
+											)}
+											{watched && !setWatched && (
+												<WatchedIcon className="h-4 w-4 text-muted-foreground" />
+											)}
 										</div>
 										{sourceCount <= 1 && (
 											<Play className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
@@ -509,6 +537,14 @@ export const SeriesDetailModal = ({
 											{sourceCount} sources
 											<ChevronRight className="h-3 w-3" />
 										</button>
+									)}
+									{setWatched && (
+										<WatchedButton
+											watched={watched}
+											onToggle={() => {
+												setWatched([ep], !watched).catch(console.error);
+											}}
+										/>
 									)}
 									{epDl && (
 										<AudioNote record={epDl} compact className="shrink-0" />

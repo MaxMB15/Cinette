@@ -2,11 +2,11 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useState, type ComponentProps } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Dialog } from "@/components/ui/dialog";
 import { TV_LIST_ATTRIBUTE, TV_START_ATTRIBUTE } from "@/lib/tv-focus";
-import { TvList, type TvListProps } from "./TvList";
+import { HOLD_MS, TvList, type TvListProps } from "./TvList";
 
 const numbered = (count: number) => Array.from({ length: count }, (_, i) => `Item ${i}`);
 
@@ -558,6 +558,105 @@ describe("TvList", () => {
 			fireEvent.blur(active, { relatedTarget: null });
 			fireEvent.keyDown(activeRow(), { key: "ArrowDown" });
 			expect(document.activeElement).toBe(row("Item 3"));
+		});
+	});
+
+	describe("with a menu", () => {
+		beforeEach(() => vi.useFakeTimers());
+		afterEach(() => vi.useRealTimers());
+
+		const withMenu = (props: ListProps = {}) => {
+			const onSelect = vi.fn();
+			const onMenu = vi.fn();
+			const view = render(
+				<List initial={2} onSelect={onSelect} onMenu={onMenu} {...props} />
+			);
+			return { ...view, onSelect, onMenu };
+		};
+		const press = () => fireEvent.keyDown(activeRow(), { key: "Enter" });
+		const letGo = () => fireEvent.keyUp(activeRow(), { key: "Enter" });
+
+		it("acts on OK as it's let go", () => {
+			const { onSelect, onMenu } = withMenu();
+			expect(press()).toBe(false);
+			expect(onSelect).not.toHaveBeenCalled();
+			vi.advanceTimersByTime(HOLD_MS - 1);
+			letGo();
+			expect(onSelect).toHaveBeenCalledExactlyOnceWith("Item 2", 2);
+			vi.advanceTimersByTime(HOLD_MS);
+			expect(onMenu).not.toHaveBeenCalled();
+		});
+
+		it("opens the menu while OK is held, and doesn't act as it's let go", () => {
+			const { onSelect, onMenu } = withMenu();
+			press();
+			fireEvent.keyDown(activeRow(), { key: "Enter", repeat: true });
+			vi.advanceTimersByTime(HOLD_MS);
+			expect(onMenu).toHaveBeenCalledExactlyOnceWith("Item 2", 2);
+			letGo();
+			vi.advanceTimersByTime(HOLD_MS);
+			expect(onSelect).not.toHaveBeenCalled();
+			expect(onMenu).toHaveBeenCalledOnce();
+		});
+
+		it("counts a second press from its own start", () => {
+			const { onMenu } = withMenu();
+			press();
+			vi.advanceTimersByTime(HOLD_MS - 1);
+			press();
+			vi.advanceTimersByTime(HOLD_MS - 1);
+			expect(onMenu).not.toHaveBeenCalled();
+			vi.advanceTimersByTime(1);
+			expect(onMenu).toHaveBeenCalledOnce();
+		});
+
+		it("ignores OK let go that was pressed elsewhere, and other keys let go", () => {
+			const { onSelect } = withMenu();
+			letGo();
+			press();
+			fireEvent.keyUp(activeRow(), { key: "ArrowDown" });
+			expect(onSelect).not.toHaveBeenCalled();
+		});
+
+		it("forgets a held OK when the focus or the list goes", () => {
+			const { onMenu, unmount } = withMenu();
+			press();
+			fireEvent.blur(activeRow(), { relatedTarget: document.body });
+			vi.advanceTimersByTime(HOLD_MS);
+			press();
+			unmount();
+			vi.advanceTimersByTime(HOLD_MS);
+			expect(onMenu).not.toHaveBeenCalled();
+		});
+
+		it("opens the menu on the Menu key", () => {
+			const { onMenu } = withMenu();
+			expect(fireEvent.keyDown(activeRow(), { key: "ContextMenu" })).toBe(false);
+			expect(onMenu).toHaveBeenCalledExactlyOnceWith("Item 2", 2);
+		});
+
+		it("has nothing to open in an empty list", () => {
+			const { onMenu } = withMenu({ items: [] });
+			fireEvent.keyDown(list(), { key: "ContextMenu" });
+			fireEvent.keyDown(list(), { key: "Enter" });
+			vi.advanceTimersByTime(HOLD_MS);
+			expect(onMenu).not.toHaveBeenCalled();
+		});
+
+		it("does nothing on OK let go when only the menu does something", () => {
+			withMenu({ onSelect: undefined });
+			press();
+			expect(letGo).not.toThrow();
+		});
+
+		it("leaves the Menu key alone without one, and acts on OK at once", () => {
+			const onSelect = vi.fn();
+			render(<List onSelect={onSelect} />);
+			expect(fireEvent.keyDown(activeRow(), { key: "ContextMenu" })).toBe(true);
+			press();
+			expect(onSelect).toHaveBeenCalledOnce();
+			letGo();
+			expect(onSelect).toHaveBeenCalledOnce();
 		});
 	});
 });

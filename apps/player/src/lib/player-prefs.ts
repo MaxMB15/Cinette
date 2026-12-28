@@ -85,6 +85,15 @@ export const writeAutoplay = (on: boolean): void => {
 	writeStorage(AUTOPLAY_KEY, on ? "on" : "off");
 };
 
+const HIDE_WATCHED_KEY = "mvp_hide_watched";
+
+/** Whether the Movies list leaves out what's watched. */
+export const readHideWatched = (): boolean => readStorage(HIDE_WATCHED_KEY) === "on";
+
+export const writeHideWatched = (on: boolean): void => {
+	writeStorage(HIDE_WATCHED_KEY, on ? "on" : "off");
+};
+
 const SUBTITLE_LOOK_KEY = "mvp_subtitle_look";
 
 /** How the viewer last set the subtitles to look. What they never changed is left out. */

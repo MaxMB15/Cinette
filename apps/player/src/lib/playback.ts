@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { seriesTitleOf } from "./channels";
+import { seriesTitleOf, titleKey } from "./channels";
 import { LOCAL, libraryOf, type Source } from "./library";
 import { deletePlaybackPosition, markPositionFinished, savePlaybackPosition } from "./tauri";
 import type { Channel, PlaybackPosition } from "./types";
 
 /** Positions earlier than this aren't worth offering a resume for. */
 export const MIN_RESUME_SECONDS = 30;
-
-const normalize = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
 
 /** What a resume key is made from, as a channel or another device's catalog
  *  item has it. */
@@ -28,10 +26,17 @@ export type Resumable = Pick<Channel, "name" | "seriesTitle" | "season" | "episo
 export const playbackKey = (ch: Resumable): string | null => {
 	if (ch.contentType === "live") return null;
 	if (ch.contentType === "series" && ch.season != null && ch.episode != null) {
-		const title = normalize(seriesTitleOf(ch));
-		return `series:${title}:s${ch.season}e${ch.episode}`;
+		return `series:${titleKey(seriesTitleOf(ch))}:s${ch.season}e${ch.episode}`;
 	}
-	return `${ch.contentType}:${normalize(ch.name)}`;
+	return `${ch.contentType}:${titleKey(ch.name)}`;
+};
+
+/** The episode a key from {@link playbackKey} names, with its show's `titleKey`. Null for anything else. */
+export const episodeOfKey = (
+	key: string
+): { title: string; season: number; episode: number } | null => {
+	const named = /^series:(.*):s(\d+)e(\d+)$/.exec(key);
+	return named && { title: named[1], season: Number(named[2]), episode: Number(named[3]) };
 };
 
 /**

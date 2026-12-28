@@ -11,6 +11,7 @@ import {
 	Clapperboard,
 	RotateCcwClock,
 	Download,
+	CheckCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -24,6 +25,8 @@ import { groupsNamed, searchByName } from "@/lib/search";
 import { useCatalog } from "@/hooks/useCatalog";
 import { groupTitles } from "@/lib/group-hierarchy";
 import { useHistoryStaleOnLeave } from "@/hooks/useWatchHistory";
+import { useCardMarks, useSetWatched, useWatchMarks } from "@/hooks/useWatchMarks";
+import { readHideWatched, writeHideWatched } from "@/lib/player-prefs";
 import { RecentlyPlayedRow } from "./RecentlyPlayedRow";
 import { PinnedGroupsRow } from "./PinnedGroupsRow";
 import { CategoryBrowser } from "./CategoryBrowser";
@@ -171,6 +174,10 @@ export const ChannelList = () => {
 	useHistoryStaleOnLeave();
 	const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
 	const [showDownloadsOnly, setShowDownloadsOnly] = useState(false);
+	const [hideWatched, setHideWatched] = useState(readHideWatched);
+	const marks = useWatchMarks();
+	const markOf = useCardMarks();
+	const setWatched = useSetWatched();
 	const [seriesModalData, setSeriesModalData] = useState<{
 		showTitle: string;
 		episodes: Channel[];
@@ -286,6 +293,9 @@ export const ChannelList = () => {
 		if (showDownloadsOnly && activeTab !== "downloads") {
 			result = result.filter((ch) => byChannel.has(ch.id) || bySeries.has(ch.id));
 		}
+		if (hideWatched && activeTab === "movie") {
+			result = result.filter((ch) => !marks.ofItem(ch)?.done);
+		}
 		return result;
 	}, [
 		activeChannels,
@@ -296,6 +306,8 @@ export const ChannelList = () => {
 		showDownloadsOnly,
 		byChannel,
 		bySeries,
+		hideWatched,
+		marks,
 	]);
 
 	// The part of the guide to load, which covers the window. It waits for the
@@ -437,6 +449,24 @@ export const ChannelList = () => {
 			toggleFavorite(channel.id);
 		},
 		[toggleFavorite]
+	);
+
+	// A show's card marks every episode, which may have to load.
+	const handleSetWatched = useCallback(
+		(channel: Channel, watched: boolean) => {
+			const items =
+				channel.contentType === "series" ? episodesOf(channel) : Promise.resolve([channel]);
+			items
+				.then((list) => setWatched?.(list, watched))
+				.catch((e) => {
+					console.error("[ChannelList] failed to mark as watched:", e);
+					setNotice({
+						title: `Couldn't mark ${channel.name}`,
+						text: "The provider didn't send its episodes. Try again in a moment.",
+					});
+				});
+		},
+		[episodesOf, setWatched]
 	);
 
 	const handleHistoryPlay = useCallback(
@@ -689,6 +719,25 @@ export const ChannelList = () => {
 								<Download className="h-4 w-4" />
 							</button>
 						)}
+					{activeTab === "movie" && (
+						<button
+							onClick={() => {
+								setHideWatched(!hideWatched);
+								writeHideWatched(!hideWatched);
+							}}
+							className={`h-8 w-8 flex items-center justify-center rounded-md ml-1 transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring ${
+								hideWatched
+									? "text-primary bg-primary/10"
+									: "text-muted-foreground hover:text-foreground hover:bg-accent"
+							}`}
+							// The label stays, and aria-pressed says whether it's on.
+							aria-label="Hide watched"
+							title="Hide watched"
+							aria-pressed={hideWatched}
+						>
+							<CheckCheck className="h-4 w-4" />
+						</button>
+					)}
 				</div>
 			</div>
 
@@ -993,6 +1042,8 @@ export const ChannelList = () => {
 												onPlay={handlePlay}
 												variant="poster"
 												onToggleFavorite={handleToggleFavorite}
+												mark={markOf(ch)}
+												onSetWatched={setWatched && handleSetWatched}
 											/>
 										))}
 									</div>
@@ -1016,6 +1067,8 @@ export const ChannelList = () => {
 												onPlay={handlePlay}
 												variant="poster"
 												onToggleFavorite={handleToggleFavorite}
+												mark={markOf(ch)}
+												onSetWatched={setWatched && handleSetWatched}
 											/>
 										))}
 									</div>
@@ -1151,6 +1204,10 @@ export const ChannelList = () => {
 									No favorites yet — tap ♡ on any channel
 								</p>
 							</div>
+						) : filtered.length === 0 && hideWatched && activeTab === "movie" ? (
+							<p className="flex items-center justify-center h-full text-sm text-muted-foreground">
+								You&apos;ve watched every movie here
+							</p>
 						) : undefined
 					}
 					background={
@@ -1202,6 +1259,8 @@ export const ChannelList = () => {
 										onPlay={handlePlay}
 										variant="poster"
 										onToggleFavorite={handleToggleFavorite}
+										mark={markOf(ch)}
+										onSetWatched={setWatched && handleSetWatched}
 									/>
 								))}
 							</div>

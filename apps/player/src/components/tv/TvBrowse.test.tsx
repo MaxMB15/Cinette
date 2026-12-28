@@ -19,6 +19,7 @@ import { TvHistory } from "./TvHistory";
 import { TvLive } from "./TvLive";
 import { TvPosters } from "./TvPosters";
 import { TvSearch } from "./TvSearch";
+import { TvWatchMenu } from "./TvWatchMenu";
 import { TvNavContext, type TvNav, type TvSection } from "./tv-nav";
 
 const navigate = vi.hoisted(() => vi.fn());
@@ -29,6 +30,11 @@ vi.mock("react-router", async (importOriginal) => ({
 }));
 vi.mock("@/hooks/useChannels", () => ({ useChannels: vi.fn() }));
 vi.mock("@/hooks/useWatchHistory", () => ({ useHistoryStaleOnLeave: vi.fn() }));
+const mark = vi.hoisted(() => ({ done: false, at: 1, share: 0.5, left: 60 }));
+vi.mock("@/hooks/useWatchMarks", () => ({ useCardMarks: () => () => mark }));
+vi.mock("./TvWatchMenu", () => ({
+	TvWatchMenu: vi.fn(({ title }: { title: string }) => <p>Menu of {title}</p>),
+}));
 vi.mock("@/lib/tauri", () => ({ getXtreamSeriesEpisodes: vi.fn() }));
 vi.mock("@/hooks/useCatalog", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@/hooks/useCatalog")>();
@@ -392,6 +398,47 @@ describe("TvBrowse", () => {
 			show("series");
 			act(() => propsOf(TvPosters).onOpen(PILOT));
 			await expect(propsOf(TvDetails).episodesOf(PILOT)).resolves.toEqual([FINALE, PILOT]);
+		});
+	});
+
+	describe("the menu of a poster", () => {
+		const menu = () => propsOf(TvWatchMenu);
+
+		it("plays a movie, from where it was left or from the start, and closes", async () => {
+			show("movie");
+			act(() => propsOf(TvPosters).onMenu!(DUNE));
+			expect(screen.getByText("Menu of Dune")).toBeInTheDocument();
+			expect(menu().mark).toBe(mark);
+			expect(menu().onOpen).toBeUndefined();
+			await expect(menu().items()).resolves.toEqual([DUNE]);
+
+			act(() => menu().onPlay!(true));
+			expect(lastPlayed()).toEqual({
+				url: DUNE.url,
+				channelName: "Dune",
+				channel: DUNE,
+				resume: true,
+			});
+			act(() => menu().onPlay!(false));
+			expect(lastPlayed()).not.toHaveProperty("resume");
+
+			act(() => menu().onClose());
+			expect(screen.queryByText("Menu of Dune")).not.toBeInTheDocument();
+		});
+
+		it("opens a show, and marks all its episodes", async () => {
+			show("favorites");
+			act(() => propsOf(TvFavorites).onMenu!(PILOT));
+			expect(menu().onPlay).toBeUndefined();
+			await expect(menu().items()).resolves.toEqual([FINALE, PILOT]);
+			act(() => menu().onOpen!());
+			expect(screen.getByText(`Details of ${PILOT.name}`)).toBeInTheDocument();
+		});
+
+		it("is there for a show on its own page too", () => {
+			show("series");
+			act(() => propsOf(TvPosters).onMenu!(PILOT));
+			expect(screen.getByText(`Menu of ${PILOT.name}`)).toBeInTheDocument();
 		});
 	});
 

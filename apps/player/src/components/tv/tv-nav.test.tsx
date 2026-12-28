@@ -84,4 +84,12 @@ describe("useRemembered", () => {
 		expect(memory.get("second")).toBe(3);
 		expect(memory.has("first")).toBe(false);
 	});
+
+	it("opens on the first place it's given, over what's stored", () => {
+		const memory = new Map<string, unknown>([["cursor", 7]]);
+		const { result } = renderHook(() => useRemembered("cursor", 2, 5), {
+			wrapper: wrapperFor(navWith(memory)),
+		});
+		expect(result.current[0]).toBe(5);
+	});
 });

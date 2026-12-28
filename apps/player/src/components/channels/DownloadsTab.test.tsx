@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
 	retentionDays: null as number | null,
 }));
 
+const markOf = vi.hoisted(() => vi.fn<(item: unknown) => unknown>(() => null));
+vi.mock("@/hooks/useWatchMarks", () => ({ useCardMarks: () => markOf }));
 vi.mock("@/hooks/useChannels", () => ({
 	useChannels: () => ({ channels: state.channels }),
 }));
@@ -144,5 +146,15 @@ describe("DownloadsTab", () => {
 		state.downloads = [episodeDownload("e1"), episodeDownload("e2")];
 		renderTab();
 		expect(screen.getAllByText("Harbor Lights")).toHaveLength(1);
+	});
+
+	it("marks what's watched, with nothing to change it", () => {
+		state.channels = [dune];
+		state.downloads = [movieDownload("m1")];
+		markOf.mockReturnValueOnce({ done: true, at: 1, share: 1, left: 0 });
+		render(<DownloadsTab onPlay={vi.fn()} />);
+		expect(markOf).toHaveBeenCalledWith(dune);
+		expect(screen.getByLabelText("Watched")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /watched/ })).toBeNull();
 	});
 });

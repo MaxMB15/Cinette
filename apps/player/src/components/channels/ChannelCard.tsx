@@ -12,6 +12,8 @@ import { DownloadButton } from "@/components/downloads/DownloadButton";
 import { DownloadProgressBar } from "@/components/downloads/DownloadProgressBar";
 import { enqueueMovieDownload, stopDownload, stopDownloads, removeDownload } from "@/lib/tauri";
 import { cn, isFromInnerButton } from "@/lib/utils";
+import type { WatchMark } from "@/lib/watched";
+import { PosterMark, WatchedButton } from "@/components/ui/watch-mark";
 import { aggregateIconState, downloadIconState, isActiveDownload } from "@/lib/download-status";
 import { ChannelLogo, useImageFailed } from "./ChannelLogo";
 
@@ -64,6 +66,10 @@ interface ChannelCardProps {
 	/** "compact" is the phone's row, which shows what's on now instead of the timeline. */
 	variant?: "row" | "compact" | "poster";
 	onToggleFavorite?: (channel: Channel) => void;
+	/** How far a poster's movie or show is watched. */
+	mark?: WatchMark | null;
+	/** Marks a poster's movie or show as watched, or as not watched. */
+	onSetWatched?: (channel: Channel, watched: boolean) => void;
 	/** Programs in the EPG display window for this channel. */
 	epgPrograms?: EpgProgram[];
 	/**
@@ -250,11 +256,10 @@ const PosterCard = ({
 	channel,
 	onPlay,
 	onToggleFavorite,
-}: {
-	channel: Channel;
-	onPlay: (ch: Channel) => void;
-	onToggleFavorite?: (ch: Channel) => void;
-}) => {
+	mark = null,
+	onSetWatched,
+}: Pick<ChannelCardProps, "channel" | "onPlay" | "onToggleFavorite" | "mark" | "onSetWatched">) => {
+	const watched = mark?.done ?? false;
 	const hasSources = channel.sources.length > 0;
 	const [imgError, markImgFailed] = useImageFailed(channel.logoUrl);
 	const showFallback = !channel.logoUrl || imgError;
@@ -283,12 +288,20 @@ const PosterCard = ({
 						<img
 							src={channel.logoUrl}
 							alt=""
-							className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+							className={cn(
+								"h-full w-full object-cover transition-[scale,opacity] duration-200 group-hover:scale-105",
+								watched && "opacity-40 group-hover:opacity-100"
+							)}
 							loading="lazy"
 							onError={markImgFailed}
 						/>
 					) : (
-						<div className="h-full w-full bg-linear-to-br from-secondary via-secondary/80 to-secondary/50 flex flex-col items-center justify-center gap-1">
+						<div
+							className={cn(
+								"h-full w-full bg-linear-to-br from-secondary via-secondary/80 to-secondary/50 flex flex-col items-center justify-center gap-1",
+								watched && "opacity-40"
+							)}
+						>
 							<Film className="h-5 w-5 text-muted-foreground/25" />
 							<span className="text-[9px] font-medium text-muted-foreground/30 uppercase tracking-wider">
 								No poster
@@ -300,13 +313,24 @@ const PosterCard = ({
 							<Play className="h-4 w-4 text-white ml-0.5" />
 						</div>
 					</div>
+					{mark && <PosterMark mark={mark} badge={!onSetWatched} />}
 					{hasSources && (
-						<div className="absolute top-1.5 right-1.5 bg-black/70 text-white text-[9px] font-semibold px-1.5 py-0.5 rounded-full">
+						<div
+							className={cn(
+								"absolute top-1.5 bg-black/70 text-white text-[9px] font-semibold px-1.5 py-0.5 rounded-full",
+								onSetWatched || watched ? "right-9" : "right-1.5"
+							)}
+						>
 							{channel.sources.length + 1}
 						</div>
 					)}
 				</div>
-				<p className="text-xs leading-snug line-clamp-2 text-foreground/85 group-hover:text-foreground transition-colors px-0.5">
+				<p
+					className={cn(
+						"text-xs leading-snug line-clamp-2 text-foreground/85 group-hover:text-foreground transition-colors px-0.5",
+						watched && "text-foreground/55"
+					)}
+				>
 					{channel.name}
 				</p>
 			</button>
@@ -327,6 +351,13 @@ const PosterCard = ({
 					className="absolute top-[5px] left-[5px] z-10 h-7 w-7 rounded-full bg-black/50 hover:bg-black/70 transition-colors cursor-pointer"
 					iconClassName="h-3.5 w-3.5"
 					idleIconClassName="text-white"
+				/>
+			)}
+			{onSetWatched && (
+				<WatchedButton
+					watched={watched}
+					onToggle={() => onSetWatched(channel, !watched)}
+					className="absolute top-[5px] right-[5px] z-10"
 				/>
 			)}
 			<DownloadButton
@@ -357,6 +388,8 @@ const ChannelCardView = ({
 	onPlay,
 	variant = "row",
 	onToggleFavorite,
+	mark,
+	onSetWatched,
 	epgPrograms,
 	guidePending,
 	windowStart,
@@ -373,7 +406,13 @@ const ChannelCardView = ({
 		);
 	}
 	return variant === "poster" ? (
-		<PosterCard channel={channel} onPlay={onPlay} onToggleFavorite={onToggleFavorite} />
+		<PosterCard
+			channel={channel}
+			onPlay={onPlay}
+			onToggleFavorite={onToggleFavorite}
+			mark={mark}
+			onSetWatched={onSetWatched}
+		/>
 	) : (
 		<RowCard
 			channel={channel}

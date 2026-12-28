@@ -90,6 +90,7 @@ describe("libraryOf", () => {
 			(l) => l.getPlaybackPosition("movie:sintel"),
 			{ name: "playbackPosition", key: "movie:sintel" },
 		],
+		["getPlaybackPositions", (l) => l.getPlaybackPositions(), { name: "playbackPositions" }],
 		[
 			"getXtreamSeriesEpisodes",
 			(l) => l.getXtreamSeriesEpisodes("s1"),

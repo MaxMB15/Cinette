@@ -800,6 +800,7 @@ type NavState = {
 	channelName?: string;
 	channel?: Channel;
 	seriesEpisodes?: Channel[];
+	resume?: boolean;
 } | null;
 
 interface RenderOptions {
@@ -837,10 +838,15 @@ const flush = () =>
 /** Opens `channel` in the player from the channel list and waits for it to start. */
 const openItem = async (
 	channel: Channel,
-	{ episodes, url, ...options }: RenderOptions & { episodes?: Channel[]; url?: string } = {}
+	{
+		episodes,
+		url,
+		resume,
+		...options
+	}: RenderOptions & { episodes?: Channel[]; url?: string; resume?: boolean } = {}
 ) => {
 	const view = renderPlayer(
-		{ url: url ?? channel.url, channel, seriesEpisodes: episodes },
+		{ url: url ?? channel.url, channel, seriesEpisodes: episodes, resume },
 		options
 	);
 	await flush();
@@ -1325,6 +1331,13 @@ describe("resuming", () => {
 		expect(tauri.deletePlaybackPosition).not.toHaveBeenCalled();
 		await setMpv({ state: paused(MOVIE_URL, 1801, 3600) });
 		expect(tauri.savePlaybackPosition).toHaveBeenCalledWith(MOVIE_KEY, 1801, 3600);
+	});
+
+	it("resumes without asking when the viewer already chose to", async () => {
+		remember(saved(MOVIE_KEY, 1800, 3600));
+		await openItem(lanternKeeper(), { resume: true });
+		expect(resumePrompt()).not.toBeInTheDocument();
+		expect(fakeMpv.actions.load).toHaveBeenCalledExactlyOnceWith(MOVIE_URL, 1800);
 	});
 
 	it("forgets the saved spot and plays from the beginning on start over", async () => {

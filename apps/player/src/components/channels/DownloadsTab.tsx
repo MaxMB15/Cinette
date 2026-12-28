@@ -3,6 +3,7 @@
 
 import { useChannels } from "@/hooks/useChannels";
 import { useDownloads } from "@/hooks/useDownloads";
+import { useCardMarks } from "@/hooks/useWatchMarks";
 import { ChannelCard } from "./ChannelCard";
 import { downloadChannel, downloadShow } from "@/lib/download-channel";
 import { RetentionNote } from "@/components/downloads/RetentionNote";
@@ -20,6 +21,7 @@ interface DownloadsTabProps {
 export const DownloadsTab = ({ onPlay, onToggleFavorite }: DownloadsTabProps) => {
 	const { channels } = useChannels();
 	const { downloads, byChannel, bySeries } = useDownloads();
+	const markOf = useCardMarks();
 	const recordings = RECORDING_SUPPORTED ? downloads.filter((d) => d.kind === "recording") : [];
 
 	// Cards to show for what's in no playlist any more, by id. Standalone cards
@@ -63,6 +65,7 @@ export const DownloadsTab = ({ onPlay, onToggleFavorite }: DownloadsTabProps) =>
 									channel={c}
 									variant="poster"
 									onPlay={onPlay}
+									mark={markOf(c)}
 									// Only what's in a playlist can be a favorite.
 									onToggleFavorite={gone.has(c.id) ? undefined : onToggleFavorite}
 								/>

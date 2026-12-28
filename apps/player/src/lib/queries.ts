@@ -304,6 +304,17 @@ export const reloadClearedCaches = (client: QueryClient, source: Source = LOCAL)
 /** The start of every watch history query's key, to mark them all stale at once. */
 export const historyKey = (source: Source = LOCAL) => [source, "history"] as const;
 
+/**
+ * Every saved place in a movie or episode, which the watched marks come from.
+ * Its key is under the history's, so whatever makes the history load again
+ * does the same for the marks.
+ */
+export const playbackPositionsQuery = (source: Source = LOCAL) =>
+	queryOptions({
+		queryKey: [...historyKey(source), "positions"] as const,
+		queryFn: () => libraryOf(source).getPlaybackPositions(),
+	});
+
 /** Clears the watch history. The lists start over, rather than show the cleared entries until they load again. */
 export const clearHistoryData = async (client: QueryClient): Promise<void> => {
 	await clearWatchHistory();
@@ -315,6 +326,12 @@ export const clearCacheData = async (client: QueryClient): Promise<void> => {
 	await clearAllCaches();
 	reloadClearedCaches(client).catch(() => {});
 };
+
+/** Finds every list of watch history entries, and not the saved places. */
+export const historyListsFilter = (source: Source) => ({
+	queryKey: historyKey(source),
+	predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => queryKey[2] !== "positions",
+});
 
 /** The newest watch history entries, of one content type or of all. */
 export const watchHistoryQuery = (limit: number, contentType?: string, source: Source = LOCAL) =>

@@ -4,6 +4,7 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import {
 	EMPTY_PROGRESS,
+	episodeOfKey,
 	playbackKey,
 	isFinished,
 	placeToResume,
@@ -74,6 +75,21 @@ describe("placeToResume", () => {
 			placeToResume(ch({ contentType: "live" }), remoteSource(4))
 		).resolves.toBeNull();
 		expect(remoteLibrary).not.toHaveBeenCalled();
+	});
+});
+
+describe("episodeOfKey", () => {
+	it("reads the episode out of its key", () => {
+		const key = playbackKey(
+			ch({ contentType: "series", name: "24: Live S12E3", season: 12, episode: 3 })
+		)!;
+		expect(episodeOfKey(key)).toEqual({ title: "24: live", season: 12, episode: 3 });
+	});
+	it("reads nothing out of any other key", () => {
+		expect(episodeOfKey("movie:heat")).toBeNull();
+		expect(episodeOfKey("series:show special")).toBeNull();
+		expect(episodeOfKey("movie:series:show:s1e1")).toBeNull();
+		expect(episodeOfKey("series:show:s1e1 extra")).toBeNull();
 	});
 });
 
