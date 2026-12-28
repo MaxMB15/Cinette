@@ -58,6 +58,8 @@
 	"clear_watch_history_of_type": { "required": ["contentType"] },
 	"save_playback_position": { "required": ["contentKey", "positionSeconds", "durationSeconds"] },
 	"get_playback_position": { "required": ["contentKey"] },
+	"get_playback_positions": {},
+	"set_watched": { "required": ["contentKeys", "watched"] },
 	"mark_position_finished": { "required": ["contentKey", "durationSeconds"] },
 	"delete_playback_position": { "required": ["contentKey"] },
 	"hand_off_progress": { "optional": ["item"] },

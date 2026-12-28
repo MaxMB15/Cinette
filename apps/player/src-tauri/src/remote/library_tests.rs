@@ -513,6 +513,26 @@ fn a_saved_place_comes_as_this_device_keeps_it() {
     assert_eq!(place("movie:other"), Ok(Value::Null));
 }
 
+#[test]
+fn every_place_comes_with_what_was_marked_as_watched() {
+    let app = app();
+    assert_eq!(ask(&app, LibraryCall::PlaybackPositions), Ok(json!([])));
+    let mark = |watched| {
+        let set = commands::set_watched(
+            app.handle().clone(),
+            app.state(),
+            vec!["movie:big fish".into()],
+            watched,
+        );
+        tauri::async_runtime::block_on(set).unwrap();
+        ask(&app, LibraryCall::PlaybackPositions).unwrap()
+    };
+    let marked = mark(true);
+    assert_eq!(marked[0]["contentKey"], "movie:big fish");
+    assert_eq!(marked[0]["finished"], true);
+    assert_eq!(mark(false), json!([]));
+}
+
 fn omdb(poster: &str) -> OmdbData {
     OmdbData {
         title: "Big Fish".into(),

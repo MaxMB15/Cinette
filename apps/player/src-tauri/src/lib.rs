@@ -230,6 +230,8 @@ register_commands![
     commands::clear_watch_history_of_type,
     commands::save_playback_position,
     commands::get_playback_position,
+    commands::get_playback_positions,
+    commands::set_watched,
     commands::mark_position_finished,
     commands::delete_playback_position,
     progress::hand_off_progress,
