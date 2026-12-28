@@ -8,6 +8,7 @@ import { useChannels } from "@/hooks/useChannels";
 import { useNowNext } from "@/hooks/useNowNext";
 import { formatHHMM } from "@/lib/epg-window";
 import { TV_START_ATTRIBUTE } from "@/lib/tv-focus";
+import { getGroupOrder } from "@/lib/tauri";
 import type { Channel, EpgProgram } from "@/lib/types";
 import { makeChannel } from "@/test/channel-fixtures";
 import { makeProgramme } from "@/test/detail-fixtures";
@@ -153,6 +154,7 @@ describe("TvLive", () => {
 		expect(names(groups())).toEqual(["All channels3", "Sport1", "News2"]);
 		expect(active(groups())).toHaveTextContent("News");
 		expect(names(channelList("News"))).toHaveLength(2);
+		expect(getGroupOrder).toHaveBeenLastCalledWith("live");
 	});
 
 	it("falls back to everything, on its last channel, when the remembered group has gone", () => {

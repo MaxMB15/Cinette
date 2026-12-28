@@ -49,6 +49,15 @@ describe("sortGroups", () => {
 		]);
 	});
 
+	it("leaves out every sign at the start and none after it", () => {
+		const names = ["##Z", "#A", "AB", "A Z"].map((name) => group(name, 1));
+		expect(sorted("name", [], names)).toEqual(["#A", "A Z", "AB", "##Z"]);
+	});
+
+	it("doesn't look at the provider's order unless it's asked to", () => {
+		expect(sorted("name", ["news"])[0]).toBe("##### AFRICA #####");
+	});
+
 	it("still sorts a name that's only signs", () => {
 		expect(sorted("name", [], [group("***", 1), group("---", 1), group("A", 1)])).toEqual([
 			"---",

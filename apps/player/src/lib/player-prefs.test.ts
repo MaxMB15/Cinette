@@ -244,6 +244,7 @@ describe("player-prefs", () => {
 				writeGroupSort(sort);
 				expect(readGroupSort()).toBe(sort);
 			}
+			expect(localStorage.getItem("mvp_group_sort")).toBe("largest");
 			writeGroupSort("random" as GroupSort);
 			window.removeEventListener(GROUP_SORT_EVENT, listener);
 			expect(readGroupSort()).toBe("largest");

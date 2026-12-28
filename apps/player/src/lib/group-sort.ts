@@ -28,7 +28,7 @@ export const groupSortPicks = (known: boolean): PlaybackPick[] =>
 	}));
 
 /** Makes one collator for every comparison, since making one is slow. */
-const { compare } = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const { compare } = new Intl.Collator(undefined, { numeric: true });
 
 /** The name without the signs some providers put first, as in "##### AFRICA #####". */
 const plainName = (name: string): string => name.replace(/^[^\p{L}\p{N}]+/u, "") || name;

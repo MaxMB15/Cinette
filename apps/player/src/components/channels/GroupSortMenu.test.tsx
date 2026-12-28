@@ -33,6 +33,9 @@ describe("GroupSortMenu", () => {
 		]);
 		expect(items[2].querySelector("svg")).not.toHaveClass("opacity-0");
 		expect(items[0].querySelector("svg")).toHaveClass("opacity-0");
+		expect(items.map((item) => item.querySelectorAll("span span").length)).toEqual([
+			0, 0, 0, 1,
+		]);
 	});
 
 	it("saves the way that's picked and closes", () => {

@@ -12,6 +12,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { writeGroupSort } from "@/lib/player-prefs";
+import { getGroupOrder } from "@/lib/tauri";
 import type { Channel } from "@/lib/types";
 import { makeMovie } from "@/test/detail-fixtures";
 import { wrapperFor } from "@/test/query";
@@ -155,6 +156,7 @@ describe("TvPosters", () => {
 		expect(names(groups())).toEqual(["All4", "Comedy1", "Action3"]);
 		expect(active(groups())).toHaveTextContent("Action");
 		expect(names(grid())).toEqual(["Aa1", "Aa2", "Aa3"]);
+		expect(getGroupOrder).toHaveBeenLastCalledWith("movie");
 	});
 
 	it("has no sorting without groups to sort", () => {
