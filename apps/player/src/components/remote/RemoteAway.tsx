@@ -12,8 +12,8 @@ import { useDestinationState } from "@/hooks/useDestinationState";
 import { useRemoteItem } from "@/hooks/useRemoteItem";
 import { resumePoint, type PlaybackStatus } from "@/lib/destination";
 import { formatTime } from "@/lib/format";
-import { findOwn, playHere, type Own } from "@/lib/hand-off";
-import { LOCAL, libraryOf } from "@/lib/library";
+import { findOwn, itemsOf, playHere, type Own } from "@/lib/hand-off";
+import { LOCAL } from "@/lib/library";
 import { channelsQuery } from "@/lib/queries";
 import type { Link } from "@/lib/remote-control";
 import { deviceWord } from "@/lib/remote-devices";
@@ -70,10 +70,10 @@ export const RemoteAway = ({
 		queryKey: [source, "ownItem", channel?.id],
 		queryFn: () =>
 			channel &&
-			findOwn(channel, {
-				channels: () => queryClient.fetchQuery(channelsQuery()),
-				episodesOf: libraryOf(LOCAL).getXtreamSeriesEpisodes,
-			}),
+			findOwn(
+				channel,
+				itemsOf(LOCAL, () => queryClient.fetchQuery(channelsQuery()))
+			),
 		// This device's library can change by the next time.
 		gcTime: 0,
 	});

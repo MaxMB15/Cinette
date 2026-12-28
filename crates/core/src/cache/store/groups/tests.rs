@@ -293,6 +293,7 @@ fn the_history_finds_channels_of_hidden_groups() {
         |kind: &str, id: &str, title: &str| ids(store.history_channels(kind, id, title).unwrap());
     hide(&store, "News");
     assert_eq!(found("live", "bbc", "Another name"), ["bbc"]);
+    assert_eq!(found("live", "gone", "BBC"), ["bbc"]);
     assert_eq!(found("movie", "gone", "network"), ["network", "network-2"]);
     assert_eq!(
         found("series", "gone", "Dark"),

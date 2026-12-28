@@ -169,31 +169,31 @@ impl CacheStore {
     }
 
     /// The channels a watch history entry can open, whatever their group: the
-    /// channel with this id, the movies called `title`, or what the playlists
-    /// have of the show called `title`.
+    /// channel with this id, the ones called `title`, or what the playlists
+    /// have of the show called `title`. A hand-off from another device, which
+    /// has other ids, goes by the title.
     pub fn history_channels(
         &self,
         content_type: &str,
         channel_id: &str,
         title: &str,
     ) -> Result<Vec<Channel>, CacheError> {
-        let (matches, value) = match content_type {
-            "live" => ("id = ?2", channel_id),
-            "movie" => ("name = ?2", title),
+        let matches = match content_type {
+            "live" => "(id = ?2 OR name = ?3 COLLATE NOCASE)",
+            "movie" => "name = ?3 COLLATE NOCASE",
             // An episode saved before episodes had a show has it in its name.
-            _ => (
-                "(COALESCE(series_title, name) = ?2 COLLATE NOCASE
+            _ => {
+                "(COALESCE(series_title, name) = ?3 COLLATE NOCASE
                   OR (series_title IS NULL
-                      AND substr(name, 1, length(?2) + 2) = ?2 || ' S' COLLATE NOCASE))",
-                title,
-            ),
+                      AND substr(name, 1, length(?3) + 2) = ?3 || ' S' COLLATE NOCASE))"
+            }
         };
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {CHANNEL_COLUMNS} FROM channels WHERE content_type = ?1 AND {matches}
              ORDER BY name"
         ))?;
         let mut channels = stmt
-            .query_map(params![content_type, value], channel_from_row)?
+            .query_map(params![content_type, channel_id, title], channel_from_row)?
             .collect::<SqlResult<Vec<_>>>()?;
         enrich_stale_series(&mut channels);
         Ok(channels)
