@@ -34,6 +34,8 @@ pub(crate) struct Row {
     /// How long each text is, in the order [`Row::new`] takes them.
     lens: [u32; 8],
     favorite: bool,
+    /// Whether it only shows because it's a favorite. See [`Channel::group_hidden`].
+    group_hidden: bool,
     /// Whether it's an Xtream series, which the URL says.
     series: bool,
     /// How many sources it has besides the first.
@@ -48,7 +50,7 @@ impl Row {
     /// show.
     pub(crate) fn new(
         texts: [Option<&str>; 8],
-        favorite: bool,
+        (favorite, group_hidden): (bool, bool),
         (season, episode): (Option<u32>, Option<u32>),
         (url, sources): (&str, &[String]),
     ) -> Self {
@@ -56,6 +58,7 @@ impl Row {
             text: texts.map(Option::unwrap_or_default).concat().into(),
             lens: texts.map(|text| text.map_or(NO_TEXT, |text| text.len() as u32)),
             favorite,
+            group_hidden,
             series: url.starts_with(SERIES_URL),
             other_sources: other_sources(url, sources),
             season,
@@ -91,7 +94,7 @@ impl From<&Channel> for Row {
                 channel.tvg_name.as_deref(),
                 channel.series_title.as_deref(),
             ],
-            channel.is_favorite,
+            (channel.is_favorite, channel.group_hidden),
             (channel.season, channel.episode),
             (&channel.url, &channel.sources),
         )
@@ -135,6 +138,8 @@ struct Shared<'a> {
     season: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     episode: Option<u32>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    group_hidden: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     sources: Vec<&'a str>,
 }
@@ -155,6 +160,7 @@ impl<'a> Shared<'a> {
             series_title,
             season: row.season,
             episode: row.episode,
+            group_hidden: row.group_hidden,
             sources: vec![""; row.other_sources],
         }
     }

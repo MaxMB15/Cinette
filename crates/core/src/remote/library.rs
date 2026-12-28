@@ -98,6 +98,14 @@ pub enum LibraryCall {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         content_type: Option<String>,
     },
+    /// The channels a watch history entry opens, for one the target's lists
+    /// leave out because its group is hidden. An older target answers
+    /// [`ErrorCode::Invalid`].
+    HistoryChannels {
+        content_type: String,
+        channel_id: String,
+        title: String,
+    },
     /// Where the target stopped in the movie or episode its player keeps
     /// under `key`, which is made from the title. An older target answers
     /// [`ErrorCode::Invalid`].
@@ -175,6 +183,11 @@ impl LibraryCall {
                 limit,
                 content_type,
             } => *limit <= MAX_HISTORY && content_type.as_deref().is_none_or(kind),
+            LibraryCall::HistoryChannels {
+                content_type,
+                channel_id,
+                title,
+            } => kind(content_type) && id(channel_id) && text(title),
             LibraryCall::PlaybackPosition { key } => text(key),
             LibraryCall::SeriesEpisodes { series_id } => id(series_id),
             LibraryCall::Omdb {

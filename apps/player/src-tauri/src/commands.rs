@@ -6,7 +6,8 @@ use crate::downloads::manager::{self, DownloadManager, Series};
 use crate::downloads::recordings;
 use crate::downloads::retention;
 use mvp_core::cache::store::{
-    CacheStore, GroupHierarchyEntry, PinnedGroup, PlaybackPosition, WatchHistoryEntry,
+    CacheStore, GroupChoice, GroupHierarchyEntry, PinnedGroup, PlaybackPosition, ProviderGroup,
+    WatchHistoryEntry,
 };
 use mvp_core::downloads::model::{DownloadKind, DownloadRecord};
 use mvp_core::downloads::recording::GuideProgram;
@@ -1546,6 +1547,61 @@ pub async fn get_group_order(
 ) -> Result<Vec<String>, String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache.get_group_order(&content_type).map_err(|e| e.to_string())
+}
+
+/// Every provider's groups, and which of them the viewer hides.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupChoices {
+    pub groups: Vec<ProviderGroup>,
+    /// The providers whose new groups are hidden as they come.
+    pub hiding_new: Vec<String>,
+}
+
+#[command]
+pub async fn get_group_choices(state: State<'_, AppState>) -> Result<GroupChoices, String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    Ok(GroupChoices {
+        groups: cache.provider_groups().map_err(|e| e.to_string())?,
+        hiding_new: cache.providers_hiding_new_groups().map_err(|e| e.to_string())?,
+    })
+}
+
+/// Hides or shows any number of groups at once.
+#[command]
+pub async fn choose_groups<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    choices: Vec<GroupChoice>,
+) -> Result<(), String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache.choose_groups(&choices).map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::Channels);
+    Ok(())
+}
+
+/// Sets whether the groups a provider adds from now on are hidden.
+#[command]
+pub async fn set_hide_new_groups(
+    state: State<'_, AppState>,
+    provider_id: String,
+    hide: bool,
+) -> Result<(), String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache.set_hide_new_groups(&provider_id, hide).map_err(|e| e.to_string())
+}
+
+/// The channels a watch history entry opens, for one the lists leave out
+/// because its group is hidden. `title` is the movie's name or the show's.
+#[command]
+pub async fn get_history_channels(
+    state: State<'_, AppState>,
+    content_type: String,
+    channel_id: String,
+    title: String,
+) -> Result<Vec<Channel>, String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache.history_channels(&content_type, &channel_id, &title).map_err(|e| e.to_string())
 }
 
 // --- Gemini API Commands ---

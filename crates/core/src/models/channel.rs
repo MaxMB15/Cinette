@@ -39,6 +39,9 @@ pub struct Channel {
     /// Episode number parsed from the episode name (e.g. 3 from S01E03).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub episode: Option<u32>,
+    /// Its group is hidden, and it's only in the list because it's a favorite.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub group_hidden: bool,
 }
 
 /// A playlist group and how many channels it holds.

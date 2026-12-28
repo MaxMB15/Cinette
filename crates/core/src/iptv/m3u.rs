@@ -278,6 +278,7 @@ fn parse_extinf_block(index: usize, extinf: &str, url: &str) -> Option<Channel> 
         series_title,
         season,
         episode,
+        group_hidden: false,
     })
 }
 

@@ -41,6 +41,7 @@ fn full(id: &str, name: &str) -> Channel {
         series_title: Some("Show".into()),
         season: Some(1),
         episode: Some(2),
+        group_hidden: false,
     }
 }
 

@@ -377,6 +377,32 @@ fn the_groups_come_in_the_providers_order() {
     assert_eq!(order("movie"), json!([]));
 }
 
+#[test]
+fn a_history_entry_finds_its_channel_in_a_hidden_group() {
+    let app = app();
+    let choice = json!({ "providerId": "p1", "contentType": "live", "name": "News", "hidden": true });
+    app.state()
+        .cache
+        .lock()
+        .unwrap()
+        .choose_groups(&[serde_json::from_value(choice).unwrap()])
+        .unwrap();
+    let listed = channels_in(ask(&app, LibraryCall::Channels).unwrap());
+    assert_eq!(listed.len(), 1, "only the show is left");
+
+    let call = LibraryCall::HistoryChannels {
+        content_type: "live".into(),
+        channel_id: "bbc".into(),
+        title: "BBC".into(),
+    };
+    let answer = ask(&app, call.clone()).unwrap();
+    assert_no_login(&answer);
+    assert_eq!(channels_in(answer.clone())[0].logo_url.as_deref(), Some(LOGO));
+    let safe = checked(&call, answer.to_string().into_bytes()).unwrap();
+    let got: Vec<Channel> = serde_json::from_slice(&safe).unwrap();
+    assert_eq!(got[0].url, "cinette-remote:bbc");
+}
+
 fn pinned(app: &TestApp) -> Value {
     ask(
         app,

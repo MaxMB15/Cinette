@@ -736,6 +736,9 @@ async fn edits_on_this_device_and_by_a_controller_reach_every_controller() {
                     "groupName": "Drama", "sortOrder": 0 }),
         )
         .unwrap();
+    running
+        .invoke("choose_groups", json!({ "choices": [] }))
+        .unwrap();
     let call = LibraryCall::ToggleFavorite {
         id: "p1-series-7".into(),
     };
@@ -746,7 +749,7 @@ async fn edits_on_this_device_and_by_a_controller_reach_every_controller() {
             if let Event::LibraryChanged(change) = e {
                 changes.push(change.clone());
             }
-            (changes.len() == 3).then_some(())
+            (changes.len() == 4).then_some(())
         })
         .await;
     assert_eq!(
@@ -754,6 +757,7 @@ async fn edits_on_this_device_and_by_a_controller_reach_every_controller() {
         [
             LibraryChange::History,
             LibraryChange::PinnedGroups,
+            LibraryChange::Channels,
             LibraryChange::Favorite {
                 id: "p1-series-7".into(),
                 favorite: true,
