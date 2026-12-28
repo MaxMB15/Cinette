@@ -562,20 +562,20 @@ async fn a_refresh_without_channels_keeps_the_saved_ones() {
         ("200 OK", &playlist(None, &["Alpha", "Beta"])),
         ("200 OK", "#EXTM3U\n"),
     ]);
-    load_m3u_playlist(app.state(), "Home".into(), url)
+    load_m3u_playlist(app.handle(), app.state(), "Home".into(), url)
         .await
         .unwrap();
     let saved = only_provider(&app).await;
-    let favorite = get_all_channels(app.state()).await.unwrap()[0].id.clone();
-    toggle_favorite(app.state(), favorite).await.unwrap();
+    let favorite = all_channels(&app).await[0].id.clone();
+    toggle_favorite(app.handle(), app.state(), favorite).await.unwrap();
 
-    let err = refresh_provider(app.state(), saved.id.clone())
+    let err = refresh_provider(app.handle(), app.state(), saved.id.clone())
         .await
         .unwrap_err();
     assert!(err.contains("sent no channels"), "{err}");
 
     assert_eq!(channel_names(&app).await, ["Alpha", "Beta"]);
-    assert!(get_all_channels(app.state()).await.unwrap()[0].is_favorite);
+    assert!(all_channels(&app).await[0].is_favorite);
     // The refresh failed, so the card keeps the last one's time.
     assert_eq!(only_provider(&app).await.last_updated, saved.last_updated);
 }
