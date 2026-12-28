@@ -37,10 +37,14 @@ const store = vi.hoisted(() => {
 vi.mock("@/hooks/useRemoteControl", () => ({ remoteControl: () => store }));
 vi.mock("@/hooks/useRemoteTarget", () => ({ lastPageChannel: vi.fn() }));
 vi.mock("@/lib/remote-target", () => ({ getMountedPlayer: vi.fn() }));
-vi.mock("@/lib/hand-off", () => ({ takePlaying: vi.fn(), playThere: vi.fn() }));
+vi.mock("@/lib/hand-off", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/hand-off")>()),
+	takePlaying: vi.fn(),
+	playThere: vi.fn(),
+}));
 vi.mock("@/lib/library", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/library")>()),
-	libraryOf: vi.fn(),
+	libraryOf: vi.fn(() => ({})),
 }));
 
 const movie = makeChannel({ id: "m1", name: "The Matrix", contentType: "movie" });

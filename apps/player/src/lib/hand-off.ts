@@ -5,7 +5,7 @@ import { isXtreamSeries, seriesTitleOf, titleKey } from "./channels";
 import { remoteControlMessage } from "./cinette-destination";
 import { resumePoint, type PlaybackDestination, type PlaybackStatus } from "./destination";
 import { isSameEpisode } from "./episodes";
-import { remotePlaybackItem } from "./library";
+import { libraryOf, remotePlaybackItem, type Source } from "./library";
 import { getMountedPlayer, waitForMountedPlayer } from "./remote-target";
 import { mpvGetState, mpvStop } from "./tauri";
 import type { Channel } from "./types";
@@ -85,7 +85,35 @@ interface Items {
 	channels: () => Promise<Channel[]>;
 	/** The episodes of its Xtream series `seriesId`. */
 	episodesOf: (seriesId: string) => Promise<Channel[]>;
+	/** What it has under `channel`'s title, also in the groups its viewer hides. */
+	titled: (channel: Channel) => Promise<Channel[]>;
 }
+
+/** The library of `source` to find an item in, whose lists `channels` loads. */
+export const itemsOf = (source: Source, channels: Items["channels"]): Items => {
+	const library = libraryOf(source);
+	return {
+		channels,
+		// Asked of the device each time, so it knows the episode it's asked to play.
+		episodesOf: (seriesId) => library.getXtreamSeriesEpisodes(seriesId),
+		titled: (channel) =>
+			library.getHistoryChannels(
+				channel.contentType,
+				channel.id,
+				channel.contentType === "series" ? seriesTitleOf(channel) : channel.name
+			),
+	};
+};
+
+/** The same item as `channel` in `items`, or null. The lists leave out the
+ *  hidden groups, so those are only asked for when the lists don't have it. */
+const findIn = async (channel: Channel, items: Items): Promise<Channel | null> =>
+	(await findSameItem(channel, await items.channels(), items.episodesOf)) ??
+	// A device with an older Cinette can't say.
+	items.titled(channel).then(
+		(titled) => findSameItem(channel, titled, items.episodesOf),
+		() => null
+	);
 
 /** The device that takes over what played here. */
 export interface Taker extends Items {
@@ -96,10 +124,7 @@ export interface Taker extends Items {
 /** Plays `playing` on `taker`, from where it got to here. Resolves to why it
  *  couldn't, or null once it plays there. */
 export const playThere = async ({ channel, at }: Playing, taker: Taker): Promise<string | null> => {
-	const found = await taker
-		.channels()
-		.then((all) => findSameItem(channel, all, taker.episodesOf))
-		.catch(() => undefined);
+	const found = await findIn(channel, taker).catch(() => undefined);
 	if (!found) return `Couldn't find ${channel.name} on ${taker.name}.`;
 	return taker.destination
 		.load(remotePlaybackItem(found, found.name), { startAt: at > 0 ? at : undefined })
@@ -120,9 +145,12 @@ export interface Own {
  *  device it controls, or null where it has none to play. */
 export const findOwn = async (channel: Channel, own: Items): Promise<Own | null> => {
 	let episodes: Channel[] | undefined;
-	const found = await findSameItem(channel, await own.channels(), async (seriesId) => {
-		episodes = await own.episodesOf(seriesId);
-		return episodes;
+	const found = await findIn(channel, {
+		...own,
+		episodesOf: async (seriesId) => {
+			episodes = await own.episodesOf(seriesId);
+			return episodes;
+		},
 	});
 	return found && { channel: found, episodes };
 };

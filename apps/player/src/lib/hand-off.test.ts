@@ -9,17 +9,23 @@ import type { PlaybackStatus } from "./destination";
 import {
 	findOwn,
 	findSameItem,
+	itemsOf,
 	LET_GO_WITHIN_MS,
 	playHere,
 	playThere,
 	takePlaying,
 	type Taker,
 } from "./hand-off";
+import { libraryOf } from "./library";
 import { setMountedPlayer } from "./remote-target";
 import { mpvGetState, mpvStop } from "./tauri";
 import type { Channel, MpvPlayerState } from "./types";
 
 vi.mock("./tauri", () => ({ mpvGetState: vi.fn(), mpvStop: vi.fn() }));
+vi.mock("./library", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./library")>()),
+	libraryOf: vi.fn(),
+}));
 
 const movie = makeChannel({ id: "m1", name: "The Matrix", contentType: "movie" });
 
@@ -185,11 +191,13 @@ describe("findSameItem", () => {
 
 describe("playThere", () => {
 	const taker = (
-		channels: Channel[]
+		channels: Channel[],
+		hidden: Channel[] = []
 	): Taker & { destination: ReturnType<typeof fakeDestination> } => ({
 		name: "Living room Mac",
 		channels: () => Promise.resolve(channels),
 		episodesOf: () => Promise.resolve([]),
+		titled: vi.fn(async () => hidden),
 		destination: fakeDestination("cinette", "Living room Mac"),
 	});
 	const there = makeChannel({
@@ -230,6 +238,24 @@ describe("playThere", () => {
 		);
 	});
 
+	it("plays an item from a group hidden there, asking only when the lists lack it", async () => {
+		const listed = taker([there]);
+		await playThere({ channel: movie, at: 0 }, listed);
+		expect(listed.titled).not.toHaveBeenCalled();
+
+		const hiding = taker([makeChannel()], [makeChannel(), there]);
+		expect(await playThere({ channel: movie, at: 0 }, hiding)).toBeNull();
+		expect(hiding.titled).toHaveBeenCalledExactlyOnceWith(movie);
+		expect(hiding.destination.load).toHaveBeenCalledOnce();
+	});
+
+	it("doesn't find it when an older Cinette can't say what it hides", async () => {
+		const older = { ...taker([]), titled: () => Promise.reject(new Error("unknown call")) };
+		expect(await playThere({ channel: movie, at: 0 }, older)).toBe(
+			"Couldn't find The Matrix on Living room Mac."
+		);
+	});
+
 	it("says when the other device couldn't play it", async () => {
 		const mac = taker([there]);
 		mac.destination.load.mockRejectedValue(new Error("refused"));
@@ -247,6 +273,7 @@ describe("findOwn", () => {
 		const own = (channels: Channel[]) => ({
 			channels: () => Promise.resolve(channels),
 			episodesOf,
+			titled: async () => [],
 		});
 		expect(await findOwn(there, own([makeChannel(), movie]))).toEqual({ channel: movie });
 		expect(await findOwn(there, own([makeChannel()]))).toBeNull();
@@ -273,8 +300,45 @@ describe("findOwn", () => {
 		const own = {
 			channels: () => Promise.resolve([series]),
 			episodesOf: () => Promise.resolve(episodes),
+			titled: async () => [series],
 		};
 		expect(await findOwn(episode("t2", 2), own)).toEqual({ channel: episodes[1], episodes });
+		const older = {
+			...own,
+			channels: async () => [],
+			titled: () => Promise.reject(new Error("no")),
+		};
+		expect(await findOwn(episode("t2", 2), older)).toBeNull();
+		// The same for a series in a hidden group.
+		const hiding = { ...own, channels: async () => [] };
+		expect(await findOwn(episode("t2", 2), hiding)).toEqual({ channel: episodes[1], episodes });
+	});
+});
+
+describe("itemsOf", () => {
+	it("asks the library it's for, by the title of what plays", async () => {
+		const library = { getXtreamSeriesEpisodes: vi.fn(), getHistoryChannels: vi.fn() };
+		vi.mocked(libraryOf).mockReturnValue(library as unknown as ReturnType<typeof libraryOf>);
+		const channels = async () => [movie];
+		const items = itemsOf("remote:7", channels);
+		expect(libraryOf).toHaveBeenCalledWith("remote:7");
+		expect(items.channels).toBe(channels);
+
+		await items.episodesOf("s9");
+		expect(library.getXtreamSeriesEpisodes).toHaveBeenCalledExactlyOnceWith("s9");
+
+		await items.titled(movie);
+		expect(library.getHistoryChannels).toHaveBeenLastCalledWith(
+			"movie",
+			movie.id,
+			"The Matrix"
+		);
+		const loop = makeChannel({ id: "l1", name: "The Wire S01E01 24/7" });
+		await items.titled(loop);
+		expect(library.getHistoryChannels).toHaveBeenLastCalledWith("live", "l1", loop.name);
+		const episode = makeChannel({ id: "e1", name: "The Wire S01E01", contentType: "series" });
+		await items.titled(episode);
+		expect(library.getHistoryChannels).toHaveBeenLastCalledWith("series", "e1", "The Wire");
 	});
 });
 

@@ -637,6 +637,23 @@ async fn with_series() -> (Running, String, std::sync::mpsc::Receiver<String>) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_load_carries_what_a_hidden_group_leaves_out_of_the_lists() {
+    let (mut running, _, _) = with_series().await;
+    let choice = json!({
+        "providerId": "p1", "contentType": "series", "name": "Drama", "hidden": true
+    });
+    running
+        .invoke("choose_groups", json!({ "choices": [choice] }))
+        .unwrap();
+    let mut phone = connected(&running).await;
+    let event = load_event(&mut running, &mut phone, "p1-series-7").await;
+    assert_eq!(event["channel"]["name"], "The Show");
+    assert!(event.get("episodes").is_none());
+    let gone = channel_with_load(&mut running, &mut phone, "gone").await;
+    assert_eq!(gone, Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn episodes_are_loaded_from_the_provider_and_a_load_carries_the_episode() {
     let (mut running, url, requests) = with_series().await;
     let mut phone = connected(&running).await;

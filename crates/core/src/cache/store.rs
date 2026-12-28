@@ -1990,8 +1990,11 @@ impl CacheStore {
         )?.collect::<Result<Vec<_>, _>>()?;
         drop(stmt);
 
+        // Only the groups that show were sorted, so a hidden one keeps its place.
         tx.execute(
-            "DELETE FROM group_hierarchy WHERE provider_id = ?1 AND content_type = ?2",
+            "DELETE FROM group_hierarchy WHERE provider_id = ?1 AND content_type = ?2
+                AND group_name NOT IN (SELECT group_name FROM group_choices
+                    WHERE provider_id = ?1 AND content_type = ?2 AND hidden = 1)",
             params![provider_id, content_type],
         )?;
 
@@ -1999,7 +2002,7 @@ impl CacheStore {
             new_entries.iter().map(|(name, _, _)| *name).collect();
         for (group_name, super_category, sort_order) in new_entries {
             tx.execute(
-                "INSERT INTO group_hierarchy (provider_id, content_type, group_name, super_category, sort_order, is_user_override)
+                "INSERT OR REPLACE INTO group_hierarchy (provider_id, content_type, group_name, super_category, sort_order, is_user_override)
                  VALUES (?1, ?2, ?3, ?4, ?5, 0)",
                 params![provider_id, content_type, group_name, super_category, sort_order],
             )?;
@@ -3655,6 +3658,44 @@ mod tests {
         let sports = entries.iter().find(|e| e.group_name == "Sports").unwrap();
         assert_eq!(sports.super_category.as_deref(), Some("America"));
         assert!(!sports.is_user_override);
+    }
+
+    #[test]
+    fn sorting_the_groups_that_show_leaves_a_hidden_one_in_its_category() {
+        let store = CacheStore::open_in_memory().unwrap();
+        for (name, content_type) in [("Sports", "live"), ("News", "live"), ("Gone", "live"), ("News", "movie")] {
+            store.save_group_hierarchy("p1", content_type, name, Some("US"), 7, false).unwrap();
+        }
+        let choice = |name: &str, content_type: &str, hidden| groups::GroupChoice {
+            provider_id: "p1".into(),
+            content_type: content_type.into(),
+            name: name.into(),
+            hidden,
+        };
+        store
+            .choose_groups(&[choice("News", "live", true), choice("Gone", "live", false), choice("Sports", "movie", true)])
+            .unwrap();
+        store.replace_group_hierarchy("p1", "live", &[("Sports", Some("Games"), 0)]).unwrap();
+
+        let saved = |content_type| -> Vec<(String, Option<String>)> {
+            let mut entries: Vec<_> = store
+                .get_group_hierarchy("p1", content_type)
+                .unwrap()
+                .into_iter()
+                .map(|e| (e.group_name, e.super_category))
+                .collect();
+            entries.sort();
+            entries
+        };
+        assert_eq!(
+            saved("live"),
+            [("News".into(), Some("US".into())), ("Sports".into(), Some("Games".into()))]
+        );
+        assert_eq!(saved("movie"), [("News".into(), Some("US".into()))]);
+
+        // One that's hidden while it's sorted is saved once.
+        store.replace_group_hierarchy("p1", "live", &[("News", Some("World"), 0)]).unwrap();
+        assert_eq!(saved("live"), [("News".into(), Some("World".into()))]);
     }
 
     #[test]

@@ -18,6 +18,7 @@ import { RemoteAway } from "./RemoteAway";
 
 vi.mock("@/lib/tauri", () => ({
 	getAllChannels: vi.fn(async () => []),
+	getHistoryChannels: vi.fn(async () => []),
 	getXtreamSeriesEpisodes: vi.fn(),
 	remoteLibrary: vi.fn(async () => []),
 }));

@@ -6,8 +6,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Notice } from "@/components/remote/RemoteControls";
 import { remoteControl } from "@/hooks/useRemoteControl";
 import { lastPageChannel } from "@/hooks/useRemoteTarget";
-import { playThere, takePlaying } from "@/lib/hand-off";
-import { libraryOf, remoteSource } from "@/lib/library";
+import { itemsOf, playThere, takePlaying } from "@/lib/hand-off";
+import { remoteSource } from "@/lib/library";
 import { readHandOff } from "@/lib/player-prefs";
 import { REMOTE_KEEP_MS, channelsQuery } from "@/lib/queries";
 import { getMountedPlayer } from "@/lib/remote-target";
@@ -39,15 +39,12 @@ export const HandOff = () => {
 							? playThere(playing, {
 									name: link.name,
 									// The library its screens show, kept as they keep it.
-									channels: () =>
+									...itemsOf(source, () =>
 										queryClient.fetchQuery({
 											...channelsQuery(source),
 											gcTime: REMOTE_KEEP_MS,
-										}),
-									// Asked of the device each time, so it knows the
-									// episode it's asked to play.
-									episodesOf: (id) =>
-										libraryOf(source).getXtreamSeriesEpisodes(id),
+										})
+									),
 									destination: link.destination,
 								})
 							: null

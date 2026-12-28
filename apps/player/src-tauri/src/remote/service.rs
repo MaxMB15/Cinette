@@ -659,8 +659,8 @@ impl From<&SessionInfo> for SessionEvent {
 pub struct CommandEvent<'a> {
     pub token: u64,
     pub command: &'a Command,
-    /// For a load of an episode, the episode: the player's channel list has
-    /// no episodes to find it in.
+    /// What a load plays: the player's channel list has no episodes to find
+    /// one in, and leaves out what's in a hidden group.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel: Option<&'a Channel>,
     /// The episode's whole series, for the player's episode list.
@@ -904,10 +904,19 @@ impl<R: Runtime> TargetHost for TauriHost<R> {
             }),
             _ => None,
         };
+        let saved = match (command, found) {
+            (Command::Load { item_id, .. }, None) => {
+                let state = self.app.state::<AppState>();
+                super::catalog::read(&state.cache, |c| c.get_channel_by_id(item_id))
+                    .ok()
+                    .flatten()
+            }
+            _ => None,
+        };
         let event = CommandEvent {
             token,
             command,
-            channel: found.map(|(episode, _)| episode),
+            channel: found.map(|(episode, _)| episode).or(saved.as_ref()),
             episodes: found.map(|(_, all)| all),
         };
         let _ = self.app.emit("remote://command", event);
