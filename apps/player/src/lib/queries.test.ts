@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { addRecentSearch, readRecentSearches } from "./recent-searches";
 import type { QueryKey } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { unhandledRejectionsDuring } from "@/test/unhandled-rejections";
@@ -563,10 +564,12 @@ describe("clearHistoryData", () => {
 		const movies: QueryKey = watchHistoryQuery(5, "movie").queryKey;
 		const kept: QueryKey = channelsQuery().queryKey;
 		for (const key of [all, movies, kept]) client.setQueryData(key, ["cached"]);
+		addRecentSearch("harbor");
 
 		await clearHistoryData(client);
 
 		expect(clearWatchHistory).toHaveBeenCalledOnce();
+		expect(readRecentSearches()).toEqual([]);
 		expect(client.getQueryData(all)).toBeUndefined();
 		expect(client.getQueryData(movies)).toBeUndefined();
 		expect(client.getQueryData(kept)).toEqual(["cached"]);

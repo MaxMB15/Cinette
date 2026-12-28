@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { BACKSPACE, CLEAR, SPACE, TvKeys, applyKey } from "./TvKeyboard";
+import { TvKeys } from "./TvKeyboard";
 
 const Keys = ({
 	keys = ["a", "b", "c", "d", "e"],
@@ -36,32 +36,6 @@ const Keys = ({
 const letters = () => screen.getByRole("listbox", { name: "Letters" });
 const activeKey = () => screen.getByRole("option", { selected: true });
 
-describe("applyKey", () => {
-	it("names the special keys", () => {
-		expect([SPACE, BACKSPACE, CLEAR]).toEqual(["space", "backspace", "clear"]);
-	});
-
-	it("adds a letter to the end", () => {
-		expect(applyKey("ab", "c")).toBe("abc");
-	});
-
-	it("adds a space for the space key", () => {
-		expect(applyKey("ab", "space")).toBe("ab ");
-	});
-
-	it("takes off only the last letter for backspace", () => {
-		expect(applyKey("abc", "backspace")).toBe("ab");
-	});
-
-	it("leaves empty text empty for backspace", () => {
-		expect(applyKey("", "backspace")).toBe("");
-	});
-
-	it("empties the text for clear", () => {
-		expect(applyKey("abc", "clear")).toBe("");
-	});
-});
-
 describe("TvKeys", () => {
 	it("shows each letter as typed", () => {
 		render(<Keys keys={["a", "1"]} />);
@@ -81,13 +55,6 @@ describe("TvKeys", () => {
 				.getAllByRole("option")
 				.map((k) => k.textContent)
 		).toEqual(["A", "1"]);
-	});
-
-	it.each([SPACE, BACKSPACE, CLEAR])("shows an icon named for the %s key", (name) => {
-		render(<Keys keys={[name]} upper />);
-
-		expect(screen.getByLabelText(name).tagName.toLowerCase()).toBe("svg");
-		expect(activeKey()).toHaveTextContent("");
 	});
 
 	it("passes OK on a key to the caller by the key's name", () => {

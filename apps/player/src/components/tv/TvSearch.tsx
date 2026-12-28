@@ -1,41 +1,163 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useDeferredValue, useMemo } from "react";
-import { NO_CORRECTIONS } from "@/lib/text-input";
+import { useDeferredValue, useMemo, useRef, useState } from "react";
+import { Clock, Mic, Search } from "lucide-react";
+import { useWatchHistory } from "@/hooks/useWatchHistory";
+import { titleKey } from "@/lib/channels";
+import { isFireTv } from "@/lib/platform";
+import { addRecentSearch, readRecentSearches } from "@/lib/recent-searches";
 import { searchByName } from "@/lib/search";
-import type { Channel } from "@/lib/types";
-import { BACKSPACE, CLEAR, SPACE, TvKeys, applyKey } from "./TvKeyboard";
-import { KINDS_START, TvKinds, type TvKind } from "./TvKinds";
-import { TvEmpty, TvField, TvHeader } from "./ui";
+import { NO_CORRECTIONS } from "@/lib/text-input";
+import { TV_START_ATTRIBUTE, focusTvStart } from "@/lib/tv-focus";
+import type { Channel, WatchHistoryEntry } from "@/lib/types";
+import { TvField } from "./TvField";
+import { MISSING_TEXT } from "./TvHistory";
+import type { TvKind } from "./TvKinds";
+import { TvList } from "./TvList";
+import { POSTER_ROW, POSTER_WIDTH, PosterCell } from "./TvPosters";
+import { TvButton, TvChannelRow, TvEmpty, TvHeader } from "./ui";
 import { useRemembered } from "./tv-nav";
 
-const KEY_COLUMNS = 6;
-const FIELD_HEIGHT = 3.25;
 /** The most results of one kind. */
 const MAX_RESULTS = 200;
-const START = { key: 0, text: "", results: KINDS_START, kind: null as string | null };
+const POSTER_COLUMNS = 8;
+const CHANNEL_COLUMNS = 2;
+const CHANNEL_ROW = 3.4;
+const TAB_WIDTH = 10;
+const TAB_HEIGHT = 2.75;
+/** What's left under the header, the field and the kinds. */
+const RESULTS_HEIGHT = 25.5;
 
-const KEYS = [..."abcdefghijklmnopqrstuvwxyz0123456789", SPACE, BACKSPACE, CLEAR];
+/** `kind` is the one the viewer picked, by name. */
+const START = { text: "", kind: null as string | null, item: 0, inResults: false };
+
+const HISTORY_LIMIT = 40;
+
+/** What a history entry shows as: an episode as its show, and anything else as itself. */
+const titleOf = (entry: WatchHistoryEntry): string => entry.seriesTitle ?? entry.channelName;
+
+/** The newest movies and shows of the history, each show once, as many as fit in a row. */
+const watchedLately = (entries: readonly WatchHistoryEntry[]): WatchHistoryEntry[] => {
+	const titles = new Map<string, WatchHistoryEntry>();
+	for (const entry of entries) {
+		if (entry.contentType !== "movie" && entry.contentType !== "series") continue;
+		const key = `${entry.contentType}:${titleKey(titleOf(entry))}`;
+		if (!titles.has(key)) titles.set(key, entry);
+	}
+	return [...titles.values()].slice(0, POSTER_COLUMNS);
+};
+
+const asChannel = (entry: WatchHistoryEntry): Channel => ({
+	id: entry.channelId,
+	name: titleOf(entry),
+	url: "",
+	logoUrl: entry.channelLogo ?? undefined,
+	groupTitle: "",
+	isFavorite: false,
+	contentType: entry.contentType as Channel["contentType"],
+	sources: [],
+});
+
+const Label = ({ children }: { children: string }) => (
+	<h2 className="mb-[0.5rem] text-[0.9rem] leading-[1.2rem] font-medium opacity-70">
+		{children}
+	</h2>
+);
+
+/** What an empty search offers: how to speak, what was searched for, and what was watched. */
+const Before = ({
+	onSearch,
+	onOpenEntry,
+	missingId,
+}: {
+	onSearch: (text: string) => void;
+	onOpenEntry: (entry: WatchHistoryEntry) => void;
+	missingId: string | null;
+}) => {
+	const [recent] = useState(readRecentSearches);
+	const { entries } = useWatchHistory(
+		HISTORY_LIMIT,
+		undefined,
+		"[TvSearch] failed to fetch history:"
+	);
+	const lately = useMemo(() => watchedLately(entries).map(asChannel), [entries]);
+	const [active, setActive] = useState(0);
+	return (
+		<div className="mt-[1rem] flex flex-col gap-[1.5rem]">
+			{isFireTv() && (
+				<p className="flex items-center gap-[0.75rem] text-base opacity-85">
+					<Mic aria-hidden className="size-[1.25rem]" />
+					Press OK, then hold the microphone button on your remote and say it.
+				</p>
+			)}
+			{recent.length > 0 && (
+				<div>
+					<Label>Searched before</Label>
+					<div className="flex gap-[0.5rem] overflow-clip">
+						{recent.map((text) => (
+							<TvButton
+								key={text}
+								className="max-w-[14rem]"
+								onClick={() => onSearch(text)}
+							>
+								<Clock aria-hidden className="size-[1rem] opacity-70" />
+								<span className="min-w-0 truncate">{text}</span>
+							</TvButton>
+						))}
+					</div>
+				</div>
+			)}
+			{lately.length > 0 && (
+				<div>
+					<Label>Watched lately</Label>
+					<TvList
+						items={lately}
+						label="Watched lately"
+						itemKey={(ch) => ch.id}
+						active={active}
+						onActiveChange={setActive}
+						onSelect={(ch) => onOpenEntry(entries.find((e) => e.channelId === ch.id)!)}
+						rowHeight={POSTER_ROW}
+						height={POSTER_ROW}
+						columns={POSTER_COLUMNS}
+						columnWidth={POSTER_WIDTH}
+						itemClassName="rounded-[0.375rem]"
+						renderItem={(ch) => <PosterCell channel={ch} />}
+					/>
+					<p role="status" className="mt-[0.5rem] text-base opacity-70">
+						{lately[active]?.id === missingId && MISSING_TEXT}
+					</p>
+				</div>
+			)}
+		</div>
+	);
+};
 
 /**
- * Search, with letters on the screen for the D-pad, and a field above them
- * for the system's keyboard. Results fill in beside the letters as they're
- * picked, split by kind, so the kinds are one press to the right and their
- * results one more.
+ * Search: one field over the whole page, which OK opens the system's keyboard
+ * and microphone on. The kinds and their results are below it, so nothing on
+ * the way between the results and the rail crosses the field, and Left and
+ * Right are free to move its caret.
  */
 export const TvSearch = ({
 	kinds,
 	loadingRest,
 	onOpen,
+	onOpenEntry,
+	missingId = null,
 }: {
 	/** The channels, the movies and the shows. */
 	kinds: readonly TvKind[];
 	/** The movies and shows aren't there yet. */
 	loadingRest: boolean;
 	onOpen: (item: Channel) => void;
+	onOpenEntry: (entry: WatchHistoryEntry) => void;
+	/** The history entry that had nothing to open when OK was pressed on it. */
+	missingId?: string | null;
 }) => {
 	const [place, setPlace] = useRemembered("search", START);
+	const resultsRef = useRef<HTMLDivElement>(null);
 	const deferred = useDeferredValue(place.text);
 	const found = useMemo(() => {
 		const search = (typos: boolean) =>
@@ -52,68 +174,112 @@ export const TvSearch = ({
 	}, [kinds, deferred]);
 	// A new search stays on the kind the viewer picked. While that kind has no
 	// results, the first one with some shows, and the pick comes back later.
-	const picked = found.findIndex((kind) => kind.name === place.kind);
-	const results = { ...place.results, kind: Math.max(picked, 0) };
+	const kindAt = Math.max(
+		found.findIndex((kind) => kind.name === place.kind),
+		0
+	);
+	const kind = found[kindAt];
+	const live = kind?.items[0].contentType === "live";
+	const searching = place.text.trim() !== "";
+	const inResults = place.inResults && kind !== undefined;
+
+	const setText = (text: string) => setPlace({ ...place, text, item: 0, inResults: false });
 
 	return (
 		<div className="flex h-full flex-col">
 			<TvHeader title="Search" />
-			<div className="flex gap-[1.5rem] px-[1.5rem]">
-				<div className="w-[16.5rem] shrink-0">
-					<TvField
-						type="search"
-						aria-label="Search for a channel, movie or show"
-						placeholder="Channel, movie or show"
-						{...NO_CORRECTIONS}
-						value={place.text}
-						onChange={(e) =>
-							setPlace({ ...place, text: e.target.value, results: KINDS_START })
-						}
-						className="mb-[0.5rem] w-full rounded-[0.5rem] bg-white/10 px-[0.75rem] text-base font-medium placeholder:opacity-70"
-						style={{ height: `${FIELD_HEIGHT - 0.5}rem` }}
-					/>
-					<TvKeys
-						keys={KEYS}
-						columns={KEY_COLUMNS}
-						active={place.key}
-						onActiveChange={(i) => setPlace({ ...place, key: i })}
-						onKey={(k) =>
-							setPlace({
-								...place,
-								text: applyKey(place.text, k),
-								results: KINDS_START,
-							})
-						}
-						upper
-						start
-					/>
-				</div>
-				{place.text.trim() ? (
-					found.length > 0 ? (
-						<div className="flex min-w-0 flex-1 gap-[1rem]">
-							<TvKinds
-								kinds={found}
-								place={results}
-								onPlaceChange={(results) =>
-									setPlace({ ...place, results, kind: found[results.kind].name })
+			<div className="px-[1.5rem]">
+				<TvField
+					type="text"
+					role="searchbox"
+					aria-label="Search for a channel, movie or show"
+					placeholder="Channel, movie or show"
+					{...NO_CORRECTIONS}
+					{...(inResults ? {} : { [TV_START_ATTRIBUTE]: "" })}
+					value={place.text}
+					onChange={(e) => setText(e.target.value)}
+					onDone={() => {
+						if (resultsRef.current) focusTvStart(resultsRef.current);
+					}}
+					lead={<Search aria-hidden className="mr-[0.9rem] size-[1.4rem] shrink-0" />}
+					className="h-[3.5rem] rounded-[0.7rem] bg-white/10 px-[1.2rem] text-[1.3rem] leading-[1.8rem] font-medium"
+				/>
+				{!searching && (
+					<Before onSearch={setText} onOpenEntry={onOpenEntry} missingId={missingId} />
+				)}
+				{searching && kind && (
+					<>
+						<TvList
+							className="my-[0.25rem]"
+							items={found}
+							label="Kinds"
+							itemKey={(k) => k.name}
+							active={kindAt}
+							onActiveChange={(i) =>
+								setPlace({
+									...place,
+									kind: found[i].name,
+									item: 0,
+									inResults: false,
+								})
+							}
+							onSelect={() => focusTvStart(resultsRef.current!)}
+							rowHeight={TAB_HEIGHT}
+							height={TAB_HEIGHT}
+							columns={found.length}
+							columnWidth={TAB_WIDTH}
+							itemClassName="rounded-[0.5rem]"
+							renderItem={(k) => (
+								<div className="flex h-full items-center justify-center gap-[0.5rem] text-base font-medium">
+									{k.name}
+									<span className="text-[0.8rem] tabular-nums opacity-70">
+										{k.items.length}
+									</span>
+								</div>
+							)}
+						/>
+						<div ref={resultsRef}>
+							<TvList
+								key={live ? "rows" : "posters"}
+								items={kind.items}
+								label={kind.name}
+								itemKey={(item) => item.id}
+								active={place.item}
+								onActiveChange={(item) =>
+									setPlace({ ...place, kind: kind.name, item, inResults: true })
 								}
-								onOpen={onOpen}
-								itemsClassName="min-w-0 flex-1"
-								start={false}
+								onSelect={(item) => {
+									addRecentSearch(place.text);
+									onOpen(item);
+								}}
+								rowHeight={live ? CHANNEL_ROW : POSTER_ROW}
+								height={RESULTS_HEIGHT}
+								columns={live ? CHANNEL_COLUMNS : POSTER_COLUMNS}
+								columnWidth={live ? 27.75 : POSTER_WIDTH}
+								start={inResults}
+								itemClassName={live ? "rounded-[0.5rem]" : "rounded-[0.375rem]"}
+								renderItem={(item) =>
+									live ? (
+										<TvChannelRow channel={item} />
+									) : (
+										<PosterCell channel={item} />
+									)
+								}
 							/>
 						</div>
-					) : (
-						<div className="min-w-0 flex-1">
-							<TvEmpty
-								title={
-									loadingRest
-										? "Loading movies and series"
-										: `Nothing called "${place.text.trim()}"`
-								}
-							/>
-						</div>
-					)
-				) : null}
+					</>
+				)}
+				{searching && !kind && (
+					<div className="h-[20rem]">
+						<TvEmpty
+							title={
+								loadingRest
+									? "Loading movies and series"
+									: `Nothing called "${place.text.trim()}"`
+							}
+						/>
+					</div>
+				)}
 			</div>
 		</div>
 	);

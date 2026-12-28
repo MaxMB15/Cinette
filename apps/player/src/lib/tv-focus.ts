@@ -7,22 +7,25 @@ import { entryEdge, partPast, pickNext, type Direction } from "./spatial-nav";
 /** Marks the row that takes focus when a TV screen opens. */
 export const TV_START_ATTRIBUTE = "data-tv-start";
 
-/** Marks a list whose one active row stands for all of it when the D-pad moves. */
+/**
+ * Marks what the D-pad sees as one box: a list, whose one active row stands for
+ * all of it, or a text field with its icon.
+ */
 export const TV_LIST_ATTRIBUTE = "data-tv-list";
 
 /** Marks what floats over the page, such as the column of notices. */
 export const TV_FLOATING_ATTRIBUTE = "data-tv-floating";
 
 /** Whether the caret can still move this way. An email or number field has no selection to say. */
-const caretCanMove = (
+export const caretCanMove = (
 	{ selectionStart, selectionEnd, value }: HTMLInputElement,
 	direction: Direction
 ): boolean => (direction === "left" ? selectionStart !== 0 : selectionEnd !== value.length);
 
 /**
  * Whether the focused element uses this arrow itself, so the D-pad mustn't
- * move focus away: Left and Right move the caret in a text field that's being
- * typed in until it reaches the end, a slider moves along its axis, and a list box changes its
+ * move focus away: Left and Right move the caret in a text field until it
+ * reaches the end, a slider moves along its axis, and a list box changes its
  * choice.
  */
 export const keepsArrow = (target: EventTarget | null, direction: Direction): boolean => {
@@ -31,8 +34,6 @@ export const keepsArrow = (target: EventTarget | null, direction: Direction): bo
 	if (target instanceof HTMLInputElement) {
 		if (target.type === "range") return sideways;
 		const caret = ["text", "search", "url", "email", "password", "number", "tel"];
-		// A TvField only takes text while the system's keyboard is open on it.
-		if (target.inputMode === "none") return false;
 		return sideways && caret.includes(target.type) && caretCanMove(target, direction);
 	}
 	if (target instanceof HTMLTextAreaElement || target.isContentEditable) return true;

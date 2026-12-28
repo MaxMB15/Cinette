@@ -7,10 +7,18 @@ import { TvTextEntry } from "./TvTextEntry";
 
 const TITLE = "Server URL";
 
-const open = (initial = "") => {
+const open = (initial = "", parts?: readonly string[]) => {
 	const onDone = vi.fn();
 	const onCancel = vi.fn();
-	render(<TvTextEntry title={TITLE} initial={initial} onCancel={onCancel} onDone={onDone} />);
+	render(
+		<TvTextEntry
+			title={TITLE}
+			initial={initial}
+			parts={parts}
+			onCancel={onCancel}
+			onDone={onDone}
+		/>
+	);
 	return { onDone, onCancel };
 };
 
@@ -160,16 +168,50 @@ describe("TvTextEntry", () => {
 		expect(onDone).not.toHaveBeenCalled();
 	});
 
-	it("keeps the end of a long URL in view, as it opens and as it grows", () => {
-		const width = vi.spyOn(Element.prototype, "scrollWidth", "get").mockReturnValue(640);
-		open("http://a-long-address.example.test");
+	it("types and deletes where the caret is", () => {
+		open("tv.exmple.test");
+		field().setSelectionRange(5, 5);
 
-		expect(field().scrollLeft).toBe(640);
+		type("a", "x");
+		expect(field()).toHaveValue("tv.exaxmple.test");
 
-		width.mockReturnValue(700);
-		type("a");
+		fireEvent.click(action("Delete"));
+		expect(field()).toHaveValue("tv.example.test");
 
-		expect(field().scrollLeft).toBe(700);
+		fireEvent.click(action("Space"));
+		expect(field()).toHaveValue("tv.exa mple.test");
+	});
+
+	it("puts in a longer part with one press, at the caret", () => {
+		open("http://tv.example:8080", [".com", ".net"]);
+		field().setSelectionRange(17, 17);
+
+		fireEvent.click(action(".com"));
+
+		expect(field()).toHaveValue("http://tv.example.com:8080");
+		expect(action(".net")).toBeInTheDocument();
+	});
+
+	it("offers no parts unless it's given some", () => {
+		open();
+
+		expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+			"Shift",
+			"Space",
+			"Delete",
+			"Clear",
+			"TV keyboard",
+			"Done",
+		]);
+	});
+
+	it("opens the system's keyboard on the field", () => {
+		open("abc");
+
+		fireEvent.click(action("TV keyboard"));
+
+		expect(field()).toHaveFocus();
+		expect(field().inputMode).toBe("text");
 	});
 
 	it("leaves the field's text as typed, with the system's corrections off", () => {

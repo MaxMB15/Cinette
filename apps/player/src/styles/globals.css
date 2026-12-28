@@ -196,6 +196,21 @@ html.tv .tv-cursor:focus .tv-name {
 	overflow-wrap: anywhere;
 	white-space: normal;
 }
+/* A text field turns white as a whole, with its icon. */
+html.tv .tv-field:focus-within {
+	background: var(--tv-cursor);
+	color: var(--tv-ink);
+}
+html.tv .tv-field input {
+	outline: none;
+	caret-color: transparent;
+}
+.tv-caret {
+	background: hsl(var(--primary));
+}
+html.tv .tv-field:focus-within .tv-caret {
+	background: hsl(214 80% 45%);
+}
 /* A button OK presses while the focus stays on the video behind it. */
 html.tv .player-container:focus .tv-press {
 	background: var(--tv-cursor);

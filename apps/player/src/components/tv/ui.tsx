@@ -51,36 +51,6 @@ export const TvButton = ({ className, children, ...props }: ComponentProps<"butt
 	</button>
 );
 
-/**
- * A text field beside the letters on the screen, for the system's keyboard and
- * its microphone, or a real keyboard. A WebView opens the system's keyboard as a
- * field takes the focus, which would cover the letters each time the D-pad
- * crossed this one. So that only happens when OK is pressed on it, and that
- * keyboard's own Enter key closes it again.
- */
-export const TvField = (props: ComponentProps<"input">) => (
-	<input
-		{...props}
-		inputMode="none"
-		enterKeyHint="done"
-		onKeyDown={(e) => {
-			if (e.key !== "Enter") return;
-			const field = e.currentTarget;
-			if (field.inputMode === "text") {
-				field.inputMode = "none";
-				return;
-			}
-			// The WebView only looks at inputMode as the field takes the focus.
-			field.blur();
-			field.inputMode = "text";
-			field.focus();
-		}}
-		onBlur={(e) => {
-			e.currentTarget.inputMode = "none";
-		}}
-	/>
-);
-
 /** A small logo on a dark tile, which keeps white logos readable on the white cursor. */
 export const TvLogo = ({
 	url,

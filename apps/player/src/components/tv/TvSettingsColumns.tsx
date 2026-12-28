@@ -55,8 +55,17 @@ export interface TvSetting {
 	onSelect?: () => void;
 	/** Answers to choose from, which show beside the list. */
 	choices?: TvChoice[];
-	/** Opens the keyboard. `prefill` is what an empty field starts with. */
-	entry?: { title: string; value: string; prefill?: string; onDone: (text: string) => void };
+	/**
+	 * Opens the keyboard. `prefill` is what an empty field starts with, and
+	 * `parts` are longer pieces of text that go in with one press.
+	 */
+	entry?: {
+		title: string;
+		value: string;
+		prefill?: string;
+		parts?: readonly string[];
+		onDone: (text: string) => void;
+	};
 	/** Asks first, with Cancel where the cursor starts, so a stray OK changes nothing. */
 	confirm?: { title: string; message: string; label: string; onConfirm: () => void };
 }
@@ -377,6 +386,7 @@ export const TvSettingsColumns = ({
 				<TvTextEntry
 					title={entry.title}
 					initial={entry.value || (entry.prefill ?? "")}
+					parts={entry.parts}
 					onCancel={() => setOpenId(null)}
 					onDone={(text) => {
 						setOpenId(null);

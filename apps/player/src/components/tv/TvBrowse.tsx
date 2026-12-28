@@ -140,7 +140,13 @@ export const TvBrowse = () => {
 	return (
 		<>
 			{section === "search" && (
-				<TvSearch kinds={kinds} loadingRest={loadingRest} onOpen={(item) => open(item)} />
+				<TvSearch
+					kinds={kinds}
+					loadingRest={loadingRest}
+					onOpen={(item) => open(item)}
+					onOpenEntry={openEntry}
+					missingId={missingId}
+				/>
 			)}
 			{section === "live" && <TvLive live={byType.live} onPlay={playChannel} />}
 			{section === "movie" && (

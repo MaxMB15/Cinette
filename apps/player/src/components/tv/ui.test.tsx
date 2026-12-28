@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { formatHHMM } from "@/lib/epg-window";
 import { makeChannel } from "@/test/channel-fixtures";
 import {
@@ -13,7 +13,6 @@ import {
 	TvChannelRow,
 	TvClock,
 	TvEmpty,
-	TvField,
 	TvHeader,
 	TvLogo,
 	TvTextRow,
@@ -35,68 +34,6 @@ describe("TV screen parts", () => {
 	it("shows the time in the clock", () => {
 		render(<TvClock />);
 		expect(screen.getByText(formatHHMM(NOW))).toBeInTheDocument();
-	});
-
-	describe("TvField", () => {
-		const field = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Name" });
-
-		it("keeps the system's keyboard closed when the D-pad reaches it", () => {
-			render(<TvField aria-label="Name" />);
-			act(() => field().focus());
-			expect(field()).toHaveFocus();
-			expect(field().inputMode).toBe("none");
-		});
-
-		it("takes the focus again with OK, so the WebView opens the keyboard", () => {
-			render(<TvField aria-label="Name" />);
-			act(() => field().focus());
-			const blur = vi.spyOn(field(), "blur");
-			const focus = vi.spyOn(field(), "focus");
-			fireEvent.keyDown(field(), { key: "Enter" });
-			expect(blur.mock.invocationCallOrder[0]).toBeLessThan(
-				focus.mock.invocationCallOrder[0]
-			);
-			expect(field()).toHaveFocus();
-			expect(field().inputMode).toBe("text");
-		});
-
-		it("closes the keyboard with its Enter key, and keeps the focus", () => {
-			render(<TvField aria-label="Name" />);
-			act(() => field().focus());
-			fireEvent.keyDown(field(), { key: "Enter" });
-			const blur = vi.spyOn(field(), "blur");
-			fireEvent.keyDown(field(), { key: "Enter" });
-			expect(field().inputMode).toBe("none");
-			expect(blur).not.toHaveBeenCalled();
-			expect(field()).toHaveFocus();
-		});
-
-		it("names that key Done", () => {
-			render(<TvField aria-label="Name" />);
-			expect(field()).toHaveAttribute("enterkeyhint", "done");
-		});
-
-		it("closes the keyboard again once the D-pad leaves", () => {
-			render(<TvField aria-label="Name" />);
-			act(() => field().focus());
-			fireEvent.keyDown(field(), { key: "Enter" });
-			act(() => field().blur());
-			expect(field().inputMode).toBe("none");
-		});
-
-		it("leaves the other keys to the field", () => {
-			render(<TvField aria-label="Name" />);
-			act(() => field().focus());
-			const blur = vi.spyOn(field(), "blur");
-			fireEvent.keyDown(field(), { key: "ArrowLeft" });
-			expect(blur).not.toHaveBeenCalled();
-			expect(field().inputMode).toBe("none");
-		});
-
-		it("passes on what it's given", () => {
-			render(<TvField aria-label="Name" defaultValue="Harbor" />);
-			expect(field()).toHaveValue("Harbor");
-		});
 	});
 
 	it("gives a screen a heading and the header's height, and leaves the time to the layout", () => {

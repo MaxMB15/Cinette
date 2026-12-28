@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { NO_CORRECTIONS } from "@/lib/text-input";
-import { useEffect, useRef, useState } from "react";
-import { ArrowBigUp, Check, Delete, Space, X, type LucideIcon } from "lucide-react";
+import { useRef, useState } from "react";
+import { ArrowBigUp, Check, Delete, Keyboard, Space, X, type LucideIcon } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
+import { NO_CORRECTIONS } from "@/lib/text-input";
 import { cn } from "@/lib/utils";
-import { BACKSPACE, CLEAR, SPACE, TvKeys, applyKey } from "./TvKeyboard";
-import { TvButton, TvField } from "./ui";
+import { TvField, openSystemKeyboard, typeAtCaret } from "./TvField";
+import { TvKeys } from "./TvKeyboard";
+import { TvButton } from "./ui";
 
 const COLUMNS = 12;
 /** Every character a URL or a password is likely to need, by rows of twelve. */
 const KEYS = [..."abcdefghijklmnopqrstuvwxyz0123456789./:-_@?&=%#+!$*()~,;'\"[]"];
+
+const NO_PARTS: readonly string[] = [];
 
 /** One row of the column beside the keys, which lines up with the keys' rows. */
 const Action = ({
@@ -40,17 +43,21 @@ const Action = ({
 /**
  * A whole screen for typing with the D-pad: letters, digits and the signs a
  * URL or password has, with Done beside them. Passwords show as they're
- * typed, since a remote makes a slip easy and hard to find. A real field above
- * the keys takes the system's keyboard. Back cancels.
+ * typed, since a remote makes a slip easy and hard to find. Everything types
+ * at the caret, which Left and Right move in the field above the keys. The
+ * system's keyboard, with its microphone, opens on that field. Back cancels.
  */
 export const TvTextEntry = ({
 	title,
 	initial,
+	parts = NO_PARTS,
 	onCancel,
 	onDone,
 }: {
 	title: string;
 	initial: string;
+	/** Longer pieces of text to put in with one press, such as ".com". */
+	parts?: readonly string[];
 	onCancel: () => void;
 	onDone: (text: string) => void;
 }) => {
@@ -59,20 +66,18 @@ export const TvTextEntry = ({
 	const [upper, setUpper] = useState(false);
 	const fieldRef = useRef<HTMLInputElement>(null);
 
-	// The field shows the end of a long URL, where the next letter goes.
-	useEffect(() => {
-		const field = fieldRef.current!;
-		field.scrollLeft = field.scrollWidth;
-	}, [text]);
-
-	const press = (key: string) => setText((now) => applyKey(now, key));
+	const type = (what: string | null) => typeAtCaret(fieldRef.current!, what);
+	const clear = () => {
+		fieldRef.current!.select();
+		type("");
+	};
 
 	return (
 		<Dialog
 			label={title}
 			onClose={onCancel}
 			overlayClassName="bg-background"
-			className="flex w-[41.5rem] flex-col text-foreground"
+			className="flex w-[44rem] flex-col text-foreground"
 		>
 			{/* The keys come first, so they take the focus when this opens. The
 			    field shows above them. */}
@@ -82,7 +87,7 @@ export const TvTextEntry = ({
 					columns={COLUMNS}
 					active={active}
 					onActiveChange={setActive}
-					onKey={(key) => press(upper ? key.toUpperCase() : key)}
+					onKey={(key) => type(upper ? key.toUpperCase() : key)}
 					upper={upper}
 				/>
 				<div className="min-w-0 flex-1">
@@ -92,9 +97,14 @@ export const TvTextEntry = ({
 						pressed={upper}
 						onClick={() => setUpper((on) => !on)}
 					/>
-					<Action label="Space" icon={Space} onClick={() => press(SPACE)} />
-					<Action label="Delete" icon={Delete} onClick={() => press(BACKSPACE)} />
-					<Action label="Clear" icon={X} onClick={() => press(CLEAR)} />
+					<Action label="Space" icon={Space} onClick={() => type(" ")} />
+					<Action label="Delete" icon={Delete} onClick={() => type(null)} />
+					<Action label="Clear" icon={X} onClick={clear} />
+					<Action
+						label="TV keyboard"
+						icon={Keyboard}
+						onClick={() => openSystemKeyboard(fieldRef.current!)}
+					/>
 					<Action label="Done" icon={Check} onClick={() => onDone(text)} />
 				</div>
 			</div>
@@ -107,8 +117,17 @@ export const TvTextEntry = ({
 					value={text}
 					onChange={(e) => setText(e.target.value)}
 					{...NO_CORRECTIONS}
-					className="h-[3rem] w-full rounded-[0.5rem] bg-white/10 px-[0.75rem] text-[1.125rem] font-medium"
+					className="h-[3rem] rounded-[0.5rem] bg-white/10 px-[0.75rem] text-[1.125rem] font-medium"
 				/>
+				{parts.length > 0 && (
+					<div className="mt-[0.75rem] flex gap-[0.5rem]">
+						{parts.map((part) => (
+							<TvButton key={part} className="h-[2.5rem]" onClick={() => type(part)}>
+								{part}
+							</TvButton>
+						))}
+					</div>
+				)}
 			</div>
 		</Dialog>
 	);

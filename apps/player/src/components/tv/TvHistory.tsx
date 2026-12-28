@@ -13,6 +13,8 @@ import { useRemembered } from "./tv-nav";
 const ROW_HEIGHT = 3.4;
 const HISTORY_LIMIT = 200;
 
+export const MISSING_TEXT = "Couldn't open this. It may have left your provider.";
+
 /** What was watched, newest first. OK picks it up again, and Remove is one press to the right. */
 export const TvHistory = ({
 	onOpen,
@@ -82,9 +84,7 @@ export const TvHistory = ({
 							</TvButton>
 							<p role="status" className="mt-[0.75rem] text-base opacity-70">
 								{opening && "Loading episodes"}
-								{!opening &&
-									missing &&
-									"Couldn't open this. It may have left your provider."}
+								{!opening && missing && MISSING_TEXT}
 							</p>
 						</div>
 					)}

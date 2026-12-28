@@ -9,12 +9,12 @@ import { TvList } from "./TvList";
 import { COLUMN_HEIGHT, TvHeader } from "./ui";
 import { useRemembered } from "./tv-nav";
 
-const POSTER_ROW = 12.75;
+export const POSTER_ROW = 12.75;
 /** Eight fit the 56.5rem beside the rail, and six fit beside the groups. */
-const POSTER_WIDTH = 7.0625;
+export const POSTER_WIDTH = 7.0625;
 
 /** A poster with its title under it. */
-const PosterCell = ({ channel }: { channel: Channel }) => (
+export const PosterCell = ({ channel }: { channel: Channel }) => (
 	<div className="flex h-full flex-col rounded-[0.375rem] p-[0.25rem]">
 		<ChannelLogo
 			url={channel.logoUrl}

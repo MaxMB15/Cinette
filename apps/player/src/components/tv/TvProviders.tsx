@@ -138,6 +138,9 @@ const ProviderSummary = ({
 
 const NO_FORM = { type: "m3u" as Provider["type"], name: "", url: "", username: "", password: "" };
 
+/** What many addresses have, to put in with one press. */
+const URL_PARTS = ["https://", ".com", ".net", ":8080", "/get.php"];
+
 /** A row with a text value, which the keyboard changes. */
 const textRow = (
 	id: string,
@@ -152,7 +155,7 @@ const textRow = (
 	entry: {
 		title: label,
 		value: text,
-		prefill: id.endsWith("url") ? URL_START : undefined,
+		...(id.endsWith("url") ? { prefill: URL_START, parts: URL_PARTS } : {}),
 		onDone,
 	},
 });

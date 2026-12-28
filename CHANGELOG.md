@@ -26,6 +26,8 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - A download asks which audio to keep when a movie or episode has more than one track, and offers the language you chose last time. A season asks once and looks for that language in each episode. An episode that doesn't have it keeps its main audio, and says so.
 - Volume leveling evens out the sound, off unless you choose it. Same volume keeps one channel, movie or episode about as loud as the next. Clear speech also makes quiet speech louder and loud effects softer, for when you keep turning the volume up and down. Choose it in the player or in Settings > Playback. It works on macOS, Linux, Android, Fire TV and Google TV. The iPhone and iPad app doesn't have it yet, and it doesn't change what a TV plays over AirPlay or Google Cast.
 - Groups can be sorted by the largest first, as before, the smallest first, A to Z, or in your provider's own order. On a computer, phone or tablet, use the arrows button beside the groups. On a TV, it's the button above them, one press up from the first group. Cinette saves a provider's order when it refreshes, so until a playlist's next refresh its groups go A to Z there. Groups you arranged into categories keep the order you gave them.
+- On a TV, search is one field over the whole page. OK opens the TV's own keyboard, which on a Fire TV also takes your voice, and the results fill the screen below. An empty search offers what you searched for and watched lately.
+- On a TV, Left and Right move the text cursor in a text field, and letters go in and come out where it is. Addresses have buttons for their common parts, such as .com and :8080.
 
 ### Changed
 
@@ -81,7 +83,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - A refresh that came back with no channels, as when a provider is down for maintenance, deleted all of that provider's channels and favorites. The refresh now fails and keeps what you have. A favorite that's missing from one refresh also gets its heart back when the channel returns.
 - Interlaced channels, common for sports and older broadcasts, played with comb lines and at half their smoothness. On macOS and Linux they now play with both fields, so at 50 or 60 pictures a second. The .deb and .rpm need mpv 0.38 or later for that.
 - On a TV, the heart beside "Remove from favorites" on a series' page was squeezed to a dot. It shows whole again.
-- On a TV, Left and Right moved through every letter of a search before the cursor could leave the field. One press now passes it. While the TV's keyboard is open, they still move through the text.
+- On a TV, going from the search results to the menu no longer moves through every letter of the search.
 
 ## [0.8.0] - 2026-10-17
 

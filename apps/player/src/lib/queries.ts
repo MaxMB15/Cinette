@@ -16,6 +16,7 @@ import {
 } from "./tauri";
 import { LOCAL, libraryOf, type Source } from "./library";
 import { nowSeconds } from "./date";
+import { clearRecentSearches } from "./recent-searches";
 import type { TimeRange } from "./epg-window";
 import type { Channel, EpgProgram } from "./types";
 
@@ -304,9 +305,10 @@ export const reloadClearedCaches = (client: QueryClient, source: Source = LOCAL)
 /** The start of every watch history query's key, to mark them all stale at once. */
 export const historyKey = (source: Source = LOCAL) => [source, "history"] as const;
 
-/** Clears the watch history. The lists start over, rather than show the cleared entries until they load again. */
+/** Clears the watch history and what was searched for. The lists start over, rather than show the cleared entries until they load again. */
 export const clearHistoryData = async (client: QueryClient): Promise<void> => {
 	await clearWatchHistory();
+	clearRecentSearches();
 	client.removeQueries({ queryKey: historyKey() });
 };
 

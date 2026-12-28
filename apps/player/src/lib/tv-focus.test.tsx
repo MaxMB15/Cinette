@@ -68,18 +68,6 @@ describe("keepsArrow", () => {
 		expect(keepsArrow(field, "right")).toBe(false);
 	});
 
-	it("gives the D-pad every press on a field that isn't being typed in", () => {
-		const field = input("search");
-		field.value = "abc";
-		field.setSelectionRange(1, 1);
-		field.inputMode = "none";
-		expect(keepsArrow(field, "left")).toBe(false);
-		expect(keepsArrow(field, "right")).toBe(false);
-		field.inputMode = "text";
-		expect(keepsArrow(field, "left")).toBe(true);
-		expect(keepsArrow(field, "right")).toBe(true);
-	});
-
 	it("looks at the end of what's selected when the press goes right", () => {
 		const field = input("search");
 		field.value = "abc";
