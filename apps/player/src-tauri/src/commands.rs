@@ -185,13 +185,13 @@ pub(crate) async fn add_xtream(
         name,
         mvp_core::http::origin_for_log(&url)
     );
-    let mut channels = fetch_xtream_channels(&url, &username, &password)
+    let fetched = fetch_xtream_channels(&url, &username, &password)
         .await
         .map_err(|e| {
             tracing::error!("[IPTV] Xtream connect failed: {e}");
             format!("Failed to connect: {e}")
-        })?
-        .channels;
+        })?;
+    let mut channels = fetched.channels;
     tracing::info!("[IPTV] fetched {} channels from Xtream", channels.len());
 
     let provider_id = format!("xt-{}", uuid_simple());
@@ -212,7 +212,7 @@ pub(crate) async fn add_xtream(
 
     let cache = cache.lock().map_err(|e| e.to_string())?;
     cache.upsert_provider(&provider).map_err(|e| e.to_string())?;
-    if let Err(e) = cache.save_channels(&provider_id, &channels) {
+    if let Err(e) = cache.save_channels_keeping(&provider_id, &channels, &[], &fetched.groups) {
         // A provider without its channels would look added.
         let _ = cache.remove_provider(&provider_id);
         return Err(e.to_string());
@@ -327,7 +327,7 @@ pub async fn refresh_provider<R: Runtime>(
 
     // `kept` names the content types whose list didn't load, so the channels
     // saved for them stay until a later refresh loads the list again.
-    let (mut channels, refreshed_epg_url, kept) = match provider.provider_type {
+    let (mut channels, refreshed_epg_url, kept, groups) = match provider.provider_type {
         ProviderType::M3u => {
             if provider.url.starts_with("file://") {
                 let path = provider.url.trim_start_matches("file://").to_string();
@@ -336,12 +336,12 @@ pub async fn refresh_provider<R: Runtime>(
                     .await
                     .map_err(|e| format!("task error: {e}"))?
                     .map_err(|e| format!("Failed to parse file: {e}"))?;
-                (ch, None, Vec::new())
+                (ch, None, Vec::new(), Vec::new())
             } else {
                 let playlist = fetch_and_parse_m3u_with_epg(&provider.url)
                     .await
                     .map_err(|e| format!("Failed to fetch: {e}"))?;
-                (playlist.channels, playlist.epg_url, Vec::new())
+                (playlist.channels, playlist.epg_url, Vec::new(), Vec::new())
             }
         }
         ProviderType::Xtream => {
@@ -351,7 +351,7 @@ pub async fn refresh_provider<R: Runtime>(
                 .await
                 .map_err(|e| format!("Failed to connect: {e}"))?;
             let epg = Some(get_xtream_epg_url(&provider.url, &username, &password));
-            (fetched.channels, epg, fetched.failed_content_types)
+            (fetched.channels, epg, fetched.failed_content_types, fetched.groups)
         }
     };
 
@@ -381,7 +381,7 @@ pub async fn refresh_provider<R: Runtime>(
         return Ok(());
     }
     let channel_count = cache
-        .save_channels_keeping(&id, &channels, &kept)
+        .save_channels_keeping(&id, &channels, &kept, &groups)
         .map_err(|e| e.to_string())?;
     updated.last_updated = Some(now_rfc3339());
     updated.channel_count = channel_count;
@@ -1536,6 +1536,16 @@ pub async fn get_pinned_groups(
 ) -> Result<Vec<PinnedGroup>, String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache.get_pinned_groups(&provider_id, &content_type).map_err(|e| e.to_string())
+}
+
+/// The names of the groups of one content type, in the providers' own order.
+#[command]
+pub async fn get_group_order(
+    state: State<'_, AppState>,
+    content_type: String,
+) -> Result<Vec<String>, String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache.get_group_order(&content_type).map_err(|e| e.to_string())
 }
 
 // --- Gemini API Commands ---

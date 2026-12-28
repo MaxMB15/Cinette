@@ -246,6 +246,7 @@ register_commands![
     commands::pin_group,
     commands::unpin_group,
     commands::get_pinned_groups,
+    commands::get_group_order,
     commands::get_gemini_api_key,
     commands::set_gemini_api_key,
     commands::test_gemini_api_key,

@@ -354,6 +354,29 @@ fn the_guide_and_a_schedule_come_as_this_device_shows_them() {
     assert_eq!(titles(ask(&app, schedule).unwrap()), ["News at Ten", "Film"]);
 }
 
+#[test]
+fn the_groups_come_in_the_providers_order() {
+    let app = app();
+    let sports = Channel {
+        group_title: "Sports".into(),
+        ..channel("goal", "live", None)
+    };
+    app.state()
+        .cache
+        .lock()
+        .unwrap()
+        .save_channels("p1", &[sports, channel("bbc", "live", None)])
+        .unwrap();
+    let order = |content_type: &str| {
+        let call = LibraryCall::GroupOrder {
+            content_type: content_type.into(),
+        };
+        ask(&app, call).unwrap()
+    };
+    assert_eq!(order("live"), json!(["Sports", "News"]));
+    assert_eq!(order("movie"), json!([]));
+}
+
 fn pinned(app: &TestApp) -> Value {
     ask(
         app,

@@ -70,6 +70,7 @@
 	"pin_group": { "required": ["providerId", "contentType", "groupName", "sortOrder"] },
 	"unpin_group": { "required": ["providerId", "contentType", "groupName"] },
 	"get_pinned_groups": { "required": ["providerId", "contentType"] },
+	"get_group_order": { "required": ["contentType"] },
 	"get_gemini_api_key": {},
 	"set_gemini_api_key": { "required": ["key"] },
 	"test_gemini_api_key": { "required": ["key"] },

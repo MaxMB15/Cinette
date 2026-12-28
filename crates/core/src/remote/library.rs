@@ -70,6 +70,11 @@ pub enum LibraryCall {
         provider_id: String,
         content_type: String,
     },
+    /// The names of the groups, in the providers' own order. An older target
+    /// answers [`ErrorCode::Invalid`].
+    GroupOrder {
+        content_type: String,
+    },
     /// The programs from `from` to `to`, for these guide ids or for every
     /// channel.
     Guide {
@@ -157,6 +162,7 @@ impl LibraryCall {
                 provider_id,
                 content_type,
             } => id(provider_id) && kind(content_type),
+            LibraryCall::GroupOrder { content_type } => kind(content_type),
             LibraryCall::Guide { from, to, ids } => {
                 from <= to
                     && ids

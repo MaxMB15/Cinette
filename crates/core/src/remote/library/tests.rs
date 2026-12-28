@@ -15,7 +15,7 @@ use crate::remote::tests::{
 use crate::remote::ConnId;
 use std::time::Instant;
 
-fn kinds(content_type: &str) -> [LibraryCall; 2] {
+fn kinds(content_type: &str) -> [LibraryCall; 3] {
     [
         LibraryCall::GroupHierarchy {
             provider_id: "p".into(),
@@ -23,6 +23,9 @@ fn kinds(content_type: &str) -> [LibraryCall; 2] {
         },
         LibraryCall::PinnedGroups {
             provider_id: "p".into(),
+            content_type: content_type.into(),
+        },
+        LibraryCall::GroupOrder {
             content_type: content_type.into(),
         },
     ]

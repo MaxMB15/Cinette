@@ -397,6 +397,15 @@ impl CacheStore {
             );"
         )?;
         self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS group_order (
+                provider_id TEXT NOT NULL,
+                content_type TEXT NOT NULL,
+                group_name TEXT NOT NULL,
+                place INTEGER NOT NULL,
+                PRIMARY KEY (provider_id, content_type, group_name)
+            );"
+        )?;
+        self.conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS downloads (
                 id                 TEXT PRIMARY KEY,
                 channel_id         TEXT NOT NULL,
@@ -889,6 +898,7 @@ impl CacheStore {
         for table in [
             "epg_programmes",
             "group_hierarchy",
+            "group_order",
             "pinned_groups",
             "lost_favorites",
             "channels",
@@ -952,23 +962,27 @@ impl CacheStore {
     // --- Channels ---
 
     pub fn save_channels(&self, provider_id: &str, channels: &[Channel]) -> Result<(), CacheError> {
-        self.save_channels_keeping(provider_id, channels, &[])
+        self.save_channels_keeping(provider_id, channels, &[], &[])
             .map(|_| ())
     }
 
     /// Replaces a provider's saved channels with `channels`, but leaves the
     /// saved channels of each content type in `kept` as they are. A refresh
     /// passes the content types whose list didn't load, so a panel that fails
-    /// to answer for its movies doesn't empty them. Returns how many channels
-    /// the provider has saved now.
+    /// to answer for its movies doesn't empty them. `groups` are the content
+    /// types and names of the provider's groups in its own order, if it lists
+    /// them apart. Otherwise their order is the one `channels` name them in.
+    /// Returns how many channels the provider has saved now.
     pub fn save_channels_keeping(
         &self,
         provider_id: &str,
         channels: &[Channel],
         kept: &[&str],
+        groups: &[(&str, String)],
     ) -> Result<usize, CacheError> {
         let tx = self.conn.unchecked_transaction()?;
         let count = self.save_channels_inner(provider_id, channels, kept)?;
+        self.save_group_order(provider_id, channels, kept, groups)?;
         tx.commit()?;
         Ok(count)
     }
@@ -997,14 +1011,7 @@ impl CacheStore {
             params![provider_id],
         )?;
 
-        // SQLite takes an empty list here, which keeps nothing.
-        let placeholders = vec!["?"; kept.len()].join(", ");
-        self.conn.execute(
-            &format!(
-                "DELETE FROM channels WHERE provider_id = ? AND content_type NOT IN ({placeholders})"
-            ),
-            params_from_iter(std::iter::once(provider_id).chain(kept.iter().copied())),
-        )?;
+        self.delete_provider_rows("channels", provider_id, kept)?;
 
         let mut stmt = self.conn.prepare(
             "INSERT INTO channels (id, provider_id, name, url, logo_url, group_title, tvg_id, tvg_name, is_favorite, content_type, sources, series_title, season, episode)
@@ -1056,6 +1063,68 @@ impl CacheStore {
             |row| row.get(0),
         )?;
         Ok(count)
+    }
+
+    /// Saves the provider's order of its groups: the ones in `groups` first,
+    /// then the rest as `channels` name them. The content types in `kept` keep
+    /// the order they had.
+    fn save_group_order(
+        &self,
+        provider_id: &str,
+        channels: &[Channel],
+        kept: &[&str],
+        groups: &[(&str, String)],
+    ) -> Result<(), CacheError> {
+        self.delete_provider_rows("group_order", provider_id, kept)?;
+        let mut stmt = self.conn.prepare(
+            "INSERT INTO group_order (provider_id, content_type, group_name, place)
+             VALUES (?1, ?2, ?3, ?4)",
+        )?;
+        let listed = groups.iter().map(|(kind, name)| (*kind, name.as_str()));
+        let named = channels
+            .iter()
+            .map(|ch| (ch.content_type.as_str(), ch.group_title.as_str()));
+        let mut seen = HashSet::new();
+        for (kind, name) in listed.chain(named) {
+            if !kept.contains(&kind) && seen.insert((kind, name)) {
+                stmt.execute(params![provider_id, kind, name, seen.len() as i64])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes a provider's rows of `table`, but not those of the content
+    /// types in `kept`.
+    fn delete_provider_rows(
+        &self,
+        table: &str,
+        provider_id: &str,
+        kept: &[&str],
+    ) -> Result<(), CacheError> {
+        // SQLite takes an empty list here, which keeps nothing.
+        let placeholders = vec!["?"; kept.len()].join(", ");
+        self.conn.execute(
+            &format!(
+                "DELETE FROM {table} WHERE provider_id = ? AND content_type NOT IN ({placeholders})"
+            ),
+            params_from_iter(std::iter::once(provider_id).chain(kept.iter().copied())),
+        )?;
+        Ok(())
+    }
+
+    /// The names of the groups of one content type, as the providers order
+    /// them, one provider after the other. A name two providers share is in it
+    /// twice. A provider that hasn't refreshed since its order was first saved
+    /// has none.
+    pub fn get_group_order(&self, content_type: &str) -> Result<Vec<String>, CacheError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT o.group_name FROM group_order o JOIN providers p ON p.id = o.provider_id
+             WHERE o.content_type = ?1 ORDER BY p.rowid, o.place",
+        )?;
+        let names = stmt
+            .query_map(params![content_type], |row| row.get(0))?
+            .collect::<SqlResult<Vec<_>>>()?;
+        Ok(names)
     }
 
     pub fn get_channels(&self, provider_id: &str) -> Result<Vec<Channel>, CacheError> {
@@ -4825,6 +4894,7 @@ mod tests {
                     channel_at("p1-live-8", "http://srv/live/u/p/8.ts", "live"),
                 ],
                 &["movie", "series"],
+                &[],
             )
             .unwrap();
 
@@ -4849,6 +4919,7 @@ mod tests {
                     "movie",
                 )],
                 &[],
+                &[],
             )
             .unwrap();
         assert_eq!(count, 1);
@@ -4856,6 +4927,119 @@ mod tests {
             ids_and_favorites(&store, "p1"),
             owned(&[("p1-movie-9", true)])
         );
+    }
+
+    fn in_group(id: &str, content_type: &str, group: &str) -> Channel {
+        let mut ch = make_channel(id, id, group);
+        ch.content_type = content_type.into();
+        ch
+    }
+
+    #[test]
+    fn groups_come_in_the_order_the_playlist_names_them() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "One")).unwrap();
+        // Saved by name, which would give News first.
+        store
+            .save_channels(
+                "p1",
+                &[
+                    in_group("z", "live", "Sports"),
+                    in_group("a", "live", "News"),
+                    in_group("b", "live", "Sports"),
+                    in_group("c", "movie", "Action"),
+                    in_group("d", "live", ""),
+                ],
+            )
+            .unwrap();
+        assert_eq!(store.get_group_order("live").unwrap(), ["Sports", "News", ""]);
+        assert_eq!(store.get_group_order("movie").unwrap(), ["Action"]);
+        assert!(store.get_group_order("series").unwrap().is_empty());
+
+        store
+            .save_channels("p1", &[in_group("a", "live", "News")])
+            .unwrap();
+        assert_eq!(store.get_group_order("live").unwrap(), ["News"]);
+        assert!(store.get_group_order("movie").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_providers_own_list_of_groups_comes_before_the_ones_only_channels_name() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "One")).unwrap();
+        let listed = [
+            ("live", "News".to_string()),
+            ("live", "Sports".to_string()),
+            ("movie", "News".to_string()),
+        ];
+        store
+            .save_channels_keeping(
+                "p1",
+                &[
+                    in_group("a", "live", "Uncategorized"),
+                    in_group("b", "live", "Sports"),
+                    in_group("c", "live", "News"),
+                ],
+                &[],
+                &listed,
+            )
+            .unwrap();
+        assert_eq!(
+            store.get_group_order("live").unwrap(),
+            ["News", "Sports", "Uncategorized"]
+        );
+        assert_eq!(store.get_group_order("movie").unwrap(), ["News"]);
+    }
+
+    #[test]
+    fn a_list_that_failed_keeps_the_order_of_its_groups() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "One")).unwrap();
+        store
+            .save_channels(
+                "p1",
+                &[
+                    in_group("a", "movie", "Drama"),
+                    in_group("b", "movie", "Action"),
+                    in_group("c", "live", "News"),
+                ],
+            )
+            .unwrap();
+        // Its categories did load, in another order, but its movies didn't.
+        store
+            .save_channels_keeping(
+                "p1",
+                &[in_group("d", "live", "Sports")],
+                &["movie"],
+                &[("movie", "Action".to_string())],
+            )
+            .unwrap();
+        assert_eq!(store.get_group_order("movie").unwrap(), ["Drama", "Action"]);
+        assert_eq!(store.get_group_order("live").unwrap(), ["Sports"]);
+    }
+
+    #[test]
+    fn the_groups_of_the_first_provider_come_first_and_go_with_it() {
+        let store = CacheStore::open_in_memory().unwrap();
+        for (id, group) in [("p2", "Sports"), ("p1", "News")] {
+            store.upsert_provider(&make_provider(id, id)).unwrap();
+            store
+                .save_channels(
+                    id,
+                    &[
+                        in_group(&format!("{id}-a"), "live", group),
+                        in_group(&format!("{id}-b"), "live", "Shared"),
+                    ],
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            store.get_group_order("live").unwrap(),
+            ["Sports", "Shared", "News", "Shared"]
+        );
+        store.remove_provider("p2").unwrap();
+        assert_eq!(store.get_group_order("live").unwrap(), ["News", "Shared"]);
+        assert_eq!(count(&store, "SELECT COUNT(*) FROM group_order"), 2);
     }
 
     // --- Removing a provider and clearing caches ---
@@ -5849,7 +6033,7 @@ mod tests {
             // A provider with nothing saved fails on its own row.
             store.remove_provider("empty"),
             store.save_channels("p1", &[]),
-            store.save_channels_keeping("p1", &[], &["movie"]),
+            store.save_channels_keeping("p1", &[], &["movie"], &[]),
             store.toggle_favorite("p1-ch-0"),
             store.upsert_channel("p1", &make_channel("p1-ch-9", "New", "News")),
             store.save_epg_data("p1-ch-0", "[]"),
@@ -5903,7 +6087,7 @@ mod tests {
             store.get_provider_for_channel("p1-ch-0"),
             store.remove_provider("p1"),
             store.save_channels("p1", &[]),
-            store.save_channels_keeping("p1", &[], &["movie"]),
+            store.save_channels_keeping("p1", &[], &["movie"], &[]),
             store.get_channels("p1"),
             store.get_all_channels(),
             store.get_channel_by_id("p1-ch-0"),
@@ -5921,6 +6105,7 @@ mod tests {
             store.get_group_hierarchy("p1", "live"),
             store.replace_group_hierarchy("p1", "live", &[]),
             store.get_pinned_groups("p1", "live"),
+            store.get_group_order("live"),
             store.get_download("d1"),
             store.list_downloads(),
             store.list_download_paths(),

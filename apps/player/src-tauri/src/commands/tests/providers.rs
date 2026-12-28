@@ -59,7 +59,7 @@ fn xtream_panel() -> (String, std::sync::mpsc::Receiver<String>) {
         route(
             "action=get_live_categories",
             "200 OK",
-            r#"[{"category_id":"1","category_name":"News"}]"#,
+            r#"[{"category_id":"3","category_name":"Sports"},{"category_id":"1","category_name":"News"}]"#,
         ),
         route(
             "action=get_series ",
@@ -79,6 +79,12 @@ fn xtream_panel() -> (String, std::sync::mpsc::Receiver<String>) {
                 {"id":"9001","episode_num":1,"title":"First"}]}}"#,
         ),
     ])
+}
+
+async fn group_order(app: &TestApp, content_type: &str) -> Vec<String> {
+    get_group_order(app.state(), content_type.into())
+        .await
+        .unwrap()
 }
 
 /// A provider with no login, named after its id.
@@ -406,6 +412,9 @@ async fn an_xtream_panel_is_saved_with_its_login_and_guide_address() {
     let series = &channels[1];
     assert_eq!(series.id, format!("{}-series-7", saved.id));
     assert_eq!(series.url, "xtream://series/7");
+    // In the panel's order, with the category that has no channels yet too.
+    assert_eq!(group_order(&app, "live").await, ["Sports", "News"]);
+    assert_eq!(group_order(&app, "series").await, ["Drama"]);
 }
 
 #[tokio::test]
@@ -635,6 +644,7 @@ async fn refreshing_an_xtream_provider_restores_its_guide_address() {
     let refreshed = only_provider(&app).await;
     assert_eq!(refreshed.epg_url, saved.epg_url);
     assert_eq!(refreshed.channel_count, 2);
+    assert_eq!(group_order(&app, "live").await, ["Sports", "News"]);
 }
 
 #[tokio::test]

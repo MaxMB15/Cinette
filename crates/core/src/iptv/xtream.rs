@@ -442,6 +442,9 @@ pub struct XtreamChannels {
     /// panel didn't answer for its movies. The panel may still have them, so
     /// a refresh keeps the ones saved before.
     pub failed_content_types: Vec<&'static str>,
+    /// The content type and name of each of the panel's categories, in the
+    /// panel's order, which its channels don't come in.
+    pub groups: Vec<(&'static str, String)>,
 }
 
 impl XtreamChannels {
@@ -510,12 +513,23 @@ async fn fetch_all_channels(client: &XtreamClient) -> Result<XtreamChannels, Xtr
     warn_if_failed("get_vod_streams", &vod_streams_r);
     warn_if_failed("get_series", &series_r);
 
+    let groups = [
+        ("live", &live_cats),
+        ("movie", &vod_cats),
+        ("series", &series_cats),
+    ]
+    .into_iter()
+    .flat_map(|(kind, cats)| cats.iter().map(move |c| (kind, c.category_name.clone())))
+    .collect();
     let live_cats = category_names(live_cats);
     let vod_cats = category_names(vod_cats);
     let series_cats = category_names(series_cats);
 
     let creds = &client.credentials;
-    let mut fetched = XtreamChannels::default();
+    let mut fetched = XtreamChannels {
+        groups,
+        ..XtreamChannels::default()
+    };
     fetched.add_list("live", live_streams_r, |s| {
         live_channel(creds, &live_cats, s)
     });
@@ -1711,6 +1725,42 @@ mod tests {
         assert!(
             log.contains("[Xtream] get_series sent nothing, so asking each of its 2 categories"),
             "{log}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_groups_come_in_the_panels_order_whatever_order_the_streams_have() {
+        let server = serve_panel(vec![
+            route(
+                "action=get_live_streams ",
+                "200 OK",
+                r#"[{"stream_id":8,"name":"ESPN","category_id":"4"},{"stream_id":7,"name":"CNN","category_id":"3"}]"#,
+            ),
+            route(
+                "action=get_live_categories ",
+                "200 OK",
+                r#"[{"category_id":"3","category_name":"News"},{"category_id":"4","category_name":"Sports"}]"#,
+            ),
+        ]);
+        let fetched = fetch_all_channels(&panel(&server)).await.unwrap();
+        // The channels stay as they came, since which copy is first matters.
+        assert_eq!(
+            ids(&fetched.channels),
+            ["live-8", "live-7", "movie-9", "series-4"]
+        );
+        let groups: Vec<_> = fetched
+            .groups
+            .iter()
+            .map(|(k, n)| (*k, n.as_str()))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ("live", "News"),
+                ("live", "Sports"),
+                ("movie", "Movies"),
+                ("series", "Drama")
+            ]
         );
     }
 

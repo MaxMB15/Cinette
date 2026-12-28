@@ -97,6 +97,9 @@ pub fn answer<R: Runtime>(
             provider_id,
             content_type,
         ))?),
+        LibraryCall::GroupOrder { content_type } => {
+            json(&run(commands::get_group_order(state(), content_type))?)
+        }
         LibraryCall::Guide { from, to, ids } => json(&run(commands::get_epg_for_live_channels(
             state(),
             from,
