@@ -512,9 +512,12 @@ export const SeriesDetailModal = ({
 											>
 												{episodeTitle(ep.name)}
 											</p>
-											{mark && mark.share !== null && !watched && (
+											{mark && !watched && (
 												<div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-													<WatchBar share={mark.share} className="w-24" />
+													<WatchBar
+														share={mark.share!}
+														className="w-24"
+													/>
 													{timeLeft(mark.left)}
 												</div>
 											)}

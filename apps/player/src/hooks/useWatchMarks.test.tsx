@@ -7,11 +7,12 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { useChannels } from "@/hooks/useChannels";
 import { LibraryProvider } from "@/hooks/useLibrary";
 import { remoteSource } from "@/lib/library";
+import { channelsQuery } from "@/lib/queries";
 import { getPlaybackPositions, remoteLibrary, setWatched } from "@/lib/tauri";
 import type { Channel, PlaybackPosition } from "@/lib/types";
 import { makeChannel } from "@/test/channel-fixtures";
 import { makeEpisode, makeMovie } from "@/test/detail-fixtures";
-import { wrapperFor } from "@/test/query";
+import { createTestQueryClient, wrapperFor } from "@/test/query";
 import { useCardMarks, useSetWatched, useWatchMarks } from "./useWatchMarks";
 
 vi.mock("@/hooks/useChannels", () => ({ useChannels: vi.fn() }));
@@ -94,6 +95,14 @@ describe("useCardMarks", () => {
 		rerender();
 		expect(result.current(show)?.show).toEqual({ watched: 1, total: null, next: null });
 
+		// Nor is all of it known when only one of two providers lists its episodes.
+		channelsAre([
+			E1,
+			makeChannel({ name: "Show", contentType: "series", url: "xtream://series/1" }),
+		]);
+		rerender();
+		expect(result.current(show)?.show?.total).toBeNull();
+
 		channelsAre([]);
 		rerender();
 		expect(result.current(show)?.show?.total).toBeNull();
@@ -112,6 +121,14 @@ describe("useSetWatched", () => {
 		await act(() => result.current.set([film, { ...film, id: "copy" }, makeChannel()], true));
 		expect(setWatched).toHaveBeenCalledExactlyOnceWith(["movie:sintel"], true);
 		expect(result.current.marks.ofItem(film)?.done).toBe(true);
+	});
+
+	it("loads only the marks again", async () => {
+		const client = createTestQueryClient();
+		client.setQueryData(channelsQuery().queryKey, [film]);
+		const { result } = renderHook(() => useSetWatched()!, { wrapper: wrapperFor(client) });
+		await act(() => result.current([film], true));
+		expect(client.getQueryState(channelsQuery().queryKey)?.isInvalidated).toBe(false);
 	});
 
 	it("takes marks off", async () => {

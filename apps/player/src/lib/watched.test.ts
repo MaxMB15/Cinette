@@ -157,6 +157,10 @@ describe("the mark of a show whose episodes aren't known", () => {
 		});
 	});
 
+	it("is none when its only episode barely started", () => {
+		expect(markOf(left(E1, 10))).toBeNull();
+	});
+
 	it("takes the last in order of those marked in the same second", () => {
 		expect(markOf(left(F1, 600), finished(E1))?.show?.next?.season).toBe(2);
 	});

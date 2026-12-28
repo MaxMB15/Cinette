@@ -29,10 +29,6 @@ import { useRemembered } from "./tv-nav";
 const ROW_HEIGHT = 2.75;
 /** The episodes' rows, one less when a line about what's watched is above them. */
 const LISTS_ROWS = 7;
-/** A show's buttons are as wide as its poster, which is tight for their longer
- *  labels. In a wider font than most, they go on to a second line. */
-const NARROW_BUTTON =
-	"gap-[0.5rem] px-[0.75rem] text-left text-[0.875rem] leading-[1.1rem] whitespace-normal";
 
 export interface TvDetailsProps {
 	item: Channel;
@@ -79,19 +75,23 @@ export const TvDetails = ({
 	const marks = useWatchMarks();
 	const { episodes, failed, start } = useEpisodes(isShow ? item : null, episodesOf);
 	const mark = isShow ? episodes && marks.ofShow(item.name, episodes) : marks.ofItem(item);
-	const buttonClass = isShow ? NARROW_BUTTON : undefined;
+	// A show's buttons are as wide as its poster, which is tight for their longer
+	// labels. In a wider font than most, they go on to a second line.
+	const buttonClassName = isShow
+		? "gap-[0.5rem] px-[0.75rem] text-left text-[0.875rem] leading-[1.1rem] whitespace-normal"
+		: undefined;
 
 	const buttons = (
 		<>
 			<TvFavoriteButton
 				isFavorite={favorite}
 				onToggle={() => void toggleFavorite(item.id)}
-				className={buttonClass}
+				className={buttonClassName}
 			/>
 			<WatchedButton
 				items={isShow ? episodes : [item]}
 				watched={mark?.done ?? false}
-				className={buttonClass}
+				className={buttonClassName}
 			/>
 		</>
 	);
@@ -175,10 +175,11 @@ const useEpisodes = (show: Channel | null, episodesOf: TvDetailsProps["episodesO
 		if (!show) return null;
 		const [list, positions] = await Promise.all([
 			episodesOf(show),
+			// Stryker disable next-line ArrayDeclaration: a text in it is no place, so it marks nothing either.
 			queryClient.fetchQuery(playbackPositionsQuery()).catch(() => []),
 		]);
 		const episodes = sortEpisodes(dedupeEpisodes(list));
-		const next = watchMarks(positions).ofShow(show.name, episodes)?.show?.next;
+		const next = watchMarks(positions).ofShow(show.name, episodes)?.show.next;
 		return { episodes, failed: false, start: next ?? undefined };
 	});
 	const id = show?.id;
@@ -212,7 +213,8 @@ const Progress = ({ mark }: { mark: WatchMark }) => {
 					</span>
 				)}
 			</p>
-			{share !== null && <WatchBar share={share} className="mt-[0.5rem] h-[0.3rem]" />}
+			{/* Its episodes are loaded by now, so a show's is known too. */}
+			<WatchBar share={share!} className="mt-[0.5rem] h-[0.3rem]" />
 		</div>
 	);
 };
@@ -368,15 +370,20 @@ const Episodes = ({
 		{ season: 0, episode: 0, inSeasons: false },
 		start && placeOf(episodes, start)
 	);
-	const [menuAt, setMenuAt] = useState<number | null>(null);
+	/** The episode whose menu is open, by its place in the season, or -1. */
+	const [menuAt, setMenuAt] = useState(-1);
 	const marks = useWatchMarks();
 	const listsRef = useRef<HTMLDivElement>(null);
 
 	// Xtream providers hand episodes out on request, so the focus comes here
 	// from the favorite button once they're in.
-	useEffect(() => {
-		focusTvStart(listsRef.current!);
-	}, []);
+	useEffect(
+		() => {
+			focusTvStart(listsRef.current!);
+		},
+		// Stryker disable next-line ArrayDeclaration: any constant list runs the effect once, as an empty one does.
+		[]
+	);
 
 	const seasons = useMemo(
 		() =>
@@ -392,7 +399,7 @@ const Episodes = ({
 	);
 	const season = seasons[Math.min(place.season, seasons.length - 1)];
 	const height = ROW_HEIGHT * rows;
-	const menuFor = menuAt === null ? undefined : season.episodes[menuAt];
+	const menuFor: Channel | undefined = season.episodes[menuAt];
 
 	return (
 		<div ref={listsRef} className="mt-auto flex gap-[1rem]">
@@ -463,9 +470,9 @@ const Episodes = ({
 					subtitle={[show.name, episodeNumber(menuFor)].filter(Boolean).join(", ")}
 					mark={marks.ofItem(menuFor)}
 					items={async () => [menuFor]}
-					upToHere={season.episodes.slice(0, menuAt! + 1)}
+					upToHere={season.episodes.slice(0, menuAt + 1)}
 					onPlay={(resume) => onPlay(menuFor, episodes, resume)}
-					onClose={() => setMenuAt(null)}
+					onClose={() => setMenuAt(-1)}
 				/>
 			)}
 		</div>

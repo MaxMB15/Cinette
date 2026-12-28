@@ -81,9 +81,9 @@ describe("placeToResume", () => {
 describe("episodeOfKey", () => {
 	it("reads the episode out of its key", () => {
 		const key = playbackKey(
-			ch({ contentType: "series", name: "24: Live S12E3", season: 12, episode: 3 })
+			ch({ contentType: "series", name: "24: Live S12E34", season: 12, episode: 34 })
 		)!;
-		expect(episodeOfKey(key)).toEqual({ title: "24: live", season: 12, episode: 3 });
+		expect(episodeOfKey(key)).toEqual({ title: "24: live", season: 12, episode: 34 });
 	});
 	it("reads nothing out of any other key", () => {
 		expect(episodeOfKey("movie:heat")).toBeNull();

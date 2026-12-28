@@ -452,12 +452,13 @@ export const ChannelList = () => {
 	);
 
 	// A show's card marks every episode, which may have to load.
-	const handleSetWatched = useCallback(
-		(channel: Channel, watched: boolean) => {
+	const handleSetWatched = useMemo(() => {
+		if (!setWatched) return undefined;
+		return (channel: Channel, watched: boolean) => {
 			const items =
 				channel.contentType === "series" ? episodesOf(channel) : Promise.resolve([channel]);
 			items
-				.then((list) => setWatched?.(list, watched))
+				.then((list) => setWatched(list, watched))
 				.catch((e) => {
 					console.error("[ChannelList] failed to mark as watched:", e);
 					setNotice({
@@ -465,9 +466,8 @@ export const ChannelList = () => {
 						text: "The provider didn't send its episodes. Try again in a moment.",
 					});
 				});
-		},
-		[episodesOf, setWatched]
-	);
+		};
+	}, [episodesOf, setWatched]);
 
 	const handleHistoryPlay = useCallback(
 		(entry: WatchHistoryEntry) => {
@@ -1043,7 +1043,7 @@ export const ChannelList = () => {
 												variant="poster"
 												onToggleFavorite={handleToggleFavorite}
 												mark={markOf(ch)}
-												onSetWatched={setWatched && handleSetWatched}
+												onSetWatched={handleSetWatched}
 											/>
 										))}
 									</div>
@@ -1068,7 +1068,7 @@ export const ChannelList = () => {
 												variant="poster"
 												onToggleFavorite={handleToggleFavorite}
 												mark={markOf(ch)}
-												onSetWatched={setWatched && handleSetWatched}
+												onSetWatched={handleSetWatched}
 											/>
 										))}
 									</div>
@@ -1260,7 +1260,7 @@ export const ChannelList = () => {
 										variant="poster"
 										onToggleFavorite={handleToggleFavorite}
 										mark={markOf(ch)}
-										onSetWatched={setWatched && handleSetWatched}
+										onSetWatched={handleSetWatched}
 									/>
 								))}
 							</div>

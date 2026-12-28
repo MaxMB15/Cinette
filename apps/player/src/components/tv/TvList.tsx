@@ -99,19 +99,17 @@ export const TvList = <T,>({
 	const repeatsRef = useRef(0);
 	const [fast, setFast] = useState(false);
 	// The menu that opens if OK stays down, from the press until it's let go.
-	const holdRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const holdRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	/** Stops waiting for a held OK. Returns whether one was down. */
 	const endHold = (): boolean => {
 		const held = holdRef.current;
-		if (held === null) return false;
+		if (held === undefined) return false;
 		clearTimeout(held);
-		holdRef.current = null;
+		holdRef.current = undefined;
 		return true;
 	};
 	useEffect(
-		() => () => {
-			if (holdRef.current !== null) clearTimeout(holdRef.current);
-		},
+		() => () => clearTimeout(holdRef.current),
 		// Stryker disable next-line ArrayDeclaration: a list that never changes runs the cleanup only on unmount, whatever it holds.
 		[]
 	);
@@ -140,16 +138,18 @@ export const TvList = <T,>({
 		if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
 		if (e.key === "Enter") {
 			const item = items[index];
-			if (item === undefined || !(onSelect || onMenu)) return;
-			e.preventDefault();
-			if (!onMenu) {
-				onSelect?.(item, index);
-			} else if (!e.repeat) {
+			if (item === undefined) return;
+			if (onMenu) {
+				e.preventDefault();
+				if (e.repeat) return;
 				endHold();
 				holdRef.current = setTimeout(() => {
-					holdRef.current = null;
+					holdRef.current = undefined;
 					onMenu(item, index);
 				}, HOLD_MS);
+			} else if (onSelect) {
+				e.preventDefault();
+				onSelect(item, index);
 			}
 			return;
 		}

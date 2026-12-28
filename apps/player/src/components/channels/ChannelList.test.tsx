@@ -56,7 +56,7 @@ const tauri = vi.hoisted(() => ({
 	unpinGroup: vi.fn(),
 	getWatchHistory: vi.fn(),
 	getPlaybackPositions: vi.fn(async (): Promise<PlaybackPosition[]> => []),
-	setWatched: vi.fn(async () => {}),
+	setWatched: vi.fn<(keys: string[], watched: boolean) => Promise<void>>(async () => {}),
 	deleteHistoryEntry: vi.fn(),
 	deleteHistorySeries: vi.fn(),
 	clearWatchHistory: vi.fn(),
@@ -2656,6 +2656,48 @@ describe("ChannelList watched marks", () => {
 		);
 	});
 
+	it("marks the episodes a show has now", async () => {
+		saveBrowseTab("series");
+		state.channels = [hl1];
+		const view = await renderList();
+		state.channels = [hl1, hl2];
+		view.rerender(<ChannelList />);
+		fireEvent.click(toggle("Mark as watched"));
+		await flush();
+		expect(vi.mocked(tauri.setWatched).mock.lastCall).toEqual([
+			["series:harbor lights:s1e1", "series:harbor lights:s1e2"],
+			true,
+		]);
+	});
+
+	it("marks favorites too", async () => {
+		watchedAre("movie:arrival");
+		saveBrowseTab("favorites");
+		await renderList();
+		fireEvent.click(
+			within(cardOf("Arrival")).getByRole("button", { name: "Mark as not watched" })
+		);
+		await flush();
+		expect(tauri.setWatched).toHaveBeenLastCalledWith(["movie:arrival"], false);
+		fireEvent.click(
+			within(cardOf("Harbor Lights S01E02")).getByRole("button", { name: "Mark as watched" })
+		);
+		await flush();
+		expect(tauri.setWatched).toHaveBeenLastCalledWith(
+			["series:harbor lights:s1e2", "series:harbor lights:s1e1"],
+			true
+		);
+	});
+
+	it("doesn't say everything is watched where nothing is hidden", async () => {
+		writeHideWatched(true);
+		state.channels = [news];
+		saveBrowseTab("series");
+		await renderList();
+		expect(screen.queryByText("You've watched every movie here")).toBeNull();
+		writeHideWatched(false);
+	});
+
 	it("says so when a show's episodes don't load to be marked", async () => {
 		state.channels = [xtreamShow];
 		tauri.getXtreamSeriesEpisodes.mockRejectedValue(new Error("offline"));
@@ -2667,9 +2709,12 @@ describe("ChannelList watched marks", () => {
 		await flush();
 		expect(
 			screen.getByRole("dialog", { name: "Couldn't mark Harbor Lights" })
-		).toBeInTheDocument();
+		).toHaveTextContent("The provider didn't send its episodes. Try again in a moment.");
 		expect(tauri.setWatched).not.toHaveBeenCalled();
-		expect(logged).toHaveBeenCalled();
+		expect(logged).toHaveBeenCalledWith(
+			"[ChannelList] failed to mark as watched:",
+			new Error("offline")
+		);
 		logged.mockRestore();
 	});
 });

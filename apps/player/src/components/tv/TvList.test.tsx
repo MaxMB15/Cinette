@@ -590,8 +590,9 @@ describe("TvList", () => {
 		it("opens the menu while OK is held, and doesn't act as it's let go", () => {
 			const { onSelect, onMenu } = withMenu();
 			press();
+			vi.advanceTimersByTime(HOLD_MS - 1);
 			fireEvent.keyDown(activeRow(), { key: "Enter", repeat: true });
-			vi.advanceTimersByTime(HOLD_MS);
+			vi.advanceTimersByTime(1);
 			expect(onMenu).toHaveBeenCalledExactlyOnceWith("Item 2", 2);
 			letGo();
 			vi.advanceTimersByTime(HOLD_MS);

@@ -35,9 +35,19 @@ export interface WatchMark {
 	share: number | null;
 	/** Seconds left of a movie or episode. */
 	left: number;
-	/** Set for a show. `total` is null until its provider has listed its episodes. */
-	show?: { watched: number; total: number | null; next: NextEpisode | null };
+	/** Set for a show. */
+	show?: ShowProgress;
 }
+
+/** How far a show is. `total` is null until its provider has listed its episodes. */
+export interface ShowProgress {
+	watched: number;
+	total: number | null;
+	next: NextEpisode | null;
+}
+
+/** A show's mark. */
+export type ShowMark = WatchMark & { show: ShowProgress };
 
 const markOfPosition = (p: PlaybackPosition): WatchMark | null => {
 	const { positionSeconds: position, durationSeconds: duration, updatedAt: at } = p;
@@ -63,11 +73,12 @@ export interface WatchMarks {
 	/** A movie's or an episode's mark. */
 	ofItem: (item: Resumable) => WatchMark | null;
 	/** A show's mark. `episodes` are all of its episodes, or null when they aren't known. */
-	ofShow: (title: string, episodes: readonly Channel[] | null) => WatchMark | null;
+	ofShow: (title: string, episodes: readonly Channel[] | null) => ShowMark | null;
 }
 
 const buildMarks = (positions: readonly PlaybackPosition[]): WatchMarks => {
-	const marks = new Map<string, WatchMark>();
+	// A live channel has no key, and no mark.
+	const marks = new Map<string | null, WatchMark>();
 	const shows = new Map<string, MarkedEpisode[]>();
 	for (const position of positions) {
 		const mark = markOfPosition(position);
@@ -81,10 +92,9 @@ const buildMarks = (positions: readonly PlaybackPosition[]): WatchMarks => {
 		shows.set(title, others);
 	}
 
-	const ofItem = (item: Resumable): WatchMark | null =>
-		marks.get(playbackKey(item) ?? "") ?? null;
+	const ofItem = (item: Resumable): WatchMark | null => marks.get(playbackKey(item)) ?? null;
 
-	const ofKnownShow = (episodes: readonly Channel[]): WatchMark | null => {
+	const ofKnownShow = (episodes: readonly Channel[]): ShowMark | null => {
 		const all = sortEpisodes(dedupeEpisodes([...episodes])).map((ep, place) => ({
 			...ep,
 			place,
@@ -118,7 +128,7 @@ const buildMarks = (positions: readonly PlaybackPosition[]): WatchMarks => {
 		};
 	};
 
-	const ofUnknownShow = (marked: MarkedEpisode[]): WatchMark => {
+	const ofUnknownShow = (marked: MarkedEpisode[]): ShowMark => {
 		const { season, episode, mark } = watchedLast(sortEpisodes(marked));
 		return {
 			done: false,
@@ -138,7 +148,7 @@ const buildMarks = (positions: readonly PlaybackPosition[]): WatchMarks => {
 	// shows it isn't drawn again.
 	const showMarks = new Map<
 		string,
-		{ episodes: readonly Channel[] | null; mark: WatchMark | null }
+		{ episodes: readonly Channel[] | null; mark: ShowMark | null }
 	>();
 	const ofShow: WatchMarks["ofShow"] = (title, episodes) => {
 		const key = titleKey(title);

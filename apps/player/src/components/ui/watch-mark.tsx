@@ -4,6 +4,7 @@
 // How far a movie, episode or show is watched, on a TV and elsewhere alike.
 // The sizes are in rem, and a TV's rem grows with its screen.
 
+import type { ReactNode } from "react";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { markLabel, type WatchMark } from "@/lib/watched";
@@ -24,17 +25,25 @@ export const WatchedIcon = ({ className }: { className?: string }) => (
 	<Check aria-label="Watched" className={cn("shrink-0", className)} strokeWidth={2.75} />
 );
 
-/** The round check of a poster that's watched. */
-export const WATCHED_BADGE =
-	"flex size-[1.5rem] items-center justify-center rounded-full bg-[hsl(210_20%_96%)] text-[hsl(220_14%_7%)] ring-2 ring-black/70";
+/** The round check of what's watched. */
+const WatchedBadge = ({ className, children }: { className?: string; children: ReactNode }) => (
+	<span
+		className={cn(
+			"flex size-[1.5rem] items-center justify-center rounded-full bg-[hsl(210_20%_96%)] text-[hsl(220_14%_7%)] ring-2 ring-black/70",
+			className
+		)}
+	>
+		{children}
+	</span>
+);
 
 /** A mark over a poster: a check in the corner, or what's left and a bar along its foot. */
 export const PosterMark = ({ mark, badge = true }: { mark: WatchMark; badge?: boolean }) => {
 	if (mark.done) {
 		return badge ? (
-			<span className={cn(WATCHED_BADGE, "absolute top-[0.375rem] right-[0.375rem]")}>
+			<WatchedBadge className="absolute top-[0.375rem] right-[0.375rem]">
 				<WatchedIcon className="size-[1rem]" />
-			</span>
+			</WatchedBadge>
 		) : null;
 	}
 	return (
@@ -76,12 +85,8 @@ export const WatchedButton = ({
 				className
 			)}
 		>
-			<span
-				className={
-					watched
-						? WATCHED_BADGE
-						: "flex size-full items-center justify-center rounded-full border-2 border-white/70 bg-black/40 text-white"
-				}
+			<WatchedBadge
+				className={cn(!watched && "border-2 border-white/70 bg-black/40 text-white ring-0")}
 			>
 				<Check
 					aria-hidden
@@ -91,7 +96,7 @@ export const WatchedButton = ({
 					)}
 					strokeWidth={2.75}
 				/>
-			</span>
+			</WatchedBadge>
 		</button>
 	);
 };

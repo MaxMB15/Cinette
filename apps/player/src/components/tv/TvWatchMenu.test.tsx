@@ -122,8 +122,25 @@ describe("TvWatchMenu", () => {
 		await pick(/^Mark as watched/);
 		expect(screen.getByRole("status")).toHaveTextContent("That didn't work. Try again.");
 		expect(onClose).not.toHaveBeenCalled();
-		expect(logged).toHaveBeenCalledWith(expect.any(String), failure);
+		expect(logged).toHaveBeenCalledWith("[TvWatchMenu] failed:", failure);
 		logged.mockRestore();
+	});
+
+	it("is as tall as its options, with a second line only where there's more to say", () => {
+		menu({ onPlay, mark: STARTED });
+		expect(screen.getByRole("listbox", { name: "Options" }).style.height).toBe("13.6rem");
+		const lines = (name: RegExp) =>
+			screen.getByRole("option", { name }).querySelectorAll("p").length;
+		expect(lines(/^Resume/)).toBe(2);
+		expect(lines(/^Start over/)).toBe(1);
+	});
+
+	it("keeps an option's row when the ones above it change", () => {
+		const props = { title: "Sintel", items: async () => [film], onClose, onPlay };
+		const { rerender } = render(<TvWatchMenu {...props} mark={null} />);
+		const row = screen.getByRole("option", { name: "Mark as watched" });
+		rerender(<TvWatchMenu {...props} mark={STARTED} />);
+		expect(screen.getByRole("option", { name: "Mark as watched" })).toBe(row);
 	});
 
 	it("moves over its options with the arrows, and OK picks one", async () => {

@@ -697,13 +697,17 @@ describe("TvDetails", () => {
 			expect(vi.mocked(setWatched).mock.calls[0][0]).toHaveLength(4);
 			expect(screen.getByText("Watched all 4 episodes")).toBeInTheDocument();
 			expect(screen.queryByText("4 of 4 watched")).toBeNull();
+			expect(within(list("Seasons")).getAllByLabelText("Watched")).toHaveLength(2);
 			expect(button("Mark as not watched")).toBeInTheDocument();
 		});
 
 		it("marks nothing while the episodes load", async () => {
+			const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 			await show({ episodesOf: () => new Promise(() => {}) });
-			fireEvent.click(button("Mark as watched"));
+			await act(async () => void fireEvent.click(button("Mark as watched")));
 			expect(setWatched).not.toHaveBeenCalled();
+			expect(logged).not.toHaveBeenCalled();
+			logged.mockRestore();
 		});
 
 		it("lists the episodes even when the places don't load", async () => {
@@ -715,6 +719,11 @@ describe("TvDetails", () => {
 		it("has a menu for an episode", async () => {
 			const onPlay = vi.fn();
 			await show({ episodesOf, onPlay });
+			fireEvent.keyDown(active(list("Season 1")), { key: "ContextMenu" });
+			expect(screen.getByRole("dialog", { name: "1 Pilot" })).toBeInTheDocument();
+			// Nothing comes before the first.
+			expect(screen.queryByRole("option", { name: /^Mark up to here/ })).toBeNull();
+			fireEvent.keyDown(document.activeElement!, { key: "Escape" });
 			const openMenu = () => {
 				fireEvent.keyDown(active(list("Season 1")), { key: "ArrowDown" });
 				fireEvent.keyDown(active(list("Season 1")), { key: "ContextMenu" });
@@ -749,11 +758,19 @@ describe("TvDetails", () => {
 		});
 
 		it("names only the show in the menu of an episode without numbers", async () => {
-			await show({ episodesOf: () => Promise.resolve([SPECIAL]) });
+			const extra = makeEpisode(1, 1, "", {
+				id: "extra",
+				name: "Show Extra",
+				episode: undefined,
+			});
+			await show({ episodesOf: () => Promise.resolve([SPECIAL, extra]) });
+			const subtitle = () => screen.getAllByRole("dialog")[1].querySelector("p");
 			fireEvent.keyDown(active(list("Other episodes")), { key: "ContextMenu" });
-			expect(
-				screen.getByRole("dialog", { name: "1 Special" }).querySelector("p")
-			).toHaveTextContent(/^Show$/);
+			expect(subtitle()).toHaveTextContent(/^Show$/);
+			fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+			fireEvent.keyDown(active(list("Seasons")), { key: "ArrowDown" });
+			fireEvent.keyDown(active(list("Season 1")), { key: "ContextMenu" });
+			expect(subtitle()).toHaveTextContent(/^Show$/);
 		});
 	});
 });

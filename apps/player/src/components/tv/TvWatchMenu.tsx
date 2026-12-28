@@ -43,7 +43,7 @@ export const TvWatchMenu = ({
 	subtitle,
 	mark,
 	items,
-	upToHere = [],
+	upToHere,
 	onPlay,
 	onOpen,
 	onClose,
@@ -76,7 +76,7 @@ export const TvWatchMenu = ({
 	if (!mark?.done) {
 		options.push({ label: "Mark as watched", icon: Check, run: () => set(true) });
 	}
-	if (upToHere.length > 1) {
+	if (upToHere && upToHere.length > 1) {
 		const [first, last] = [upToHere[0], upToHere[upToHere.length - 1]];
 		options.push({
 			label: "Mark up to here as watched",

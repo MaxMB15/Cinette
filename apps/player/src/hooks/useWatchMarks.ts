@@ -12,6 +12,7 @@ import { setWatched } from "@/lib/tauri";
 import type { Channel, PlaybackPosition } from "@/lib/types";
 import { cardMark, watchMarks, type WatchMark, type WatchMarks } from "@/lib/watched";
 
+// Stryker disable next-line ArrayDeclaration: a text in it is no place, so it marks nothing either.
 const NO_POSITIONS: PlaybackPosition[] = [];
 
 /** The marks of what's been watched in the library the screens show. */
@@ -45,6 +46,7 @@ export const useSetWatched = ():
 			await setWatched([...new Set(keys)], watched);
 			await queryClient.invalidateQueries({ queryKey: playbackPositionsQuery().queryKey });
 		},
+		// Stryker disable next-line ArrayDeclaration: the app has one query client for its whole life.
 		[queryClient]
 	);
 	return remote ? undefined : set;
