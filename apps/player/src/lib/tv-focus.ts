@@ -21,8 +21,8 @@ const caretCanMove = (
 
 /**
  * Whether the focused element uses this arrow itself, so the D-pad mustn't
- * move focus away: Left and Right move the caret in a text field until it
- * reaches the end, a slider moves along its axis, and a list box changes its
+ * move focus away: Left and Right move the caret in a text field that's being
+ * typed in until it reaches the end, a slider moves along its axis, and a list box changes its
  * choice.
  */
 export const keepsArrow = (target: EventTarget | null, direction: Direction): boolean => {
@@ -31,6 +31,8 @@ export const keepsArrow = (target: EventTarget | null, direction: Direction): bo
 	if (target instanceof HTMLInputElement) {
 		if (target.type === "range") return sideways;
 		const caret = ["text", "search", "url", "email", "password", "number", "tel"];
+		// A TvField only takes text while the system's keyboard is open on it.
+		if (target.inputMode === "none") return false;
 		return sideways && caret.includes(target.type) && caretCanMove(target, direction);
 	}
 	if (target instanceof HTMLTextAreaElement || target.isContentEditable) return true;

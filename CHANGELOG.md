@@ -80,6 +80,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - A refresh that came back with no channels, as when a provider is down for maintenance, deleted all of that provider's channels and favorites. The refresh now fails and keeps what you have. A favorite that's missing from one refresh also gets its heart back when the channel returns.
 - Interlaced channels, common for sports and older broadcasts, played with comb lines and at half their smoothness. On macOS and Linux they now play with both fields, so at 50 or 60 pictures a second. The .deb and .rpm need mpv 0.38 or later for that.
 - On a TV, the heart beside "Remove from favorites" on a series' page was squeezed to a dot. It shows whole again.
+- On a TV, Left and Right moved through every letter of a search before the cursor could leave the field. One press now passes it. While the TV's keyboard is open, they still move through the text.
 
 ## [0.8.0] - 2026-10-17
 
