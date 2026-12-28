@@ -94,7 +94,7 @@ export const useGroupPicker = (start: ContentKind) => {
 				hidden
 			)
 		);
-	const hidesNew = data?.hidingNew.some((id) => id === providerId) ?? false;
+	const hidesNew = data?.hidingNew.some((id) => id === providerId) === true;
 
 	return {
 		/** The groups are loading, or couldn't load. */

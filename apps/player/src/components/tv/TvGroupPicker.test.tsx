@@ -126,6 +126,7 @@ describe("TvGroupPicker", () => {
 		expect(option("Other Shown 1 of 1")).toHaveAttribute("aria-selected", "true");
 		expect(button("Live TV")).toHaveAttribute("aria-pressed", "true");
 		expect(button("Live TV")).toHaveClass("bg-white/20");
+		expect(button("Movies")).toHaveAttribute("aria-pressed", "false");
 		expect(button("Movies")).toHaveClass("bg-transparent");
 		await press(button("Movies"));
 		expect(button("Movies")).toHaveAttribute("aria-pressed", "true");

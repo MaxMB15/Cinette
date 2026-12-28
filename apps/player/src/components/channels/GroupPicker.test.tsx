@@ -90,6 +90,7 @@ describe("GroupPicker", () => {
 		render(<GroupPicker kind="live" onClose={onClose} />, { wrapper: wrapperFor() });
 		expect(screen.getByRole("status")).toHaveTextContent("Loading the groups");
 		expect(screen.queryByText("No groups here")).toBeNull();
+		expect(screen.getByRole("textbox")).toHaveValue("");
 	});
 
 	it("hides and shows one group", async () => {
@@ -200,6 +201,13 @@ describe("GroupPicker", () => {
 		await press("Show it");
 		expect(setHideNewGroups).toHaveBeenLastCalledWith("p1", false);
 		expect(pressed()).toBe("Show it");
+	});
+
+	it("shows a provider's new groups when only another one hides them", async () => {
+		vi.mocked(getGroupChoices).mockResolvedValue({ groups: GROUPS, hidingNew: ["p2"] });
+		render(<GroupPicker kind="live" onClose={onClose} />, { wrapper: wrapperFor() });
+		await screen.findByText("When Main adds a group");
+		expect(button("Show it")).toHaveAttribute("aria-pressed", "true");
 	});
 
 	it("leaves the other providers as they are", async () => {
