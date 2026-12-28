@@ -98,7 +98,10 @@ describe("useTvGroupTools", () => {
 			"Sort groupsLargest first",
 		]);
 		expect(screen.getByRole("dialog", { name: "US| News" })).toHaveTextContent("10 channels");
-		expect(screen.getByRole("option", { selected: true })).toHaveTextContent("Hide this group");
+		const [hideRow, , onlyRow] = screen.getAllByRole("option");
+		expect(hideRow).toHaveAttribute("aria-selected", "true");
+		expect(hideRow.querySelectorAll("p")).toHaveLength(1);
+		expect(onlyRow.querySelectorAll("p")).toHaveLength(2);
 	});
 
 	it("has no prefix to hide for a group that's alone with its own", async () => {
@@ -245,6 +248,22 @@ describe("useTvGroupTools", () => {
 			const [, inPage] = screen.getAllByRole("button", { name: "Choose groups" });
 			await press(inPage);
 			expect(screen.getByRole("dialog", { name: "Choose groups" })).toBeInTheDocument();
+		});
+
+		it("doesn't wait for anything but the channels", async () => {
+			vi.mocked(getGroupChoices).mockResolvedValue({
+				groups: [makeGroup("News", { hidden: true })],
+				hidingNew: [],
+			});
+			const busy = client();
+			void busy.prefetchQuery({
+				queryKey: [...channelsQuery().queryKey, "other"],
+				queryFn: () => new Promise(() => {}),
+			});
+			render(<Page names={[]} start={ALL_GROUPS} all={nothing} />, {
+				wrapper: wrapperFor(busy),
+			});
+			expect(await screen.findByText("Every group here is hidden")).toBeInTheDocument();
 		});
 
 		it("shows the page when only another kind has hidden groups", async () => {

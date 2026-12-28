@@ -63,10 +63,11 @@ export const useTvGroupTools = ({
 		const gone = new Set(ids);
 		const at = groups.indexOf(group);
 		const left = (g: Category) => !gone.has(g.id);
-		onGoTo((groups.slice(at).find(left) ?? groups.slice(0, at).reverse().find(left)!).id);
+		onGoTo((groups.slice(at).find(left) ?? [...groups].reverse().find(left)!).id);
 	};
 	const undo = () => {
 		close();
+		// Stryker disable next-line OptionalChaining: Undo only shows while there's something to undo.
 		last?.undo?.();
 		onGoTo(from);
 	};

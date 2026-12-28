@@ -115,6 +115,11 @@ describe("TvLive", () => {
 		expect(within(tip).queryByRole("button")).not.toBeInTheDocument();
 		fireEvent.keyDown(active(groups()), { key: "ContextMenu" });
 		expect(screen.getByRole("dialog", { name: "News" })).toHaveTextContent("2 channels");
+		// Hiding it goes on to the next group, with the cursor still on the groups.
+		fireEvent.click(screen.getByRole("option", { name: "Hide this group" }));
+		expect(active(groups())).toHaveTextContent("Sport1");
+		expect(active(groups())).toHaveAttribute(TV_START_ATTRIBUTE);
+		expect(screen.getByRole("complementary")).toHaveTextContent("Sport");
 	});
 
 	it("shows the channels of the group the cursor reaches, from the first of them", () => {

@@ -24,8 +24,9 @@ import { cn } from "@/lib/utils";
 import { VirtualList } from "./VirtualList";
 
 const ROW_HEIGHT = 44;
-const SMALL_BUTTON =
-	"shrink-0 rounded-md bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring pointer-coarse:min-h-9";
+const SMALL_BUTTON = cn(
+	"shrink-0 rounded-md bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring pointer-coarse:min-h-9"
+);
 
 const GroupRow = ({
 	group,

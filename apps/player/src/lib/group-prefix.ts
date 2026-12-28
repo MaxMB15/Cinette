@@ -34,6 +34,7 @@ export const byPrefix = <T extends Pick<Category, "name">>(
 			others.push(group);
 			continue;
 		}
+		// Stryker disable next-line MethodExpression: small letters compare the same as capitals.
 		const key = prefix.toUpperCase();
 		const same = found.get(key);
 		if (same) same.groups.push(group);

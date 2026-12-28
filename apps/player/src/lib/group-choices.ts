@@ -142,9 +142,9 @@ export const createGroupPicking = (client: QueryClient): GroupPicking => {
 		},
 		finish: async (providerIds) => {
 			await saved;
+			// Stryker disable next-line ArrayDeclaration: nothing was picked while no groups were there, so none of these counts as changed.
 			const groups = client.getQueryData(groupChoicesQuery().queryKey)?.groups ?? [];
 			const changed = groups.filter((g) => before.get(groupKey(g)) === !g.hidden);
-			before.clear();
 			if (changed.length === 0) return;
 			const hidden = changed.filter((g) => g.hidden);
 			const keys = new Set(hidden.map(groupKey));

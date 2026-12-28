@@ -194,6 +194,22 @@ describe("TvBrowse", () => {
 				} as unknown as ReturnType<typeof useChannels>);
 			});
 
+			it("counts no groups while there are channels, or without a provider", () => {
+				const only = (channels: Channel[], list: typeof providers) =>
+					vi.mocked(useChannels).mockReturnValue({
+						channels,
+						providers: list,
+						initialized: true,
+					} as unknown as ReturnType<typeof useChannels>);
+				only(CHANNELS, providers);
+				show("live");
+				cleanup();
+				only([], []);
+				show("live");
+				expect(screen.getByText("Add a provider to see channels here")).toBeInTheDocument();
+				expect(getGroupChoices).not.toHaveBeenCalled();
+			});
+
 			it("opens the section when every group is hidden, which offers to choose them", async () => {
 				vi.mocked(getGroupChoices).mockResolvedValue(hidden(true));
 				show("live");

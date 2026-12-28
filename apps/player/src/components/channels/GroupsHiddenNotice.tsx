@@ -18,7 +18,7 @@ export const GroupsHiddenNotice = ({
 	onDismiss: () => void;
 }) =>
 	last && (
-		<NoticePanel shown={last} onDismiss={onDismiss} action={!!last.undo} brief icon={EyeOff}>
+		<NoticePanel shown={last} onDismiss={onDismiss} action brief icon={EyeOff}>
 			<span className="min-w-0 flex-1">{last.text}</span>
 			{last.undo && (
 				<button

@@ -89,6 +89,7 @@ export const useCatalog = (channels: Channel[]) => {
 			if (first.status === "rejected") throw first.reason;
 			return results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
 		},
+		// Stryker disable next-line ArrayDeclaration: a page shows one library for as long as it's open, so an empty list gives the same callback.
 		[source]
 	);
 
@@ -169,6 +170,7 @@ export const useCatalog = (channels: Channel[]) => {
 			libraryOf(source)
 				.getHistoryChannels(contentType, channelId, title)
 				// A device with an older Cinette can't say.
+				// Stryker disable next-line ArrayDeclaration: an item with no name or id is never what the entry names, so it's missing either way.
 				.catch(() => [])
 				.then((channels) => {
 					actions.setLoading(false);

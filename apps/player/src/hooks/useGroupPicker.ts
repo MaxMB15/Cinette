@@ -39,6 +39,7 @@ export const shownState = (groups: readonly PickableGroup[]): "all" | "some" | "
 /** What a prefix's row says it starts with. */
 export const prefixLabel = ({ prefix }: PrefixGroups<PickableGroup>): string => prefix ?? "Other";
 
+// Stryker disable next-line ArrayDeclaration: a group of no provider and no kind is filtered out, so it reaches no one.
 const NO_GROUPS: ProviderGroup[] = [];
 
 /**
@@ -93,7 +94,7 @@ export const useGroupPicker = (start: ContentKind) => {
 				hidden
 			)
 		);
-	const hidesNew = providerId !== undefined && !!data?.hidingNew.includes(providerId);
+	const hidesNew = data?.hidingNew.some((id) => id === providerId) ?? false;
 
 	return {
 		/** The groups are loading, or couldn't load. */
@@ -118,19 +119,20 @@ export const useGroupPicker = (start: ContentKind) => {
 			set([one], false);
 		},
 		hidesNew,
+		/** Only for when there's a provider. */
 		setHidesNew: (hide: boolean) => {
-			if (providerId === undefined) return;
+			const { id } = provider;
 			const { queryKey } = groupChoicesQuery();
 			attempt(
-				setHideNewGroups(providerId, hide).then(() => {
+				setHideNewGroups(id, hide).then(() => {
 					queryClient.setQueryData(
 						queryKey,
 						(prev) =>
 							prev && {
 								...prev,
 								hidingNew: hide
-									? [...prev.hidingNew, providerId]
-									: prev.hidingNew.filter((id) => id !== providerId),
+									? [...prev.hidingNew, id]
+									: prev.hidingNew.filter((other) => other !== id),
 							}
 					);
 				})

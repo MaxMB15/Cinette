@@ -15,7 +15,6 @@ import { PANEL_LIST_HEIGHT, TvPanel } from "./TvPanel";
 const ROW_HEIGHT = 3.5;
 
 interface Item {
-	id: string;
 	icon: LucideIcon;
 	label: string;
 	detail?: string;
@@ -58,7 +57,7 @@ export const TvGroupMenu = ({
 	const others = groups.filter((g) => g.id !== ALL_GROUPS && g.id !== group.id);
 	const prefix = groupPrefix(group.name);
 	// Hiding every group with it is no use when they all have it.
-	const alike = byPrefix(groups.filter((g) => g.id !== ALL_GROUPS)).find(
+	const alike = byPrefix(groups).find(
 		(p) => p.prefix !== null && p.groups.some((g) => g.id === group.id)
 	);
 	const ids = (of: readonly Category[]) => of.map((g) => g.id);
@@ -66,7 +65,6 @@ export const TvGroupMenu = ({
 	const items: Item[] = [];
 	if (group.id !== ALL_GROUPS) {
 		items.push({
-			id: "hide",
 			icon: EyeOff,
 			label: "Hide this group",
 			run: () => onHide([group.id], `${group.name} is hidden`),
@@ -74,7 +72,6 @@ export const TvGroupMenu = ({
 		if (alike && alike.groups.length <= others.length) {
 			const count = formatCount(alike.groups.length, `${prefix} group`);
 			items.push({
-				id: "alike",
 				icon: EyeOff,
 				label: `Hide all ${count}`,
 				run: () => onHide(ids(alike.groups), `${count} are hidden`),
@@ -83,7 +80,6 @@ export const TvGroupMenu = ({
 		if (others.length > 0) {
 			const count = formatCount(others.length, "other group");
 			items.push({
-				id: "only",
 				icon: Eye,
 				label: "Show only this group",
 				detail: `Hides ${count}`,
@@ -93,12 +89,11 @@ export const TvGroupMenu = ({
 		}
 	}
 	if (undoText) {
-		items.push({ id: "undo", icon: Undo2, label: "Undo", detail: undoText, run: onUndo });
+		items.push({ icon: Undo2, label: "Undo", detail: undoText, run: onUndo });
 	}
 	items.push(
-		{ id: "choose", icon: ListChecks, label: "Choose groups", run: onChoose },
+		{ icon: ListChecks, label: "Choose groups", run: onChoose },
 		{
-			id: "sort",
 			icon: ArrowUpDown,
 			label: "Sort groups",
 			detail: groupSortLabel(sorting.sort),
@@ -114,12 +109,13 @@ export const TvGroupMenu = ({
 			<TvList
 				items={items}
 				label="What to do"
-				itemKey={(item) => item.id}
+				// Stryker disable next-line ArrowFunction: the rows stay as they are while the menu is open, so nothing tells their keys apart.
+				itemKey={(item) => item.label}
 				active={active}
 				onActiveChange={setActive}
 				onSelect={(item) => item.run()}
 				rowHeight={ROW_HEIGHT}
-				height={PANEL_LIST_HEIGHT - 2}
+				height={PANEL_LIST_HEIGHT}
 				start
 				itemClassName="rounded-[0.5rem]"
 				renderItem={({ icon: Icon, label, detail }) => (

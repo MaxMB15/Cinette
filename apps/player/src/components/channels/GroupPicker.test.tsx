@@ -111,6 +111,12 @@ describe("GroupPicker", () => {
 		]);
 	});
 
+	it("leaves the one group alone that shows already", async () => {
+		await setUp();
+		await press("Show only US| News");
+		expect(saved()).toEqual([choicesFor([CHRISTMAS, PLAIN], true), []]);
+	});
+
 	it("narrows the list to a prefix, and all and none go for what's listed", async () => {
 		await setUp();
 		expect(button("Other 2 of 2")).toHaveAttribute("aria-pressed", "false");
@@ -121,6 +127,7 @@ describe("GroupPicker", () => {
 		await press("Hide all");
 		expect(saved()[1]).toEqual(choicesFor([US_NEWS, US_KIDS], true));
 		// The same prefix again lists them all.
+		expect(button("US 0 of 2")).toHaveAttribute("aria-pressed", "true");
 		await press("US 0 of 2");
 		expect(shown()).toHaveLength(4);
 	});
@@ -149,8 +156,17 @@ describe("GroupPicker", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("1 of 1 group show, with 7 movies");
 		// One group has no prefixes to share.
 		expect(screen.queryByRole("group", { name: "Starts with" })).toBeNull();
-		await press("Series");
+		await press("Live TV");
+		expect(shown()).toHaveLength(4);
+	});
+
+	it("counts shows, and says when a kind has no groups", async () => {
+		await setUp([makeGroup("Drama", { contentType: "series", channelCount: 1 })]);
 		expect(screen.getByText("No groups here")).toBeInTheDocument();
+		fireEvent.change(screen.getByRole("textbox"), { target: { value: "  " } });
+		expect(screen.getByText("No groups here")).toBeInTheDocument();
+		await press("Series");
+		expect(screen.getByRole("status")).toHaveTextContent("1 of 1 group show, with 1 show");
 	});
 
 	it("goes to another provider that has groups", async () => {
@@ -184,6 +200,16 @@ describe("GroupPicker", () => {
 		await press("Show it");
 		expect(setHideNewGroups).toHaveBeenLastCalledWith("p1", false);
 		expect(pressed()).toBe("Show it");
+	});
+
+	it("leaves the other providers as they are", async () => {
+		vi.mocked(getGroupChoices).mockResolvedValue({ groups: GROUPS, hidingNew: ["p2", "p1"] });
+		render(<GroupPicker kind="live" onClose={onClose} />, { wrapper: wrapperFor() });
+		await waitFor(() => expect(button("Hide it")).toHaveAttribute("aria-pressed", "true"));
+		await press("Show it");
+		fireEvent.click(button("Provider"));
+		fireEvent.click(screen.getByRole("option", { name: "Backup" }));
+		expect(button("Hide it")).toHaveAttribute("aria-pressed", "true");
 	});
 
 	it("says when a change fails, until one works", async () => {

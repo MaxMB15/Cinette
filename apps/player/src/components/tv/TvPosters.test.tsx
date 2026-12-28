@@ -171,6 +171,10 @@ describe("TvPosters", () => {
 		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
 		fireEvent.keyDown(active(groups()), { key: "ContextMenu" });
 		expect(screen.getByRole("dialog", { name: "Action" })).toHaveTextContent("3 movies");
+		// Hiding it goes on to the next group, with the cursor still on the groups.
+		fireEvent.click(screen.getByRole("option", { name: "Hide this group" }));
+		expect(active(groups())).toHaveTextContent("Comedy1");
+		expect(active(groups())).toHaveAttribute(TV_START_ATTRIBUTE);
 	});
 
 	it("starts in the posters when the groups it was in are gone", () => {

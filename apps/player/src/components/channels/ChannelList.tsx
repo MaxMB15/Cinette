@@ -277,7 +277,7 @@ export const ChannelList = () => {
 	};
 	/** Hides the open group and goes back to the others. */
 	const hideGroup = (name: string) => {
-		groupHiding.hide([name], `${name || "The group"} is hidden`);
+		groupHiding.hide([name], `${name} is hidden`);
 		setSelectedCategory(null);
 		setNavState(
 			navState.level === "group" && navState.parentCategory
@@ -1287,6 +1287,7 @@ export const ChannelList = () => {
 			)}
 			<GroupsHiddenNotice
 				last={groupHiding.last}
+				// Stryker disable next-line OptionalChaining: Undo only shows while there's something to undo.
 				onUndo={() => groupHiding.last?.undo?.()}
 				onDismiss={groupHiding.dismiss}
 			/>

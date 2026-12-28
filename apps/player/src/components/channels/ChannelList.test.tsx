@@ -1353,6 +1353,60 @@ describe("ChannelList categories without a hierarchy", () => {
 			expect(screen.queryByText("No channels yet")).toBeNull();
 		});
 
+		it("goes back to the category a hidden group was opened from, or to the start", async () => {
+			state.channels = [
+				makeChannel({ id: "goal", groupTitle: "Football" }),
+				makeChannel({ id: "court", groupTitle: "Tennis" }),
+				makeChannel({ id: "odd", groupTitle: "Misc" }),
+			];
+			tauri.getGroupHierarchy.mockResolvedValue([
+				hierarchyEntry("Football", "Sports"),
+				hierarchyEntry("Tennis", "Sports", 1),
+				hierarchyEntry("Misc", null, 2),
+			]);
+			await renderList();
+			fireEvent.click(screen.getByRole("button", { name: /^Sports/ }));
+			fireEvent.click(screen.getByRole("button", { name: /^Football/ }));
+			fireEvent.click(screen.getByRole("button", { name: "Hide group" }));
+			await flush();
+			expect(screen.getByRole("button", { name: "All Categories" })).toBeInTheDocument();
+			expect(screen.getByRole("button", { name: /^Tennis/ })).toBeInTheDocument();
+
+			fireEvent.click(screen.getByRole("button", { name: "All Categories" }));
+			fireEvent.click(screen.getByRole("button", { name: /^Misc/ }));
+			fireEvent.click(screen.getByRole("button", { name: "Hide group" }));
+			await flush();
+			expect(screen.queryByRole("button", { name: "All Categories" })).toBeNull();
+			expect(screen.getByRole("button", { name: /^Sports/ })).toBeInTheDocument();
+		});
+
+		it("chooses groups on the Series tab too, and names the button where there's room", async () => {
+			const view = await renderList();
+			await openTab("Series");
+			expect(screen.getByRole("button", { name: "Choose groups" })).toHaveTextContent(
+				/^Groups$/
+			);
+			view.unmount();
+			state.layoutMode = "mobile";
+			await renderList();
+			expect(screen.getByRole("button", { name: "Choose groups" })).toHaveTextContent(/^$/);
+		});
+
+		it("counts the groups only for a tab of this device with nothing in it", async () => {
+			const view = await renderList();
+			await openTab("History");
+			view.unmount();
+			sessionStorage.clear();
+			tauri.remoteLibrary.mockResolvedValue([]);
+			state.channels = [dune];
+			await renderList(() => (
+				<LibraryProvider value={{ source: remoteSource(1) }}>
+					<ChannelList />
+				</LibraryProvider>
+			));
+			expect(tauri.getGroupChoices).not.toHaveBeenCalled();
+		});
+
 		it("has nothing to choose or hide on a tab without groups or on another device", async () => {
 			const view = await renderList();
 			await openTab("Favorites");

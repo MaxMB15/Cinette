@@ -281,6 +281,7 @@ fn the_history_finds_channels_of_hidden_groups() {
                     id: "network-2".into(),
                     ..channel("network", "movie", "Drama")
                 },
+                channel("Network Story", "movie", "Drama"),
                 episode("Dark S01E01", Some("Dark")),
                 episode("dark S01E02", None),
                 episode("Darkness Falls", None),

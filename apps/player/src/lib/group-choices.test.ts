@@ -124,6 +124,24 @@ describe("hideGroups", () => {
 		stop();
 	});
 
+	it("tells the providers and groups apart whose names run together", async () => {
+		const [a, b] = [group("p", "liveNews"), group("plive", "News")];
+		vi.mocked(getGroupChoices).mockResolvedValue({ groups: [a, b], hidingNew: [] });
+		await hideGroups(client, "live", new Set(["News"]));
+		expect(hiddenNames()).toEqual(["plive live News"]);
+	});
+
+	it("doesn't load the channels because the groups are loading", async () => {
+		const stop = watchChannels();
+		void client.prefetchQuery({
+			queryKey: [...channelsQuery().queryKey, "other"],
+			queryFn: () => new Promise(() => {}),
+		});
+		await hideGroups(client, "live", new Set(["News"]));
+		expect(getAllChannels).not.toHaveBeenCalled();
+		stop();
+	});
+
 	it("asks again for channels that were on their way, which may be from before", async () => {
 		const early = deferred<Channel[]>();
 		vi.mocked(getAllChannels).mockReturnValueOnce(early.promise).mockResolvedValue([ESPN]);
@@ -183,6 +201,8 @@ describe("createGroupPicking", () => {
 		await picking.finish(["p1", "p2"]);
 		expect(getAllChannels).toHaveBeenCalledOnce();
 		expect(listed()).toEqual([ESPN]);
+		// The groups were up to date already.
+		expect(getGroupChoices).toHaveBeenCalledOnce();
 		stop();
 	});
 

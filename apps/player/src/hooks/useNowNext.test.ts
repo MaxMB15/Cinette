@@ -139,12 +139,15 @@ describe("useNowNext", () => {
 
 	it("loads nothing while there are no live channels", () => {
 		state.channels = [makeChannel({ id: "film", contentType: "movie" })];
-		renderHook(() => useNowNext());
+		const { rerender } = renderHook(() => useNowNext());
 		expect(useGuidePrograms).toHaveBeenLastCalledWith(
 			guideRangeFor(NOW, NOW, NOW),
 			null,
 			"2:7"
 		);
+		state.channels = [...state.channels, news];
+		rerender();
+		expect(vi.mocked(useGuidePrograms).mock.lastCall?.[1]).toBe("all");
 	});
 
 	it("keeps its range as the clock moves inside it, and moves on past its end", () => {

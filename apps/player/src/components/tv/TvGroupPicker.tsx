@@ -124,7 +124,7 @@ export const TvGroupPicker = ({ kind, onClose }: { kind: ContentKind; onClose: (
 							<TvList
 								items={prefixes}
 								label="Starts with"
-								itemKey={(p) => p.prefix ?? "\0other"}
+								itemKey={prefixLabel}
 								active={prefix}
 								onActiveChange={setPrefix}
 								onSelect={(p) =>
@@ -148,6 +148,7 @@ export const TvGroupPicker = ({ kind, onClose }: { kind: ContentKind; onClose: (
 					className="w-[25rem] shrink-0"
 					items={groups}
 					label="Groups"
+					// Stryker disable next-line ArrowFunction: without keys React goes by the place, which gives the same rows.
 					itemKey={(g) => g.id}
 					active={group}
 					onActiveChange={setGroup}

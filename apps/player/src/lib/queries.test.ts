@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import type { QueryKey } from "@tanstack/react-query";
+import { QueryObserver, type QueryKey } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { unhandledRejectionsDuring } from "@/test/unhandled-rejections";
 
@@ -200,6 +200,15 @@ describe("queries of another device", () => {
 	});
 });
 
+describe("the channel lists", () => {
+	it.each([
+		["every channel", channelsQuery()],
+		["the live ones", liveChannelsQuery()],
+	])("of %s aren't compared with the last ones, field by field", (_, query) => {
+		expect(query.structuralSharing).toBe(false);
+	});
+});
+
 describe("showFavorite", () => {
 	const ch = (id: string) => ({ id, isFavorite: false }) as Channel;
 
@@ -215,6 +224,16 @@ describe("showFavorite", () => {
 		expect(client.getQueryData(channelsQuery(remoteSource(1)).queryKey)).toEqual([
 			{ id: "a", isFavorite: false },
 		]);
+	});
+
+	it("takes out a favorite of a hidden group once it isn't one", () => {
+		const client = createTestQueryClient();
+		const kept = { id: "a", isFavorite: true, groupHidden: true } as Channel;
+		const gone = { ...kept, id: "b" };
+		client.setQueryData(channelsQuery().queryKey, [kept, gone]);
+		showFavorite(client, LOCAL, "a", true);
+		showFavorite(client, LOCAL, "b", false);
+		expect(client.getQueryData(channelsQuery().queryKey)).toEqual([kept]);
 	});
 
 	it("leaves a list that isn't loaded unloaded", () => {
@@ -235,6 +254,23 @@ describe("toggleFavoriteIn", () => {
 		expect(toggleFavorite).toHaveBeenCalledExactlyOnceWith("a");
 		expect(remoteLibrary).not.toHaveBeenCalled();
 		expect(client.getQueryData(local)).toEqual([ch("a", true), ch("b")]);
+	});
+
+	it("loads the list again for a new favorite it doesn't have, and nothing else", async () => {
+		const client = createTestQueryClient();
+		vi.mocked(getAllChannels).mockResolvedValue([ch("a")]);
+		vi.mocked(getGroupOrder).mockResolvedValue([]);
+		const stops = [
+			new QueryObserver(client, channelsQuery()).subscribe(() => {}),
+			new QueryObserver(client, groupOrderQuery("live")).subscribe(() => {}),
+		];
+		await vi.waitFor(() => expect(getGroupOrder).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(client.getQueryData(local)).toBeDefined());
+		vi.mocked(getAllChannels).mockResolvedValue([ch("a"), ch("hidden", true)]);
+		await toggleFavoriteIn(client, LOCAL, "hidden");
+		await vi.waitFor(() => expect(client.getQueryData(local)).toHaveLength(2));
+		expect(getGroupOrder).toHaveBeenCalledOnce();
+		for (const stop of stops) stop();
 	});
 
 	it("changes the favorite on the device this one controls, not here", async () => {

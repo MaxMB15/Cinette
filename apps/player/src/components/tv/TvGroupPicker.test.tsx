@@ -72,10 +72,26 @@ describe("TvGroupPicker", () => {
 		expect(screen.queryByRole("button", { name: /^Provider/ })).toBeNull();
 	});
 
+	it("ticks what shows, with a line for a prefix that shows in part", async () => {
+		await setUp();
+		const icon = (text: string) =>
+			[...option(text).querySelectorAll("svg")].map((svg) => svg.classList[1]);
+		expect(icon("US| News Shown 1,200")).toEqual(["lucide-check"]);
+		expect(icon("US| Kids Hidden 20")).toEqual([]);
+		expect(icon("US Some shown 1 of 2")).toEqual(["lucide-minus"]);
+	});
+
+	it("fits the prefixes under the buttons above them", async () => {
+		await setUp();
+		expect(screen.getByRole("listbox", { name: "Starts with" }).style.height).toBe("23.25rem");
+	});
+
 	it("says the groups load until they're there", () => {
 		vi.mocked(getGroupChoices).mockReturnValue(new Promise(() => {}));
 		render(<TvGroupPicker kind="live" onClose={onClose} />, { wrapper: wrapperFor() });
 		expect(screen.getByRole("status")).toHaveTextContent("Loading the groups");
+		// The columns take the focus once there's something in them.
+		expect(button("Show all")).not.toHaveFocus();
 	});
 
 	it("hides a group that shows and shows one that's hidden, on OK", async () => {
@@ -103,16 +119,21 @@ describe("TvGroupPicker", () => {
 		expect(lastSaved()).toEqual(choicesFor([US_NEWS, US_KIDS, XMAS], false));
 	});
 
-	it("goes to another kind from its first group", async () => {
+	it("goes to another kind from its first group and prefix", async () => {
 		await setUp();
 		fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+		fireEvent.keyDown(option("US Some shown 1 of 2"), { key: "ArrowDown" });
+		expect(option("Other Shown 1 of 1")).toHaveAttribute("aria-selected", "true");
 		expect(button("Live TV")).toHaveAttribute("aria-pressed", "true");
+		expect(button("Live TV")).toHaveClass("bg-white/20");
+		expect(button("Movies")).toHaveClass("bg-transparent");
 		await press(button("Movies"));
 		expect(button("Movies")).toHaveAttribute("aria-pressed", "true");
 		expect(rows("Groups")).toEqual(["Films Shown 1"]);
 		expect(screen.queryByRole("listbox", { name: "Starts with" })).toBeNull();
 		await press(button("Live TV"));
 		expect(option("US| News Shown 1,200")).toHaveAttribute("aria-selected", "true");
+		expect(option("US Some shown 1 of 2")).toHaveAttribute("aria-selected", "true");
 	});
 
 	it("picks another provider", async () => {
@@ -123,6 +144,7 @@ describe("TvGroupPicker", () => {
 		fireEvent.keyDown(within(panel).getByRole("option", { selected: true }), {
 			key: "Escape",
 		});
+		expect(screen.queryByRole("dialog", { name: "Provider" })).toBeNull();
 		expect(rows("Groups")).toEqual(["US| News Shown 1,200"]);
 		await press(button("Provider: Main"));
 		await press(option("Backup"));

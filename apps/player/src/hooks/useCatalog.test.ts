@@ -487,6 +487,24 @@ describe("useCatalog openHistoryEntry", () => {
 		expect(actions.onMissing).not.toHaveBeenCalled();
 	});
 
+	it("shows a movie that's named like an episode", () => {
+		const film = { ...movie, name: "Area S51E01 Files" };
+		const actions = makeActions();
+		catalog([film]).current.openHistoryEntry(
+			makeHistoryEntry({ channelName: film.name, contentType: "movie" }),
+			actions
+		);
+		expect(actions.showMovie).toHaveBeenCalledExactlyOnceWith(film);
+	});
+
+	it("says when an Xtream show has no episodes", async () => {
+		vi.mocked(getXtreamSeriesEpisodes).mockResolvedValue([]);
+		const actions = makeActions();
+		catalog([xtream("x1", "Show")]).current.openHistoryEntry(watched("Show S01E01"), actions);
+		await waitFor(() => expect(actions.onMissing).toHaveBeenCalledOnce());
+		expect(actions.pickEpisode).not.toHaveBeenCalled();
+	});
+
 	it("says when a movie has gone", async () => {
 		const actions = makeActions();
 		catalog([movie]).current.openHistoryEntry(
