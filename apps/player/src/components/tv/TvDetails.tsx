@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Heart, Play, Repeat } from "lucide-react";
+import { Play, Repeat } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
 import { RatingsRow } from "@/components/ui/ratings-row";
 import { useChannels } from "@/hooks/useChannels";
@@ -14,6 +14,7 @@ import { channelSources, describeSource, withSource } from "@/lib/sources";
 import { focusTvStart } from "@/lib/tv-focus";
 import { cn } from "@/lib/utils";
 import type { Channel, OmdbData, WhatsonData } from "@/lib/types";
+import { TvFavoriteButton } from "./TvFavoriteButton";
 import { TvList } from "./TvList";
 import { TvButton, TvTextRow } from "./ui";
 import { useRemembered } from "./tv-nav";
@@ -63,13 +64,17 @@ export const TvDetails = ({
 	const favorite = channels.find((c) => c.id === item.id)?.isFavorite ?? item.isFavorite;
 
 	const favoriteButton = (
-		<TvButton onClick={() => void toggleFavorite(item.id)}>
-			<Heart
-				aria-hidden
-				className={favorite ? "size-[1.25rem] fill-current" : "size-[1.25rem]"}
-			/>
-			{favorite ? "Remove from favorites" : "Add to favorites"}
-		</TvButton>
+		<TvFavoriteButton
+			isFavorite={favorite}
+			onToggle={() => void toggleFavorite(item.id)}
+			// A show's is as wide as its poster, which is tight for the longer
+			// label. In a wider font than most, it goes on to a second line.
+			className={
+				isShow
+					? "gap-[0.5rem] px-[0.75rem] text-left text-[0.875rem] leading-[1.1rem] whitespace-normal"
+					: undefined
+			}
+		/>
 	);
 
 	return (

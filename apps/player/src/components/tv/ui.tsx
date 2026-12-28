@@ -38,7 +38,7 @@ export const TvButton = ({ className, children, ...props }: ComponentProps<"butt
 	<button
 		type="button"
 		className={cn(
-			"tv-cursor flex h-[2.75rem] items-center gap-[0.75rem] rounded-[0.5rem] bg-white/10 px-[1rem] text-base font-medium whitespace-nowrap",
+			"tv-cursor flex h-[2.75rem] items-center gap-[0.75rem] rounded-[0.5rem] bg-white/10 px-[1rem] text-base font-medium whitespace-nowrap [&>svg]:shrink-0",
 			className
 		)}
 		{...props}

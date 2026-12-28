@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { Heart } from "lucide-react";
 import { useChannels } from "@/hooks/useChannels";
 import { programProgress, useNowNext } from "@/hooks/useNowNext";
 import { formatHHMM } from "@/lib/epg-window";
 import type { Channel, EpgProgram } from "@/lib/types";
+import { TvFavoriteButton } from "./TvFavoriteButton";
 import { TvGroupList, useTvGroups } from "./TvGroups";
 import { TvList } from "./TvList";
-import { COLUMN_HEIGHT, TvButton, TvChannelRow, TvHeader } from "./ui";
+import { COLUMN_HEIGHT, TvChannelRow, TvHeader } from "./ui";
 import { useRemembered } from "./tv-nav";
 
 const CHANNEL_ROW = 3.4;
@@ -96,15 +96,11 @@ export const ChannelInfo = ({
 	const upcoming = schedule.slice(current ? 1 : 0, (current ? 1 : 0) + UPCOMING);
 	return (
 		<aside className="flex min-w-0 flex-1 flex-col" style={{ height: `${height}rem` }}>
-			<TvButton className="w-full shrink-0" onClick={onToggleFavorite}>
-				<Heart
-					aria-hidden
-					className={
-						channel.isFavorite ? "size-[1.25rem] fill-current" : "size-[1.25rem]"
-					}
-				/>
-				{channel.isFavorite ? "Remove from favorites" : "Add to favorites"}
-			</TvButton>
+			<TvFavoriteButton
+				isFavorite={channel.isFavorite}
+				onToggle={onToggleFavorite}
+				className="w-full shrink-0"
+			/>
 			{current ? (
 				<div className="mt-[1rem]">
 					<p className="text-[0.8rem] leading-[1.1rem] tabular-nums opacity-70">
