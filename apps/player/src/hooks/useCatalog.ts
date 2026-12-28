@@ -57,6 +57,9 @@ type Catalog = ReturnType<typeof buildCatalog>;
 const entriesIn = ({ shows }: Pick<Catalog, "shows">, showName: string): Channel[] =>
 	shows.get(titleKey(showName)) ?? [];
 
+// Stryker disable next-line ArrayDeclaration: an item with no name or id is never what an entry names, so it's missing either way.
+const NONE_FOUND: Channel[] = [];
+
 /** What was made from each list of channels, for as long as that list is in
  *  use. A big library takes a TV stick over a second, which it took again each
  *  time the player closed and the page came back. */
@@ -182,8 +185,7 @@ export const useCatalog = (channels: Channel[]) => {
 			libraryOf(source)
 				.getHistoryChannels(contentType, channelId, title)
 				// A device with an older Cinette can't say.
-				// Stryker disable next-line ArrayDeclaration: an item with no name or id is never what the entry names, so it's missing either way.
-				.catch(() => [])
+				.catch(() => NONE_FOUND)
 				.then((channels) => {
 					actions.setLoading(false);
 					if (!open(buildCatalog(channels))) actions.onMissing();

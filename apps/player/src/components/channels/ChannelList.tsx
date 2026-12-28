@@ -287,6 +287,7 @@ export const ChannelList = () => {
 		groupHiding.hide([name], `${name} is hidden`);
 		setSelectedCategory(null);
 		setNavState(
+			// Stryker disable next-line ConditionalExpression: only an open group has a parent category.
 			navState.level === "group" && navState.parentCategory
 				? { level: "category", name: navState.parentCategory }
 				: { level: "home" }
