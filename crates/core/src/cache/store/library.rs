@@ -4,6 +4,7 @@
 //! Reading the whole library for a controller. See
 //! [`crate::remote::library`].
 
+use super::groups::Hiding;
 use super::{stale_series, CacheError, CacheStore};
 use crate::remote::catalog::ProviderSites;
 use crate::remote::library::{Row, Rows};
@@ -12,16 +13,16 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-/// Counts the changes to the providers and channels, as SQLite reports each
-/// changed row. It doesn't report a `DELETE` without a `WHERE`, a row that
-/// `REPLACE` takes out, a table `WITHOUT ROWID`, or a write by another
-/// connection. Nothing does any of those to these two tables. One that did
-/// would have to add to the count itself.
+/// Counts the changes to the providers, the channels and which groups are
+/// hidden, as SQLite reports each changed row. It doesn't report a `DELETE`
+/// without a `WHERE`, a row that `REPLACE` takes out, a table `WITHOUT ROWID`,
+/// or a write by another connection. Nothing does any of those to these
+/// tables. One that did would have to add to the count itself.
 pub(super) fn count_changes(conn: &Connection) -> Result<Arc<AtomicU64>, CacheError> {
     let version = Arc::new(AtomicU64::new(0));
     let counted = version.clone();
     conn.update_hook(Some(move |_, _: &str, table: &str, _| {
-        if matches!(table, "channels" | "providers") {
+        if matches!(table, "channels" | "providers" | "group_choices") {
             counted.fetch_add(1, Ordering::Relaxed);
         }
     }))?;
@@ -29,8 +30,8 @@ pub(super) fn count_changes(conn: &Connection) -> Result<Arc<AtomicU64>, CacheEr
 }
 
 impl CacheStore {
-    /// A number that changes whenever a provider or a channel does, but not
-    /// for a favorite, which [`Self::favorites`] has.
+    /// A number that changes whenever a provider, a channel or a hidden group
+    /// does, but not for a favorite, which [`Self::favorites`] has.
     pub fn library_version(&self) -> u64 {
         self.library_version.load(Ordering::Relaxed)
     }
@@ -52,16 +53,20 @@ impl CacheStore {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Every channel, for a controller. They come in the order they're saved
+    /// Every channel this device shows, for a controller. They come in the order they're saved
     /// in: sorting them here would have SQLite write them all to a temporary
     /// file, which is slow on a TV stick.
     pub fn library_rows(&self) -> Result<Rows, CacheError> {
         let mut sites = ProviderSites::of(&self.get_providers()?, &[]);
-        let mut stmt = self.conn.prepare(
+        let Hiding {
+            shown,
+            only_favorite,
+        } = self.hiding("channels")?;
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT name, id, group_title, content_type, logo_url, tvg_id, tvg_name, series_title,
-                    is_favorite, season, episode, url, sources
-             FROM channels",
-        )?;
+                    is_favorite, season, episode, url, sources, {only_favorite}
+             FROM channels WHERE {shown}"
+        ))?;
         let mut found = stmt.query([])?;
         let mut rows = Vec::new();
         while let Some(row) = found.next()? {
@@ -90,7 +95,7 @@ impl CacheStore {
             }
             rows.push(Row::new(
                 texts,
-                row.get(8)?,
+                (row.get(8)?, row.get(13)?),
                 (season, episode),
                 (url, &sources),
             ));

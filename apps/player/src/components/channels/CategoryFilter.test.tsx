@@ -41,6 +41,18 @@ describe("CategoryFilter", () => {
 		expect(onSelect).toHaveBeenCalledWith("News");
 	});
 
+	it("hides the chosen category from its chip, only where that's possible", () => {
+		const onHide = vi.fn();
+		const props = { categories, selected: "News", onSelect: vi.fn() };
+		const { rerender } = render(<CategoryFilter {...props} />);
+		expect(screen.queryByRole("button", { name: /^Hide/ })).toBeNull();
+		rerender(<CategoryFilter {...props} onHide={onHide} />);
+		expect(screen.getAllByRole("button", { name: /^Hide/ })).toHaveLength(1);
+		fireEvent.click(screen.getByRole("button", { name: "Hide News" }));
+		expect(onHide).toHaveBeenCalledExactlyOnceWith("News");
+		expect(props.onSelect).not.toHaveBeenCalled();
+	});
+
 	it("clears the choice when the chosen chip or All is clicked", () => {
 		const onSelect = vi.fn();
 		render(<CategoryFilter categories={categories} selected="News" onSelect={onSelect} />);

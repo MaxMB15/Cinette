@@ -2,13 +2,26 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { GroupSorting } from "@/hooks/useSortedGroups";
 import { groupSortPicks } from "@/lib/group-sort";
 import { readGroupSort } from "@/lib/player-prefs";
-import { TvGroupSort } from "./TvGroupSort";
+import { TvGroupSortButton, TvGroupSortPanel } from "./TvGroupSort";
+
+const Page = () => {
+	const [open, setOpen] = useState(false);
+	const sorting: GroupSorting = { sort: "smallest", picks: groupSortPicks(true) };
+	return (
+		<>
+			<TvGroupSortButton sorting={sorting} onOpen={() => setOpen(true)} />
+			{open && <TvGroupSortPanel sorting={sorting} onClose={() => setOpen(false)} />}
+		</>
+	);
+};
 
 const setUp = () => {
-	render(<TvGroupSort sorting={{ sort: "smallest", picks: groupSortPicks(true) }} />);
+	render(<Page />);
 	const button = screen.getByRole("button", { name: "Sort groups: Smallest first" });
 	expect(button).toHaveTextContent("Smallest first");
 	fireEvent.click(button);

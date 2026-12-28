@@ -56,6 +56,17 @@ export const TvButton = ({ className, children, ...props }: ComponentProps<"butt
 	</button>
 );
 
+/** A smaller button, for the line beside a screen's title. */
+export const TvHeaderButton = ({ className, ...props }: ComponentProps<"button">) => (
+	<TvButton
+		className={cn(
+			"h-[2.25rem] gap-[0.5rem] px-[0.75rem] text-[0.875rem] [&>svg]:size-[1rem]",
+			className
+		)}
+		{...props}
+	/>
+);
+
 /** A small logo on a dark tile, which keeps white logos readable on the white cursor. */
 export const TvLogo = ({
 	url,

@@ -52,12 +52,15 @@ export const TvGroupList = ({
 	active,
 	onActiveChange,
 	start,
+	onMenu,
 	label = "Groups",
 }: {
 	groups: readonly Category[];
 	active: number;
 	onActiveChange: (index: number) => void;
 	start: boolean;
+	/** The remote's Menu key on the group the cursor is on, or OK held on it. */
+	onMenu?: () => void;
 	label?: string;
 }) => (
 	<TvList
@@ -68,6 +71,7 @@ export const TvGroupList = ({
 		active={active}
 		onActiveChange={onActiveChange}
 		onSelect={() => moveFocus("right")}
+		onMenu={onMenu}
 		rowHeight={ROW_HEIGHT}
 		height={COLUMN_HEIGHT}
 		start={start}

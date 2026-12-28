@@ -130,11 +130,15 @@ pub fn answer<R: Runtime>(
             json(&run(commands::get_playback_position(state(), key))?)
         }
         LibraryCall::PlaybackPositions => json(&run(commands::get_playback_positions(state()))?),
-        LibraryCall::SeriesEpisodes { series_id } => {
-            let episodes = episodes(&series_id)?;
-            let providers = read(&state().cache, |c| c.get_providers())?;
-            Ok(pack_channels(&episodes, &ProviderSites::of(&providers, &episodes)))
-        }
+        LibraryCall::SeriesEpisodes { series_id } => shared_channels(app, episodes(&series_id)?),
+        LibraryCall::HistoryChannels {
+            content_type,
+            channel_id,
+            title,
+        } => shared_channels(
+            app,
+            run(commands::get_history_channels(state(), content_type, channel_id, title))?,
+        ),
         LibraryCall::Omdb { id, title, kind } => json(&run(commands::fetch_omdb_data(
             app.clone(),
             state(),
@@ -194,6 +198,15 @@ pub fn answer<R: Runtime>(
     }
 }
 
+/// A few channels as a controller gets them.
+fn shared_channels<R: Runtime>(
+    app: &AppHandle<R>,
+    channels: Vec<Channel>,
+) -> Result<Packed, ErrorCode> {
+    let providers = read(&app.state::<AppState>().cache, |c| c.get_providers())?;
+    Ok(pack_channels(&channels, &ProviderSites::of(&providers, &channels)))
+}
+
 /// Runs a command to its end on this blocking thread.
 fn run<T>(command: impl Future<Output = Result<T, String>>) -> Result<T, ErrorCode> {
     tokio::runtime::Handle::current()
@@ -240,7 +253,9 @@ fn shared_provider(provider: Provider) -> Provider {
 /// `cinette-remote:<id>#2`, and an image is kept only if [`fetchable`].
 pub fn checked(call: &LibraryCall, json: Vec<u8>) -> Result<Vec<u8>, ErrorCode> {
     match call {
-        LibraryCall::Channels | LibraryCall::SeriesEpisodes { .. } => {
+        LibraryCall::Channels
+        | LibraryCall::SeriesEpisodes { .. }
+        | LibraryCall::HistoryChannels { .. } => {
             recheck::<Vec<Channel>, _>(&json, |channel| {
                 if channel.url == SERIES_URL {
                     channel.sources.clear();

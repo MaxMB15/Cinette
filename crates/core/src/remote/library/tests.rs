@@ -35,6 +35,14 @@ fn guide(from: i64, to: i64, ids: Option<Vec<String>>) -> LibraryCall {
     LibraryCall::Guide { from, to, ids }
 }
 
+fn history_channels(content_type: &str, channel_id: &str, title: &str) -> LibraryCall {
+    LibraryCall::HistoryChannels {
+        content_type: content_type.into(),
+        channel_id: channel_id.into(),
+        title: title.into(),
+    }
+}
+
 fn pin(provider_id: &str, content_type: &str, group: &str) -> [LibraryCall; 2] {
     [
         LibraryCall::PinGroup {
@@ -100,6 +108,7 @@ fn calls_within_the_limits_are_valid() {
             imdb_id: "tt1".into(),
             kind: "show".into(),
         },
+        history_channels("live", &id, &text),
         LibraryCall::PlaybackPosition { key: text.clone() },
         LibraryCall::ToggleFavorite { id: id.clone() },
         LibraryCall::DeleteHistory {
@@ -130,6 +139,9 @@ fn calls_over_a_limit_are_invalid() {
         guide(6, 5, None),
         guide(5, 6, Some(vec!["e".into(); MAX_GUIDE_IDS + 1])),
         guide(5, 6, Some(vec![id.clone()])),
+        history_channels("radio", "c", "Show"),
+        history_channels("live", &id, "Show"),
+        history_channels("live", "c", &text),
         LibraryCall::Schedule {
             epg_id: id.clone(),
             from: 5,

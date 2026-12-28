@@ -12,9 +12,13 @@ export const superCategoryNames = (entries: GroupHierarchyEntry[]): string[] => 
 	return [...names];
 };
 
-/** The provider's own groups for one content type, in channel order. */
+/** The provider's own groups for one content type that aren't hidden, in channel order. */
 export const groupTitles = (channels: Channel[], contentType: string): string[] => [
-	...new Set(channels.filter((c) => c.contentType === contentType).map((c) => c.groupTitle)),
+	...new Set(
+		channels
+			.filter((c) => c.contentType === contentType && !c.groupHidden)
+			.map((c) => c.groupTitle)
+	),
 ];
 
 /**

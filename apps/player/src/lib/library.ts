@@ -28,6 +28,7 @@ export type Library = Pick<
 	| "getEpgProgrammes"
 	| "searchEpgProgrammes"
 	| "getWatchHistory"
+	| "getHistoryChannels"
 	| "getPlaybackPosition"
 	| "getPlaybackPositions"
 	| "getXtreamSeriesEpisodes"
@@ -59,6 +60,8 @@ const remoteLibrary = (link: number): Library => {
 		getEpgProgrammes: (epgId, from, to) => ask({ name: "schedule", epgId, from, to }),
 		searchEpgProgrammes: (query, from) => ask({ name: "guideSearch", query, from }),
 		getWatchHistory: (limit, contentType) => ask({ name: "history", limit, contentType }),
+		getHistoryChannels: (contentType, channelId, title) =>
+			ask({ name: "historyChannels", contentType, channelId, title }),
 		getPlaybackPosition: (key) => ask({ name: "playbackPosition", key }),
 		getPlaybackPositions: () => ask({ name: "playbackPositions" }),
 		getXtreamSeriesEpisodes: episodes,

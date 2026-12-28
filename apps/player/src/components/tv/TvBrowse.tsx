@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useChannels } from "@/hooks/useChannels";
+import { useAllHidden } from "@/hooks/useHideGroups";
 import { useHistoryStaleOnLeave } from "@/hooks/useWatchHistory";
 import { useCardMarks } from "@/hooks/useWatchMarks";
 import { seriesTitleOf, titleKey } from "@/lib/channels";
@@ -54,6 +55,7 @@ export const TvBrowse = () => {
 	const { section, openSection } = useTvNav();
 	const { channels, loadingRest, loading, loadFailed, refreshProviders, refreshChannels } =
 		useChannels();
+	const { allHidden, checking } = useAllHidden(channels.length === 0);
 	const { byType, movieTitles, seriesShows, episodesOf, openHistoryEntry } = useCatalog(channels);
 	const navigate = useNavigate();
 	const [details, setDetails] = useRemembered<Channel | null>("details", null);
@@ -104,22 +106,21 @@ export const TvBrowse = () => {
 					(s) => s.id === seriesChannelId || s.name === showTitle
 				);
 				if (show) setDetails(show);
+				else missing();
 			},
 			showMovie: setDetails,
 			setLoading: setOpening,
 			onMissing: missing,
-			playOther: (other) => {
-				const channel = byType.live.find((c) => c.id === other.channelId);
-				if (channel) playChannel(channel, byType.live);
-				else missing();
-			},
+			playLive: (channel) => playChannel(channel, byType.live),
+			playOther: missing,
 		});
 	};
 
 	// The live channels are here first. Live TV shows them, and the search finds
 	// them, while the rest loads.
 	const waiting = loadingRest && section !== "live" && section !== "search";
-	if (channels.length === 0 || waiting) {
+	// With every group hidden, each section offers to choose them.
+	if ((channels.length === 0 && !allHidden) || waiting) {
 		const busy = <TvEmpty title={waiting ? "Loading your library" : "Loading channels"} />;
 		if (loading) return busy;
 		if (loadFailed) {
@@ -136,7 +137,7 @@ export const TvBrowse = () => {
 				</TvEmpty>
 			);
 		}
-		if (loadingRest) return busy;
+		if (loadingRest || checking) return busy;
 		return (
 			<TvEmpty title="Add a provider to see channels here">
 				<TvButton onClick={() => openSection("settings")}>Go to Settings</TvButton>

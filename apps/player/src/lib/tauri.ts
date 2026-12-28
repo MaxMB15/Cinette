@@ -12,6 +12,7 @@ import type { ConverterSupport, PlayingInfo, StreamFormats } from "@/lib/route-p
 import type {
 	MpvPlayerState,
 	Channel,
+	GroupChoices,
 	Provider,
 	ContentCounts,
 	EpgProgram,
@@ -24,6 +25,7 @@ import type {
 	SubtitleSearchResult,
 	GroupHierarchyEntry,
 	PinnedGroup,
+	ProviderGroup,
 	PlaybackPosition,
 	AudioChoice,
 	DownloadRecord,
@@ -555,6 +557,28 @@ export const getPinnedGroups = (providerId: string, contentType: string): Promis
  */
 export const getGroupOrder = (contentType: string): Promise<string[]> =>
 	invoke<string[]>("get_group_order", { contentType });
+
+export const getGroupChoices = (): Promise<GroupChoices> =>
+	invoke<GroupChoices>("get_group_choices");
+
+/** Hides or shows any number of groups at once. */
+export const chooseGroups = (choices: Omit<ProviderGroup, "channelCount">[]): Promise<void> =>
+	invoke<void>("choose_groups", { choices });
+
+/** Sets whether the groups a provider adds from now on are hidden. */
+export const setHideNewGroups = (providerId: string, hide: boolean): Promise<void> =>
+	invoke<void>("set_hide_new_groups", { providerId, hide });
+
+/**
+ * The channels a watch history entry opens, for one the lists leave out
+ * because its group is hidden. `title` is the movie's name or the show's.
+ */
+export const getHistoryChannels = (
+	contentType: string,
+	channelId: string,
+	title: string
+): Promise<Channel[]> =>
+	invoke<Channel[]>("get_history_channels", { contentType, channelId, title });
 
 // --- Gemini API Commands ---
 
@@ -1219,6 +1243,7 @@ export type LibraryCall =
 	| { name: "channels" | "providers" }
 	| { name: "groupHierarchy" | "pinnedGroups"; providerId: string; contentType: string }
 	| { name: "groupOrder"; contentType: string }
+	| { name: "historyChannels"; contentType: string; channelId: string; title: string }
 	| { name: "guide"; from: number; to: number; ids?: readonly string[] }
 	| { name: "schedule"; epgId: string; from: number; to: number }
 	| { name: "guideSearch"; query: string; from: number }

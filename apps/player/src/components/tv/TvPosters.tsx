@@ -8,7 +8,7 @@ import type { Channel } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import type { WatchMark } from "@/lib/watched";
 import { ALL_GROUPS, TvGroupList, groupIndex, useTvGroups } from "./TvGroups";
-import { TvGroupSort } from "./TvGroupSort";
+import { useTvGroupTools } from "./TvGroupTools";
 import { TvList } from "./TvList";
 import { COLUMN_HEIGHT, TV_FADED, TvHeader } from "./ui";
 import { useRemembered } from "./tv-nav";
@@ -84,38 +84,50 @@ export const TvPosters = ({
 	const showGroups = groups.length > 2;
 	const groupAt = showGroups ? groupIndex(groups, place.group) : 0;
 
+	const tools = useTvGroupTools({
+		contentType,
+		groups,
+		group: groups[groupAt],
+		sorting,
+		onGoTo: (id) => setPlace({ group: id, item: 0, inGroups: true }),
+	});
+
 	return (
 		<div className="flex h-full flex-col">
-			<TvHeader title={title}>{showGroups && <TvGroupSort sorting={sorting} />}</TvHeader>
-			<div className="flex gap-[1rem] px-[1.5rem]">
-				{showGroups && (
-					<TvGroupList
-						groups={groups}
-						active={groupAt}
-						onActiveChange={(i) =>
-							setPlace({ group: groups[i].id, item: 0, inGroups: true })
-						}
-						start={place.inGroups}
+			<TvHeader title={title}>{tools.buttons}</TvHeader>
+			{tools.panels}
+			{tools.empty ?? (
+				<div className="flex gap-[1rem] px-[1.5rem]">
+					{showGroups && (
+						<TvGroupList
+							groups={groups}
+							active={groupAt}
+							onActiveChange={(i) =>
+								setPlace({ group: groups[i].id, item: 0, inGroups: true })
+							}
+							start={place.inGroups}
+							onMenu={tools.openMenu}
+						/>
+					)}
+					<TvList
+						className="min-w-0 flex-1"
+						items={itemsOf(groups[groupAt])}
+						label={title}
+						itemKey={(ch) => ch.id}
+						active={place.item}
+						onActiveChange={(i) => setPlace({ ...place, item: i, inGroups: false })}
+						onSelect={onOpen}
+						onMenu={onMenu}
+						rowHeight={POSTER_ROW}
+						height={COLUMN_HEIGHT}
+						columns={showGroups ? 6 : 8}
+						columnWidth={POSTER_WIDTH}
+						start={!showGroups || !place.inGroups}
+						itemClassName="rounded-[0.375rem]"
+						renderItem={(ch) => <TvPosterCell channel={ch} mark={markOf(ch)} />}
 					/>
-				)}
-				<TvList
-					className="min-w-0 flex-1"
-					items={itemsOf(groups[groupAt])}
-					label={title}
-					itemKey={(ch) => ch.id}
-					active={place.item}
-					onActiveChange={(i) => setPlace({ ...place, item: i, inGroups: false })}
-					onSelect={onOpen}
-					onMenu={onMenu}
-					rowHeight={POSTER_ROW}
-					height={COLUMN_HEIGHT}
-					columns={showGroups ? 6 : 8}
-					columnWidth={POSTER_WIDTH}
-					start={!place.inGroups}
-					itemClassName="rounded-[0.375rem]"
-					renderItem={(ch) => <TvPosterCell channel={ch} mark={markOf(ch)} />}
-				/>
-			</div>
+				</div>
+			)}
 		</div>
 	);
 };

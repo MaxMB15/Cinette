@@ -154,6 +154,20 @@ describe("TvGroupList", () => {
 		expect(moveFocus).toHaveBeenCalledExactlyOnceWith("right");
 	});
 
+	it("tells of the Menu key, and leaves it alone with nothing to open", () => {
+		const onMenu = vi.fn();
+		const list = { groups: GROUPS, active: 0, onActiveChange: () => {}, start: false };
+		const { rerender } = render(<TvGroupList {...list} onMenu={onMenu} />);
+		const press = (key: string) =>
+			fireEvent.keyDown(screen.getByRole("option", { selected: true }), { key });
+		expect(press("Info")).toBe(true);
+		expect(onMenu).not.toHaveBeenCalled();
+		expect(press("ContextMenu")).toBe(false);
+		expect(onMenu).toHaveBeenCalledOnce();
+		rerender(<TvGroupList {...list} />);
+		expect(press("ContextMenu")).toBe(true);
+	});
+
 	it("keeps a group's row when the groups change order", () => {
 		const { rerender } = render(
 			<TvGroupList groups={GROUPS} active={0} onActiveChange={() => {}} start={false} />

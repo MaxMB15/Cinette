@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 
 /** How long a notice without a button stays on a TV. */
 export const NOTICE_LIFE = 30_000;
-/** How long one stays on a phone, tablet or computer, where whoever uses it is right there. */
+/** How long one stays on a phone, tablet or computer, where whoever uses it is right there, and a brief one anywhere. */
 export const NOTICE_LIFE_NEAR = 8_000;
 /** The most it stays on a TV after the next key press, which shows someone is there. */
 export const NOTICE_LIFE_AFTER_KEY = 5_000;
@@ -102,12 +102,17 @@ const countdownOf =
  * it, unless the focus comes back. If it goes while it has the focus, the
  * focus goes back to where it was.
  *
+ * One that's `brief` has a button that's nice to have, such as Undo. It goes
+ * by itself on every device, 8 s after it shows, and leaves the focus where
+ * it is. A TV's remote reaches it like any other control.
+ *
  * Escape, which is the TV's Back, dismisses it, and stops there.
  */
 export const NoticePanel = ({
 	shown,
 	onDismiss,
 	action = false,
+	brief = false,
 	icon: Icon = Info,
 	children,
 }: {
@@ -116,15 +121,17 @@ export const NoticePanel = ({
 	onDismiss: () => void;
 	/** It has a button to press, or for a TV's remote to reach. */
 	action?: boolean;
+	/** Its button is only nice to have, so it goes by itself. */
+	brief?: boolean;
 	/** Beside it on a TV. */
 	icon?: LucideIcon;
 	children: ReactNode;
 }) => {
 	const tv = getPlatform() === "tv";
 	const info = tv && !action;
-	const away = tv && action;
-	const stays = action && !tv;
-	const life = !tv ? NOTICE_LIFE_NEAR : action ? NOTICE_AWAY : NOTICE_LIFE;
+	const away = tv && action && !brief;
+	const stays = action && !tv && !brief;
+	const life = !tv || brief ? NOTICE_LIFE_NEAR : action ? NOTICE_AWAY : NOTICE_LIFE;
 	const panel = useRef<HTMLDivElement>(null);
 	const dismiss = useLatestRef(onDismiss);
 	// When the countdown runs out.

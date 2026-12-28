@@ -7,11 +7,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { useCatalog, type HistoryActions } from "@/hooks/useCatalog";
 import { useChannels } from "@/hooks/useChannels";
 import { useHistoryStaleOnLeave } from "@/hooks/useWatchHistory";
-import { getXtreamSeriesEpisodes } from "@/lib/tauri";
+import { getAllChannels, getGroupChoices, getXtreamSeriesEpisodes } from "@/lib/tauri";
 import { getZapList, setZapList } from "@/lib/tv-zap";
-import type { Channel, WatchHistoryEntry } from "@/lib/types";
+import type { Channel, GroupChoices, WatchHistoryEntry } from "@/lib/types";
 import { makeChannel, makeHistoryEntry } from "@/test/channel-fixtures";
+import { deferred } from "@/test/deferred";
 import { makeEpisode } from "@/test/detail-fixtures";
+import { createTestQueryClient, wrapperFor } from "@/test/query";
+import { channelsQuery } from "@/lib/queries";
 import { TvBrowse } from "./TvBrowse";
 import { TvDetails } from "./TvDetails";
 import { TvFavorites } from "./TvFavorites";
@@ -35,7 +38,12 @@ vi.mock("@/hooks/useWatchMarks", () => ({ useCardMarks: () => () => mark }));
 vi.mock("./TvWatchMenu", () => ({
 	TvWatchMenu: vi.fn(({ title }: { title: string }) => <p>Menu of {title}</p>),
 }));
-vi.mock("@/lib/tauri", () => ({ getXtreamSeriesEpisodes: vi.fn() }));
+vi.mock("@/lib/tauri", () => ({
+	getAllChannels: vi.fn(),
+	getGroupChoices: vi.fn(),
+	getHistoryChannels: vi.fn(async () => []),
+	getXtreamSeriesEpisodes: vi.fn(),
+}));
 vi.mock("@/hooks/useCatalog", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@/hooks/useCatalog")>();
 	return { ...actual, useCatalog: vi.fn(actual.useCatalog) };
@@ -72,7 +80,9 @@ const openSection = vi.fn();
 const channelsAre = (channels: Channel[], loading = false) =>
 	vi
 		.mocked(useChannels)
-		.mockReturnValue({ channels, loading } as unknown as ReturnType<typeof useChannels>);
+		.mockReturnValue({ channels, loading, initialized: false } as unknown as ReturnType<
+			typeof useChannels
+		>);
 
 const browse = (section: TvSection, memory: TvNav["memory"]) => (
 	<TvNavContext.Provider value={{ section, openSection, memory }}>
@@ -80,8 +90,11 @@ const browse = (section: TvSection, memory: TvNav["memory"]) => (
 	</TvNavContext.Provider>
 );
 
-const show = (section: TvSection, memory: TvNav["memory"] = new Map()) =>
-	render(browse(section, memory));
+const show = (
+	section: TvSection,
+	memory: TvNav["memory"] = new Map(),
+	client = createTestQueryClient()
+) => render(browse(section, memory), { wrapper: wrapperFor(client) });
 
 const lastPlayed = () => navigate.mock.lastCall?.[1].state as Record<string, unknown>;
 
@@ -163,6 +176,69 @@ describe("TvBrowse", () => {
 			fireEvent.click(screen.getByRole("button", { name: "Go to Settings" }));
 			expect(openSection).toHaveBeenCalledExactlyOnceWith("settings");
 			expect(screen.queryByText("Live screen")).not.toBeInTheDocument();
+		});
+
+		describe("when the provider has some", () => {
+			const hidden = (hidden: boolean): GroupChoices => ({
+				groups: [
+					{
+						providerId: "p1",
+						contentType: "movie",
+						name: "Films",
+						channelCount: 3,
+						hidden,
+					},
+				],
+				hidingNew: [],
+			});
+			const providers = [{ id: "p1", channelCount: 3 }];
+			beforeEach(() => {
+				vi.mocked(useChannels).mockReturnValue({
+					channels: [],
+					providers,
+					initialized: true,
+				} as unknown as ReturnType<typeof useChannels>);
+			});
+
+			it("counts no groups while there are channels, or without a provider", () => {
+				const only = (channels: Channel[], list: typeof providers) =>
+					vi.mocked(useChannels).mockReturnValue({
+						channels,
+						providers: list,
+						initialized: true,
+					} as unknown as ReturnType<typeof useChannels>);
+				only(CHANNELS, providers);
+				show("live");
+				cleanup();
+				only([], []);
+				show("live");
+				expect(screen.getByText("Add a provider to see channels here")).toBeInTheDocument();
+				expect(getGroupChoices).not.toHaveBeenCalled();
+			});
+
+			it("opens the section when every group is hidden, which offers to choose them", async () => {
+				vi.mocked(getGroupChoices).mockResolvedValue(hidden(true));
+				show("live");
+				expect(screen.getByText("Loading channels")).toBeInTheDocument();
+				expect(await screen.findByText("Live screen")).toBeInTheDocument();
+			});
+
+			it("offers Settings when none is hidden", async () => {
+				vi.mocked(getGroupChoices).mockResolvedValue(hidden(false));
+				show("live");
+				expect(
+					await screen.findByText("Add a provider to see channels here")
+				).toBeInTheDocument();
+			});
+
+			it("says the channels load while they do, without counting the groups", async () => {
+				vi.mocked(getAllChannels).mockReturnValue(deferred<Channel[]>().promise);
+				const client = createTestQueryClient();
+				void client.prefetchQuery(channelsQuery());
+				show("live", new Map(), client);
+				expect(screen.getByText("Loading channels")).toBeInTheDocument();
+				expect(getGroupChoices).not.toHaveBeenCalled();
+			});
 		});
 
 		it("shows channels that are there while more load", () => {
@@ -527,11 +603,12 @@ describe("TvBrowse", () => {
 				expect(screen.getByText("Details of Other")).toBeInTheDocument();
 			});
 
-			it("leaves what's open alone when no show has that id or name", () => {
+			it("says it's gone, and leaves what's open alone, when no show has that id or name", () => {
 				const memory = new Map([["details", DUNE]]);
 				pickWith("Another name", "another-id", memory);
 				expect(memory.get("details")).toBe(DUNE);
 				expect(screen.getByText("Details of Dune")).toBeInTheDocument();
+				expect(propsOf(TvHistory).missingId).toBe(makeHistoryEntry().channelId);
 				expect(navigate).not.toHaveBeenCalled();
 			});
 		});
@@ -549,22 +626,23 @@ describe("TvBrowse", () => {
 			expect(lastPlayed()).not.toHaveProperty("seriesEpisodes");
 		});
 
-		it("says when a live channel has gone, and plays nothing", () => {
+		it("says when a live channel has gone, and plays nothing", async () => {
 			open(makeHistoryEntry({ channelId: "gone", channelName: "Sport" }));
+			await waitFor(() => expect(propsOf(TvHistory).missingId).toBe("gone"));
 			expect(navigate).not.toHaveBeenCalled();
 			expect(getZapList()).toEqual([]);
-			expect(propsOf(TvHistory).missingId).toBe("gone");
 		});
 
-		it("says when a movie has gone", () => {
+		it("says when a movie has gone", async () => {
 			open(
 				makeHistoryEntry({ channelId: "m", channelName: "Elsewhere", contentType: "movie" })
 			);
-			expect(propsOf(TvHistory).missingId).toBe("m");
+			await waitFor(() => expect(propsOf(TvHistory).missingId).toBe("m"));
 		});
 
-		it("drops what it said when the next entry opens", () => {
+		it("drops what it said when the next entry opens", async () => {
 			open(makeHistoryEntry({ channelId: "gone", channelName: "Sport" }));
+			await waitFor(() => expect(propsOf(TvHistory).missingId).toBe("gone"));
 			act(() =>
 				propsOf(TvHistory).onOpen(
 					makeHistoryEntry({ channelId: "sport", channelName: "Sport" })

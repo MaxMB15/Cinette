@@ -38,8 +38,16 @@ export const useGroupHierarchy = (
 		enabled: providerId !== null,
 	});
 	const savedEntries = hierarchyResult.data ?? NO_ENTRIES;
-	const entries = useMemo(() => withUnsavedGroups(savedEntries, titles), [savedEntries, titles]);
-	const pinnedGroups = pinnedResult.data ?? NO_PINNED;
+	// A saved group whose channels are all hidden or gone has nothing to show.
+	const shown = useMemo(() => new Set(titles), [titles]);
+	const entries = useMemo(
+		() => withUnsavedGroups(savedEntries, titles).filter((e) => shown.has(e.groupName)),
+		[savedEntries, titles, shown]
+	);
+	const pinnedGroups = useMemo(
+		() => (pinnedResult.data ?? NO_PINNED).filter((p) => shown.has(p.groupName)),
+		[pinnedResult.data, shown]
+	);
 	// A list that failed to load counts as loaded, with no groups. Without a
 	// provider neither loads, so nothing counts as loaded. isFetched stays true
 	// once a load has answered, where isPending comes back while a list that

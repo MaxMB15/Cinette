@@ -1368,6 +1368,52 @@ async fn groups_are_pinned_in_order_and_unpinned() {
 }
 
 #[tokio::test]
+async fn hidden_groups_leave_the_lists_and_come_back() {
+    let app = TestApp::new();
+    {
+        let cache = cache(&app);
+        cache
+            .upsert_provider(&provider("p", ProviderType::M3u, ""))
+            .unwrap();
+        let channel = |id: &str, group: &str| Channel {
+            id: id.into(),
+            name: id.into(),
+            group_title: group.into(),
+            content_type: "live".into(),
+            ..Channel::default()
+        };
+        cache
+            .save_channels("p", &[channel("bbc", "News"), channel("espn", "Sports")])
+            .unwrap();
+    }
+    let choose = async |hidden: bool| {
+        let news =
+            json!([{ "providerId": "p", "contentType": "live", "name": "News", "hidden": hidden }]);
+        choose_groups(app.handle(), app.state(), serde_json::from_value(news).unwrap())
+            .await
+            .unwrap();
+        let live = get_live_channels(app.state()).await.unwrap();
+        live.into_iter().map(|c| c.id).collect::<Vec<_>>()
+    };
+    assert_eq!(choose(true).await, ["espn"]);
+    set_hide_new_groups(app.state(), "p".into(), true)
+        .await
+        .unwrap();
+    let group = |name: &str, hidden: bool| {
+        json!({ "providerId": "p", "contentType": "live", "name": name,
+                "channelCount": 1, "hidden": hidden })
+    };
+    let choices = get_group_choices(app.state()).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(choices).unwrap(),
+        json!({ "groups": [group("News", true), group("Sports", false)], "hidingNew": ["p"] })
+    );
+    let found = get_history_channels(app.state(), "live".into(), "bbc".into(), "BBC".into());
+    assert_eq!(found.await.unwrap()[0].id, "bbc");
+    assert_eq!(choose(false).await, ["bbc", "espn"]);
+}
+
+#[tokio::test]
 async fn clearing_caches_drops_the_guide_and_subtitles_but_keeps_providers_and_history() {
     let app = TestApp::new();
     add_provider_with_guide(&app).await;

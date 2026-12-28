@@ -406,6 +406,16 @@ impl CacheStore {
             );"
         )?;
         self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS group_choices (
+                provider_id TEXT NOT NULL,
+                content_type TEXT NOT NULL,
+                group_name TEXT NOT NULL,
+                hidden INTEGER NOT NULL,
+                PRIMARY KEY (provider_id, content_type, group_name)
+            );"
+        )?;
+        self.add_column("providers", "hide_new_groups INTEGER NOT NULL DEFAULT 0")?;
+        self.conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS downloads (
                 id                 TEXT PRIMARY KEY,
                 channel_id         TEXT NOT NULL,
@@ -899,6 +909,7 @@ impl CacheStore {
             "epg_programmes",
             "group_hierarchy",
             "group_order",
+            "group_choices",
             "pinned_groups",
             "lost_favorites",
             "channels",
@@ -983,6 +994,7 @@ impl CacheStore {
         let tx = self.conn.unchecked_transaction()?;
         let count = self.save_channels_inner(provider_id, channels, kept)?;
         self.save_group_order(provider_id, channels, kept, groups)?;
+        self.hide_added_groups(provider_id)?;
         tx.commit()?;
         Ok(count)
     }
@@ -1156,25 +1168,31 @@ impl CacheStore {
         Ok(counts)
     }
 
-    /// Every channel, by name.
+    /// Every channel, by name, but not those of hidden groups. A favorite
+    /// comes whatever its group, marked as from a hidden one.
     pub fn get_all_channels(&self) -> Result<Vec<Channel>, CacheError> {
-        self.channels_by_name("")
+        self.channels_by_name("1")
     }
 
-    /// The live channels, by name. A TV shows these while the rest of a big
-    /// library loads.
+    /// The live channels of [`Self::get_all_channels`]. A TV shows these while
+    /// the rest of a big library loads.
     pub fn get_live_channels(&self) -> Result<Vec<Channel>, CacheError> {
-        self.channels_by_name("WHERE content_type = 'live'")
+        self.channels_by_name("content_type = 'live'")
     }
 
-    /// The channels `filter` picks, by name. SQLite would sort a big library
+    /// The channels `filter` picks that aren't hidden, by name. SQLite would sort a big library
     /// by writing all of it to a temporary file, so it's sorted here.
     fn channels_by_name(&self, filter: &str) -> Result<Vec<Channel>, CacheError> {
+        let Hiding { shown, only_favorite } = self.hiding("channels")?;
         let mut stmt = self
             .conn
-            .prepare(&format!("SELECT {CHANNEL_COLUMNS} FROM channels {filter}"))?;
+            .prepare(&format!(
+                "SELECT {CHANNEL_COLUMNS}, {only_favorite} FROM channels WHERE {filter} AND {shown}"
+            ))?;
         let mut channels = stmt
-            .query_map([], channel_from_row)?
+            .query_map([], |row| {
+                Ok(Channel { group_hidden: row.get(13)?, ..channel_from_row(row)? })
+            })?
             .collect::<SqlResult<Vec<_>>>()?;
         channels.sort_by(|a, b| a.name.cmp(&b.name));
         enrich_stale_series(&mut channels);
@@ -1446,7 +1464,8 @@ impl CacheStore {
 
     /// Search EPG programmes by title/description, joining with channels for display info.
     /// `crate::search` says what fits.
-    /// Only returns current and future programmes (end_time > range_start).
+    /// Only returns current and future programmes (end_time > range_start), and
+    /// none on the channels of a hidden group.
     pub fn search_epg_programmes(
         &self,
         query: &str,
@@ -1463,7 +1482,8 @@ impl CacheStore {
                 Ok(search.fits(title, row.get_raw(1).as_str_or_null()?))
             },
         )?;
-        let mut stmt = self.conn.prepare(
+        let shown = self.hiding("c")?.shown;
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT e.channel_id, e.title, e.description, e.start_time, e.end_time,
                     c.name AS channel_name,
                     c.logo_url AS channel_logo
@@ -1475,11 +1495,11 @@ impl CacheStore {
              ) best
              JOIN epg_programmes e ON e.channel_id = best.channel_id
                                    AND e.start_time = best.min_start
-             JOIN channels c ON c.tvg_id = e.channel_id
+             JOIN channels c ON c.tvg_id = e.channel_id AND {shown}
              GROUP BY c.id
              ORDER BY e.start_time ASC
-             LIMIT 50",
-        )?;
+             LIMIT 50"
+        ))?;
         let rows = stmt.query_map(params![range_start], |row| {
             Ok(StoredEpgProgramWithChannel {
                 channel_id: row.get(0)?,
@@ -2462,6 +2482,7 @@ fn channel_from_row(row: &rusqlite::Row) -> SqlResult<Channel> {
         series_title: row.get(10)?,
         season: row.get::<_, Option<i64>>(11)?.map(|s| s as u32),
         episode: row.get::<_, Option<i64>>(12)?.map(|e| e as u32),
+        group_hidden: false,
     })
 }
 
@@ -2493,8 +2514,12 @@ fn stale_series(
     }
 }
 
+mod groups;
 mod library;
 mod transfer;
+
+use groups::Hiding;
+pub use groups::{GroupChoice, ProviderGroup};
 
 /// Keeps one provider's programs for each channel. Two providers can have a
 /// guide for the same channel, and showing both would list every program twice.
@@ -2576,6 +2601,7 @@ mod tests {
             series_title: None,
             season: None,
             episode: None,
+            group_hidden: false,
         }
     }
 
@@ -2939,6 +2965,7 @@ mod tests {
             series_title: None,   // stale — not yet parsed
             season: None,
             episode: None,
+            group_hidden: false,
         };
         store.save_channels("p1", &[stale]).unwrap();
 
@@ -2968,6 +2995,7 @@ mod tests {
             series_title: None,
             season: None,
             episode: None,
+            group_hidden: false,
         };
         store.save_channels("p1", &[stale]).unwrap();
 
@@ -4209,6 +4237,7 @@ mod tests {
             series_title: Some("Great Show".into()),
             season: Some(1),
             episode: Some(1),
+            group_hidden: false,
         };
 
         // Insert via upsert_channel.
@@ -4275,6 +4304,7 @@ mod tests {
             series_title: Some("Homeland".into()),
             season: Some(1),
             episode: Some(ep),
+            group_hidden: false,
         };
         let eps = vec![make_ep("e1", 1), make_ep("e2", 2)];
         store.save_series_episodes("series-1", &eps).unwrap();

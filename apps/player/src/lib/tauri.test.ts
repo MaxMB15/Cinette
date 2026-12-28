@@ -634,6 +634,28 @@ describe("backend commands", () => {
 			"get_group_order",
 			{ contentType: "live" },
 		],
+		["getGroupChoices", () => tauri.getGroupChoices(), "get_group_choices"],
+		[
+			"chooseGroups",
+			() =>
+				tauri.chooseGroups([
+					{ providerId: "p1", contentType: "live", name: "News", hidden: true },
+				]),
+			"choose_groups",
+			{ choices: [{ providerId: "p1", contentType: "live", name: "News", hidden: true }] },
+		],
+		[
+			"setHideNewGroups",
+			() => tauri.setHideNewGroups("p1", true),
+			"set_hide_new_groups",
+			{ providerId: "p1", hide: true },
+		],
+		[
+			"getHistoryChannels",
+			() => tauri.getHistoryChannels("movie", "m1", "Sintel"),
+			"get_history_channels",
+			{ contentType: "movie", channelId: "m1", title: "Sintel" },
+		],
 		// Gemini category sorting
 		["getGeminiApiKey", () => tauri.getGeminiApiKey(), "get_gemini_api_key"],
 		["setGeminiApiKey", () => tauri.setGeminiApiKey("k4"), "set_gemini_api_key", { key: "k4" }],

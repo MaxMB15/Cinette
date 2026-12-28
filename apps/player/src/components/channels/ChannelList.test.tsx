@@ -25,6 +25,7 @@ import { deferred } from "@/test/deferred";
 import { makeRecording } from "@/test/detail-fixtures";
 import { LibraryProvider } from "@/hooks/useLibrary";
 import { remoteSource } from "@/lib/library";
+import { choicesFor, makeGroup } from "@/test/group-fixtures";
 import { answerFrom } from "@/test/guide-answers";
 import { ChannelList } from "./ChannelList";
 import { ROW_CARD_LEFT_WIDTH } from "./ChannelCard";
@@ -52,6 +53,11 @@ const tauri = vi.hoisted(() => ({
 	getGroupHierarchy: vi.fn(),
 	getPinnedGroups: vi.fn(),
 	getGroupOrder: vi.fn(),
+	getGroupChoices: vi.fn(),
+	getHistoryChannels: vi.fn(),
+	chooseGroups: vi.fn(),
+	setHideNewGroups: vi.fn(),
+	getAllChannels: vi.fn(),
 	pinGroup: vi.fn(),
 	unpinGroup: vi.fn(),
 	getWatchHistory: vi.fn(),
@@ -75,7 +81,9 @@ vi.mock("@tauri-apps/plugin-os", () => ({ platform: () => state.os }));
 vi.mock("react-router", () => ({ useNavigate: () => state.navigate }));
 
 vi.mock("@/hooks/useChannels", () => ({
+	useProviderIds: () => ["p1"],
 	useChannels: () => ({
+		initialized: true,
 		channels: state.channels,
 		loading: state.loading,
 		toggleFavorite: state.toggleFavorite,
@@ -417,6 +425,9 @@ beforeEach(() => {
 	tauri.getGroupHierarchy.mockResolvedValue([]);
 	tauri.getPinnedGroups.mockResolvedValue([]);
 	tauri.getGroupOrder.mockResolvedValue([]);
+	tauri.getGroupChoices.mockResolvedValue({ groups: [], hidingNew: [] });
+	tauri.getHistoryChannels.mockResolvedValue([]);
+	tauri.chooseGroups.mockResolvedValue(undefined);
 	tauri.getWatchHistory.mockResolvedValue([]);
 	tauri.getEpgForLiveChannels.mockResolvedValue([]);
 	tauri.searchEpgProgrammes.mockResolvedValue([]);
@@ -1256,6 +1267,168 @@ describe("ChannelList categories without a hierarchy", () => {
 		expect(tauri.getGroupOrder).toHaveBeenCalledExactlyOnceWith("live");
 	});
 
+	describe("hiding groups", () => {
+		const NEWS = makeGroup("News");
+		beforeEach(() => {
+			tauri.getGroupChoices.mockResolvedValue({
+				groups: [NEWS, makeGroup("Sports")],
+				hidingNew: [],
+			});
+		});
+
+		it("hides the open group from its chip, with a way back", async () => {
+			await renderList();
+			expect(screen.queryByRole("button", { name: "Hide group" })).toBeNull();
+			fireEvent.click(screen.getByRole("button", { name: /^News2$/ }));
+			fireEvent.click(screen.getByRole("button", { name: "Hide News" }));
+			await flush();
+			expect(tauri.chooseGroups).toHaveBeenCalledExactlyOnceWith(choicesFor([NEWS], true));
+			expect(screen.getByRole("status")).toHaveTextContent("News is hidden");
+			// Every channel shows again, not the group that's gone.
+			expect(screen.getByRole("button", { name: "All" })).toHaveClass("bg-primary");
+
+			fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+			await flush();
+			expect(tauri.chooseGroups).toHaveBeenLastCalledWith(choicesFor([NEWS], false));
+			expect(screen.queryByRole("status")).toBeNull();
+		});
+
+		it("hides the open group from above its channels", async () => {
+			await renderList();
+			fireEvent.click(screen.getByRole("button", { name: /^News2$/ }));
+			fireEvent.click(screen.getByRole("button", { name: "Hide group" }));
+			await flush();
+			expect(tauri.chooseGroups).toHaveBeenCalledExactlyOnceWith(choicesFor([NEWS], true));
+		});
+
+		it("leaves a hidden group's favorites out of the group, not out of the rest", async () => {
+			state.channels = [
+				news,
+				sport,
+				{ ...weather, groupHidden: true },
+				{ ...weather, id: "alone", name: "Alone", groupTitle: "Gone", groupHidden: true },
+			];
+			await renderList();
+			expect(screen.getByText("4 channels")).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: /^Gone/ })).toBeNull();
+			fireEvent.click(screen.getByRole("button", { name: /^News1$/ }));
+			expect(screen.getByText("1 channel")).toBeInTheDocument();
+		});
+
+		it("opens the picker on this tab's groups, and drops the notice", async () => {
+			await renderList();
+			fireEvent.click(screen.getByRole("button", { name: /^News2$/ }));
+			fireEvent.click(screen.getByRole("button", { name: "Hide News" }));
+			await flush();
+			await openTab("Movies");
+			fireEvent.click(screen.getByRole("button", { name: "Choose groups" }));
+			await flush();
+			const dialog = screen.getByRole("dialog", { name: "Choose groups" });
+			expect(within(dialog).getByRole("button", { name: "Movies" })).toHaveAttribute(
+				"aria-pressed",
+				"true"
+			);
+			expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+			fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+			expect(screen.queryByRole("dialog")).toBeNull();
+		});
+
+		it("says so when every group of the tab is hidden, and offers to choose", async () => {
+			state.channels = [dune];
+			tauri.getGroupChoices.mockResolvedValue({
+				groups: [{ ...NEWS, hidden: true }],
+				hidingNew: [],
+			});
+			await renderList();
+			expect(screen.getByText("Every group here is hidden")).toBeInTheDocument();
+			const [, inPage] = screen.getAllByRole("button", { name: "Choose groups" });
+			fireEvent.click(inPage);
+			expect(screen.getByRole("dialog", { name: "Choose groups" })).toBeInTheDocument();
+		});
+
+		it("doesn't ask for a playlist when every channel is hidden", async () => {
+			state.channels = [];
+			tauri.getGroupChoices.mockResolvedValue({
+				groups: [{ ...NEWS, hidden: true }],
+				hidingNew: [],
+			});
+			await renderList();
+			expect(screen.getByText("Every group here is hidden")).toBeInTheDocument();
+			expect(screen.queryByText("No channels yet")).toBeNull();
+		});
+
+		it("goes back to the category a hidden group was opened from, or to the start", async () => {
+			state.channels = [
+				makeChannel({ id: "goal", groupTitle: "Football" }),
+				makeChannel({ id: "court", groupTitle: "Tennis" }),
+				makeChannel({ id: "odd", groupTitle: "Misc" }),
+			];
+			tauri.getGroupHierarchy.mockResolvedValue([
+				hierarchyEntry("Football", "Sports"),
+				hierarchyEntry("Tennis", "Sports", 1),
+				hierarchyEntry("Misc", null, 2),
+			]);
+			await renderList();
+			fireEvent.click(screen.getByRole("button", { name: /^Sports/ }));
+			fireEvent.click(screen.getByRole("button", { name: /^Football/ }));
+			fireEvent.click(screen.getByRole("button", { name: "Hide group" }));
+			await flush();
+			expect(screen.getByRole("button", { name: "All Categories" })).toBeInTheDocument();
+			expect(screen.getByRole("button", { name: /^Tennis/ })).toBeInTheDocument();
+
+			fireEvent.click(screen.getByRole("button", { name: "All Categories" }));
+			fireEvent.click(screen.getByRole("button", { name: /^Misc/ }));
+			fireEvent.click(screen.getByRole("button", { name: "Hide group" }));
+			await flush();
+			expect(screen.queryByRole("button", { name: "All Categories" })).toBeNull();
+			expect(screen.getByRole("button", { name: /^Sports/ })).toBeInTheDocument();
+		});
+
+		it("chooses groups on the Series tab too, and names the button where there's room", async () => {
+			const view = await renderList();
+			await openTab("Series");
+			expect(screen.getByRole("button", { name: "Choose groups" })).toHaveTextContent(
+				/^Groups$/
+			);
+			view.unmount();
+			state.layoutMode = "mobile";
+			await renderList();
+			expect(screen.getByRole("button", { name: "Choose groups" })).toHaveTextContent(/^$/);
+		});
+
+		it("counts the groups only for a tab of this device with nothing in it", async () => {
+			const view = await renderList();
+			await openTab("History");
+			view.unmount();
+			sessionStorage.clear();
+			tauri.remoteLibrary.mockResolvedValue([]);
+			state.channels = [dune];
+			await renderList(() => (
+				<LibraryProvider value={{ source: remoteSource(1) }}>
+					<ChannelList />
+				</LibraryProvider>
+			));
+			expect(tauri.getGroupChoices).not.toHaveBeenCalled();
+		});
+
+		it("has nothing to choose or hide on a tab without groups or on another device", async () => {
+			const view = await renderList();
+			await openTab("Favorites");
+			expect(screen.queryByRole("button", { name: "Choose groups" })).toBeNull();
+			view.unmount();
+			sessionStorage.clear();
+			tauri.remoteLibrary.mockResolvedValue([]);
+			await renderList(() => (
+				<LibraryProvider value={{ source: remoteSource(1) }}>
+					<ChannelList />
+				</LibraryProvider>
+			));
+			fireEvent.click(screen.getByRole("button", { name: /^News2$/ }));
+			expect(screen.queryByRole("button", { name: "Choose groups" })).toBeNull();
+			expect(screen.queryByRole("button", { name: /^Hide/ })).toBeNull();
+		});
+	});
+
 	it("shows no chips or prompt when everything is in one group", async () => {
 		state.channels = [news, weather];
 		await renderList();
@@ -1480,6 +1653,7 @@ describe("ChannelList recently played", () => {
 		]);
 		await renderList();
 		fireEvent.click(screen.getByText("Closed Channel"));
+		await flush();
 		expect(state.navigate).not.toHaveBeenCalled();
 		expect(
 			screen.getByRole("dialog", { name: "Closed Channel isn't available" })

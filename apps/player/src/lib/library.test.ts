@@ -86,6 +86,11 @@ describe("libraryOf", () => {
 			{ name: "history", limit: 20, contentType: "movie" },
 		],
 		[
+			"getHistoryChannels",
+			(l) => l.getHistoryChannels("movie", "m1", "Sintel"),
+			{ name: "historyChannels", contentType: "movie", channelId: "m1", title: "Sintel" },
+		],
+		[
 			"getPlaybackPosition",
 			(l) => l.getPlaybackPosition("movie:sintel"),
 			{ name: "playbackPosition", key: "movie:sintel" },
