@@ -30,12 +30,17 @@ export const TvSessionsContext = createContext<RemoteSession[]>([]);
 
 /**
  * Like useState, for a TV screen's place: what's stored comes back when the
- * screen opens again after the player or another section.
+ * screen opens again after the player or another section. A place in `first`
+ * goes before the stored one.
  */
-export const useRemembered = <T>(key: string, initial: T): readonly [T, (value: T) => void] => {
+export const useRemembered = <T>(
+	key: string,
+	initial: T,
+	first?: T
+): readonly [T, (value: T) => void] => {
 	const { memory } = useTvNav();
-	const [value, setValue] = useState<T>(() =>
-		memory.has(key) ? (memory.get(key) as T) : initial
+	const [value, setValue] = useState<T>(
+		() => first ?? (memory.has(key) ? (memory.get(key) as T) : initial)
 	);
 	const set = useCallback(
 		(next: T) => {

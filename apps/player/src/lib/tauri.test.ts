@@ -544,6 +544,18 @@ describe("backend commands", () => {
 			{ contentKey: "movie:c1" },
 		],
 		[
+			"getPlaybackPositions",
+			() => tauri.getPlaybackPositions(),
+			"get_playback_positions",
+			undefined,
+		],
+		[
+			"setWatched",
+			() => tauri.setWatched(["movie:heat"], true),
+			"set_watched",
+			{ contentKeys: ["movie:heat"], watched: true },
+		],
+		[
 			"markPositionFinished",
 			() => tauri.markPositionFinished("movie:heat", 6000),
 			"mark_position_finished",

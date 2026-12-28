@@ -17,11 +17,16 @@ import type { Channel } from "@/lib/types";
 import { makeMovie } from "@/test/detail-fixtures";
 import { wrapperFor } from "@/test/query";
 import { TV_START_ATTRIBUTE } from "@/lib/tv-focus";
+import type { WatchMark } from "@/lib/watched";
 import { TvPosters } from "./TvPosters";
+import { TV_FADED } from "./ui";
 import { TvNavContext } from "./tv-nav";
 
 vi.mock("@/hooks/useNow", () => ({ useNow: () => 1_800_000_000 }));
+vi.mock("@/hooks/useWatchMarks", () => ({ useCardMarks: () => markOf }));
 vi.mock("@/lib/tauri", () => ({ getGroupOrder: vi.fn(async () => []) }));
+
+const markOf = vi.hoisted(() => vi.fn<(item: unknown) => unknown>(() => null));
 
 const render = (ui: ReactElement) => renderPlain(ui, { wrapper: wrapperFor() });
 
@@ -39,10 +44,17 @@ const SINGLE = [movie("a1", "Action"), movie("a2", "Action")];
 const posters = (
 	memory: Map<string, unknown>,
 	items: readonly Channel[],
-	onOpen: (item: Channel) => void = () => {}
+	onOpen: (item: Channel) => void = () => {},
+	onMenu?: (item: Channel) => void
 ) => (
 	<TvNavContext.Provider value={{ section: "movie", openSection: () => {}, memory }}>
-		<TvPosters title="Movies" contentType="movie" items={items} onOpen={onOpen} />
+		<TvPosters
+			title="Movies"
+			contentType="movie"
+			items={items}
+			onOpen={onOpen}
+			onMenu={onMenu}
+		/>
 	</TvNavContext.Provider>
 );
 
@@ -209,5 +221,28 @@ describe("TvPosters", () => {
 			"http://logo.example.test/p.png"
 		);
 		expect(screen.getByRole("option", { name: "W without" })).toBeInTheDocument();
+	});
+
+	it("shows how far each is watched, and fades what's done except under the cursor", () => {
+		const marks: Record<string, WatchMark> = {
+			a1: { done: true, at: 1, share: 1, left: 0 },
+			a2: { done: false, at: 1, share: 0.5, left: 2520 },
+		};
+		markOf.mockImplementation((item) => marks[(item as Channel).id] ?? null);
+		render(posters(new Map(), MIXED));
+		const cell = (name: string) => screen.getByText(name).closest("[role=option]")!;
+		expect(within(cell("a1") as HTMLElement).getByLabelText("Watched")).toBeInTheDocument();
+		expect(screen.getByText("a1")).toHaveClass(TV_FADED);
+		expect(cell("a2")).toHaveTextContent("42 min left");
+		expect(screen.getByText("a2")).not.toHaveClass(TV_FADED);
+		expect(cell("a3")).toHaveTextContent(/^Aa3$/);
+		markOf.mockImplementation(() => null);
+	});
+
+	it("opens a poster's menu on the Menu key", () => {
+		const onMenu = vi.fn();
+		render(posters(new Map(), MIXED, () => {}, onMenu));
+		fireEvent.keyDown(active(grid()), { key: "ContextMenu" });
+		expect(onMenu).toHaveBeenCalledExactlyOnceWith(MIXED[0], 0);
 	});
 });

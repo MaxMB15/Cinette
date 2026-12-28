@@ -6,6 +6,7 @@ import { useNavigate } from "react-router";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useChannels } from "@/hooks/useChannels";
 import { useHistoryStaleOnLeave } from "@/hooks/useWatchHistory";
+import { useCardMarks } from "@/hooks/useWatchMarks";
 import { seriesTitleOf, titleKey } from "@/lib/channels";
 import { sortEpisodes } from "@/lib/episodes";
 import { setZapList } from "@/lib/tv-zap";
@@ -17,6 +18,7 @@ import type { TvKind } from "./TvKinds";
 import { TvLive } from "./TvLive";
 import { TvPosters } from "./TvPosters";
 import { TvSearch } from "./TvSearch";
+import { TvWatchMenu } from "./TvWatchMenu";
 import { TvButton, TvEmpty } from "./ui";
 import { useRemembered, useTvNav } from "./tv-nav";
 
@@ -28,10 +30,12 @@ const BrowseFavorites = ({
 	kinds,
 	series,
 	onOpen,
+	onMenu,
 }: {
 	kinds: readonly TvKind[];
 	series: readonly Channel[];
 	onOpen: (item: Channel, list: readonly Channel[]) => void;
+	onMenu: (item: Channel) => void;
 }) => {
 	const groups = useMemo(() => {
 		const favoriteShows = new Set(
@@ -42,7 +46,7 @@ const BrowseFavorites = ({
 			ch.contentType === "series" ? favoriteShows.has(titleKey(ch.name)) : ch.isFavorite;
 		return kinds.map((kind) => ({ ...kind, items: kind.items.filter(isFavorite) }));
 	}, [kinds, series]);
-	return <TvFavorites groups={groups} onOpen={onOpen} />;
+	return <TvFavorites groups={groups} onOpen={onOpen} onMenu={onMenu} />;
 };
 
 /** The channels page on a TV: the section the rail has open, and a movie or show opened from it. */
@@ -53,6 +57,8 @@ export const TvBrowse = () => {
 	const { byType, movieTitles, seriesShows, episodesOf, openHistoryEntry } = useCatalog(channels);
 	const navigate = useNavigate();
 	const [details, setDetails] = useRemembered<Channel | null>("details", null);
+	const [menuFor, setMenuFor] = useState<Channel | null>(null);
+	const markOf = useCardMarks();
 	const [opening, setOpening] = useState(false);
 	const [missingId, setMissingId] = useState<string | null>(null);
 	useHistoryStaleOnLeave();
@@ -66,9 +72,10 @@ export const TvBrowse = () => {
 		[byType.live, movieTitles, seriesShows]
 	);
 
-	const play = (channel: Channel, episodes?: Channel[]) =>
+	const play = (channel: Channel, episodes?: Channel[], resume = false) =>
 		navigate("/player", {
 			state: {
+				...(resume ? { resume } : {}),
 				url: channel.url,
 				channelName: channel.name,
 				channel,
@@ -144,6 +151,7 @@ export const TvBrowse = () => {
 					kinds={kinds}
 					loadingRest={loadingRest}
 					onOpen={(item) => open(item)}
+					onMenu={setMenuFor}
 					onOpenEntry={openEntry}
 					missingId={missingId}
 				/>
@@ -155,6 +163,7 @@ export const TvBrowse = () => {
 					contentType="movie"
 					items={movieTitles}
 					onOpen={(item) => open(item)}
+					onMenu={setMenuFor}
 				/>
 			)}
 			{section === "series" && (
@@ -163,13 +172,32 @@ export const TvBrowse = () => {
 					contentType="series"
 					items={seriesShows}
 					onOpen={(item) => open(item)}
+					onMenu={setMenuFor}
 				/>
 			)}
 			{section === "favorites" && (
-				<BrowseFavorites kinds={kinds} series={byType.series} onOpen={open} />
+				<BrowseFavorites
+					kinds={kinds}
+					series={byType.series}
+					onOpen={open}
+					onMenu={setMenuFor}
+				/>
 			)}
 			{section === "history" && (
 				<TvHistory onOpen={openEntry} opening={opening} missingId={missingId} />
+			)}
+			{menuFor && (
+				<TvWatchMenu
+					title={menuFor.name}
+					mark={markOf(menuFor)}
+					items={async () =>
+						menuFor.contentType === "series" ? episodesOf(menuFor) : [menuFor]
+					}
+					{...(menuFor.contentType === "series"
+						? { onOpen: () => setDetails(menuFor) }
+						: { onPlay: (resume) => play(menuFor, undefined, resume) })}
+					onClose={() => setMenuFor(null)}
+				/>
 			)}
 			{details && (
 				<TvDetails

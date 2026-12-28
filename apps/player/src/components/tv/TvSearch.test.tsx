@@ -20,6 +20,8 @@ vi.mock("@/lib/platform", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/platform")>()),
 	isFireTv: vi.fn(() => false),
 }));
+const markOf = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/useWatchMarks", () => ({ useCardMarks: () => markOf }));
 
 const named = (name: string, overrides: Partial<Channel> = {}): Channel =>
 	makeChannel({ id: name, name, ...overrides });
@@ -54,6 +56,7 @@ const startingAt = (place: Partial<Place>) =>
 const search = ({
 	memory = new Map<string, unknown>(),
 	onOpen = () => {},
+	onMenu = () => {},
 	onOpenEntry = () => {},
 	kinds = KINDS,
 	loadingRest = false,
@@ -61,6 +64,7 @@ const search = ({
 }: {
 	memory?: Map<string, unknown>;
 	onOpen?: (item: Channel) => void;
+	onMenu?: (item: Channel) => void;
 	onOpenEntry?: (entry: WatchHistoryEntry) => void;
 	kinds?: readonly TvKind[];
 	loadingRest?: boolean;
@@ -71,6 +75,7 @@ const search = ({
 			kinds={kinds}
 			loadingRest={loadingRest}
 			onOpen={onOpen}
+			onMenu={onMenu}
 			onOpenEntry={onOpenEntry}
 			missingId={missingId}
 		/>
@@ -93,6 +98,7 @@ const type = (text: string) => fireEvent.change(field(), { target: { value: text
 beforeEach(() => {
 	localStorage.clear();
 	historyIs([]);
+	markOf.mockReset().mockReturnValue(null);
 	vi.mocked(isFireTv).mockReturnValue(false);
 });
 afterEach(cleanup);
@@ -161,6 +167,8 @@ describe("TvSearch", () => {
 				undefined,
 				"[TvSearch] failed to fetch history:"
 			);
+			expect(markOf).toHaveBeenCalledWith({ name: "Show", contentType: "series" });
+			expect(markOf).toHaveBeenCalledWith({ name: "Show", contentType: "movie" });
 			const lately = list("Watched lately");
 			expect(names(lately)).toEqual(["SShow", "SShow"]);
 			fireEvent.keyDown(active(lately), { key: "ArrowRight" });
@@ -290,8 +298,27 @@ describe("TvSearch", () => {
 			expect(readRecentSearches()).toEqual([]);
 			fireEvent.keyDown(active(list("Movies")), { key: "ArrowRight" });
 			fireEvent.keyDown(active(list("Movies")), { key: "Enter" });
+			fireEvent.keyUp(active(list("Movies")), { key: "Enter" });
 			expect(onOpen).toHaveBeenCalledExactlyOnceWith(NEWSDESK);
 			expect(readRecentSearches()).toEqual(["news"]);
+		});
+
+		it("opens a movie's menu with the Menu key, and a channel has none", () => {
+			const onMenu = vi.fn();
+			render(search({ memory: startingAt({ text: "news" }), onMenu }));
+			fireEvent.keyDown(active(list("Live TV")), { key: "ContextMenu" });
+			expect(onMenu).not.toHaveBeenCalled();
+			fireEvent.keyDown(active(kinds()), { key: "ArrowRight" });
+			fireEvent.keyDown(active(list("Movies")), { key: "ContextMenu" });
+			expect(onMenu.mock.lastCall?.[0]).toBe(NEWSREEL);
+		});
+
+		it("shows how far a result is watched", () => {
+			markOf.mockImplementation((item: Channel) =>
+				item === NEWSREEL ? { done: false, at: 0, share: 0.5, left: 2520 } : null
+			);
+			render(search({ memory: startingAt({ text: "news", kind: "Movies" }) }));
+			expect(screen.getByText("42 min left")).toBeInTheDocument();
 		});
 
 		it("puts a typo right only when no kind has the text", () => {

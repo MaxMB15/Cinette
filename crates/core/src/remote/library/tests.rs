@@ -58,6 +58,7 @@ fn calls_within_the_limits_are_valid() {
     let mut calls = vec![
         LibraryCall::Channels,
         LibraryCall::Providers,
+        LibraryCall::PlaybackPositions,
         guide(5, 5, None),
         guide(5, 6, Some(vec![id.clone(); MAX_GUIDE_IDS])),
         LibraryCall::Schedule {

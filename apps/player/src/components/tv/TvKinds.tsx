@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { useCardMarks } from "@/hooks/useWatchMarks";
 import type { Channel } from "@/lib/types";
 import { TvGroupList } from "./TvGroups";
 import { TvList } from "./TvList";
@@ -34,6 +35,7 @@ export const TvKinds = ({
 	place,
 	onPlaceChange,
 	onOpen,
+	onMenu,
 	itemsClassName,
 	start = true,
 }: {
@@ -41,10 +43,13 @@ export const TvKinds = ({
 	place: TvKindsPlace;
 	onPlaceChange: (place: TvKindsPlace) => void;
 	onOpen: (item: Channel, list: readonly Channel[]) => void;
+	/** Opens an item's menu. Live channels have none. */
+	onMenu?: (item: Channel) => void;
 	itemsClassName: string;
 	start?: boolean;
 }) => {
 	const kind = kinds[Math.min(place.kind, kinds.length - 1)];
+	const markOf = useCardMarks();
 	return (
 		<>
 			<TvGroupList
@@ -66,11 +71,12 @@ export const TvKinds = ({
 				active={place.item}
 				onActiveChange={(i) => onPlaceChange({ ...place, item: i, inKinds: false })}
 				onSelect={(item) => onOpen(item, kind.items)}
+				onMenu={kind.items[0].contentType === "live" ? undefined : onMenu}
 				rowHeight={ITEM_ROW}
 				height={COLUMN_HEIGHT}
 				start={start && !place.inKinds}
 				itemClassName="rounded-[0.5rem]"
-				renderItem={(item) => <TvChannelRow channel={item} />}
+				renderItem={(item) => <TvChannelRow channel={item} mark={markOf(item)} />}
 			/>
 		</>
 	);

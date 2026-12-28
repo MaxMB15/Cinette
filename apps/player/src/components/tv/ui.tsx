@@ -4,10 +4,12 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Heart } from "lucide-react";
 import { ChannelLogo } from "@/components/channels/ChannelLogo";
+import { WatchBar, WatchedIcon } from "@/components/ui/watch-mark";
 import { useNow } from "@/hooks/useNow";
 import { formatHHMM } from "@/lib/epg-window";
 import type { Channel } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { markLine, type WatchMark } from "@/lib/watched";
 
 /** The screen's height in rem, from `html.tv` in globals.css. */
 export const SCREEN_HEIGHT = 36;
@@ -15,6 +17,9 @@ export const SCREEN_HEIGHT = 36;
 export const HEADER_HEIGHT = 3.5;
 /** The height left for a screen's columns, with a margin below them. */
 export const COLUMN_HEIGHT = SCREEN_HEIGHT - HEADER_HEIGHT - 0.5;
+
+/** Fades what's been watched, except in the row under the cursor. */
+export const TV_FADED = "[.tv-cursor:not(:focus)_&]:opacity-45";
 
 /** The time, as a screen's corner shows it. */
 export const TvClock = () => {
@@ -73,9 +78,26 @@ export const TvLogo = ({
 );
 
 /** One row of a text list, with the count or the like at its end. */
-export const TvTextRow = ({ label, end }: { label: string; end?: ReactNode }) => (
+export const TvTextRow = ({
+	label,
+	end,
+	mark = null,
+	watched = false,
+}: {
+	label: string;
+	end?: ReactNode;
+	/** How far an episode is watched. */
+	mark?: WatchMark | null;
+	/** Fades it, except under the cursor, as a mark does once it's done. */
+	watched?: boolean;
+}) => (
 	<div className="flex h-full items-center gap-[0.5rem] rounded-[0.5rem] px-[0.75rem] text-base font-medium">
-		<span className="tv-name min-w-0 flex-1 truncate">{label}</span>
+		<span
+			className={cn("tv-name min-w-0 flex-1 truncate", (watched || mark?.done) && TV_FADED)}
+		>
+			{label}
+		</span>
+		{mark && <TvRowMark mark={mark} />}
 		{end !== undefined && (
 			<span className="text-[0.8rem] leading-[1rem] tabular-nums opacity-70">{end}</span>
 		)}
@@ -90,22 +112,40 @@ export const TvEmpty = ({ title, children }: { title: string; children?: ReactNo
 	</div>
 );
 
+/** The end of a row: a check for what's watched, or how far the rest is. */
+export const TvRowMark = ({ mark }: { mark: WatchMark }) =>
+	mark.done ? (
+		<WatchedIcon className="size-[1.25rem] opacity-70" />
+	) : mark.share === null ? null : (
+		<WatchBar share={mark.share} className="w-[5rem] shrink-0" />
+	);
+
 /** One row of a channel, movie or show, with a line under its name. */
 export const TvChannelRow = ({
 	channel,
-	line,
+	mark = null,
+	line = mark ? markLine(mark) : undefined,
 	end,
 }: {
 	channel: Pick<Channel, "name" | "logoUrl" | "isFavorite">;
+	/** How far it's watched, which fills in the line. */
+	mark?: WatchMark | null;
 	line?: string;
 	end?: ReactNode;
 }) => (
 	<div className="flex h-full items-center gap-[0.75rem] rounded-[0.5rem] px-[0.5rem]">
-		<TvLogo url={channel.logoUrl} name={channel.name} />
+		<TvLogo
+			url={channel.logoUrl}
+			name={channel.name}
+			className={mark?.done ? TV_FADED : undefined}
+		/>
 		<div className="min-w-0 flex-1">
-			<p className="tv-name truncate text-base font-medium">{channel.name}</p>
+			<p className={cn("tv-name truncate text-base font-medium", mark?.done && TV_FADED)}>
+				{channel.name}
+			</p>
 			{line && <p className="truncate text-[0.8rem] leading-[1.1rem] opacity-70">{line}</p>}
 		</div>
+		{mark && <TvRowMark mark={mark} />}
 		{end !== undefined && (
 			<span className="shrink-0 text-[0.8rem] leading-[1rem] opacity-70">{end}</span>
 		)}

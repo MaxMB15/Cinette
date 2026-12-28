@@ -6,7 +6,7 @@ import { createTestQueryClient, wrapperFor } from "@/test/query";
 import type { ComponentProps } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Channel, DownloadRecord, OmdbData, WhatsonData } from "@/lib/types";
+import type { Channel, DownloadRecord, OmdbData, PlaybackPosition, WhatsonData } from "@/lib/types";
 import { makeChannel, makeDownload } from "@/test/channel-fixtures";
 import { makeEpisode, makeOmdb } from "@/test/detail-fixtures";
 
@@ -25,6 +25,9 @@ const tauri = vi.hoisted(() => ({
 	cacheSeriesEpisodes: vi.fn<(seriesId: string, eps: Channel[]) => Promise<void>>(),
 	setDownloadKeep: vi.fn<(id: string, keep: boolean) => Promise<void>>(),
 	toggleFavorite: vi.fn<(id: string) => Promise<boolean>>(),
+	getPlaybackPositions: vi.fn<() => Promise<PlaybackPosition[]>>(),
+	setWatched: vi.fn<(keys: string[], watched: boolean) => Promise<void>>(),
+	remoteLibrary: vi.fn(),
 }));
 
 const startDownload = vi.hoisted(() =>
@@ -52,6 +55,8 @@ vi.mock("@/hooks/useDownloads", async (importOriginal) => ({
 import { SeriesDetailModal } from "./SeriesDetailModal";
 import { rememberHasOmdbKey } from "@/hooks/useHasOmdbKey";
 import { channelsQuery } from "@/lib/queries";
+import { LibraryProvider } from "@/hooks/useLibrary";
+import { remoteSource } from "@/lib/library";
 
 const SERIES = "series-1";
 const MIRROR = "https://mirror.example.test/show/s1e1.mp4";
@@ -165,6 +170,8 @@ describe("SeriesDetailModal", () => {
 		tauri.removeDownloads.mockResolvedValue();
 		tauri.cacheSeriesEpisodes.mockResolvedValue();
 		tauri.setDownloadKeep.mockResolvedValue();
+		tauri.getPlaybackPositions.mockResolvedValue([]);
+		tauri.setWatched.mockResolvedValue();
 		downloads.bySeries = new Map();
 		downloads.retentionDays = null;
 	});
@@ -701,6 +708,97 @@ describe("SeriesDetailModal", () => {
 			expect(onPlay).toHaveBeenCalledTimes(1);
 			advance(300);
 			expect(onClose).toHaveBeenCalledTimes(1);
+		});
+	});
+
+	describe("what's been watched", () => {
+		const place = (episode: string, position: number, finished = false): PlaybackPosition => ({
+			contentKey: `series:show:${episode}`,
+			positionSeconds: position,
+			durationSeconds: 3000,
+			updatedAt: 1,
+			finished,
+		});
+
+		it("counts a season's watched episodes, with a check once it's all of them", async () => {
+			tauri.getPlaybackPositions.mockResolvedValue([
+				place("s1e1", 3000, true),
+				place("s2e1", 3000, true),
+			]);
+			renderModal();
+			await loaded();
+			expect(rowOf("Season 1")).toHaveTextContent("1 of 2 watched");
+			expect(within(rowOf("Season 1")).queryByLabelText("Watched")).toBeNull();
+			expect(rowOf("Season 2")).toHaveTextContent("1 of 1 watched");
+			expect(within(rowOf("Season 2")).getByLabelText("Watched")).toBeInTheDocument();
+			expect(rowOf("Unknown Season")).toHaveTextContent("1 episode");
+		});
+
+		it("shows how far an episode is, and marks it on a click", async () => {
+			tauri.getPlaybackPositions.mockResolvedValue([
+				place("s1e1", 3000, true),
+				place("s1e2", 1500),
+			]);
+			const { onPlay } = renderModal();
+			await loaded();
+			open("Season 1");
+			expect(screen.getByText("Pilot")).toHaveClass("text-muted-foreground");
+			expect(rowOf("Pilot")).not.toHaveTextContent("left");
+			expect(screen.getByText("Second")).not.toHaveClass("text-muted-foreground");
+			expect(rowOf("Second")).toHaveTextContent("25 min left");
+
+			const press = (title: string, name: string) =>
+				act(
+					async () =>
+						void fireEvent.click(within(rowOf(title)).getByRole("button", { name }))
+				);
+			await press("Pilot", "Mark as not watched");
+			expect(tauri.setWatched).toHaveBeenLastCalledWith(["series:show:s1e1"], false);
+			await press("Second", "Mark as watched");
+			expect(tauri.setWatched).toHaveBeenLastCalledWith(["series:show:s1e2"], true);
+			expect(onPlay).not.toHaveBeenCalled();
+		});
+
+		it("logs a mark that couldn't be saved", async () => {
+			const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+			const failure = new Error("locked");
+			tauri.setWatched.mockRejectedValue(failure);
+			renderModal();
+			await loaded();
+			open("Season 2");
+			await act(
+				async () =>
+					void fireEvent.click(screen.getByRole("button", { name: "Mark as watched" }))
+			);
+			expect(logged).toHaveBeenCalledWith(failure);
+			logged.mockRestore();
+		});
+
+		it("only shows the marks of another device's library", async () => {
+			tauri.remoteLibrary.mockImplementation(async (_link, call: { name: string }) =>
+				call.name === "playbackPositions" ? [place("s1e1", 3000, true)] : null
+			);
+			const Query = wrapperFor();
+			render(
+				<Query>
+					<MemoryRouter>
+						<LibraryProvider value={{ source: remoteSource(4) }}>
+							<SeriesDetailModal
+								showTitle="Show"
+								episodes={episodes}
+								seriesChannelId={SERIES}
+								onClose={vi.fn()}
+								onPlay={vi.fn()}
+							/>
+						</LibraryProvider>
+					</MemoryRouter>
+				</Query>
+			);
+			await act(async () => {});
+			open("Season 1");
+			expect(within(rowOf("Pilot")).getByLabelText("Watched")).toBeInTheDocument();
+			expect(within(rowOf("Second")).queryByLabelText("Watched")).toBeNull();
+			expect(screen.queryByRole("button", { name: /as (not )?watched/ })).toBeNull();
 		});
 	});
 });

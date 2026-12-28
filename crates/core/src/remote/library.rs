@@ -104,6 +104,9 @@ pub enum LibraryCall {
     PlaybackPosition {
         key: String,
     },
+    /// Where the target stopped in everything it has a place for, to mark
+    /// what's watched. An older target answers [`ErrorCode::Invalid`].
+    PlaybackPositions,
     /// A series' episodes, loaded the way the target's series list loads
     /// them.
     SeriesEpisodes {
@@ -153,7 +156,9 @@ impl LibraryCall {
         let text = |s: &str| s.len() <= MAX_TEXT_BYTES;
         let kind = |s: &str| matches!(s, "live" | "movie" | "series");
         match self {
-            LibraryCall::Channels | LibraryCall::Providers => true,
+            LibraryCall::Channels
+            | LibraryCall::Providers
+            | LibraryCall::PlaybackPositions => true,
             LibraryCall::GroupHierarchy {
                 provider_id,
                 content_type,

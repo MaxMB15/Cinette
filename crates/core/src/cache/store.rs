@@ -1832,25 +1832,45 @@ impl CacheStore {
         &self,
         content_key: &str,
     ) -> Result<Option<PlaybackPosition>, CacheError> {
-        let result = self.conn.query_row(
-            "SELECT content_key, position_seconds, duration_seconds, updated_at, finished
-             FROM playback_positions WHERE content_key = ?1",
-            params![content_key],
-            |row| {
-                Ok(PlaybackPosition {
-                    content_key: row.get(0)?,
-                    position_seconds: row.get(1)?,
-                    duration_seconds: row.get(2)?,
-                    updated_at: row.get(3)?,
-                    finished: row.get(4)?,
-                })
-            },
-        );
-        match result {
-            Ok(pos) => Ok(Some(pos)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(e) => Err(CacheError::Db(e)),
+        let position = self
+            .conn
+            .query_row(
+                &format!("SELECT {POSITION_COLUMNS} FROM playback_positions WHERE content_key = ?1"),
+                params![content_key],
+                position_from_row,
+            )
+            .optional()?;
+        Ok(position)
+    }
+
+    /// Every saved position, for marking what's watched in the lists.
+    pub fn get_playback_positions(&self) -> Result<Vec<PlaybackPosition>, CacheError> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("SELECT {POSITION_COLUMNS} FROM playback_positions"))?;
+        let positions = stmt
+            .query_map([], position_from_row)?
+            .collect::<SqlResult<Vec<_>>>()?;
+        Ok(positions)
+    }
+
+    /// Marks each key as watched to the end, or forgets it. The length stays
+    /// what it was. One that was never opened has none, and its position is
+    /// then 0, which no player offers to resume.
+    pub fn set_watched(&self, content_keys: &[String], watched: bool) -> Result<(), CacheError> {
+        let tx = self.conn.unchecked_transaction()?;
+        for key in content_keys {
+            if watched {
+                let duration = self
+                    .get_playback_position(key)?
+                    .map_or(0.0, |p| p.duration_seconds);
+                self.mark_position_finished(key, duration)?;
+            } else {
+                self.delete_playback_position(key)?;
+            }
         }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn delete_playback_position(&self, content_key: &str) -> Result<(), CacheError> {
@@ -2410,6 +2430,19 @@ fn normalize_title(title: &str) -> String {
 }
 
 /// What [`channel_from_row`] reads, in its order.
+const POSITION_COLUMNS: &str =
+    "content_key, position_seconds, duration_seconds, updated_at, finished";
+
+fn position_from_row(row: &rusqlite::Row) -> SqlResult<PlaybackPosition> {
+    Ok(PlaybackPosition {
+        content_key: row.get(0)?,
+        position_seconds: row.get(1)?,
+        duration_seconds: row.get(2)?,
+        updated_at: row.get(3)?,
+        finished: row.get(4)?,
+    })
+}
+
 const CHANNEL_COLUMNS: &str = "id, name, url, logo_url, group_title, tvg_id, tvg_name, \
     is_favorite, content_type, sources, series_title, season, episode";
 
@@ -3613,6 +3646,38 @@ mod tests {
     }
 
     // --- Playback Position Tests ---
+
+    #[test]
+    fn marking_as_watched_keeps_a_known_length_and_clearing_forgets_it() {
+        let store = CacheStore::open_in_memory().unwrap();
+        assert_eq!(store.get_playback_positions().unwrap(), []);
+        store.save_playback_position("movie:heat", 960.0, 6000.0).unwrap();
+        store.save_playback_position("movie:dune", 60.0, 9000.0).unwrap();
+
+        let keys = ["movie:heat".to_string(), "series:show:s1e1".to_string()];
+        store.set_watched(&keys, true).unwrap();
+        let mut saved = store.get_playback_positions().unwrap();
+        saved.sort_by(|a, b| a.content_key.cmp(&b.content_key));
+        let brief: Vec<_> = saved
+            .iter()
+            .map(|p| (p.content_key.as_str(), p.position_seconds, p.duration_seconds, p.finished))
+            .collect();
+        assert_eq!(
+            brief,
+            [
+                ("movie:dune", 60.0, 9000.0, false),
+                ("movie:heat", 6000.0, 6000.0, true),
+                // Never opened, so at 0, which nothing offers to resume.
+                ("series:show:s1e1", 0.0, 0.0, true),
+            ]
+        );
+        assert!(saved.iter().all(|p| p.updated_at > 0));
+
+        store.set_watched(&keys, false).unwrap();
+        let left = store.get_playback_positions().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].content_key, "movie:dune");
+    }
 
     #[test]
     fn test_playback_position_roundtrip() {

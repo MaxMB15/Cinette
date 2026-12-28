@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import {
+	useEffect,
 	useId,
 	useLayoutEffect,
 	useRef,
@@ -17,6 +18,9 @@ import { cn } from "@/lib/utils";
 
 /** Rows above and below the screen stay mounted, so the row in view never mounts late. */
 const EXTRA_ROWS = 1;
+
+/** How long OK is held to open a row's menu, in milliseconds. */
+export const HOLD_MS = 600;
 
 /** The remote's keys that move a whole screen of rows, and which way. */
 const PAGE_KEYS: Record<string, 1 | -1> = {
@@ -37,6 +41,11 @@ export interface TvListProps<T> {
 	onActiveChange: (index: number) => void;
 	/** OK on an item. */
 	onSelect?: (item: T, index: number) => void;
+	/**
+	 * The Menu key on an item, or OK held on it. A list with a menu acts on
+	 * OK as it's let go, since only then is it known not to be held.
+	 */
+	onMenu?: (item: T, index: number) => void;
 	/** A row's height and the list's height, in rem, since a TV screen is always 36rem tall. */
 	rowHeight: number;
 	height: number;
@@ -72,6 +81,7 @@ export const TvList = <T,>({
 	active,
 	onActiveChange,
 	onSelect,
+	onMenu,
 	rowHeight,
 	height,
 	columns = 1,
@@ -88,6 +98,21 @@ export const TvList = <T,>({
 	// How many times the key held down has repeated.
 	const repeatsRef = useRef(0);
 	const [fast, setFast] = useState(false);
+	// The menu that opens if OK stays down, from the press until it's let go.
+	const holdRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+	/** Stops waiting for a held OK. Returns whether one was down. */
+	const endHold = (): boolean => {
+		const held = holdRef.current;
+		if (held === undefined) return false;
+		clearTimeout(held);
+		holdRef.current = undefined;
+		return true;
+	};
+	useEffect(
+		() => () => clearTimeout(holdRef.current),
+		// Stryker disable next-line ArrayDeclaration: a list that never changes runs the cleanup only on unmount, whatever it holds.
+		[]
+	);
 
 	const index = Math.max(0, Math.min(active, items.length - 1));
 	const rowCount = Math.ceil(items.length / columns);
@@ -113,10 +138,24 @@ export const TvList = <T,>({
 		if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
 		if (e.key === "Enter") {
 			const item = items[index];
-			if (item !== undefined && onSelect) {
+			if (item === undefined) return;
+			if (onMenu) {
+				e.preventDefault();
+				if (e.repeat) return;
+				endHold();
+				holdRef.current = setTimeout(() => {
+					holdRef.current = undefined;
+					onMenu(item, index);
+				}, HOLD_MS);
+			} else if (onSelect) {
 				e.preventDefault();
 				onSelect(item, index);
 			}
+			return;
+		}
+		if (e.key === "ContextMenu" && onMenu && items.length > 0) {
+			e.preventDefault();
+			onMenu(items[index], index);
 			return;
 		}
 		const page = PAGE_KEYS[e.key];
@@ -147,7 +186,10 @@ export const TvList = <T,>({
 			className={cn("relative overflow-clip", className)}
 			style={{ height: `${height}rem` }}
 			onKeyDown={onKeyDown}
-			onKeyUp={() => setFast(false)}
+			onKeyUp={(e) => {
+				setFast(false);
+				if (e.key === "Enter" && endHold()) onSelect?.(items[index], index);
+			}}
 			onFocus={() => {
 				holdsFocusRef.current = true;
 			}}
@@ -156,6 +198,7 @@ export const TvList = <T,>({
 				if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) {
 					holdsFocusRef.current = false;
 					setFast(false);
+					endHold();
 				}
 			}}
 		>

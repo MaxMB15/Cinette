@@ -441,6 +441,8 @@ export const PlayerView = () => {
 		channelName?: string;
 		channel?: Channel;
 		seriesEpisodes?: Channel[];
+		/** The viewer already chose to go on from where it was left. */
+		resume?: boolean;
 	} | null;
 	// Opened without a new item, the page shows the one that played on while
 	// it was closed, and the subtitles it had then.
@@ -842,15 +844,15 @@ export const PlayerView = () => {
 	 * Entry point for every "play this item" action. Movies and episodes with
 	 * a saved mid-way position first show the resume prompt; everything else
 	 * starts immediately. `apply` runs once playback actually starts (e.g.
-	 * clearing subtitle state for a new episode).
+	 * clearing subtitle state for a new episode). `resume` skips the prompt.
 	 */
 	const startPlayback = useCallback(
-		async (ch: Channel, origin: "nav" | "player", apply?: () => void) => {
+		async (ch: Channel, origin: "nav" | "player", apply?: () => void, resume = false) => {
 			const requestId = ++startRequestRef.current;
 			flushProgress();
 			const saved = await placeToResume(ch);
 			if (requestId !== startRequestRef.current || !openRef.current) return;
-			if (saved) {
+			if (saved && !resume) {
 				const s = mpvStateRef.current;
 				const wasPlaying = s.isPlaying && !s.isPaused;
 				if (wasPlaying) mpv.pause();
@@ -870,7 +872,7 @@ export const PlayerView = () => {
 				});
 				return;
 			}
-			commitPlayback(ch, undefined, apply);
+			commitPlayback(ch, saved?.positionSeconds, apply);
 		},
 		[mpv, mpvStateRef, flushProgress, commitPlayback]
 	);
@@ -932,7 +934,9 @@ export const PlayerView = () => {
 				// The episode list belongs with the item, so it changes only if
 				// the item starts, not when the start is cancelled or dropped.
 				const apply = navEpisodes ? () => setSeriesEpisodes(navEpisodes) : undefined;
-				adoptBackgroundProgress().finally(() => startPlayback(ch, "nav", apply));
+				adoptBackgroundProgress().finally(() =>
+					startPlayback(ch, "nav", apply, navState.resume)
+				);
 			} else {
 				// eslint-disable-next-line react-hooks/set-state-in-effect -- applies the navigation, see above
 				if (navEpisodes) setSeriesEpisodes(navEpisodes);

@@ -4,6 +4,8 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
 	readAutoplay,
+	readHideWatched,
+	writeHideWatched,
 	writeAutoplay,
 	readSubtitleLook,
 	writeSubtitleLook,
@@ -77,6 +79,16 @@ describe("player-prefs", () => {
 		writeAutoplay(true);
 		expect(readAutoplay()).toBe(true);
 		expect(localStorage.getItem("mvp_autoplay")).toBe("on");
+	});
+
+	it("keeps whether watched movies are hidden, and shows them at first", () => {
+		expect(readHideWatched()).toBe(false);
+		writeHideWatched(true);
+		expect(readHideWatched()).toBe(true);
+		expect(localStorage.getItem("mvp_hide_watched")).toBe("on");
+		writeHideWatched(false);
+		expect(readHideWatched()).toBe(false);
+		expect(localStorage.getItem("mvp_hide_watched")).toBe("off");
 	});
 
 	describe("how subtitles look", () => {

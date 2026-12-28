@@ -15,6 +15,8 @@ vi.mock("@/lib/tv-focus", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/tv-focus")>()),
 	moveFocus: vi.fn(() => true),
 }));
+const markOf = vi.hoisted(() => vi.fn<(item: unknown) => unknown>(() => null));
+vi.mock("@/hooks/useWatchMarks", () => ({ useCardMarks: () => markOf }));
 
 const news = makeChannel({ id: "n", name: "News" });
 const sport = makeChannel({ id: "s", name: "Sport" });
@@ -29,10 +31,11 @@ const GROUPS: readonly TvKind[] = [
 const favorites = (
 	memory: Map<string, unknown>,
 	groups: readonly TvKind[] = GROUPS,
-	onOpen: (item: Channel, list: readonly Channel[]) => void = () => {}
+	onOpen: (item: Channel, list: readonly Channel[]) => void = () => {},
+	onMenu?: (item: Channel) => void
 ) => (
 	<TvNavContext.Provider value={{ section: "favorites", openSection: () => {}, memory }}>
-		<TvFavorites groups={groups} onOpen={onOpen} />
+		<TvFavorites groups={groups} onOpen={onOpen} onMenu={onMenu} />
 	</TvNavContext.Provider>
 );
 
@@ -129,5 +132,26 @@ describe("TvFavorites", () => {
 		render(favorites(memory));
 		expect(screen.getByRole("listbox", { name: "Series" })).toBeInTheDocument();
 		expect(screen.queryByRole("listbox", { name: "Live TV" })).not.toBeInTheDocument();
+	});
+
+	it("marks what's watched, and has a menu for everything but channels", () => {
+		markOf.mockImplementation((item) =>
+			item === dune ? { done: true, at: 1, share: 1, left: 0 } : null
+		);
+		const onMenu = vi.fn();
+		const onOpen = vi.fn();
+		render(favorites(new Map(), GROUPS, onOpen, onMenu));
+		const items = () => screen.getAllByRole("listbox")[1];
+		fireEvent.keyDown(active(items()), { key: "ContextMenu" });
+		expect(onMenu).not.toHaveBeenCalled();
+		// Without a menu, OK acts at once.
+		fireEvent.keyDown(active(items()), { key: "Enter" });
+		expect(onOpen).toHaveBeenCalledOnce();
+
+		fireEvent.keyDown(active(kinds()), { key: "ArrowDown" });
+		expect(within(items()).getByLabelText("Watched")).toBeInTheDocument();
+		fireEvent.keyDown(active(items()), { key: "ContextMenu" });
+		expect(onMenu).toHaveBeenCalledExactlyOnceWith(dune, 0);
+		markOf.mockImplementation(() => null);
 	});
 });

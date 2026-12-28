@@ -5,6 +5,7 @@ import { render, screen, fireEvent, cleanup, within } from "@testing-library/rea
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import type { Channel, DownloadRecord, EpgProgram } from "@/lib/types";
 import { nowSeconds } from "@/lib/date";
+import type { WatchMark } from "@/lib/watched";
 import { makeChannel, makeDownload } from "@/test/channel-fixtures";
 import { makeMovieDownload, makeEpisode, makeMovie } from "@/test/detail-fixtures";
 
@@ -377,5 +378,69 @@ describe("ChannelCard row variant", () => {
 		expect(screen.queryByText("no epg")).toBeNull();
 		fireEvent.click(screen.getByTitle("Midday Report"));
 		expect(onPlay).toHaveBeenCalledExactlyOnceWith(channel);
+	});
+
+	describe("what's been watched", () => {
+		const started: WatchMark = { done: false, at: 0, share: 0.5, left: 2520 };
+		const done: WatchMark = { ...started, done: true };
+		const movie = makeMovie({
+			logoUrl: "http://img.example.test/a.jpg",
+			sources: ["http://b"],
+		});
+
+		it("shows what's left on the poster", () => {
+			const { container } = render(
+				<ChannelCard channel={movie} onPlay={vi.fn()} variant="poster" mark={started} />
+			);
+			expect(screen.getByText("42 min left")).toBeInTheDocument();
+			expect(container.querySelector("img")).not.toHaveClass("opacity-40");
+			expect(screen.getByText("Sintel")).not.toHaveClass("text-foreground/55");
+			// Nothing to mark it with, so the sources keep their corner.
+			expect(screen.getByText("2")).toHaveClass("right-1.5");
+			expect(screen.queryByRole("button", { name: /watched/ })).toBeNull();
+		});
+
+		it("fades a watched one, with a check beside its sources", () => {
+			const { container, rerender } = render(
+				<ChannelCard channel={movie} onPlay={vi.fn()} variant="poster" mark={done} />
+			);
+			expect(screen.getByLabelText("Watched")).toBeInTheDocument();
+			expect(container.querySelector("img")).toHaveClass("opacity-40");
+			expect(screen.getByText("Sintel")).toHaveClass("text-foreground/55");
+			expect(screen.getByText("2")).toHaveClass("right-9");
+			rerender(
+				<ChannelCard
+					channel={{ ...movie, logoUrl: undefined }}
+					onPlay={vi.fn()}
+					variant="poster"
+					mark={done}
+				/>
+			);
+			expect(screen.getByText("No poster").parentElement).toHaveClass("opacity-40");
+		});
+
+		it("marks it and takes the mark off without playing it", () => {
+			const onPlay = vi.fn();
+			const onSetWatched = vi.fn();
+			const card = (mark: WatchMark | null) => (
+				<ChannelCard
+					channel={movie}
+					onPlay={onPlay}
+					variant="poster"
+					mark={mark}
+					onSetWatched={onSetWatched}
+				/>
+			);
+			const { rerender } = render(card(null));
+			fireEvent.click(screen.getByRole("button", { name: "Mark as watched" }));
+			expect(onSetWatched).toHaveBeenLastCalledWith(movie, true);
+			expect(screen.getByText("2")).toHaveClass("right-9");
+			rerender(card(done));
+			fireEvent.click(screen.getByRole("button", { name: "Mark as not watched" }));
+			expect(onSetWatched).toHaveBeenLastCalledWith(movie, false);
+			// The button is the check.
+			expect(screen.queryByLabelText("Watched")).toBeNull();
+			expect(onPlay).not.toHaveBeenCalled();
+		});
 	});
 });

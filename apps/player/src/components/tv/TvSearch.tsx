@@ -4,6 +4,7 @@
 import { useDeferredValue, useMemo, useRef, useState } from "react";
 import { Clock, Mic, Search } from "lucide-react";
 import { useWatchHistory } from "@/hooks/useWatchHistory";
+import { useCardMarks } from "@/hooks/useWatchMarks";
 import { titleKey } from "@/lib/channels";
 import { isFireTv } from "@/lib/platform";
 import { addRecentSearch, readRecentSearches } from "@/lib/recent-searches";
@@ -15,7 +16,7 @@ import { TvField } from "./TvField";
 import { MISSING_TEXT } from "./TvHistory";
 import type { TvKind } from "./TvKinds";
 import { TvList } from "./TvList";
-import { POSTER_ROW, POSTER_WIDTH, PosterCell } from "./TvPosters";
+import { POSTER_ROW, POSTER_WIDTH, TvPosterCell } from "./TvPosters";
 import { TvButton, TvChannelRow, TvEmpty, TvHeader } from "./ui";
 import { useRemembered } from "./tv-nav";
 
@@ -65,6 +66,7 @@ const Before = ({
 	onOpenEntry: (entry: WatchHistoryEntry) => void;
 	missingId: string | null;
 }) => {
+	const markOf = useCardMarks();
 	const [recent] = useState(readRecentSearches);
 	const { entries } = useWatchHistory(
 		HISTORY_LIMIT,
@@ -114,7 +116,11 @@ const Before = ({
 						columnWidth={POSTER_WIDTH}
 						itemClassName="rounded-[0.375rem]"
 						renderItem={(entry) => (
-							<PosterCell
+							<TvPosterCell
+								mark={markOf({
+									name: titleOf(entry),
+									contentType: entry.contentType,
+								})}
 								channel={{
 									name: titleOf(entry),
 									logoUrl: entry.channelLogo ?? undefined,
@@ -141,6 +147,7 @@ export const TvSearch = ({
 	kinds,
 	loadingRest,
 	onOpen,
+	onMenu,
 	onOpenEntry,
 	missingId = null,
 }: {
@@ -149,11 +156,14 @@ export const TvSearch = ({
 	/** The movies and shows aren't there yet. */
 	loadingRest: boolean;
 	onOpen: (item: Channel) => void;
+	/** Opens a movie's or show's menu. */
+	onMenu: (item: Channel) => void;
 	onOpenEntry: (entry: WatchHistoryEntry) => void;
 	/** The history entry that had nothing to open when OK was pressed on it. */
 	missingId?: string | null;
 }) => {
 	const [place, setPlace] = useRemembered("search", START);
+	const markOf = useCardMarks();
 	const resultsRef = useRef<HTMLDivElement>(null);
 	const deferred = useDeferredValue(place.text);
 	const found = useMemo(() => {
@@ -248,6 +258,7 @@ export const TvSearch = ({
 									addRecentSearch(place.text);
 									onOpen(item);
 								}}
+								onMenu={live ? undefined : onMenu}
 								rowHeight={live ? CHANNEL_ROW : POSTER_ROW}
 								height={RESULTS_HEIGHT}
 								columns={live ? CHANNEL_COLUMNS : POSTER_COLUMNS}
@@ -258,7 +269,7 @@ export const TvSearch = ({
 									live ? (
 										<TvChannelRow channel={item} />
 									) : (
-										<PosterCell channel={item} />
+										<TvPosterCell channel={item} mark={markOf(item)} />
 									)
 								}
 							/>

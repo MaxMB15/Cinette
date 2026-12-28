@@ -1402,6 +1402,31 @@ pub async fn get_playback_position(
         .map_err(|e| e.to_string())
 }
 
+/// Every saved position, for marking what's watched in the lists.
+#[command]
+pub async fn get_playback_positions(
+    state: State<'_, AppState>,
+) -> Result<Vec<PlaybackPosition>, String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache.get_playback_positions().map_err(|e| e.to_string())
+}
+
+/// Marks movies and episodes as watched, or as not watched.
+#[command]
+pub async fn set_watched<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    content_keys: Vec<String>,
+    watched: bool,
+) -> Result<(), String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache
+        .set_watched(&content_keys, watched)
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
+}
+
 #[command]
 pub async fn delete_playback_position(
     state: State<'_, AppState>,

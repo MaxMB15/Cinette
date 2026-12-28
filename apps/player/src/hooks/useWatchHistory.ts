@@ -4,7 +4,7 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { libraryOf } from "@/lib/library";
-import { historyKey, watchHistoryQuery } from "@/lib/queries";
+import { historyKey, historyListsFilter, watchHistoryQuery } from "@/lib/queries";
 import { useLibrarySource } from "@/hooks/useLibrary";
 import type { WatchHistoryEntry } from "@/lib/types";
 
@@ -35,7 +35,7 @@ export const useWatchHistory = (
 	 */
 	const change = (edit: (entries: WatchHistoryEntry[]) => WatchHistoryEntry[]) => {
 		queryClient.setQueriesData<WatchHistoryEntry[]>(
-			{ queryKey: historyKey(source) },
+			historyListsFilter(source),
 			(prev) => prev && edit(prev)
 		);
 		// After the edit, which would mark them fresh again.

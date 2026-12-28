@@ -62,6 +62,18 @@ const catalogOf = (channels: Channel[]) => {
 };
 
 /**
+ * All the episodes of `show`, when `channels` lists them, as an M3U playlist
+ * does. Null when its provider only hands them out on request.
+ */
+export const listedEpisodes = (
+	channels: Channel[],
+	show: Pick<Channel, "name" | "seriesTitle">
+): readonly Channel[] | null => {
+	const entries = catalogOf(channels).shows.get(titleKey(seriesTitleOf(show)));
+	return entries && !entries.some(isXtreamSeries) ? entries : null;
+};
+
+/**
  * The provider's channels by what they are, and the lists made from them.
  * A show's episodes come from the library the screens show.
  */
