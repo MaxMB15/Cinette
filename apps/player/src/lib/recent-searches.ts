@@ -10,6 +10,7 @@ const MAX = 6;
 /** What was searched for and opened, the newest first. */
 export const readRecentSearches = (): string[] => {
 	try {
+		// Stryker disable next-line StringLiteral: text that isn't JSON reads as none too.
 		const saved: unknown = JSON.parse(readStorage(KEY) ?? "[]");
 		return Array.isArray(saved) ? saved.filter((s) => typeof s === "string") : [];
 	} catch {

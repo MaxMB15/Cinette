@@ -14,7 +14,7 @@ export const POSTER_ROW = 12.75;
 export const POSTER_WIDTH = 7.0625;
 
 /** A poster with its title under it. */
-export const PosterCell = ({ channel }: { channel: Channel }) => (
+export const PosterCell = ({ channel }: { channel: Pick<Channel, "name" | "logoUrl"> }) => (
 	<div className="flex h-full flex-col rounded-[0.375rem] p-[0.25rem]">
 		<ChannelLogo
 			url={channel.logoUrl}

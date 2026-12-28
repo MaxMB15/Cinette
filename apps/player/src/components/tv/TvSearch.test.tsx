@@ -103,7 +103,7 @@ describe("TvSearch", () => {
 		expect(screen.getByRole("heading", { name: "Search" })).toBeInTheDocument();
 		expect(field()).toHaveValue("");
 		expect(field().placeholder).toBe("Channel, movie or show");
-		expect(field()).toHaveAttribute(TV_START_ATTRIBUTE);
+		expect(field()).toHaveAttribute(TV_START_ATTRIBUTE, "");
 		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 		expect(screen.queryByText("Searched before")).not.toBeInTheDocument();
 		expect(screen.queryByText("Watched lately")).not.toBeInTheDocument();
@@ -129,6 +129,7 @@ describe("TvSearch", () => {
 		it("searches for what was searched for before", () => {
 			addRecentSearch("newsr");
 			render(search());
+			expect(screen.getByRole("heading", { name: "Searched before" })).toBeInTheDocument();
 			fireEvent.click(screen.getByRole("button", { name: "newsr" }));
 			expect(field()).toHaveValue("newsr");
 			expect(names(kinds())).toEqual(["Movies1", "Series1"]);
@@ -154,6 +155,12 @@ describe("TvSearch", () => {
 			historyIs(entries);
 			const onOpenEntry = vi.fn();
 			render(search({ onOpenEntry }));
+			expect(screen.getByRole("heading", { name: "Watched lately" })).toBeInTheDocument();
+			expect(useWatchHistory).toHaveBeenCalledWith(
+				40,
+				undefined,
+				"[TvSearch] failed to fetch history:"
+			);
 			const lately = list("Watched lately");
 			expect(names(lately)).toEqual(["SShow", "SShow"]);
 			fireEvent.keyDown(active(lately), { key: "ArrowRight" });
@@ -173,6 +180,20 @@ describe("TvSearch", () => {
 			);
 			render(search());
 			expect(names(list("Watched lately"))).toHaveLength(8);
+		});
+
+		it("follows the history as it loads and changes, and keeps what's still there", () => {
+			const movie = (id: string) =>
+				makeHistoryEntry({ channelId: id, channelName: id, contentType: "movie" });
+			const { rerender } = render(search());
+			historyIs([movie("a"), movie("b")]);
+			rerender(search({ missingId: "x" }));
+			const row = screen.getByRole("option", { name: /b$/ });
+			fireEvent.keyDown(active(list("Watched lately")), { key: "ArrowRight" });
+			historyIs([movie("b")]);
+			rerender(search({ missingId: "y" }));
+			expect(screen.getByRole("option", { name: /b$/ })).toBe(row);
+			expect(screen.getByRole("status")).toBeEmptyDOMElement();
 		});
 
 		it("shows a poster where there is one", () => {
@@ -316,6 +337,13 @@ describe("TvSearch", () => {
 			type("newsd");
 			expect(screen.getByRole("option", { name: /Newsdesk/ })).toBe(row);
 		});
+	});
+
+	it("keeps a kind's tab when the one before it drops out", () => {
+		render(search({ memory: startingAt({ text: "news" }) }));
+		const tab = within(kinds()).getByRole("option", { name: /Movies/ });
+		type("newsr");
+		expect(within(kinds()).getByRole("option", { name: /Movies/ })).toBe(tab);
 	});
 
 	describe("its place", () => {

@@ -92,7 +92,9 @@ describe("TvField", () => {
 	});
 
 	it("starts with the caret at the end of the text", () => {
+		const select = vi.spyOn(HTMLInputElement.prototype, "setSelectionRange");
 		render(<Field value="harbor" />);
+		expect(select).toHaveBeenCalledExactlyOnceWith(6, 6);
 		expect(field().selectionStart).toBe(6);
 		expect(beforeCaret()).toBe("harbor");
 	});
@@ -146,6 +148,7 @@ describe("TvField", () => {
 	it("is one box for the D-pad with what's before the text", () => {
 		render(<Field lead={<i>icon</i>} className="h-4" />);
 		const box = field().closest(`[${TV_LIST_ATTRIBUTE}]`)!;
+		expect(box).toHaveAttribute(TV_LIST_ATTRIBUTE, "");
 		expect(box).toHaveTextContent("icon");
 		expect(box).toHaveClass("tv-field", "h-4");
 	});

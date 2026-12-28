@@ -68,10 +68,14 @@ export const TvField = ({ ref, value, onDone, className, lead, ...props }: TvFie
 	const [scrolled, setScrolled] = useState(0);
 
 	// The caret starts at the end of what's there, where the next letter goes.
-	useLayoutEffect(() => {
-		const field = fieldRef.current!;
-		field.setSelectionRange(field.value.length, field.value.length);
-	}, [fieldRef]);
+	useLayoutEffect(
+		() => {
+			const field = fieldRef.current!;
+			field.setSelectionRange(field.value.length, field.value.length);
+		},
+		// Stryker disable next-line ArrayDeclaration: the ref stays the same for the field's life, so the effect runs once either way.
+		[fieldRef]
+	);
 
 	useLayoutEffect(() => {
 		setCaret(fieldRef.current!.selectionEnd!);
@@ -81,10 +85,8 @@ export const TvField = ({ ref, value, onDone, className, lead, ...props }: TvFie
 	useLayoutEffect(() => {
 		const field = fieldRef.current!;
 		const { offsetLeft, offsetWidth } = caretRef.current!;
-		const end = offsetLeft + offsetWidth;
-		if (offsetLeft < field.scrollLeft) field.scrollLeft = offsetLeft;
-		else if (end > field.scrollLeft + field.clientWidth)
-			field.scrollLeft = end - field.clientWidth;
+		const least = offsetLeft + offsetWidth - field.clientWidth;
+		field.scrollLeft = Math.min(offsetLeft, Math.max(field.scrollLeft, least));
 		setScrolled(field.scrollLeft);
 	}, [fieldRef, value, caret]);
 

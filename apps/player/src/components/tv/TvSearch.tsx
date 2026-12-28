@@ -30,6 +30,7 @@ const TAB_HEIGHT = 2.75;
 const RESULTS_HEIGHT = 25.5;
 
 /** `kind` is the one the viewer picked, by name. */
+// Stryker disable next-line BooleanLiteral: with no text there are no results to be in, and typing sets it.
 const START = { text: "", kind: null as string | null, item: 0, inResults: false };
 
 const HISTORY_LIMIT = 40;
@@ -47,17 +48,6 @@ const watchedLately = (entries: readonly WatchHistoryEntry[]): WatchHistoryEntry
 	}
 	return [...titles.values()].slice(0, POSTER_COLUMNS);
 };
-
-const asChannel = (entry: WatchHistoryEntry): Channel => ({
-	id: entry.channelId,
-	name: titleOf(entry),
-	url: "",
-	logoUrl: entry.channelLogo ?? undefined,
-	groupTitle: "",
-	isFavorite: false,
-	contentType: entry.contentType as Channel["contentType"],
-	sources: [],
-});
 
 const Label = ({ children }: { children: string }) => (
 	<h2 className="mb-[0.5rem] text-[0.9rem] leading-[1.2rem] font-medium opacity-70">
@@ -81,7 +71,7 @@ const Before = ({
 		undefined,
 		"[TvSearch] failed to fetch history:"
 	);
-	const lately = useMemo(() => watchedLately(entries).map(asChannel), [entries]);
+	const lately = useMemo(() => watchedLately(entries), [entries]);
 	const [active, setActive] = useState(0);
 	return (
 		<div className="mt-[1rem] flex flex-col gap-[1.5rem]">
@@ -114,19 +104,26 @@ const Before = ({
 					<TvList
 						items={lately}
 						label="Watched lately"
-						itemKey={(ch) => ch.id}
+						itemKey={(entry) => entry.channelId}
 						active={active}
 						onActiveChange={setActive}
-						onSelect={(ch) => onOpenEntry(entries.find((e) => e.channelId === ch.id)!)}
+						onSelect={(entry) => onOpenEntry(entry)}
 						rowHeight={POSTER_ROW}
 						height={POSTER_ROW}
 						columns={POSTER_COLUMNS}
 						columnWidth={POSTER_WIDTH}
 						itemClassName="rounded-[0.375rem]"
-						renderItem={(ch) => <PosterCell channel={ch} />}
+						renderItem={(entry) => (
+							<PosterCell
+								channel={{
+									name: titleOf(entry),
+									logoUrl: entry.channelLogo ?? undefined,
+								}}
+							/>
+						)}
 					/>
 					<p role="status" className="mt-[0.5rem] text-base opacity-70">
-						{lately[active]?.id === missingId && MISSING_TEXT}
+						{lately[active]?.channelId === missingId && MISSING_TEXT}
 					</p>
 				</div>
 			)}
@@ -240,7 +237,6 @@ export const TvSearch = ({
 						/>
 						<div ref={resultsRef}>
 							<TvList
-								key={live ? "rows" : "posters"}
 								items={kind.items}
 								label={kind.name}
 								itemKey={(item) => item.id}

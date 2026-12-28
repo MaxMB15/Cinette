@@ -14,8 +14,6 @@ const COLUMNS = 12;
 /** Every character a URL or a password is likely to need, by rows of twelve. */
 const KEYS = [..."abcdefghijklmnopqrstuvwxyz0123456789./:-_@?&=%#+!$*()~,;'\"[]"];
 
-const NO_PARTS: readonly string[] = [];
-
 /** One row of the column beside the keys, which lines up with the keys' rows. */
 const Action = ({
 	label,
@@ -50,7 +48,7 @@ const Action = ({
 export const TvTextEntry = ({
 	title,
 	initial,
-	parts = NO_PARTS,
+	parts,
 	onCancel,
 	onDone,
 }: {
@@ -119,7 +117,7 @@ export const TvTextEntry = ({
 					{...NO_CORRECTIONS}
 					className="h-[3rem] rounded-[0.5rem] bg-white/10 px-[0.75rem] text-[1.125rem] font-medium"
 				/>
-				{parts.length > 0 && (
+				{parts && (
 					<div className="mt-[0.75rem] flex gap-[0.5rem]">
 						{parts.map((part) => (
 							<TvButton key={part} className="h-[2.5rem]" onClick={() => type(part)}>
