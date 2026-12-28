@@ -51,6 +51,17 @@ export const TvButton = ({ className, children, ...props }: ComponentProps<"butt
 	</button>
 );
 
+/** A smaller button, for the line beside a screen's title. */
+export const TvHeaderButton = ({ className, ...props }: ComponentProps<"button">) => (
+	<TvButton
+		className={cn(
+			"h-[2.25rem] gap-[0.5rem] px-[0.75rem] text-[0.875rem] [&>svg]:size-[1rem]",
+			className
+		)}
+		{...props}
+	/>
+);
+
 /**
  * A text field beside the letters on the screen, for the system's keyboard and
  * its microphone, or a real keyboard. A WebView opens the system's keyboard as a

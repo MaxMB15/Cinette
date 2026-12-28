@@ -106,6 +106,17 @@ describe("TvLive", () => {
 		expect(onPlay).toHaveBeenCalledExactlyOnceWith(news2, [news1, news2]);
 	});
 
+	it("says what the Menu key does while the cursor is on a group, which opens its menu", () => {
+		render(live(new Map()));
+		expect(screen.queryByText("Hide or sort groups")).not.toBeInTheDocument();
+		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
+		const tip = screen.getByRole("complementary");
+		expect(tip).toHaveTextContent("News2 channelsHide or sort groups");
+		expect(within(tip).queryByRole("button")).not.toBeInTheDocument();
+		fireEvent.keyDown(active(groups()), { key: "ContextMenu" });
+		expect(screen.getByRole("dialog", { name: "News" })).toHaveTextContent("2 channels");
+	});
+
 	it("shows the channels of the group the cursor reaches, from the first of them", () => {
 		const memory = new Map<string, unknown>();
 		render(live(memory));

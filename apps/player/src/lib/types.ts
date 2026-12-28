@@ -22,7 +22,12 @@ export interface Channel {
 	seriesTitle?: string;
 	season?: number;
 	episode?: number;
+	/** Its group is hidden, and it's only in the list because it's a favorite. */
+	groupHidden?: boolean;
 }
+
+/** What a list of channels holds, each with groups of its own. */
+export type ContentKind = "live" | "movie" | "series";
 
 export interface Category {
 	id: string;
@@ -40,6 +45,22 @@ export interface Provider {
 	lastUpdated?: string;
 	channelCount: number;
 	epgUrl?: string;
+}
+
+/** One provider's group of one kind, hidden or not. */
+export interface ProviderGroup {
+	providerId: string;
+	contentType: ContentKind;
+	name: string;
+	channelCount: number;
+	hidden: boolean;
+}
+
+/** Every provider's groups, and which the viewer hides. */
+export interface GroupChoices {
+	groups: ProviderGroup[];
+	/** The ids of the providers whose new groups are hidden as they come. */
+	hidingNew: string[];
 }
 
 /** How many live channels, movies and shows a provider has. */

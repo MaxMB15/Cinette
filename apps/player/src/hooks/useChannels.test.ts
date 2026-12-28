@@ -776,10 +776,23 @@ describe("useChannelsProvider provider changes", () => {
 		expect(mockGetProviders).not.toHaveBeenCalled();
 	});
 
-	it("leaves the channel list alone when the favorite isn't in it", async () => {
+	it("loads the channel list again for a new favorite it doesn't have", async () => {
+		mockGetAllChannels.mockResolvedValueOnce([channel("c1")]);
+		const { result } = await mountProvider();
+		mockGetAllChannels.mockResolvedValueOnce([channel("c1"), channel("hidden")]);
+
+		await act(() => result.current.toggleFavorite("hidden"));
+
+		await waitFor(() =>
+			expect(result.current.channels.map((c) => c.id)).toEqual(["c1", "hidden"])
+		);
+	});
+
+	it("leaves the channel list alone when what's no longer a favorite isn't in it", async () => {
 		mockGetAllChannels.mockResolvedValueOnce([channel("c1")]);
 		const { result } = await mountProvider();
 		const before = result.current.channels;
+		mockToggleFavorite.mockResolvedValueOnce(false);
 
 		await act(() => result.current.toggleFavorite("gone"));
 

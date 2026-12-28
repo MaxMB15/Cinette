@@ -167,6 +167,7 @@ export const createPerfBackend = () => {
 			case "get_group_hierarchy":
 			case "get_pinned_groups":
 			case "get_group_order":
+			case "get_history_channels":
 			case "get_cached_series_episodes":
 			case "search_epg_programmes":
 				return [];

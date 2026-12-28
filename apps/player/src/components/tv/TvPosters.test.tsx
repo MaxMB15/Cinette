@@ -21,6 +21,7 @@ import { TvPosters } from "./TvPosters";
 import { TvNavContext } from "./tv-nav";
 
 vi.mock("@/hooks/useNow", () => ({ useNow: () => 1_800_000_000 }));
+vi.mock("@/hooks/useChannels", () => ({ useChannels: () => ({ providers: [] }) }));
 vi.mock("@/lib/tauri", () => ({ getGroupOrder: vi.fn(async () => []) }));
 
 const render = (ui: ReactElement) => renderPlain(ui, { wrapper: wrapperFor() });
@@ -161,7 +162,21 @@ describe("TvPosters", () => {
 
 	it("has no sorting without groups to sort", () => {
 		render(posters(new Map(), SINGLE));
-		expect(screen.queryByRole("button")).not.toBeInTheDocument();
+		// The groups can still be chosen, or a hidden one would never come back.
+		expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Choose groups"]);
+	});
+
+	it("opens the menu of the group the cursor is on with the Menu key", () => {
+		render(posters(new Map(), MIXED));
+		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
+		fireEvent.keyDown(active(groups()), { key: "ContextMenu" });
+		expect(screen.getByRole("dialog", { name: "Action" })).toHaveTextContent("3 movies");
+	});
+
+	it("starts in the posters when the groups it was in are gone", () => {
+		const memory = new Map([["movie", { group: "Action", item: 0, inGroups: true }]]);
+		render(posters(memory, SINGLE));
+		expect(document.activeElement).toBe(active(grid()));
 	});
 
 	it("keeps its place as the sorting changes while everything shows", () => {

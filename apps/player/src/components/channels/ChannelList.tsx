@@ -11,6 +11,8 @@ import {
 	Clapperboard,
 	RotateCcwClock,
 	Download,
+	Eye,
+	EyeOff,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -19,6 +21,7 @@ import { CategoryFilter } from "./CategoryFilter";
 import { ChannelCard, COMPACT_ROW_HEIGHT, ROW_CARD_LEFT_WIDTH } from "./ChannelCard";
 import { ChannelLogo } from "./ChannelLogo";
 import { useGroupHierarchy } from "@/hooks/useGroupHierarchy";
+import { useAllHidden, useHideGroups } from "@/hooks/useHideGroups";
 import { useSortedGroups } from "@/hooks/useSortedGroups";
 import { groupsNamed, searchByName } from "@/lib/search";
 import { useCatalog } from "@/hooks/useCatalog";
@@ -28,6 +31,8 @@ import { RecentlyPlayedRow } from "./RecentlyPlayedRow";
 import { PinnedGroupsRow } from "./PinnedGroupsRow";
 import { CategoryBrowser } from "./CategoryBrowser";
 import { GroupList } from "./GroupList";
+import { GroupPicker } from "./GroupPicker";
+import { GroupsHiddenNotice } from "./GroupsHiddenNotice";
 import { GroupSortMenu } from "./GroupSortMenu";
 import { Breadcrumb } from "./Breadcrumb";
 import { CategoryManager } from "./CategoryManager";
@@ -162,10 +167,13 @@ export const ChannelList = () => {
 		| { level: "group"; name: string; parentCategory?: string }
 	>({ level: "home" });
 	const [showCategoryManager, setShowCategoryManager] = useState(false);
+	const [showGroupPicker, setShowGroupPicker] = useState(false);
 
 	const activeProviderId = providers.length > 0 ? providers[0].id : null;
 	const contentType =
 		activeTab === "movie" ? "movie" : activeTab === "series" ? "series" : "live";
+	const browsing = activeTab === "live" || activeTab === "movie" || activeTab === "series";
+	const groupHiding = useHideGroups(contentType);
 	const titles = useMemo(() => groupTitles(channels, contentType), [channels, contentType]);
 	const hierarchy = useGroupHierarchy(activeProviderId, contentType, titles);
 	useHistoryStaleOnLeave();
@@ -262,6 +270,22 @@ export const ChannelList = () => {
 		setNavState({ level: "home" });
 	};
 
+	const chooseGroups = () => {
+		// Undo would no longer match what's picked there.
+		groupHiding.dismiss();
+		setShowGroupPicker(true);
+	};
+	/** Hides the open group and goes back to the others. */
+	const hideGroup = (name: string) => {
+		groupHiding.hide([name], `${name || "The group"} is hidden`);
+		setSelectedCategory(null);
+		setNavState(
+			navState.level === "group" && navState.parentCategory
+				? { level: "category", name: navState.parentCategory }
+				: { level: "home" }
+		);
+	};
+
 	const effectiveCategory =
 		navState.level === "group"
 			? navState.name
@@ -275,7 +299,7 @@ export const ChannelList = () => {
 	const filtered = useMemo(() => {
 		let result = activeChannels;
 		if (effectiveCategory && activeTab !== "series" && activeTab !== "favorites") {
-			result = result.filter((ch) => ch.groupTitle === effectiveCategory);
+			result = result.filter((ch) => ch.groupTitle === effectiveCategory && !ch.groupHidden);
 		}
 		if (searchQuery) {
 			result = searchByName(result, searchQuery);
@@ -459,23 +483,18 @@ export const ChannelList = () => {
 				showMovie: setSelectedMovie,
 				setLoading: setSeriesLoading,
 				onMissing: missing,
+				playLive: (ch) =>
+					play({ url: ch.url, channelName: entry.channelName, channel: ch }),
 				playOther: (other) => {
-					if (other.contentType === "recording") {
-						// A recording plays from its file for as long as the app keeps it.
-						const rec = byChannel.get(other.channelId);
-						if (rec?.kind !== "recording" || rec.status !== "completed")
-							return missing();
-						const ch = recordingChannel(rec);
-						play({ url: ch.url, channelName: ch.name, channel: ch });
-						return;
-					}
-					const ch = byType.live.find((c) => c.id === other.channelId);
-					if (!ch) return missing();
-					play({ url: ch.url, channelName: other.channelName, channel: ch });
+					// A recording plays from its file for as long as the app keeps it.
+					const rec = byChannel.get(other.channelId);
+					if (rec?.kind !== "recording" || rec.status !== "completed") return missing();
+					const ch = recordingChannel(rec);
+					play({ url: ch.url, channelName: ch.name, channel: ch });
 				},
 			});
 		},
-		[byType.live, byChannel, play, openHistoryEntry]
+		[byChannel, play, openHistoryEntry]
 	);
 
 	const favoritesByType = useMemo(() => {
@@ -539,8 +558,13 @@ export const ChannelList = () => {
 		[windowStart, windowEnd]
 	);
 
+	const { allHidden, checking } = useAllHidden(
+		local && browsing && activeChannels.length === 0,
+		contentType
+	);
+
 	// Adding another playlist loads too, with the list still there to use.
-	if (loading && channels.length === 0) {
+	if ((loading || checking) && channels.length === 0) {
 		return (
 			<div className="flex items-center justify-center h-full">
 				<LoaderCircle className="h-5 w-5 animate-spin text-primary" />
@@ -548,7 +572,7 @@ export const ChannelList = () => {
 		);
 	}
 
-	if (channels.length === 0 && activeTab !== "downloads") {
+	if (channels.length === 0 && activeTab !== "downloads" && !allHidden) {
 		return (
 			<div className="flex flex-col items-center justify-center h-full gap-3 p-8 text-center">
 				<p className="text-base font-semibold">No channels yet</p>
@@ -689,6 +713,18 @@ export const ChannelList = () => {
 								<Download className="h-4 w-4" />
 							</button>
 						)}
+					{browsing && local && (
+						<button
+							type="button"
+							onClick={chooseGroups}
+							aria-label="Choose groups"
+							title="Choose groups"
+							className="h-8 min-w-8 flex items-center justify-center gap-1.5 rounded-md ml-1 px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground hover:bg-accent focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+						>
+							<Eye className="h-4 w-4" aria-hidden />
+							{!compactRows && "Groups"}
+						</button>
+					)}
 				</div>
 			</div>
 
@@ -745,6 +781,7 @@ export const ChannelList = () => {
 											categories={sortedCategories}
 											selected={selectedCategory}
 											onSelect={setSelectedCategory}
+											onHide={local ? hideGroup : undefined}
 										/>
 										<GroupSortMenu sorting={sorting} />
 									</div>
@@ -836,10 +873,20 @@ export const ChannelList = () => {
 				activeTab !== "downloads" &&
 				!isLiveSearch &&
 				showChannelList && (
-					<div className="shrink-0 px-3 pt-2 pb-1">
+					<div className="flex shrink-0 items-center gap-2 px-3 pt-2 pb-1">
 						<span className="text-xs text-muted-foreground">
 							{formatCount(filtered.length, countNoun)}
 						</span>
+						{effectiveCategory !== null && local && browsing && (
+							<button
+								type="button"
+								onClick={() => hideGroup(effectiveCategory)}
+								className="ml-auto flex items-center gap-1.5 rounded-md bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring pointer-coarse:min-h-9"
+							>
+								<EyeOff className="h-3.5 w-3.5" aria-hidden />
+								Hide group
+							</button>
+						)}
 					</div>
 				)}
 
@@ -1137,7 +1184,16 @@ export const ChannelList = () => {
 					count={rowCount}
 					rowHeight={gridRowHeight}
 					placeholder={
-						filtered.length === 0 && hasSearch ? (
+						allHidden ? (
+							<div className="flex flex-col items-center justify-center h-full gap-3 text-center py-12">
+								<p className="text-sm text-muted-foreground">
+									Every group here is hidden
+								</p>
+								<Button size="sm" onClick={chooseGroups}>
+									Choose groups
+								</Button>
+							</div>
+						) : filtered.length === 0 && hasSearch ? (
 							<NoSearchResults
 								query={debouncedSearch}
 								scope={countLabel}
@@ -1225,6 +1281,15 @@ export const ChannelList = () => {
 					}}
 				/>
 			)}
+
+			{showGroupPicker && (
+				<GroupPicker kind={contentType} onClose={() => setShowGroupPicker(false)} />
+			)}
+			<GroupsHiddenNotice
+				last={groupHiding.last}
+				onUndo={() => groupHiding.last?.undo?.()}
+				onDismiss={groupHiding.dismiss}
+			/>
 
 			{showCategoryManager && activeProviderId && (
 				<div className="absolute inset-0 z-50 bg-background">

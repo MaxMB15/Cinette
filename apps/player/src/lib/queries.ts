@@ -11,6 +11,7 @@ import {
 	clearWatchHistory,
 	getContentCounts,
 	getDownloadRetention,
+	getGroupChoices,
 	getLiveChannels,
 	listDownloads,
 } from "./tauri";
@@ -46,10 +47,14 @@ export const contentCountsQuery = (
 type Marks = ReadonlyMap<string, boolean>;
 
 const marked = (channels: Channel[], marks: Marks): Channel[] =>
-	channels.map((ch) => {
-		const isFavorite = marks.get(ch.id);
-		return isFavorite === undefined ? ch : { ...ch, isFavorite };
-	});
+	channels.some((ch) => marks.has(ch.id))
+		? channels.flatMap((ch) => {
+				const isFavorite = marks.get(ch.id);
+				if (isFavorite === undefined) return ch;
+				// Nothing else kept it in the list.
+				return ch.groupHidden && !isFavorite ? [] : { ...ch, isFavorite };
+			})
+		: channels;
 
 /** The marks that changed since each source's channels last began to load. */
 const marksSinceLoad = new Map<Source, Map<string, boolean>>();
@@ -66,16 +71,25 @@ const loadChannels = async (source: Source): Promise<Channel[]> => {
 	return marks.size > 0 ? marked(channels, marks) : channels;
 };
 
-/** Every channel, movie and series of every provider. */
+/**
+ * Every channel, movie and series of every provider, but those of hidden
+ * groups. Sharing what stayed the same would compare every field of a big
+ * library, which takes a TV longer than drawing it again.
+ */
 export const channelsQuery = (source: Source = LOCAL) =>
 	queryOptions({
 		queryKey: [source, "channels"] as const,
 		queryFn: () => loadChannels(source),
+		structuralSharing: false,
 	});
 
 /** This device's live channels, which a TV loads before the rest. */
 export const liveChannelsQuery = () =>
-	queryOptions({ queryKey: [LOCAL, "liveChannels"] as const, queryFn: () => getLiveChannels() });
+	queryOptions({
+		queryKey: [LOCAL, "liveChannels"] as const,
+		queryFn: () => getLiveChannels(),
+		structuralSharing: false,
+	});
 
 /**
  * How long the other device's lists stay loaded once no screen shows them,
@@ -111,10 +125,19 @@ export const showFavorite = (
 
 /**
  * Stars or unstars a channel in `source`'s library and shows the new mark in
- * its channel list. Every heart changes a favorite this way.
+ * its channel list. Every heart changes a favorite this way. A new favorite
+ * the list doesn't have, such as one of a hidden group played from the
+ * history, loads the list again.
  */
-export const toggleFavoriteIn = async (client: QueryClient, source: Source, channelId: string) =>
-	showFavorite(client, source, channelId, await libraryOf(source).toggleFavorite(channelId));
+export const toggleFavoriteIn = async (client: QueryClient, source: Source, channelId: string) => {
+	const isFavorite = await libraryOf(source).toggleFavorite(channelId);
+	showFavorite(client, source, channelId, isFavorite);
+	const { queryKey } = channelsQuery(source);
+	const listed = client.getQueryData(queryKey);
+	if (isFavorite && listed && !listed.some((ch) => ch.id === channelId)) {
+		void client.invalidateQueries({ queryKey, exact: true });
+	}
+};
 
 /**
  * How a provider's groups of one content type sort into categories. Empty
@@ -149,6 +172,16 @@ export const groupOrderQuery = (contentType: string, source: Source = LOCAL) =>
 	queryOptions({
 		queryKey: [...channelsQuery(source).queryKey, "groupOrder", contentType] as const,
 		queryFn: () => libraryOf(source).getGroupOrder(contentType),
+	});
+
+/**
+ * Every provider's groups on this device, the hidden ones too. The key starts
+ * with the channels', so it loads again whenever they do.
+ */
+export const groupChoicesQuery = () =>
+	queryOptions({
+		queryKey: [...channelsQuery().queryKey, "groupChoices"] as const,
+		queryFn: () => getGroupChoices(),
 	});
 
 /**

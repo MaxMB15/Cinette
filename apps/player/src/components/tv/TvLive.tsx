@@ -7,7 +7,7 @@ import { formatHHMM } from "@/lib/epg-window";
 import type { Channel, EpgProgram } from "@/lib/types";
 import { TvFavoriteButton } from "./TvFavoriteButton";
 import { ALL_GROUPS, TvGroupList, groupIndex, useTvGroups } from "./TvGroups";
-import { TvGroupSort } from "./TvGroupSort";
+import { TvGroupTip, useTvGroupTools } from "./TvGroupTools";
 import { TvList } from "./TvList";
 import { COLUMN_HEIGHT, TvChannelRow, TvHeader } from "./ui";
 import { useRemembered } from "./tv-nav";
@@ -39,48 +39,61 @@ export const TvLive = ({
 
 	const groupAt = groupIndex(groups, place.group);
 	const group = groups[groupAt];
+	const tools = useTvGroupTools({
+		contentType: "live",
+		groups,
+		group,
+		sorting,
+		onGoTo: (id) => setPlace({ group: id, channel: 0, inGroups: true }),
+	});
 	const channels = itemsOf(group);
 	const channel: Channel | undefined = channels[Math.min(place.channel, channels.length - 1)];
 
 	return (
 		<div className="flex h-full flex-col">
-			<TvHeader title="Live TV">
-				<TvGroupSort sorting={sorting} />
-			</TvHeader>
-			<div className="flex gap-[1rem] px-[1.5rem]">
-				<TvGroupList
-					groups={groups}
-					active={groupAt}
-					onActiveChange={(i) =>
-						setPlace({ group: groups[i].id, channel: 0, inGroups: true })
-					}
-					start={place.inGroups}
-				/>
-				<TvList
-					className="w-[24rem] shrink-0"
-					items={channels}
-					label={`Channels in ${group.name}`}
-					itemKey={(ch) => ch.id}
-					active={place.channel}
-					onActiveChange={(i) => setPlace({ ...place, channel: i, inGroups: false })}
-					onSelect={(ch) => onPlay(ch, channels)}
-					rowHeight={CHANNEL_ROW}
-					height={COLUMN_HEIGHT}
-					start={!place.inGroups}
-					itemClassName="rounded-[0.5rem]"
-					renderItem={(ch) => (
-						<TvChannelRow channel={ch} line={nowNextOf(ch).now?.title} />
-					)}
-				/>
-				{channel && (
-					<ChannelInfo
-						channel={channel}
-						schedule={scheduleOf(channel)}
-						now={now}
-						onToggleFavorite={() => void toggleFavorite(channel.id)}
+			<TvHeader title="Live TV">{tools.buttons}</TvHeader>
+			{tools.panels}
+			{tools.empty ?? (
+				<div className="flex gap-[1rem] px-[1.5rem]">
+					<TvGroupList
+						groups={groups}
+						active={groupAt}
+						onActiveChange={(i) =>
+							setPlace({ group: groups[i].id, channel: 0, inGroups: true })
+						}
+						start={place.inGroups}
+						onMenu={tools.openMenu}
 					/>
-				)}
-			</div>
+					<TvList
+						className="w-[24rem] shrink-0"
+						items={channels}
+						label={`Channels in ${group.name}`}
+						itemKey={(ch) => ch.id}
+						active={place.channel}
+						onActiveChange={(i) => setPlace({ ...place, channel: i, inGroups: false })}
+						onSelect={(ch) => onPlay(ch, channels)}
+						rowHeight={CHANNEL_ROW}
+						height={COLUMN_HEIGHT}
+						start={!place.inGroups}
+						itemClassName="rounded-[0.5rem]"
+						renderItem={(ch) => (
+							<TvChannelRow channel={ch} line={nowNextOf(ch).now?.title} />
+						)}
+					/>
+					{place.inGroups ? (
+						<TvGroupTip group={group} />
+					) : (
+						channel && (
+							<ChannelInfo
+								channel={channel}
+								schedule={scheduleOf(channel)}
+								now={now}
+								onToggleFavorite={() => void toggleFavorite(channel.id)}
+							/>
+						)
+					)}
+				</div>
+			)}
 		</div>
 	);
 };

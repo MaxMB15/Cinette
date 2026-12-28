@@ -28,15 +28,17 @@ const Page = ({
 	message,
 	onDismiss = () => {},
 	action = false,
+	brief,
 }: {
 	message: string | null;
 	onDismiss?: () => void;
 	action?: boolean;
+	brief?: boolean;
 }) => (
 	<>
 		<button type="button">Page</button>
 		{message && (
-			<NoticePanel shown={message} onDismiss={onDismiss} action={action}>
+			<NoticePanel shown={message} onDismiss={onDismiss} action={action} brief={brief}>
 				<span>{message}</span>
 				{action && <button type="button">Continue</button>}
 			</NoticePanel>
@@ -72,6 +74,35 @@ afterEach(() => {
 	// Each test makes its own column.
 	document.getElementById(TV_STACK_ID)?.remove();
 	document.getElementById(NEAR_STACK_ID)?.remove();
+});
+
+describe.each(["tv", "macos"])("NoticePanel that's brief, on %s", (platform) => {
+	it("goes by itself, button and all, and leaves the focus on the page", () => {
+		os.platform = platform;
+		const onDismiss = vi.fn();
+		const props = { action: true, brief: true, onDismiss };
+		const { rerender } = render(<Page message={null} {...props} />);
+		page().focus();
+		rerender(<Page message="Hidden" {...props} />);
+		expect(page()).toHaveFocus();
+		expect(notice()).not.toHaveAttribute("tabindex");
+		advance(NOTICE_LIFE_NEAR + NOTICE_FADE - 1);
+		expect(onDismiss).not.toHaveBeenCalled();
+		advance(1);
+		expect(onDismiss).toHaveBeenCalledOnce();
+	});
+
+	it("waits while the focus is on its button", () => {
+		os.platform = platform;
+		const onDismiss = vi.fn();
+		render(<Page message="Hidden" action brief onDismiss={onDismiss} />);
+		focus(screen.getByRole("button", { name: "Continue" }));
+		advance(NOTICE_LIFE_NEAR * 3);
+		expect(onDismiss).not.toHaveBeenCalled();
+		focus(page());
+		advance(NOTICE_LIFE_NEAR + NOTICE_FADE);
+		expect(onDismiss).toHaveBeenCalledOnce();
+	});
 });
 
 describe("NoticePanel on a TV, without a button", () => {

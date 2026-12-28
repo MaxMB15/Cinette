@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
+
+import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useChannels, useProviderIds } from "@/hooks/useChannels";
+import { useLatestRef } from "@/hooks/useLatestRef";
+import { useSortedGroups } from "@/hooks/useSortedGroups";
+import { createGroupPicking } from "@/lib/group-choices";
+import { byPrefix, type PrefixGroups } from "@/lib/group-prefix";
+import { groupChoicesQuery } from "@/lib/queries";
+import { setHideNewGroups } from "@/lib/tauri";
+import type { Category, ContentKind, ProviderGroup } from "@/lib/types";
+
+/** The kinds, as the pickers name them. */
+export const KINDS: readonly { kind: ContentKind; label: string }[] = [
+	{ kind: "live", label: "Live TV" },
+	{ kind: "movie", label: "Movies" },
+	{ kind: "series", label: "Series" },
+];
+
+/** What one thing of each kind is called. */
+export const KIND_NOUNS: Readonly<Record<ContentKind, string>> = {
+	live: "channel",
+	movie: "movie",
+	series: "show",
+};
+
+/** A group to pick, called as the channel lists call it. */
+export type PickableGroup = Category & { group: ProviderGroup };
+
+/** Whether all, some or none of `groups` show. */
+export const shownState = (groups: readonly PickableGroup[]): "all" | "some" | "none" => {
+	const shown = groups.filter(({ group }) => !group.hidden).length;
+	if (shown === 0) return "none";
+	return shown === groups.length ? "all" : "some";
+};
+
+/** What a prefix's row says it starts with. */
+export const prefixLabel = ({ prefix }: PrefixGroups<PickableGroup>): string => prefix ?? "Other";
+
+const NO_GROUPS: ProviderGroup[] = [];
+
+/**
+ * Picking which groups of a provider show, on a TV and elsewhere. It starts at
+ * `kind`. The channel lists change once, when the picker closes.
+ */
+export const useGroupPicker = (start: ContentKind) => {
+	const queryClient = useQueryClient();
+	const { providers } = useChannels();
+	const { data, isError } = useQuery(groupChoicesQuery());
+	const [kind, setKind] = useState(start);
+	const [chosen, setChosen] = useState<string | null>(null);
+	const [failed, setFailed] = useState(false);
+
+	const [picking] = useState(() => createGroupPicking(queryClient));
+	const idsRef = useLatestRef(useProviderIds());
+	useEffect(
+		() => () => void picking.finish(idsRef.current),
+		// Stryker disable next-line ArrayDeclaration: both stay the same while the picker is open, so the effect runs once either way.
+		[picking, idsRef]
+	);
+
+	const all = data?.groups ?? NO_GROUPS;
+	const withGroups = providers.filter((p) => all.some((g) => g.providerId === p.id));
+	const provider = withGroups.find((p) => p.id === chosen) ?? withGroups[0];
+	const providerId = provider?.id;
+	const groups = useMemo(
+		() =>
+			all
+				.filter((g) => g.providerId === providerId && g.contentType === kind)
+				.map((group): PickableGroup => ({
+					id: group.name,
+					name: group.name || "No group",
+					channelCount: group.channelCount,
+					group,
+				})),
+		[all, providerId, kind]
+	);
+	const { sorted } = useSortedGroups(groups, kind);
+	const prefixes = useMemo(() => byPrefix(sorted), [sorted]);
+	const shown = sorted.filter(({ group }) => !group.hidden);
+
+	/** Runs a change, and says so when it fails. */
+	const attempt = (change: Promise<void>) => {
+		setFailed(false);
+		void change.catch(() => setFailed(true));
+	};
+	const set = (picked: readonly PickableGroup[], hidden: boolean) =>
+		attempt(
+			picking.set(
+				picked.map(({ group }) => group),
+				hidden
+			)
+		);
+	const hidesNew = providerId !== undefined && !!data?.hidingNew.includes(providerId);
+
+	return {
+		/** The groups are loading, or couldn't load. */
+		loading: !data && !isError,
+		failed: failed || isError,
+		kind,
+		setKind,
+		providers: withGroups,
+		provider,
+		setProvider: setChosen,
+		groups: sorted,
+		prefixes,
+		shownCount: shown.length,
+		channelCount: shown.reduce((sum, g) => sum + g.channelCount, 0),
+		set,
+		/** Shows this group and hides the rest of its kind. */
+		only: (one: PickableGroup) => {
+			set(
+				sorted.filter((g) => g !== one),
+				true
+			);
+			set([one], false);
+		},
+		hidesNew,
+		setHidesNew: (hide: boolean) => {
+			if (providerId === undefined) return;
+			const { queryKey } = groupChoicesQuery();
+			attempt(
+				setHideNewGroups(providerId, hide).then(() => {
+					queryClient.setQueryData(
+						queryKey,
+						(prev) =>
+							prev && {
+								...prev,
+								hidingNew: hide
+									? [...prev.hidingNew, providerId]
+									: prev.hidingNew.filter((id) => id !== providerId),
+							}
+					);
+				})
+			);
+		},
+	};
+};

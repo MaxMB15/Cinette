@@ -52,26 +52,37 @@ export const TvGroupList = ({
 	active,
 	onActiveChange,
 	start,
+	onMenu,
 	label = "Groups",
 }: {
 	groups: readonly Category[];
 	active: number;
 	onActiveChange: (index: number) => void;
 	start: boolean;
+	/** The remote's Menu key, on the group the cursor is on. */
+	onMenu?: () => void;
 	label?: string;
 }) => (
-	<TvList
+	<div
 		className="w-[13rem] shrink-0"
-		items={groups}
-		label={label}
-		itemKey={(g) => g.id}
-		active={active}
-		onActiveChange={onActiveChange}
-		onSelect={() => moveFocus("right")}
-		rowHeight={ROW_HEIGHT}
-		height={COLUMN_HEIGHT}
-		start={start}
-		renderItem={(g) => <TvTextRow label={g.name} end={g.channelCount.toLocaleString()} />}
-		itemClassName="rounded-[0.5rem]"
-	/>
+		onKeyDown={(e) => {
+			if (e.key !== "ContextMenu" || !onMenu) return;
+			e.preventDefault();
+			onMenu();
+		}}
+	>
+		<TvList
+			items={groups}
+			label={label}
+			itemKey={(g) => g.id}
+			active={active}
+			onActiveChange={onActiveChange}
+			onSelect={() => moveFocus("right")}
+			rowHeight={ROW_HEIGHT}
+			height={COLUMN_HEIGHT}
+			start={start}
+			renderItem={(g) => <TvTextRow label={g.name} end={g.channelCount.toLocaleString()} />}
+			itemClassName="rounded-[0.5rem]"
+		/>
+	</div>
 );

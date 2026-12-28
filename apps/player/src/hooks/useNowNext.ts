@@ -30,20 +30,17 @@ export const programProgress = (program: EpgProgram, at: number): number =>
 
 /** Reads what's on from the guide of every live channel, loaded once and cached. */
 export const useNowNext = () => {
-	const { channels, guideVersion } = useChannels();
+	const { channels, providers, guideVersion } = useChannels();
 	const now = useNow();
 	const [range, setRange] = useState<TimeRange | null>(null);
 	if (!(range && coversWindow(range, now, now))) setRange(guideRangeFor(now, now, now));
-	// The guide is for the live channels, so it doesn't load again when the
-	// rest of the library arrives.
-	const live = useMemo(
-		() => channels.filter((ch) => ch.contentType === "live").length,
-		[channels]
-	);
+	const live = useMemo(() => channels.some((ch) => ch.contentType === "live"), [channels]);
 	const { programs } = useGuidePrograms(
 		range,
-		live > 0 ? "all" : null,
-		`${live}:${guideVersion}`
+		live ? "all" : null,
+		// Every channel's programs come together, so the guide doesn't load
+		// again when the rest of the library arrives or a group is hidden.
+		`${providers.length}:${guideVersion}`
 	);
 	const programsOf = (channel: Channel): readonly EpgProgram[] =>
 		(channel.tvgId && programs.get(channel.tvgId)) || NO_PROGRAMS;
