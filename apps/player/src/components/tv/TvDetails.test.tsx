@@ -701,6 +701,15 @@ describe("TvDetails", () => {
 			expect(button("Mark as not watched")).toBeInTheDocument();
 		});
 
+		it("lets a show's long labels wrap, in the width of its poster", async () => {
+			const { unmount } = await show({ episodesOf });
+			expect(button("Mark as watched")).toHaveClass("whitespace-normal");
+			expect(button("Add to favorites")).toHaveClass("whitespace-normal");
+			unmount();
+			await show({ item: SINTEL });
+			expect(button("Mark as watched")).not.toHaveClass("whitespace-normal");
+		});
+
 		it("marks nothing while the episodes load", async () => {
 			const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 			await show({ episodesOf: () => new Promise(() => {}) });

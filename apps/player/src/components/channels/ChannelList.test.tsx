@@ -2689,6 +2689,22 @@ describe("ChannelList watched marks", () => {
 		);
 	});
 
+	it("only shows the marks of another device's library", async () => {
+		tauri.remoteLibrary.mockImplementation(async (_link, call: { name: string }) =>
+			call.name === "playbackPositions" ? [watched("movie:arrival")] : []
+		);
+		saveBrowseTab("movie");
+		render(
+			<LibraryProvider value={{ source: remoteSource(7) }}>
+				<ChannelList />
+			</LibraryProvider>,
+			{ wrapper: wrapperFor() }
+		);
+		await flush();
+		expect(within(cardOf("Arrival")).getByLabelText("Watched")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /^Mark as/ })).toBeNull();
+	});
+
 	it("doesn't say everything is watched where nothing is hidden", async () => {
 		writeHideWatched(true);
 		state.channels = [news];
