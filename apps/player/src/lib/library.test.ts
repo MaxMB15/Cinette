@@ -61,6 +61,11 @@ describe("libraryOf", () => {
 			{ name: "pinnedGroups", providerId: "p1", contentType: "live" },
 		],
 		[
+			"getGroupOrder",
+			(l) => l.getGroupOrder("live"),
+			{ name: "groupOrder", contentType: "live" },
+		],
+		[
 			"getEpgForLiveChannels",
 			(l) => l.getEpgForLiveChannels(100, 200, ["news.tv"]),
 			{ name: "guide", from: 100, to: 200, ids: ["news.tv"] },

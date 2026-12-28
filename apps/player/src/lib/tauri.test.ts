@@ -616,6 +616,12 @@ describe("backend commands", () => {
 			"get_pinned_groups",
 			{ providerId: "p1", contentType: "live" },
 		],
+		[
+			"getGroupOrder",
+			() => tauri.getGroupOrder("live"),
+			"get_group_order",
+			{ contentType: "live" },
+		],
 		// Gemini category sorting
 		["getGeminiApiKey", () => tauri.getGeminiApiKey(), "get_gemini_api_key"],
 		["setGeminiApiKey", () => tauri.setGeminiApiKey("k4"), "set_gemini_api_key", { key: "k4" }],

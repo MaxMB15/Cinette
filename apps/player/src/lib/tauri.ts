@@ -541,6 +541,13 @@ export const unpinGroup = (
 export const getPinnedGroups = (providerId: string, contentType: string): Promise<PinnedGroup[]> =>
 	invoke<PinnedGroup[]>("get_pinned_groups", { providerId, contentType });
 
+/**
+ * The names of the groups of one content type, as the providers order them.
+ * A name two providers share is in it twice.
+ */
+export const getGroupOrder = (contentType: string): Promise<string[]> =>
+	invoke<string[]>("get_group_order", { contentType });
+
 // --- Gemini API Commands ---
 
 export const getGeminiApiKey = (): Promise<string | null> =>
@@ -1203,6 +1210,7 @@ export const remoteCatalog = (
 export type LibraryCall =
 	| { name: "channels" | "providers" }
 	| { name: "groupHierarchy" | "pinnedGroups"; providerId: string; contentType: string }
+	| { name: "groupOrder"; contentType: string }
 	| { name: "guide"; from: number; to: number; ids?: readonly string[] }
 	| { name: "schedule"; epgId: string; from: number; to: number }
 	| { name: "guideSearch"; query: string; from: number }

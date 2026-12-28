@@ -260,7 +260,7 @@ describe("TvBrowse", () => {
 			show("movie");
 			const props = propsOf(TvPosters);
 			expect(props.title).toBe("Movies");
-			expect(props.memoryKey).toBe("movie");
+			expect(props.contentType).toBe("movie");
 			expect(props.items.map((item) => item.name)).toEqual(["Dune", "Alien"]);
 		});
 
@@ -268,7 +268,7 @@ describe("TvBrowse", () => {
 			show("series");
 			const props = propsOf(TvPosters);
 			expect(props.title).toBe("Series");
-			expect(props.memoryKey).toBe("series");
+			expect(props.contentType).toBe("series");
 			expect(props.items.map((item) => item.name)).toEqual(["Show", "Other"]);
 		});
 

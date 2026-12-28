@@ -19,6 +19,7 @@ import { CategoryFilter } from "./CategoryFilter";
 import { ChannelCard, COMPACT_ROW_HEIGHT, ROW_CARD_LEFT_WIDTH } from "./ChannelCard";
 import { ChannelLogo } from "./ChannelLogo";
 import { useGroupHierarchy } from "@/hooks/useGroupHierarchy";
+import { useSortedGroups } from "@/hooks/useSortedGroups";
 import { groupsNamed, searchByName } from "@/lib/search";
 import { useCatalog } from "@/hooks/useCatalog";
 import { groupTitles } from "@/lib/group-hierarchy";
@@ -27,6 +28,7 @@ import { RecentlyPlayedRow } from "./RecentlyPlayedRow";
 import { PinnedGroupsRow } from "./PinnedGroupsRow";
 import { CategoryBrowser } from "./CategoryBrowser";
 import { GroupList } from "./GroupList";
+import { GroupSortMenu } from "./GroupSortMenu";
 import { Breadcrumb } from "./Breadcrumb";
 import { CategoryManager } from "./CategoryManager";
 import { VirtualList } from "./VirtualList";
@@ -58,7 +60,7 @@ import { guideSearchQuery } from "@/lib/queries";
 import { useLibrarySource, usePlay } from "@/hooks/useLibrary";
 import { consumeBrowseState, saveBrowseSearch, saveBrowseTab } from "@/lib/browse-state";
 import { sortEpisodes } from "@/lib/episodes";
-import { categoriesByCount, channelCountFor, seriesTitleOf } from "@/lib/channels";
+import { categoriesOf, channelCountFor, channelsByGroup, seriesTitleOf } from "@/lib/channels";
 import { recordingChannel } from "@/lib/recordings";
 import { formatCount } from "@/lib/format";
 import type {
@@ -248,8 +250,9 @@ export const ChannelList = () => {
 			activeTab === "downloads"
 		)
 			return [];
-		return categoriesByCount(byType[activeTab as "live" | "movie"]);
+		return categoriesOf(channelsByGroup(byType[activeTab as "live" | "movie"]));
 	}, [byType, activeTab]);
+	const { sorted: sortedCategories, sorting } = useSortedGroups(categories, contentType);
 
 	const handleTabChange = (tab: Tab) => {
 		setActiveTab(tab);
@@ -737,12 +740,13 @@ export const ChannelList = () => {
 										}
 									/>
 								) : categories.length > 1 ? (
-									<div className="px-3 pt-2.5">
+									<div className="flex items-center gap-1.5 px-3 pt-2.5">
 										<CategoryFilter
-											categories={categories}
+											categories={sortedCategories}
 											selected={selectedCategory}
 											onSelect={setSelectedCategory}
 										/>
+										<GroupSortMenu sorting={sorting} />
 									</div>
 								) : null}
 								{local &&

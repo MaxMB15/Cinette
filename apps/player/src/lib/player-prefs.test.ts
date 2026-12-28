@@ -30,9 +30,13 @@ import {
 	readBackBufferMib,
 	readLiveRewind,
 	writeLiveRewind,
+	GROUP_SORT_EVENT,
 	LEVELING_EVENT,
+	readGroupSort,
 	readLeveling,
+	writeGroupSort,
 	writeLeveling,
+	type GroupSort,
 	type Leveling,
 } from "./player-prefs";
 
@@ -225,6 +229,26 @@ describe("player-prefs", () => {
 			writeSkipInterval("back", 8);
 			window.removeEventListener(SKIP_INTERVALS_EVENT, listener);
 			expect(listener).toHaveBeenCalledTimes(1);
+		});
+	});
+
+	describe("sorting groups", () => {
+		it("starts with the largest first", () => {
+			expect(readGroupSort()).toBe("largest");
+		});
+
+		it("keeps the ways there are and nothing else, and says when it changed", () => {
+			const listener = vi.fn();
+			window.addEventListener(GROUP_SORT_EVENT, listener);
+			for (const sort of ["smallest", "name", "provider", "largest"] as const) {
+				writeGroupSort(sort);
+				expect(readGroupSort()).toBe(sort);
+			}
+			writeGroupSort("random" as GroupSort);
+			window.removeEventListener(GROUP_SORT_EVENT, listener);
+			expect(readGroupSort()).toBe("largest");
+			expect(listener).toHaveBeenCalledTimes(4);
+			expect(GROUP_SORT_EVENT).toBe("mvp-group-sort");
 		});
 	});
 

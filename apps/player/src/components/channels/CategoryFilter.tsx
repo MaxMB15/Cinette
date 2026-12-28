@@ -12,7 +12,7 @@ interface CategoryFilterProps {
 }
 
 export const CategoryFilter = ({ categories, selected, onSelect }: CategoryFilterProps) => (
-	<ScrollArea className="w-full">
+	<ScrollArea className="min-w-0 flex-1">
 		<div className="flex gap-1.5 pb-1">
 			<Chip active={selected === null} onClick={() => onSelect(null)}>
 				All

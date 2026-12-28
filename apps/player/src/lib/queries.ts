@@ -142,6 +142,16 @@ export const pinnedGroupsQuery = (
 	});
 
 /**
+ * The names of the groups of one content type, in the providers' own order.
+ * The key starts with the channels', so it loads again whenever they do.
+ */
+export const groupOrderQuery = (contentType: string, source: Source = LOCAL) =>
+	queryOptions({
+		queryKey: [...channelsQuery(source).queryKey, "groupOrder", contentType] as const,
+		queryFn: () => libraryOf(source).getGroupOrder(contentType),
+	});
+
+/**
  * Every live channel's programs over a range. `version` changes when the
  * guide or the channel list does, which makes it a new query.
  */

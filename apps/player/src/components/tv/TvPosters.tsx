@@ -3,7 +3,8 @@
 
 import { ChannelLogo } from "@/components/channels/ChannelLogo";
 import type { Channel } from "@/lib/types";
-import { TvGroupList, useTvGroups } from "./TvGroups";
+import { ALL_GROUPS, TvGroupList, groupIndex, useTvGroups } from "./TvGroups";
+import { TvGroupSort } from "./TvGroupSort";
 import { TvList } from "./TvList";
 import { COLUMN_HEIGHT, TvHeader } from "./ui";
 import { useRemembered } from "./tv-nav";
@@ -37,37 +38,44 @@ const PosterCell = ({ channel }: { channel: Channel }) => (
  */
 export const TvPosters = ({
 	title,
-	memoryKey,
+	contentType,
 	items,
 	onOpen,
 }: {
 	title: string;
-	memoryKey: string;
+	/** Also the name its place is remembered under. */
+	contentType: "movie" | "series";
 	items: readonly Channel[];
 	onOpen: (item: Channel) => void;
 }) => {
-	const [place, setPlace] = useRemembered(memoryKey, { group: 0, item: 0, inGroups: false });
-	const { groups, itemsOf } = useTvGroups(items, "All");
+	const [place, setPlace] = useRemembered(contentType, {
+		group: ALL_GROUPS,
+		item: 0,
+		inGroups: false,
+	});
+	const { groups, itemsOf, sorting } = useTvGroups(items, "All", contentType);
 
 	// "All" and one group show the same items.
 	const showGroups = groups.length > 2;
-	const group = groups[showGroups ? Math.min(place.group, groups.length - 1) : 0];
+	const groupAt = showGroups ? groupIndex(groups, place.group) : 0;
 
 	return (
 		<div className="flex h-full flex-col">
-			<TvHeader title={title} />
+			<TvHeader title={title}>{showGroups && <TvGroupSort sorting={sorting} />}</TvHeader>
 			<div className="flex gap-[1rem] px-[1.5rem]">
 				{showGroups && (
 					<TvGroupList
 						groups={groups}
-						active={place.group}
-						onActiveChange={(i) => setPlace({ group: i, item: 0, inGroups: true })}
+						active={groupAt}
+						onActiveChange={(i) =>
+							setPlace({ group: groups[i].id, item: 0, inGroups: true })
+						}
 						start={place.inGroups}
 					/>
 				)}
 				<TvList
 					className="min-w-0 flex-1"
-					items={itemsOf(group)}
+					items={itemsOf(groups[groupAt])}
 					label={title}
 					itemKey={(ch) => ch.id}
 					active={place.item}

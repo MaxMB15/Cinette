@@ -1,15 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render as renderPlain,
+	screen,
+	within,
+} from "@testing-library/react";
+import { writeGroupSort } from "@/lib/player-prefs";
 import type { Channel } from "@/lib/types";
 import { makeMovie } from "@/test/detail-fixtures";
+import { wrapperFor } from "@/test/query";
 import { TV_START_ATTRIBUTE } from "@/lib/tv-focus";
 import { TvPosters } from "./TvPosters";
 import { TvNavContext } from "./tv-nav";
 
 vi.mock("@/hooks/useNow", () => ({ useNow: () => 1_800_000_000 }));
+vi.mock("@/lib/tauri", () => ({ getGroupOrder: vi.fn(async () => []) }));
+
+const render = (ui: ReactElement) => renderPlain(ui, { wrapper: wrapperFor() });
 
 const movie = (id: string, groupTitle: string, overrides: Partial<Channel> = {}): Channel =>
 	makeMovie({ id, name: id, groupTitle, ...overrides });
@@ -28,7 +41,7 @@ const posters = (
 	onOpen: (item: Channel) => void = () => {}
 ) => (
 	<TvNavContext.Provider value={{ section: "movie", openSection: () => {}, memory }}>
-		<TvPosters title="Movies" memoryKey="movie" items={items} onOpen={onOpen} />
+		<TvPosters title="Movies" contentType="movie" items={items} onOpen={onOpen} />
 	</TvNavContext.Provider>
 );
 
@@ -41,6 +54,7 @@ const names = (list: HTMLElement) =>
 		.map((row) => row.textContent);
 
 describe("TvPosters", () => {
+	beforeEach(() => localStorage.clear());
 	afterEach(cleanup);
 
 	it("shows the title as the screen's heading and uses it to name the grid", () => {
@@ -109,7 +123,7 @@ describe("TvPosters", () => {
 		render(posters(memory, MIXED));
 		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
 		fireEvent.keyDown(active(grid()), { key: "ArrowRight" });
-		expect(memory.get("movie")).toEqual({ group: 1, item: 1, inGroups: false });
+		expect(memory.get("movie")).toEqual({ group: "Action", item: 1, inGroups: false });
 
 		cleanup();
 		render(posters(memory, MIXED));
@@ -122,7 +136,7 @@ describe("TvPosters", () => {
 		const memory = new Map<string, unknown>();
 		render(posters(memory, MIXED));
 		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
-		expect(memory.get("movie")).toEqual({ group: 1, item: 0, inGroups: true });
+		expect(memory.get("movie")).toEqual({ group: "Action", item: 0, inGroups: true });
 
 		cleanup();
 		render(posters(memory, MIXED));
@@ -131,17 +145,43 @@ describe("TvPosters", () => {
 		expect(active(grid())).not.toHaveAttribute(TV_START_ATTRIBUTE);
 	});
 
-	it("falls back to the last group when the one it remembers has gone", () => {
+	it("sorts the groups from the header, and stays on the same group", () => {
+		render(posters(new Map(), MIXED));
+		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
+		expect(names(groups())).toEqual(["All4", "Action3", "Comedy1"]);
+
+		fireEvent.click(screen.getByRole("button", { name: "Sort groups: Largest first" }));
+		fireEvent.click(screen.getByRole("option", { name: "Smallest first" }));
+		expect(names(groups())).toEqual(["All4", "Comedy1", "Action3"]);
+		expect(active(groups())).toHaveTextContent("Action");
+		expect(names(grid())).toEqual(["Aa1", "Aa2", "Aa3"]);
+	});
+
+	it("has no sorting without groups to sort", () => {
+		render(posters(new Map(), SINGLE));
+		expect(screen.queryByRole("button")).not.toBeInTheDocument();
+	});
+
+	it("keeps its place as the sorting changes while everything shows", () => {
+		render(posters(new Map(), MIXED));
+		fireEvent.keyDown(active(grid()), { key: "ArrowRight" });
+		act(() => writeGroupSort("smallest"));
+		expect(active(groups())).toHaveTextContent("All");
+		expect(active(grid())).toHaveTextContent("a2");
+	});
+
+	it("falls back to everything when the group it remembers has gone", () => {
 		const memory = new Map<string, unknown>([
-			["movie", { group: 9, item: 0, inGroups: false }],
+			["movie", { group: "Gone", item: 0, inGroups: false }],
 		]);
 		render(posters(memory, MIXED));
-		expect(names(grid())).toEqual(["Cc1"]);
+		expect(active(groups())).toHaveTextContent("All");
+		expect(names(grid())).toEqual(["Aa1", "Aa2", "Aa3", "Cc1"]);
 	});
 
 	it("uses everything when a remembered group is gone and only one is left", () => {
 		const memory = new Map<string, unknown>([
-			["movie", { group: 2, item: 0, inGroups: false }],
+			["movie", { group: "Comedy", item: 0, inGroups: false }],
 		]);
 		render(posters(memory, SINGLE));
 		expect(names(grid())).toEqual(["Aa1", "Aa2"]);

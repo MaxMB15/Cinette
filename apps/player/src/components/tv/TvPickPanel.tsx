@@ -18,6 +18,7 @@ export const TvPickPanel = ({
 	label,
 	picks,
 	current,
+	className,
 	onPick,
 	onClose,
 }: {
@@ -26,6 +27,8 @@ export const TvPickPanel = ({
 	label: string;
 	picks: readonly PlaybackPick[];
 	current: string;
+	/** Another look for the panel, as over a page instead of the video. */
+	className?: string;
 	onPick: (key: string) => void;
 	onClose: () => void;
 }) => {
@@ -36,7 +39,7 @@ export const TvPickPanel = ({
 		)
 	);
 	return (
-		<TvPanel title={title} onClose={onClose}>
+		<TvPanel title={title} className={className} onClose={onClose}>
 			<TvList
 				items={picks}
 				label={label}
@@ -59,7 +62,7 @@ export const TvPickPanel = ({
 							)}
 						</div>
 						{pick.key === current && (
-							<Check aria-label="Playing" className="size-[1.25rem] shrink-0" />
+							<Check aria-label="Selected" className="size-[1.25rem] shrink-0" />
 						)}
 					</div>
 				)}

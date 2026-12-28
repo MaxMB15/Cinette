@@ -12,6 +12,7 @@ vi.mock("./tauri", () => ({
 	getContentCounts: vi.fn(async () => ({ live: 3, movies: 2, series: 1 })),
 	getGroupHierarchy: vi.fn(async () => [{ groupName: "News" }]),
 	getPinnedGroups: vi.fn(async () => [{ groupName: "Sport" }]),
+	getGroupOrder: vi.fn(async () => ["Sport", "News"]),
 	getEpgForLiveChannels: vi.fn(),
 	getEpgProgrammes: vi.fn(async () => [{ title: "News" }]),
 	searchEpgProgrammes: vi.fn(async () => [{ title: "Found" }]),
@@ -34,6 +35,7 @@ import {
 	getEpgForLiveChannels,
 	getEpgProgrammes,
 	getGroupHierarchy,
+	getGroupOrder,
 	getLiveChannels,
 	getPinnedGroups,
 	getProviders,
@@ -50,6 +52,7 @@ import {
 	contentCountsQuery,
 	GUIDE_IDS_PER_CALL,
 	groupHierarchyQuery,
+	groupOrderQuery,
 	guideQuery,
 	guideSearchQuery,
 	liveChannelsQuery,
@@ -140,6 +143,19 @@ describe("queries", () => {
 			{ groupName: "Sport" },
 		]);
 		expect(getPinnedGroups).toHaveBeenCalledExactlyOnceWith("p2", "live");
+	});
+
+	it("ask the backend for the groups' order, again whenever the channels load", async () => {
+		const client = createTestQueryClient();
+		const { queryKey } = groupOrderQuery("movie");
+		expect(queryKey).toEqual(["local", "channels", "groupOrder", "movie"]);
+		await expect(client.fetchQuery(groupOrderQuery("movie"))).resolves.toEqual([
+			"Sport",
+			"News",
+		]);
+		expect(getGroupOrder).toHaveBeenCalledExactlyOnceWith("movie");
+		await client.invalidateQueries({ queryKey: channelsQuery().queryKey });
+		expect(client.getQueryState(queryKey)!.isInvalidated).toBe(true);
 	});
 
 	it("ask the backend for the providers", async () => {

@@ -23,6 +23,7 @@ export type Library = Pick<
 	| "getProviders"
 	| "getGroupHierarchy"
 	| "getPinnedGroups"
+	| "getGroupOrder"
 	| "getEpgForLiveChannels"
 	| "getEpgProgrammes"
 	| "searchEpgProgrammes"
@@ -52,6 +53,7 @@ const remoteLibrary = (link: number): Library => {
 			ask({ name: "groupHierarchy", providerId, contentType }),
 		getPinnedGroups: (providerId, contentType) =>
 			ask({ name: "pinnedGroups", providerId, contentType }),
+		getGroupOrder: (contentType) => ask({ name: "groupOrder", contentType }),
 		getEpgForLiveChannels: (from, to, ids) => ask({ name: "guide", from, to, ids }),
 		getEpgProgrammes: (epgId, from, to) => ask({ name: "schedule", epgId, from, to }),
 		searchEpgProgrammes: (query, from) => ask({ name: "guideSearch", query, from }),

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render as renderPlain, screen, within } from "@testing-library/react";
 import { useChannels } from "@/hooks/useChannels";
 import { useNowNext } from "@/hooks/useNowNext";
 import { formatHHMM } from "@/lib/epg-window";
@@ -10,10 +11,13 @@ import { TV_START_ATTRIBUTE } from "@/lib/tv-focus";
 import type { Channel, EpgProgram } from "@/lib/types";
 import { makeChannel } from "@/test/channel-fixtures";
 import { makeProgramme } from "@/test/detail-fixtures";
+import { wrapperFor } from "@/test/query";
+import { ALL_GROUPS } from "./TvGroups";
 import { ChannelInfo, TvLive, timeSpan } from "./TvLive";
 import { TvNavContext } from "./tv-nav";
 
 vi.mock("@/hooks/useNow", () => ({ useNow: () => NOW }));
+vi.mock("@/lib/tauri", () => ({ getGroupOrder: vi.fn(async () => []) }));
 vi.mock("@/hooks/useChannels", () => ({ useChannels: vi.fn() }));
 vi.mock("@/hooks/useNowNext", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/hooks/useNowNext")>()),
@@ -21,6 +25,8 @@ vi.mock("@/hooks/useNowNext", async (importOriginal) => ({
 }));
 
 const NOW = 1_800_000_000;
+
+const render = (ui: ReactElement) => renderPlain(ui, { wrapper: wrapperFor() });
 
 const HEADLINES = makeProgramme("Headlines", NOW - 600, NOW + 600);
 const WEATHER = makeProgramme("Weather", NOW + 600, NOW + 1200);
@@ -69,6 +75,7 @@ describe("TvLive", () => {
 
 	afterEach(() => {
 		cleanup();
+		localStorage.clear();
 		toggleFavorite.mockClear();
 	});
 
@@ -102,12 +109,12 @@ describe("TvLive", () => {
 		const memory = new Map<string, unknown>();
 		render(live(memory));
 		fireEvent.keyDown(active(channelList()), { key: "ArrowDown" });
-		expect(memory.get("live")).toEqual({ group: 0, channel: 1, inGroups: false });
+		expect(memory.get("live")).toEqual({ group: ALL_GROUPS, channel: 1, inGroups: false });
 
 		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
 		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
 		expect(names(channelList("Sport"))).toEqual(["SSport"]);
-		expect(memory.get("live")).toEqual({ group: 2, channel: 0, inGroups: true });
+		expect(memory.get("live")).toEqual({ group: "Sport", channel: 0, inGroups: true });
 	});
 
 	it("shows what's on the channel under the cursor", () => {
@@ -129,7 +136,7 @@ describe("TvLive", () => {
 
 	it("comes back to the groups if that's where the focus was", () => {
 		const memory = new Map<string, unknown>([
-			["live", { group: 1, channel: 1, inGroups: true }],
+			["live", { group: "News", channel: 1, inGroups: true }],
 		]);
 		render(live(memory));
 		expect(document.activeElement).toBe(active(groups()));
@@ -138,13 +145,23 @@ describe("TvLive", () => {
 		expect(active(channelList("News"))).not.toHaveAttribute(TV_START_ATTRIBUTE);
 	});
 
-	it("falls back to the last group and channel when the remembered ones have gone", () => {
+	it("sorts the groups from the header, and stays on the same group", () => {
+		render(live(new Map()));
+		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
+		fireEvent.click(screen.getByRole("button", { name: "Sort groups: Largest first" }));
+		fireEvent.click(screen.getByRole("option", { name: "Smallest first" }));
+		expect(names(groups())).toEqual(["All channels3", "Sport1", "News2"]);
+		expect(active(groups())).toHaveTextContent("News");
+		expect(names(channelList("News"))).toHaveLength(2);
+	});
+
+	it("falls back to everything, on its last channel, when the remembered group has gone", () => {
 		const memory = new Map<string, unknown>([
-			["live", { group: 9, channel: 9, inGroups: false }],
+			["live", { group: "Gone", channel: 9, inGroups: false }],
 		]);
-		render(live(memory, [news1, news2, sport, makeChannel({ id: "s2", groupTitle: "Sport" })]));
-		// Sport has as many channels as News, so it follows it.
-		expect(active(channelList("Sport"))).toHaveTextContent("Test Channel");
+		render(live(memory));
+		expect(active(groups())).toHaveTextContent("All channels");
+		expect(active(channelList())).toHaveTextContent("Sport");
 		expect(
 			within(screen.getByRole("complementary")).getByText("No guide for this channel")
 		).toBeInTheDocument();

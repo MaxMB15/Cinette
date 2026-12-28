@@ -6,7 +6,8 @@ import { programProgress, useNowNext } from "@/hooks/useNowNext";
 import { formatHHMM } from "@/lib/epg-window";
 import type { Channel, EpgProgram } from "@/lib/types";
 import { TvFavoriteButton } from "./TvFavoriteButton";
-import { TvGroupList, useTvGroups } from "./TvGroups";
+import { ALL_GROUPS, TvGroupList, groupIndex, useTvGroups } from "./TvGroups";
+import { TvGroupSort } from "./TvGroupSort";
 import { TvList } from "./TvList";
 import { COLUMN_HEIGHT, TvChannelRow, TvHeader } from "./ui";
 import { useRemembered } from "./tv-nav";
@@ -29,21 +30,30 @@ export const TvLive = ({
 }) => {
 	const { toggleFavorite } = useChannels();
 	const { now, nowNextOf, scheduleOf } = useNowNext();
-	const [place, setPlace] = useRemembered("live", { group: 0, channel: 0, inGroups: false });
-	const { groups, itemsOf } = useTvGroups(live, "All channels");
+	const [place, setPlace] = useRemembered("live", {
+		group: ALL_GROUPS,
+		channel: 0,
+		inGroups: false,
+	});
+	const { groups, itemsOf, sorting } = useTvGroups(live, "All channels", "live");
 
-	const group = groups[Math.min(place.group, groups.length - 1)];
+	const groupAt = groupIndex(groups, place.group);
+	const group = groups[groupAt];
 	const channels = itemsOf(group);
 	const channel: Channel | undefined = channels[Math.min(place.channel, channels.length - 1)];
 
 	return (
 		<div className="flex h-full flex-col">
-			<TvHeader title="Live TV" />
+			<TvHeader title="Live TV">
+				<TvGroupSort sorting={sorting} />
+			</TvHeader>
 			<div className="flex gap-[1rem] px-[1.5rem]">
 				<TvGroupList
 					groups={groups}
-					active={place.group}
-					onActiveChange={(i) => setPlace({ group: i, channel: 0, inGroups: true })}
+					active={groupAt}
+					onActiveChange={(i) =>
+						setPlace({ group: groups[i].id, channel: 0, inGroups: true })
+					}
 					start={place.inGroups}
 				/>
 				<TvList

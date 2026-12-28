@@ -4,7 +4,8 @@
 import { describe, it, expect } from "vitest";
 import type { Channel, PlayerState } from "./types";
 import {
-	categoriesByCount,
+	categoriesOf,
+	channelsByGroup,
 	channelCountFor,
 	dedupeByTitle,
 	groupChannels,
@@ -243,16 +244,18 @@ describe("dedupeEpisodes", () => {
 
 // ── Channel list categories ──────────────────────────────────────────────
 
-describe("categoriesByCount", () => {
-	it("uses each group name as its id and puts the largest group first", () => {
+describe("categoriesOf", () => {
+	const categories = (channels: Channel[]) => categoriesOf(channelsByGroup(channels));
+
+	it("counts each group's channels, with the group's name as its id", () => {
 		const channels = [
 			makeChannel({ id: "ch-1", groupTitle: "Sports" }),
 			makeChannel({ id: "ch-2", groupTitle: "News" }),
 			makeChannel({ id: "ch-3", groupTitle: "News" }),
 		];
-		expect(categoriesByCount(channels)).toEqual([
-			{ id: "News", name: "News", channelCount: 2 },
+		expect(categories(channels)).toEqual([
 			{ id: "Sports", name: "Sports", channelCount: 1 },
+			{ id: "News", name: "News", channelCount: 2 },
 		]);
 	});
 
@@ -261,11 +264,11 @@ describe("categoriesByCount", () => {
 			makeChannel({ id: "ch-1", groupTitle: "" }),
 			makeChannel({ id: "ch-2", groupTitle: undefined as unknown as string }),
 		];
-		expect(categoriesByCount(channels)).toEqual([{ id: "", name: "", channelCount: 2 }]);
+		expect(categories(channels)).toEqual([{ id: "", name: "", channelCount: 2 }]);
 	});
 
 	it("returns an empty list for no channels", () => {
-		expect(categoriesByCount([])).toEqual([]);
+		expect(categories([])).toEqual([]);
 	});
 });
 

@@ -5132,12 +5132,12 @@ describe("the TV player", () => {
 				await openTvTray();
 				fireEvent.click(tvTile("Audio"));
 				await flush();
-				expect(screen.getByLabelText("Playing")).toBeInTheDocument();
+				expect(screen.getByLabelText("Selected")).toBeInTheDocument();
 				await setMpv({
 					state: { tracks: tracks.map((t) => ({ ...t, selected: false })) },
 				});
 				expect(screen.getAllByRole("option")).toHaveLength(2);
-				expect(screen.queryByLabelText("Playing")).not.toBeInTheDocument();
+				expect(screen.queryByLabelText("Selected")).not.toBeInTheDocument();
 			});
 
 			it("shows a track another device picked as mpv reports it", async () => {
@@ -5213,7 +5213,7 @@ describe("the TV player", () => {
 				expect(dialog("Speed")).toBeInTheDocument();
 				expect(screen.getByRole("listbox", { name: "Speeds" })).toBeInTheDocument();
 				expect(screen.getAllByRole("option")).toHaveLength(6);
-				expect(within(cursor()).getByLabelText("Playing")).toBeInTheDocument();
+				expect(within(cursor()).getByLabelText("Selected")).toBeInTheDocument();
 				expect(cursor()).toHaveTextContent("Normal");
 			});
 
@@ -5513,7 +5513,7 @@ describe("the TV player", () => {
 			await openSources();
 			expect(dialog("Source")).toBeInTheDocument();
 			expect(screen.getByRole("listbox", { name: "Sources" })).toBeInTheDocument();
-			expect(within(cursor()).getByLabelText("Playing")).toBeInTheDocument();
+			expect(within(cursor()).getByLabelText("Selected")).toBeInTheDocument();
 		});
 
 		it("closes and switches in place, keeping the position", async () => {

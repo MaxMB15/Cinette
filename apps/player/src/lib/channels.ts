@@ -3,21 +3,6 @@
 
 import type { Category, Channel } from "@/lib/types";
 
-/**
- * The channel list's categories. Each id is the group name, a channel with
- * no group counts under "", and the largest group comes first.
- */
-export const categoriesByCount = (channels: Channel[]): Category[] => {
-	const counts: Record<string, number> = {};
-	for (const ch of channels) {
-		const key = ch.groupTitle || "";
-		counts[key] = (counts[key] ?? 0) + 1;
-	}
-	return Object.entries(counts)
-		.map(([name, channelCount]) => ({ id: name, name, channelCount }))
-		.sort((a, b) => b.channelCount - a.channelCount);
-};
-
 /** How many channels the named group holds, or 0 when it is not listed. */
 export const channelCountFor = (categories: Category[], groupName: string): number =>
 	categories.find((c) => c.name === groupName)?.channelCount ?? 0;
@@ -36,6 +21,18 @@ export const groupChannels = (
 	}
 	return groups;
 };
+
+/** The channels of each provider group. One with no group is under "". */
+export const channelsByGroup = (channels: readonly Channel[]): Map<string, Channel[]> =>
+	groupChannels(channels, (ch) => ch.groupTitle || "");
+
+/** The groups of {@link channelsByGroup}, with the group's name as the id. */
+export const categoriesOf = (groups: ReadonlyMap<string, readonly Channel[]>): Category[] =>
+	Array.from(groups, ([name, channels]) => ({
+		id: name,
+		name,
+		channelCount: channels.length,
+	}));
 
 /**
  * Merges movies that share a title, so a film offered by several providers

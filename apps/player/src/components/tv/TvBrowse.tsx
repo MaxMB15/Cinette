@@ -146,7 +146,7 @@ export const TvBrowse = () => {
 			{section === "movie" && (
 				<TvPosters
 					title="Movies"
-					memoryKey="movie"
+					contentType="movie"
 					items={movieTitles}
 					onOpen={(item) => open(item)}
 				/>
@@ -154,7 +154,7 @@ export const TvBrowse = () => {
 			{section === "series" && (
 				<TvPosters
 					title="Series"
-					memoryKey="series"
+					contentType="series"
 					items={seriesShows}
 					onOpen={(item) => open(item)}
 				/>

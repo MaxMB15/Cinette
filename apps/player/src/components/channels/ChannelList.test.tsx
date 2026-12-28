@@ -49,6 +49,7 @@ const tauri = vi.hoisted(() => ({
 	searchEpgProgrammes: vi.fn(),
 	getGroupHierarchy: vi.fn(),
 	getPinnedGroups: vi.fn(),
+	getGroupOrder: vi.fn(),
 	pinGroup: vi.fn(),
 	unpinGroup: vi.fn(),
 	getWatchHistory: vi.fn(),
@@ -399,6 +400,7 @@ const VIEWPORT_HEIGHT = 600;
 
 beforeEach(() => {
 	sessionStorage.clear();
+	localStorage.clear();
 	state.channels = library;
 	state.loading = false;
 	state.downloads = [];
@@ -410,6 +412,7 @@ beforeEach(() => {
 	for (const fn of Object.values(tauri)) fn.mockReset();
 	tauri.getGroupHierarchy.mockResolvedValue([]);
 	tauri.getPinnedGroups.mockResolvedValue([]);
+	tauri.getGroupOrder.mockResolvedValue([]);
 	tauri.getWatchHistory.mockResolvedValue([]);
 	tauri.getEpgForLiveChannels.mockResolvedValue([]);
 	tauri.searchEpgProgrammes.mockResolvedValue([]);
@@ -1233,6 +1236,20 @@ describe("ChannelList categories without a hierarchy", () => {
 
 		fireEvent.click(within(manager).getByRole("button", { name: "Close manager" }));
 		expect(screen.queryByRole("dialog", { name: "Category manager" })).toBeNull();
+	});
+
+	it("sorts the category chips the way that's picked in the menu beside them", async () => {
+		tauri.getGroupOrder.mockResolvedValue(["Sports", "News"]);
+		await renderList();
+		const chips = () =>
+			screen
+				.getAllByRole("button", { name: /^(News|Sports)\d$/ })
+				.map((chip) => chip.textContent);
+		expect(chips()).toEqual(["News2", "Sports1"]);
+		fireEvent.click(screen.getByRole("button", { name: "Sort groups: Largest first" }));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: "Provider order" }));
+		expect(chips()).toEqual(["Sports1", "News2"]);
+		expect(tauri.getGroupOrder).toHaveBeenCalledExactlyOnceWith("live");
 	});
 
 	it("shows no chips or prompt when everything is in one group", async () => {

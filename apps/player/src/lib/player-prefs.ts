@@ -248,6 +248,26 @@ export const readLeveling = (): Leveling => leveling.read().mode;
 /** Save the volume leveling. Unknown modes are ignored. */
 export const writeLeveling = (mode: Leveling): void => leveling.write("mode", mode);
 
+/** How the channel screens sort a provider's groups. */
+export type GroupSort = "largest" | "smallest" | "name" | "provider";
+
+/** Window event fired after the groups' sorting changes. */
+export const GROUP_SORT_EVENT = "mvp-group-sort";
+
+const groupSort = choiceGroup<"sort", GroupSort>(
+	{ sort: "mvp_group_sort" },
+	["largest", "smallest", "name", "provider"],
+	"largest",
+	GROUP_SORT_EVENT,
+	(raw) => raw
+);
+
+/** How groups are sorted, on every channel screen. The largest first unless changed there. */
+export const readGroupSort = (): GroupSort => groupSort.read().sort;
+
+/** Save how groups are sorted. Unknown ways are ignored. */
+export const writeGroupSort = (sort: GroupSort): void => groupSort.write("sort", sort);
+
 /** How many minutes of a live channel the player keeps to go back in. */
 export const LIVE_REWIND_OPTIONS: readonly number[] = [1, 2, 5, 10];
 
