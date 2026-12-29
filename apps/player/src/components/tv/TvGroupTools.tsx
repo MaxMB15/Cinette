@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { GroupMenu } from "@/components/channels/GroupMenu";
 import { GroupsHiddenNotice } from "@/components/channels/GroupsHiddenNotice";
-import { useHiddenGroups, useHideGroups } from "@/hooks/useHideGroups";
-import { useLatestRef } from "@/hooks/useLatestRef";
+import { KIND_NOUNS } from "@/hooks/useGroupPicker";
+import { useHiddenGroups, useHiddenLife, useHideGroups } from "@/hooks/useHideGroups";
 import type { GroupSortPick } from "@/lib/group-sort";
 import type { Category, ContentKind } from "@/lib/types";
-import { TvGroupMenu } from "./TvGroupMenu";
 import { TvGroupPicker } from "./TvGroupPicker";
 import { ALL_GROUPS, type TvHidden } from "./TvGroups";
 import { TvButton, TvEmpty } from "./ui";
-
-/** How long the row of what was hidden waits, from when it shows or the cursor reaches it. */
-export const HIDDEN_LIFE = 8_000;
 
 export interface TvGroupTools {
 	/** What's open over the page, and why groups couldn't be hidden. */
@@ -47,8 +44,8 @@ export const useTvGroupTools = ({
 }): TvGroupTools => {
 	const [open, setOpen] = useState<"menu" | "choose" | null>(null);
 	const { hide, last, dismiss } = useHideGroups(contentType);
-	// The row of what was hidden, and the group to go back to on Undo.
-	const [row, setRow] = useState({ from: ALL_GROUPS, at: 0, active: false });
+	// The group to go back to on Undo, and whether the cursor is on its row.
+	const [row, setRow] = useState({ from: ALL_GROUPS, active: false });
 	// "All" and one group show the same items.
 	const several = groups.length > 2;
 	const { anyHidden } = useHiddenGroups(!several, contentType);
@@ -60,30 +57,18 @@ export const useTvGroupTools = ({
 	};
 
 	const undo = last?.undo;
-	const dismissRef = useLatestRef(dismiss);
-	useEffect(() => {
-		if (!undo) return;
-		const gone = setTimeout(() => dismissRef.current(), HIDDEN_LIFE);
-		return () => clearTimeout(gone);
-	}, [undo, row, dismissRef]);
+	useHiddenLife(last, row, dismiss);
 
 	const hideThese = (these: readonly Category[], text: string) => {
 		close();
-		const gone = new Set(these);
-		const left = (g: Category) => !gone.has(g);
-		const at = groups.indexOf(group);
-		setRow({ from: group.id, at: groups.slice(0, at).filter(left).length, active: false });
-		hide(
-			these.map((g) => g.id),
-			text
-		);
-		// The cursor goes on to the next group that's left.
-		onGoTo((groups.slice(at).find(left) ?? [...groups].reverse().find(left)!).id);
+		setRow({ from: group.id, active: false });
+		// "All" is always left.
+		onGoTo(hide(groups, group, these, text)!.id);
 	};
 	const hidden: TvHidden | null = undo
 		? {
 				text: last.text,
-				at: row.at,
+				at: last.at,
 				active: row.active,
 				onActiveChange: (active) => {
 					if (active !== row.active) setRow({ ...row, active });
@@ -111,9 +96,10 @@ export const useTvGroupTools = ({
 		panels: (
 			<>
 				{open === "menu" && (
-					<TvGroupMenu
-						group={group}
-						groups={groups}
+					<GroupMenu
+						group={group.id === ALL_GROUPS ? null : group}
+						groups={groups.slice(1)}
+						noun={KIND_NOUNS[contentType]}
 						sortPicks={sortPicks}
 						onHide={hideThese}
 						onChoose={choose}

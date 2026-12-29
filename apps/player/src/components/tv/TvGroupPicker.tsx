@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
 import { useChanged } from "@/hooks/useChanged";
-import { shownState, useGroupPicker, type PickableGroup } from "@/hooks/useGroupPicker";
+import { shownOf, shownState, useGroupPicker, type PickableGroup } from "@/hooks/useGroupPicker";
 import { moveFocus, focusTvStart } from "@/lib/tv-focus";
 import type { ContentKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -16,17 +16,6 @@ import { COLUMN_HEIGHT, TV_FADED, TvButton, TvHeader, TvTextRow } from "./ui";
 const ROW_HEIGHT = 2.75;
 /** What the button over the groups takes of their column. */
 const ABOVE_GROUPS = 3.35;
-
-/** The groups whose names start alike, or all of them. */
-interface Part {
-	label: string;
-	/** What its button calls them, such as "US groups". */
-	noun: string;
-	groups: readonly PickableGroup[];
-}
-
-const shownOf = (groups: readonly PickableGroup[]): string =>
-	`${groups.filter(({ group }) => !group.hidden).length} of ${groups.length}`;
 
 const GroupRow = ({ group: { name, channelCount, group } }: { group: PickableGroup }) => {
 	const Icon = group.hidden ? EyeOff : Eye;
@@ -73,7 +62,7 @@ const ChoiceRow = ({
  */
 export const TvGroupPicker = ({ kind, onClose }: { kind: ContentKind; onClose: () => void }) => {
 	const picker = useGroupPicker(kind);
-	const { groups, prefixes, provider } = picker;
+	const { groups, parts, provider } = picker;
 	const [partAt, setPartAt] = useState(0);
 	const [groupAt, setGroupAt] = useState(0);
 	const [pickingProvider, setPickingProvider] = useState(false);
@@ -82,17 +71,6 @@ export const TvGroupPicker = ({ kind, onClose }: { kind: ContentKind; onClose: (
 		setPartAt(0);
 		setGroupAt(0);
 	}
-	const parts = useMemo(
-		(): Part[] => [
-			{ label: "All groups", noun: "groups", groups },
-			...prefixes.map(({ prefix, groups }) => ({
-				label: prefix ?? "Other",
-				noun: `${prefix ?? "other"} groups`,
-				groups,
-			})),
-		],
-		[groups, prefixes]
-	);
 	// The render that changes provider still has the old one's place.
 	const part = parts[partAt] ?? parts[0];
 	const hides = shownState(part.groups) !== "none";
@@ -116,7 +94,7 @@ export const TvGroupPicker = ({ kind, onClose }: { kind: ContentKind; onClose: (
 				</p>
 			</TvHeader>
 			<div ref={columnsRef} className="flex gap-[1rem] px-[1.5rem]">
-				{prefixes.length > 0 && (
+				{parts.length > 1 && (
 					<TvList
 						className="w-[13rem] shrink-0"
 						items={parts}

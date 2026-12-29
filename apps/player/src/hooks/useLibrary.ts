@@ -15,6 +15,8 @@ export interface PlayState {
 	channelName: string;
 	channel: Channel;
 	seriesEpisodes?: Channel[];
+	/** Goes on from where it was left without asking. Unset, the player asks. */
+	resume?: boolean;
 }
 
 interface LibraryContextValue {

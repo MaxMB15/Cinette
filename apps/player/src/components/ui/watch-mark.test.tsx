@@ -49,7 +49,8 @@ describe("WatchedButton", () => {
 		const onToggle = vi.fn();
 		const { rerender } = render(<WatchedButton watched={false} onToggle={onToggle} />);
 		const button = screen.getByRole("button", { name: "Mark as watched" });
-		expect(button).toHaveClass("opacity-0", "pointer-coarse:opacity-100");
+		expect(button).toHaveClass("opacity-0", "pointer-coarse:pointer-events-none");
+		expect(button.firstElementChild).toHaveClass("bg-black/35");
 		expect(button.querySelector("svg")).toHaveClass("opacity-0");
 		fireEvent.click(button);
 		expect(onToggle).toHaveBeenCalledOnce();
@@ -59,5 +60,8 @@ describe("WatchedButton", () => {
 		expect(marked).not.toHaveClass("opacity-0");
 		expect(marked).toHaveClass("mine");
 		expect(marked.querySelector("svg")).not.toHaveClass("opacity-0");
+		expect(marked.firstElementChild).toHaveClass("bg-black/60");
+		rerender(<WatchedButton plain watched onToggle={onToggle} />);
+		expect(marked.firstElementChild).toHaveClass("bg-transparent");
 	});
 });

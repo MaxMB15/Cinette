@@ -39,6 +39,19 @@ vi.mock("@/components/channels/ChannelList", async () => {
 							>
 								{ch.name}
 							</button>
+							<button
+								type="button"
+								onClick={() =>
+									play({
+										url: ch.url,
+										channelName: ch.name,
+										channel: ch,
+										resume: true,
+									})
+								}
+							>
+								Resume {ch.name}
+							</button>
 							<button type="button" onClick={() => void toggleFavorite(ch.id)}>
 								{ch.isFavorite ? "Unstar" : "Star"} {ch.name}
 							</button>
@@ -375,6 +388,17 @@ describe("RemoteLibrary", () => {
 			await pickHeat();
 			fireEvent.click(await screen.findByRole("button", { name: "Start over" }));
 			expect(load).toHaveBeenCalledExactlyOnceWith(item, { startAt: undefined });
+		});
+
+		it("goes on from there without asking when that's what was picked", async () => {
+			await pickHeat();
+			await screen.findByText("1:16");
+			fireEvent.keyDown(prompt()!, { key: "Escape" });
+			fireEvent.click(screen.getByRole("button", { name: "Resume Heat" }));
+			await waitFor(() =>
+				expect(load).toHaveBeenCalledExactlyOnceWith(item, { startAt: 76 })
+			);
+			expect(prompt()).toBeNull();
 		});
 
 		it("plays nothing when the question is closed", async () => {

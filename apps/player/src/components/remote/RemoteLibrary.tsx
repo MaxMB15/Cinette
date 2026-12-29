@@ -97,8 +97,8 @@ export const RemoteLibrary = ({ link, onLeave }: { link: Link; onLeave: () => vo
 		pickRef.current = pick;
 		const saved = await placeToResume(state.channel, source);
 		if (pickRef.current !== pick) return;
-		if (saved) setResume({ state, saved });
-		else start(state);
+		if (saved && !state.resume) setResume({ state, saved });
+		else start(state, saved?.positionSeconds);
 	};
 
 	/** Plays the latest pick there, from `startAt` or the beginning. */

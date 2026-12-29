@@ -4,7 +4,7 @@
 import { AudioNote } from "@/components/downloads/AudioNote";
 import { useStartDownload } from "@/components/downloads/StartDownload";
 import { useState, useEffect } from "react";
-import { X, Play, Clapperboard, LoaderCircle } from "lucide-react";
+import { X, Clapperboard, LoaderCircle, RotateCcw } from "lucide-react";
 import { Select } from "@/components/ui/select";
 import type { Channel, OmdbData, WhatsonData } from "@/lib/types";
 import { enqueueMovieDownload, stopDownload, removeDownload } from "@/lib/tauri";
@@ -15,15 +15,20 @@ import { RatingsRow } from "@/components/ui/ratings-row";
 import { useDownloads } from "@/hooks/useDownloads";
 import { useSheetDetails } from "@/hooks/useMediaDetails";
 import { useSheetDrag } from "@/hooks/useSheetDrag";
+import { useSetWatched, useWatchMarks } from "@/hooks/useWatchMarks";
 import { DownloadButton } from "@/components/downloads/DownloadButton";
 import { RetentionNote } from "@/components/downloads/RetentionNote";
+import { MarkButton, PlayButton, SMALL_BUTTON, SmallButton } from "./drawer-buttons";
 import { InfoFavoriteButton } from "./InfoFavoriteButton";
 import { OmdbKeyHint } from "./OmdbKeyHint";
 
 interface MovieInfoDrawerProps {
 	movie: Channel;
 	onClose: () => void;
-	onPlay: (ch: Channel) => void;
+	/** `resume` goes on from where it was left without asking. */
+	onPlay: (ch: Channel, resume: boolean) => void;
+	/** It's what the player plays, so there's nothing to go on with. */
+	playing?: boolean;
 	// Optional pre-fetched data from PlayerView to avoid double-fetch
 	prefetchedOmdbData?: OmdbData | null;
 	prefetchedWhatsonData?: WhatsonData | null;
@@ -33,6 +38,7 @@ export const MovieInfoDrawer = ({
 	movie,
 	onClose,
 	onPlay,
+	playing = false,
 	prefetchedOmdbData,
 	prefetchedWhatsonData,
 }: MovieInfoDrawerProps) => {
@@ -56,6 +62,9 @@ export const MovieInfoDrawer = ({
 		return () => cancelAnimationFrame(id);
 	}, []);
 
+	const marks = useWatchMarks();
+	const setWatched = useSetWatched();
+	const mark = marks.ofItem(movie);
 	const { byChannel } = useDownloads();
 	const startDownload = useStartDownload();
 	const dl = byChannel.get(movie.id);
@@ -67,6 +76,7 @@ export const MovieInfoDrawer = ({
 	};
 	const { sheetRef, handleProps } = useSheetDrag({ onClose: handleClose, enabled: visible });
 
+	const started = !playing && mark !== null && !mark.done;
 	const allSources = channelSources(movie);
 	const hasSources = allSources.length > 1;
 
@@ -76,9 +86,9 @@ export const MovieInfoDrawer = ({
 		return { value: idx, label: detail ? `${label} · ${detail}` : label };
 	});
 
-	const handlePlay = () => {
+	const handlePlay = (resume: boolean) => {
 		const url = allSources[selectedSourceIdx] ?? movie.url;
-		onPlay(url === movie.url ? movie : withSource(movie, url));
+		onPlay(url === movie.url ? movie : withSource(movie, url), resume);
 		handleClose();
 	};
 
@@ -222,29 +232,42 @@ export const MovieInfoDrawer = ({
 								aria-label="Select source"
 							/>
 						)}
-						<button
-							onClick={handlePlay}
-							className="w-full flex items-center justify-center gap-2 bg-primary text-primary-foreground rounded-xl py-2.5 text-sm font-semibold hover:bg-primary/90 active:bg-primary/80 transition-colors"
-						>
-							<Play className="h-4 w-4 ml-0.5" />
-							Play
-						</button>
-						{movie.contentType !== "series" && (
-							<DownloadButton
-								showLabel
-								state={downloadState}
-								error={dl?.error}
-								onStart={() =>
-									startDownload({
-										url: movie.url,
-										start: (audio) => enqueueMovieDownload(movie.id, audio),
-									})
-								}
-								onStop={() => dl && void stopDownload(dl.id)}
-								onRemove={() => dl && removeDownload(dl.id)}
-								className="w-full justify-center rounded-xl border border-border py-2.5 text-sm font-semibold hover:bg-accent"
+						<PlayButton mark={playing ? null : mark} onPlay={handlePlay} />
+						<div className="flex gap-2">
+							{started && setWatched && (
+								<SmallButton
+									icon={RotateCcw}
+									onClick={() => {
+										setWatched([movie], false)
+											.then(() => handlePlay(false))
+											.catch(console.error);
+									}}
+								>
+									Start over
+								</SmallButton>
+							)}
+							<MarkButton
+								items={[movie]}
+								watched={mark?.done ?? false}
+								short={started}
 							/>
-						)}
+							{movie.contentType !== "series" && (
+								<DownloadButton
+									showLabel
+									state={downloadState}
+									error={dl?.error}
+									onStart={() =>
+										startDownload({
+											url: movie.url,
+											start: (audio) => enqueueMovieDownload(movie.id, audio),
+										})
+									}
+									onStop={() => dl && void stopDownload(dl.id)}
+									onRemove={() => dl && removeDownload(dl.id)}
+									className={SMALL_BUTTON}
+								/>
+							)}
+						</div>
 						{dl && <AudioNote record={dl} className="px-1" />}
 						{dl && <RetentionNote records={[dl]} className="px-1" />}
 					</div>

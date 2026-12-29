@@ -519,12 +519,12 @@ vi.mock("@/components/channels/MovieInfoDrawer", () => ({
 			<button
 				type="button"
 				onClick={() =>
-					props.onPlay({ ...props.movie, url: channelSources(props.movie)[1] })
+					props.onPlay({ ...props.movie, url: channelSources(props.movie)[1] }, false)
 				}
 			>
 				Play the second source
 			</button>
-			<button type="button" onClick={() => props.onPlay(harborLights())}>
+			<button type="button" onClick={() => props.onPlay(harborLights(), false)}>
 				Play another movie
 			</button>
 			<button type="button" onClick={props.onClose}>
@@ -539,7 +539,7 @@ vi.mock("@/components/channels/SeriesDetailModal", () => ({
 		<div role="dialog" aria-label={`Episodes of ${props.showTitle}`}>
 			<p>Series card {props.seriesChannelId}</p>
 			{props.episodes.map((ep) => (
-				<button key={ep.id} type="button" onClick={() => props.onPlay(ep)}>
+				<button key={ep.id} type="button" onClick={() => props.onPlay(ep, false)}>
 					Play {ep.id}
 				</button>
 			))}

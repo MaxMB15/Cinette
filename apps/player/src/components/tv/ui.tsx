@@ -47,18 +47,6 @@ export const TvOptionsHint = ({ className }: { className?: string }) => (
 	</span>
 );
 
-/** A small heading over a column or a row of choices. */
-export const TvLabel = ({ className, children }: { className?: string; children: ReactNode }) => (
-	<p
-		className={cn(
-			"text-[0.7rem] leading-[0.9rem] font-semibold tracking-[0.09em] uppercase opacity-60",
-			className
-		)}
-	>
-		{children}
-	</p>
-);
-
 /** A screen's title, and what's beside it or, on Search, in its place. The layout puts the time in the corner. */
 export const TvHeader = ({ title, children }: { title?: string; children?: ReactNode }) => (
 	<header

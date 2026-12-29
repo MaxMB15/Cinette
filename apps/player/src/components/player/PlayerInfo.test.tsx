@@ -20,7 +20,7 @@ vi.mock("@/components/channels/SeriesDetailModal", () => ({
 				{props.prefetchedOmdbData?.imdbId}
 			</p>
 			{props.episodes.map((ep) => (
-				<button key={ep.url} type="button" onClick={() => props.onPlay(ep)}>
+				<button key={ep.url} type="button" onClick={() => props.onPlay(ep, false)}>
 					Play {ep.url}
 				</button>
 			))}
@@ -34,9 +34,12 @@ vi.mock("@/components/channels/SeriesDetailModal", () => ({
 vi.mock("@/components/channels/MovieInfoDrawer", () => ({
 	MovieInfoDrawer: (props: ComponentProps<typeof MovieInfoDrawer>) => (
 		<div role="dialog" aria-label={`About ${props.movie.name}`}>
-			<p>Details {props.prefetchedOmdbData?.imdbId}</p>
+			<p>
+				Details {props.prefetchedOmdbData?.imdbId}
+				{props.playing && ", playing"}
+			</p>
 			{[props.movie, otherSource, otherMovie].map((movie) => (
-				<button key={movie.url} type="button" onClick={() => props.onPlay(movie)}>
+				<button key={movie.url} type="button" onClick={() => props.onPlay(movie, false)}>
 					Play {movie.url}
 				</button>
 			))}

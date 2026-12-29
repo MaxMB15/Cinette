@@ -3,6 +3,7 @@
 
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
+import { WatchMenu } from "@/components/channels/WatchMenu";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useChannels } from "@/hooks/useChannels";
 import { useHiddenGroups } from "@/hooks/useHideGroups";
@@ -19,7 +20,6 @@ import type { TvKind } from "./TvKinds";
 import { TvLive } from "./TvLive";
 import { TvPosters } from "./TvPosters";
 import { TvSearch } from "./TvSearch";
-import { TvWatchMenu } from "./TvWatchMenu";
 import { TvButton, TvEmpty } from "./ui";
 import { useRemembered, useTvNav } from "./tv-nav";
 
@@ -195,7 +195,7 @@ export const TvBrowse = () => {
 				<TvHistory onOpen={openEntry} opening={opening} missingId={missingId} />
 			)}
 			{menuFor && (
-				<TvWatchMenu
+				<WatchMenu
 					title={menuFor.name}
 					mark={markOf(menuFor)}
 					items={async () =>

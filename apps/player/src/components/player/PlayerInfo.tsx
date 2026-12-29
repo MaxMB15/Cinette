@@ -61,6 +61,7 @@ export const PlayerInfo = ({
 			return (
 				<MovieInfoDrawer
 					movie={channel}
+					playing
 					onClose={onClose}
 					onPlay={(movie) => pick(movie, movie.id === channel.id)}
 					{...details}

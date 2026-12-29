@@ -44,6 +44,8 @@ interface DialogCardProps {
 	top?: ReactNode;
 	/** Beside the title, such as a check mark. */
 	icon?: ReactNode;
+	/** At the end of the title's line, such as what the rest is for. */
+	corner?: ReactNode;
 	/** Between the title and the rest, or beside them on a TV. */
 	aside?: ReactNode;
 	/** The buttons. The one to go on with comes last, and shows first on a
@@ -76,6 +78,7 @@ export const DialogCard = ({
 	text,
 	top,
 	icon,
+	corner,
 	aside,
 	buttons,
 	note,
@@ -114,7 +117,7 @@ export const DialogCard = ({
 				{top}
 				<div className="flex items-center gap-4">
 					{icon}
-					<div className="min-w-0 space-y-1.5">
+					<div className="min-w-0 flex-1 space-y-1.5">
 						<h2
 							id={titleId}
 							tabIndex={focusTitle ? 0 : undefined}
@@ -133,6 +136,7 @@ export const DialogCard = ({
 							</p>
 						)}
 					</div>
+					{corner}
 				</div>
 				{aside && (
 					<div className="tv:col-start-2 tv:row-span-3 tv:row-start-1 tv:self-center">
@@ -146,14 +150,14 @@ export const DialogCard = ({
 				className="flex flex-col-reverse gap-2 px-5 pb-5 sm:flex-row sm:items-center sm:border-t sm:border-border sm:px-6 sm:py-4 tv:flex-row-reverse tv:justify-end tv:gap-[1.25rem] tv:px-[2rem] tv:py-[1.25rem]"
 			>
 				{note && (
-					<p
+					<div
 						className={cn(
 							"text-center text-xs sm:flex-1 sm:text-left tv:text-[0.875rem]",
 							DIALOG_MUTED
 						)}
 					>
 						{note}
-					</p>
+					</div>
 				)}
 				<div className="flex flex-col-reverse gap-2 sm:ml-auto sm:flex-row tv:ml-0 tv:shrink-0 tv:flex-row-reverse tv:gap-[0.75rem]">
 					{buttons}

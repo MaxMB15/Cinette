@@ -50,11 +50,15 @@ const press = async (name: string | RegExp) => {
 };
 const shown = () =>
 	screen
-		.getAllByRole("checkbox")
+		.getAllByRole("switch")
 		.map(
-			(box) =>
-				`${(box as HTMLInputElement).checked ? "+" : "-"} ${box.parentElement!.textContent}`
+			(row) =>
+				`${row.getAttribute("aria-checked") === "true" ? "+" : "-"} ${row.firstElementChild!.textContent}`
 		);
+const toggle = (name: string) =>
+	fireEvent.click(
+		screen.getAllByRole("switch").find((row) => row.firstElementChild!.textContent === name)!
+	);
 const saved = () => vi.mocked(chooseGroups).mock.calls.map(([choices]) => choices);
 
 describe("GroupPicker", () => {
@@ -80,9 +84,13 @@ describe("GroupPicker", () => {
 	it("lists the first provider's groups of the kind, with what shows", async () => {
 		await setUp();
 		expect(shown()).toEqual(["+ US| News", "- US| Kids", "+ Christmas", "+ No group"]);
-		expect(screen.getByRole("status")).toHaveTextContent(
-			"3 of 4 groups show, with 36 channels"
-		);
+		expect(screen.getByRole("status")).toHaveTextContent("3 of 4 show. Favorites always do.");
+		const [news, kids] = screen.getAllByRole("switch");
+		expect(news).toHaveTextContent("US| News30");
+		expect(news.querySelector("svg")).toHaveClass("lucide-eye");
+		expect(news).not.toHaveClass("text-foreground/45");
+		expect(kids.querySelector("svg")).toHaveClass("lucide-eye-off");
+		expect(kids).toHaveClass("text-foreground/45");
 	});
 
 	it("says the groups load until they're there", async () => {
@@ -95,8 +103,8 @@ describe("GroupPicker", () => {
 
 	it("hides and shows one group", async () => {
 		await setUp();
-		fireEvent.click(screen.getByRole("checkbox", { name: "US| News" }));
-		fireEvent.click(screen.getByRole("checkbox", { name: "US| Kids" }));
+		toggle("US| News");
+		toggle("US| Kids");
 		await act(async () => {});
 		expect(shown().slice(0, 2)).toEqual(["- US| News", "+ US| Kids"]);
 		expect(saved()).toEqual([choicesFor([US_NEWS], true), choicesFor([US_KIDS], false)]);
@@ -118,22 +126,24 @@ describe("GroupPicker", () => {
 		expect(saved()).toEqual([choicesFor([CHRISTMAS, PLAIN], true), []]);
 	});
 
-	it("narrows the list to a prefix, and all and none go for what's listed", async () => {
+	it("narrows the list to a prefix, and one button hides or shows what's listed", async () => {
 		await setUp();
-		expect(button("Other 2 of 2")).toHaveAttribute("aria-pressed", "false");
-		await press("US 1 of 2");
+		expect(button("All groups3 of 4")).toHaveAttribute("aria-pressed", "true");
+		expect(button("Other2 of 2")).toHaveAttribute("aria-pressed", "false");
+		await press("US1 of 2");
+		expect(button("US1 of 2")).toHaveAttribute("aria-pressed", "true");
 		expect(shown()).toEqual(["+ US| News", "- US| Kids"]);
-		await press("Show all");
-		expect(saved()).toEqual([choicesFor([US_KIDS], false)]);
-		await press("Hide all");
-		expect(saved()[1]).toEqual(choicesFor([US_NEWS, US_KIDS], true));
-		// The same prefix again lists them all.
-		expect(button("US 0 of 2")).toHaveAttribute("aria-pressed", "true");
-		await press("US 0 of 2");
+		expect(button("Hide all 2 US groups").querySelector("svg")).toHaveClass("lucide-eye-off");
+		await press("Hide all 2 US groups");
+		expect(saved()).toEqual([choicesFor([US_NEWS], true)]);
+		expect(button("Show all 2 US groups").querySelector("svg")).toHaveClass("lucide-eye");
+		await press("Show all 2 US groups");
+		expect(saved()[1]).toEqual(choicesFor([US_NEWS, US_KIDS], false));
+		await press("All groups4 of 4");
 		expect(shown()).toHaveLength(4);
 	});
 
-	it("finds groups by name, and says when there are none", async () => {
+	it("finds groups by name among them, and says when there are none", async () => {
 		await setUp();
 		const find = (text: string) =>
 			fireEvent.change(screen.getByRole("textbox", { name: "Find a group" }), {
@@ -141,37 +151,33 @@ describe("GroupPicker", () => {
 			});
 		find("kids");
 		expect(shown()).toEqual(["- US| Kids"]);
+		await press("Show all 1 found");
+		expect(saved()).toEqual([choicesFor([US_KIDS], false)]);
+		await press("Other2 of 2");
+		expect(screen.getByText('No group is called "kids"')).toBeInTheDocument();
+		await press("All groups4 of 4");
 		find(" zzzz ");
 		expect(screen.getByText('No group is called "zzzz"')).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /found$/ })).toBeNull();
 		find("  ");
 		expect(shown()).toHaveLength(4);
+		expect(button("Hide all 4 groups")).toBeInTheDocument();
 	});
 
-	it("goes to another kind, with the filters off", async () => {
-		await setUp();
-		await press("US 1 of 2");
-		fireEvent.change(screen.getByRole("textbox"), { target: { value: "News" } });
-		await press("Movies");
-		expect(shown()).toEqual(["+ Films"]);
-		expect(screen.getByRole("textbox")).toHaveValue("");
-		expect(screen.getByRole("status")).toHaveTextContent("1 of 1 group show, with 7 movies");
-		// One group has no prefixes to share.
+	it("has no column of prefixes when no groups share one, and says when there are no groups", async () => {
+		await setUp([US_NEWS, CHRISTMAS]);
 		expect(screen.queryByRole("group", { name: "Starts with" })).toBeNull();
-		await press("Live TV");
-		expect(shown()).toHaveLength(4);
-	});
-
-	it("counts shows, and says when a kind has no groups", async () => {
-		await setUp([makeGroup("Drama", { contentType: "series", channelCount: 1 })]);
+		cleanup();
+		await setUp([FILMS]);
 		expect(screen.getByText("No groups here")).toBeInTheDocument();
 		fireEvent.change(screen.getByRole("textbox"), { target: { value: "  " } });
 		expect(screen.getByText("No groups here")).toBeInTheDocument();
-		await press("Series");
-		expect(screen.getByRole("status")).toHaveTextContent("1 of 1 group show, with 1 show");
 	});
 
-	it("goes to another provider that has groups", async () => {
+	it("goes to another provider that has groups, with the filters off", async () => {
 		await setUp();
+		await press("US1 of 2");
+		fireEvent.change(screen.getByRole("textbox"), { target: { value: "News" } });
 		fireEvent.click(button("Provider"));
 		const list = screen.getByRole("listbox", { name: "Provider" });
 		expect(
@@ -181,7 +187,8 @@ describe("GroupPicker", () => {
 		).toEqual(["Main", "Backup"]);
 		fireEvent.click(within(list).getByRole("option", { name: "Backup" }));
 		expect(shown()).toEqual(["+ NL| Nieuws"]);
-		await press("Hide it");
+		expect(screen.getByRole("textbox")).toHaveValue("");
+		await press("Hide");
 		expect(setHideNewGroups).toHaveBeenCalledExactlyOnceWith("p2", true);
 	});
 
@@ -192,44 +199,44 @@ describe("GroupPicker", () => {
 
 	it("hides the groups that come later, or not", async () => {
 		await setUp();
-		const group = screen.getByRole("group", { name: "When Main adds a group" });
+		const group = screen.getByRole("group", { name: "New groups from Main" });
 		const pressed = () => within(group).getByRole("button", { pressed: true }).textContent;
-		expect(pressed()).toBe("Show it");
-		await press("Hide it");
+		expect(pressed()).toBe("Show");
+		await press("Hide");
 		expect(setHideNewGroups).toHaveBeenLastCalledWith("p1", true);
-		expect(pressed()).toBe("Hide it");
-		await press("Show it");
+		expect(pressed()).toBe("Hide");
+		await press("Show");
 		expect(setHideNewGroups).toHaveBeenLastCalledWith("p1", false);
-		expect(pressed()).toBe("Show it");
+		expect(pressed()).toBe("Show");
 	});
 
 	it("shows a provider's new groups when only another one hides them", async () => {
 		vi.mocked(getGroupChoices).mockResolvedValue({ groups: GROUPS, hidingNew: ["p2"] });
 		render(<GroupPicker kind="live" onClose={onClose} />, { wrapper: wrapperFor() });
-		await screen.findByText("When Main adds a group");
-		expect(button("Show it")).toHaveAttribute("aria-pressed", "true");
+		await screen.findByText("New groups from Main");
+		expect(button("Show")).toHaveAttribute("aria-pressed", "true");
 	});
 
 	it("leaves the other providers as they are", async () => {
 		vi.mocked(getGroupChoices).mockResolvedValue({ groups: GROUPS, hidingNew: ["p2", "p1"] });
 		render(<GroupPicker kind="live" onClose={onClose} />, { wrapper: wrapperFor() });
-		await waitFor(() => expect(button("Hide it")).toHaveAttribute("aria-pressed", "true"));
-		await press("Show it");
+		await waitFor(() => expect(button("Hide")).toHaveAttribute("aria-pressed", "true"));
+		await press("Show");
 		fireEvent.click(button("Provider"));
 		fireEvent.click(screen.getByRole("option", { name: "Backup" }));
-		expect(button("Hide it")).toHaveAttribute("aria-pressed", "true");
+		expect(button("Hide")).toHaveAttribute("aria-pressed", "true");
 	});
 
 	it("says when a change fails, until one works", async () => {
 		await setUp();
 		vi.mocked(chooseGroups).mockRejectedValueOnce("locked");
-		fireEvent.click(screen.getByRole("checkbox", { name: "US| News" }));
+		toggle("US| News");
 		await waitFor(() =>
 			expect(screen.getByRole("status")).toHaveTextContent("That didn't work. Try again.")
 		);
 		await waitFor(() => expect(shown()[0]).toBe("+ US| News"));
-		fireEvent.click(screen.getByRole("checkbox", { name: "US| News" }));
-		await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("2 of 4 groups"));
+		toggle("US| News");
+		await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("2 of 4 show"));
 	});
 
 	it("says when the groups can't load", async () => {
@@ -246,11 +253,16 @@ describe("GroupPicker", () => {
 		const kept = makeChannel({ id: "p2-a", groupTitle: "US| News" });
 		client.setQueryData(channelsQuery().queryKey, [news, kept]);
 		const view = await setUp(GROUPS, client);
-		fireEvent.click(screen.getByRole("checkbox", { name: "US| News" }));
+		toggle("US| News");
 		await act(async () => {});
 		expect(client.getQueryData(channelsQuery().queryKey)).toHaveLength(2);
-		await press("Done");
-		expect(onClose).toHaveBeenCalledOnce();
+		// A phone's is beside the title, and a computer's at the foot.
+		const [phone, computer] = screen.getAllByRole("button", { name: "Done" });
+		expect(phone).toHaveClass("sm:hidden");
+		expect(computer).toHaveClass("max-sm:hidden");
+		fireEvent.click(phone);
+		fireEvent.click(computer);
+		expect(onClose).toHaveBeenCalledTimes(2);
 		view.unmount();
 		await waitFor(() => expect(client.getQueryData(channelsQuery().queryKey)).toEqual([kept]));
 	});

@@ -18,6 +18,8 @@ interface CategoryBrowserProps {
 	onSelectGroup: (name: string) => void;
 	/** Opens the category manager. Without it there's no Manage button. */
 	onManage?: () => void;
+	/** At the end of the line above them. */
+	action?: ReactNode;
 }
 
 interface CategoryTileProps {
@@ -47,17 +49,21 @@ export const CategoryBrowser = ({
 	onSelectCategory,
 	onSelectGroup,
 	onManage,
+	action,
 }: CategoryBrowserProps) => (
 	<div className="px-3 pt-2 pb-1">
 		<div className="flex items-center justify-between mb-2">
 			<span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
 				Categories
 			</span>
-			{onManage && (
-				<button onClick={onManage} className="text-xs text-primary hover:underline">
-					Manage
-				</button>
-			)}
+			<div className="flex items-center gap-2">
+				{onManage && (
+					<button onClick={onManage} className="text-xs text-primary hover:underline">
+						Manage
+					</button>
+				)}
+				{action}
+			</div>
 		</div>
 		<div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
 			{superCategories.map((cat) => (

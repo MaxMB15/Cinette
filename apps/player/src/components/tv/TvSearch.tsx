@@ -18,7 +18,7 @@ import { MISSING_TEXT } from "./TvHistory";
 import type { TvKind } from "./TvKinds";
 import { TvList } from "./TvList";
 import { POSTER_ROW, POSTERS_BESIDE, POSTERS_WIDE, TvPosterCell, TvPosterGrid } from "./TvPosters";
-import { COLUMN_HEIGHT, TvChannelRow, TvEmpty, TvHeader, TvLabel, TvTextRow } from "./ui";
+import { COLUMN_HEIGHT, TvChannelRow, TvEmpty, TvHeader, TvTextRow } from "./ui";
 import { useRemembered } from "./tv-nav";
 
 /** The most results of one kind. */
@@ -49,7 +49,9 @@ const watchedLately = (entries: readonly WatchHistoryEntry[]): WatchHistoryEntry
 };
 
 const Heading = ({ children }: { children: string }) => (
-	<TvLabel className="h-[1.8rem] px-[0.75rem] pt-[0.4rem]">{children}</TvLabel>
+	<p className="h-[1.8rem] px-[0.75rem] pt-[0.4rem] text-[0.7rem] leading-[0.9rem] font-semibold tracking-[0.09em] uppercase opacity-60">
+		{children}
+	</p>
 );
 
 /** What an empty search offers: what was searched for before, beside what was watched. */

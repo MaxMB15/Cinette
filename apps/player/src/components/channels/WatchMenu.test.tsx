@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { WatchMark } from "@/lib/watched";
 import { deferred } from "@/test/deferred";
 import { makeEpisode, makeMovie } from "@/test/detail-fixtures";
-import { TvWatchMenu } from "./TvWatchMenu";
+import { WatchMenu } from "./WatchMenu";
 
 const setWatched = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/useWatchMarks", () => ({ useSetWatched: () => setWatched }));
@@ -18,9 +18,9 @@ const DONE: WatchMark = { done: true, at: 1, share: 1, left: 0 };
 
 const onClose = vi.fn();
 const onPlay = vi.fn();
-const menu = (props: Partial<ComponentProps<typeof TvWatchMenu>> = {}) =>
+const menu = (props: Partial<ComponentProps<typeof WatchMenu>> = {}) =>
 	render(
-		<TvWatchMenu
+		<WatchMenu
 			title="Sintel"
 			mark={null}
 			items={async () => [film]}
@@ -38,7 +38,7 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
-describe("TvWatchMenu", () => {
+describe("WatchMenu", () => {
 	it("offers to play something new, and starts on that", async () => {
 		menu({ onPlay });
 		expect(screen.getByRole("dialog", { name: "Sintel" })).toBeInTheDocument();
@@ -118,7 +118,7 @@ describe("TvWatchMenu", () => {
 		await pick(/^Mark as watched/);
 		expect(screen.getByRole("status")).toHaveTextContent("That didn't work. Try again.");
 		expect(onClose).not.toHaveBeenCalled();
-		expect(logged).toHaveBeenCalledWith("[TvWatchMenu] failed:", failure);
+		expect(logged).toHaveBeenCalledWith("[WatchMenu] failed:", failure);
 		logged.mockRestore();
 	});
 

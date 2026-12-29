@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Heart, Layers, Play, RotateCcw, Undo2 } from "lucide-react";
+import { WatchMenu } from "@/components/channels/WatchMenu";
 import { Dialog } from "@/components/ui/dialog";
 import { RatingsRow } from "@/components/ui/ratings-row";
 import { useChannels } from "@/hooks/useChannels";
@@ -22,7 +23,6 @@ import type { Channel, OmdbData, WhatsonData } from "@/lib/types";
 import { timeLeft, watchMarks, type WatchMark } from "@/lib/watched";
 import { TvList } from "./TvList";
 import { TvRoundButton } from "./TvRoundButton";
-import { TvWatchMenu } from "./TvWatchMenu";
 import { TvButton, TvOptionsHint, TvTextRow } from "./ui";
 import { useRemembered } from "./tv-nav";
 
@@ -465,7 +465,7 @@ const Episodes = ({
 				}}
 			/>
 			{menuFor && (
-				<TvWatchMenu
+				<WatchMenu
 					title={episodeName(menuFor)}
 					mark={marks.ofItem(menuFor)}
 					items={async () => [menuFor]}

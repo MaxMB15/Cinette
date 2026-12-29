@@ -12,13 +12,6 @@ import { groupChoicesQuery } from "@/lib/queries";
 import { setHideNewGroups } from "@/lib/tauri";
 import type { Category, ContentKind, ProviderGroup } from "@/lib/types";
 
-/** The kinds, as the pickers name them. */
-export const KINDS: readonly { kind: ContentKind; label: string }[] = [
-	{ kind: "live", label: "Live TV" },
-	{ kind: "movie", label: "Movies" },
-	{ kind: "series", label: "Series" },
-];
-
 /** What one thing of each kind is called. */
 export const KIND_NOUNS: Readonly<Record<ContentKind, string>> = {
 	live: "channel",
@@ -36,21 +29,42 @@ export const shownState = (groups: readonly PickableGroup[]): "all" | "some" | "
 	return shown === groups.length ? "all" : "some";
 };
 
-/** What a prefix's row says it starts with. */
-export const prefixLabel = ({ prefix }: PrefixGroups<PickableGroup>): string => prefix ?? "Other";
+/** How many of `groups` show, such as "2 of 41". */
+export const shownOf = (groups: readonly PickableGroup[]): string =>
+	`${groups.filter(({ group }) => !group.hidden).length} of ${groups.length}`;
+
+/** The groups whose names start alike, or all of them. */
+export interface PickerPart {
+	label: string;
+	/** What to call them, such as "US groups". */
+	noun: string;
+	groups: readonly PickableGroup[];
+}
+
+/** All the groups first, then those that start alike. */
+const partsOf = (
+	groups: readonly PickableGroup[],
+	prefixes: readonly PrefixGroups<PickableGroup>[]
+): PickerPart[] => [
+	{ label: "All groups", noun: "groups", groups },
+	...prefixes.map(({ prefix, groups }) => ({
+		label: prefix ?? "Other",
+		noun: `${prefix ?? "other"} groups`,
+		groups,
+	})),
+];
 
 // Stryker disable next-line ArrayDeclaration: a group of no provider and no kind is filtered out, so it reaches no one.
 const NO_GROUPS: ProviderGroup[] = [];
 
 /**
- * Picking which groups of a provider show, on a TV and elsewhere. It starts at
- * `kind`. The channel lists change once, when the picker closes.
+ * Picking which groups of a provider show, on a TV and elsewhere. The channel
+ * lists change once, when the picker closes.
  */
-export const useGroupPicker = (start: ContentKind) => {
+export const useGroupPicker = (kind: ContentKind) => {
 	const queryClient = useQueryClient();
 	const { providers } = useChannels();
 	const { data, isError } = useQuery(groupChoicesQuery());
-	const [kind, setKind] = useState(start);
 	const [chosen, setChosen] = useState<string | null>(null);
 	const [failed, setFailed] = useState(false);
 
@@ -79,8 +93,7 @@ export const useGroupPicker = (start: ContentKind) => {
 		[all, providerId, kind]
 	);
 	const { sorted } = useSortedGroups(groups, kind);
-	const prefixes = useMemo(() => byPrefix(sorted), [sorted]);
-	const shown = sorted.filter(({ group }) => !group.hidden);
+	const parts = useMemo(() => partsOf(sorted, byPrefix(sorted)), [sorted]);
 
 	/** Runs a change, and says so when it fails. */
 	const attempt = (change: Promise<void>) => {
@@ -100,15 +113,12 @@ export const useGroupPicker = (start: ContentKind) => {
 		/** The groups are loading, or couldn't load. */
 		loading: !data && !isError,
 		failed: failed || isError,
-		kind,
-		setKind,
 		providers: withGroups,
 		provider,
 		setProvider: setChosen,
 		groups: sorted,
-		prefixes,
-		shownCount: shown.length,
-		channelCount: shown.reduce((sum, g) => sum + g.channelCount, 0),
+		/** The first has every group. There are no others when no groups start alike. */
+		parts,
 		set,
 		/** Shows this group and hides the rest of its kind. */
 		only: (one: PickableGroup) => {

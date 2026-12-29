@@ -2,14 +2,15 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useState } from "react";
-import { Check, CheckCheck, Heart, List, Play, RotateCcw, Undo2 } from "lucide-react";
+import { Check, CheckCheck, Download, Heart, List, Play, RotateCcw, Undo2 } from "lucide-react";
+import { ActionMenu, type ActionMenuItem } from "@/components/ui/action-menu";
 import { useSetWatched } from "@/hooks/useWatchMarks";
+import type { PopoverAnchor } from "@/lib/popover";
 import type { Channel } from "@/lib/types";
 import { timeLeft, type WatchMark } from "@/lib/watched";
-import { TvMenu, type TvMenuItem } from "./TvMenu";
 
-export interface TvWatchMenuProps {
-	/** What it's about, for a screen reader. */
+export interface WatchMenuProps {
+	/** What it's about. */
 	title: string;
 	mark: WatchMark | null;
 	/** What marking it covers: itself, or a show's episodes, which may have to load. */
@@ -22,15 +23,19 @@ export interface TvWatchMenuProps {
 	onOpen?: () => void;
 	/** A movie or show can be a favorite. */
 	favorite?: { on: boolean; toggle: () => void };
+	/** Downloads it. */
+	onDownload?: () => void;
+	/** Where it opens, when that's not what has the focus. */
+	at?: PopoverAnchor;
 	onClose: () => void;
 }
 
 /**
- * What to do with a movie, an episode or a show besides opening it, as the
- * Menu key or a held OK shows: go on or start over, and mark it as watched
- * or as not watched. It closes once the pick is done.
+ * What to do with a movie, an episode or a show besides opening it: go on or
+ * start over, mark it as watched or as not watched, and what else its screen
+ * offers. It closes once the pick is done.
  */
-export const TvWatchMenu = ({
+export const WatchMenu = ({
 	title,
 	mark,
 	items,
@@ -38,18 +43,20 @@ export const TvWatchMenu = ({
 	onPlay,
 	onOpen,
 	favorite,
+	onDownload,
+	at,
 	onClose,
-}: TvWatchMenuProps) => {
-	// A TV shows its own library, whose marks can always change.
-	const setWatched = useSetWatched()!;
+}: WatchMenuProps) => {
+	// Undefined for the library of a device this one controls, whose marks only show.
+	const setWatched = useSetWatched();
 	const [status, setStatus] = useState("");
 
 	const item = (
-		icon: TvMenuItem["icon"],
+		icon: ActionMenuItem["icon"],
 		label: string,
 		run: () => void | Promise<void>,
-		more?: Pick<TvMenuItem, "end" | "filled">
-	): TvMenuItem => ({
+		more?: Pick<ActionMenuItem, "end" | "filled">
+	): ActionMenuItem => ({
 		icon,
 		label,
 		...more,
@@ -59,15 +66,15 @@ export const TvWatchMenu = ({
 				await run();
 				onClose();
 			} catch (e) {
-				console.error("[TvWatchMenu] failed:", e);
+				console.error("[WatchMenu] failed:", e);
 				setStatus("That didn't work. Try again.");
 			}
 		},
 	});
-	const set = async (watched: boolean) => setWatched(await items(), watched);
+	const set = async (watched: boolean) => setWatched?.(await items(), watched);
 	const started = mark !== null && !mark.done;
 
-	const open: TvMenuItem[] = [];
+	const open: ActionMenuItem[] = [];
 	if (onPlay) {
 		open.push(
 			item(Play, started ? "Resume" : "Play", () => onPlay(started), {
@@ -75,15 +82,15 @@ export const TvWatchMenu = ({
 				filled: true,
 			})
 		);
-		if (started) {
+		if (started && setWatched) {
 			open.push(item(RotateCcw, "Start over", () => set(false).then(() => onPlay(false))));
 		}
 	}
 	if (onOpen) open.push(item(List, "Show the episodes", onOpen));
 
-	const more: TvMenuItem[] = [];
-	if (!mark?.done) more.push(item(Check, "Mark as watched", () => set(true)));
-	if (upToHere && upToHere.length > 1) {
+	const more: ActionMenuItem[] = [];
+	if (setWatched && !mark?.done) more.push(item(Check, "Mark as watched", () => set(true)));
+	if (setWatched && upToHere && upToHere.length > 1) {
 		const [first, last] = [upToHere[0], upToHere[upToHere.length - 1]];
 		more.push(
 			item(CheckCheck, `Mark ${first.episode} to ${last.episode} as watched`, () =>
@@ -92,7 +99,7 @@ export const TvWatchMenu = ({
 		);
 	}
 	// A show can be partly watched, which starting one episode over doesn't undo.
-	if (mark?.done || (mark && onOpen)) {
+	if (setWatched && (mark?.done || (mark && onOpen))) {
 		more.push(item(Undo2, "Mark as not watched", () => set(false)));
 	}
 	if (favorite) {
@@ -102,6 +109,10 @@ export const TvWatchMenu = ({
 		);
 	}
 
+	if (onDownload) more.push(item(Download, "Download", onDownload));
+
 	const sections = [open, more].filter((items) => items.length > 0);
-	return <TvMenu label={title} sections={sections} status={status} onClose={onClose} />;
+	return (
+		<ActionMenu label={title} sections={sections} status={status} at={at} onClose={onClose} />
+	);
 };

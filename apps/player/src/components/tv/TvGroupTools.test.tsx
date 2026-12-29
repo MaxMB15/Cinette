@@ -25,7 +25,8 @@ vi.mock("@/lib/tauri", () => ({
 
 import { chooseGroups, getGroupChoices } from "@/lib/tauri";
 import { ALL_GROUPS } from "./TvGroups";
-import { HIDDEN_LIFE, useTvGroupTools } from "./TvGroupTools";
+import { HIDDEN_LIFE } from "@/hooks/useHideGroups";
+import { useTvGroupTools } from "./TvGroupTools";
 
 const NAMES = ["US| News", "US| Kids", "Christmas"];
 const SAVED = NAMES.map((name) => makeGroup(name));

@@ -5,6 +5,7 @@ import type { Mock } from "vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useCatalog, type HistoryActions } from "@/hooks/useCatalog";
+import { WatchMenu } from "@/components/channels/WatchMenu";
 import { useChannels } from "@/hooks/useChannels";
 import { useHistoryStaleOnLeave } from "@/hooks/useWatchHistory";
 import { getAllChannels, getGroupChoices, getXtreamSeriesEpisodes } from "@/lib/tauri";
@@ -22,7 +23,6 @@ import { TvHistory } from "./TvHistory";
 import { TvLive } from "./TvLive";
 import { TvPosters } from "./TvPosters";
 import { TvSearch } from "./TvSearch";
-import { TvWatchMenu } from "./TvWatchMenu";
 import { TvNavContext, type TvNav, type TvSection } from "./tv-nav";
 
 const navigate = vi.hoisted(() => vi.fn());
@@ -35,8 +35,8 @@ vi.mock("@/hooks/useChannels", () => ({ useChannels: vi.fn() }));
 vi.mock("@/hooks/useWatchHistory", () => ({ useHistoryStaleOnLeave: vi.fn() }));
 const mark = vi.hoisted(() => ({ done: false, at: 1, share: 0.5, left: 60 }));
 vi.mock("@/hooks/useWatchMarks", () => ({ useCardMarks: () => () => mark }));
-vi.mock("./TvWatchMenu", () => ({
-	TvWatchMenu: vi.fn(({ title }: { title: string }) => <p>Menu of {title}</p>),
+vi.mock("@/components/channels/WatchMenu", () => ({
+	WatchMenu: vi.fn(({ title }: { title: string }) => <p>Menu of {title}</p>),
 }));
 vi.mock("@/lib/tauri", () => ({
 	getAllChannels: vi.fn(),
@@ -480,7 +480,7 @@ describe("TvBrowse", () => {
 	});
 
 	describe("the menu of a poster", () => {
-		const menu = () => propsOf(TvWatchMenu);
+		const menu = () => propsOf(WatchMenu);
 
 		it("plays a movie, from where it was left or from the start, and closes", async () => {
 			show("movie");

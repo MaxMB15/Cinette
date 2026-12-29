@@ -59,17 +59,21 @@ export const PosterMark = ({ mark, badge = true }: { mark: WatchMark; badge?: bo
 };
 
 /**
- * Marks something as watched, or takes the mark off. It's a check once it's
- * watched. Before that it's an empty ring, which only shows on hover, on focus
- * and on touch screens.
+ * Marks something as watched, or takes the mark off, with a pointer or the
+ * keyboard. It's a check once it's watched. Before that it's an empty ring,
+ * which only shows on hover and on focus. On a touch screen it only shows
+ * what's watched, and the menu under a held finger changes that.
  */
 export const WatchedButton = ({
 	watched,
 	onToggle,
+	plain = false,
 	className,
 }: {
 	watched: boolean;
 	onToggle: () => void;
+	/** Without the disc that sets it off from a picture. */
+	plain?: boolean;
 	/** Its place, for instance. */
 	className?: string;
 }) => {
@@ -81,13 +85,18 @@ export const WatchedButton = ({
 			aria-label={label}
 			title={label}
 			className={cn(
-				"group/watched size-[1.35rem] shrink-0 rounded-full focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+				"group/watched size-[1.35rem] shrink-0 rounded-full pointer-coarse:pointer-events-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
 				!watched &&
-					"opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100",
+					"opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100",
 				className
 			)}
 		>
-			<WatchedBadge className={cn(!watched && "border border-white/75 bg-black/35")}>
+			<WatchedBadge
+				className={cn(
+					!watched && "border border-white/75 bg-black/35",
+					plain && "bg-transparent text-muted-foreground"
+				)}
+			>
 				<Check
 					aria-hidden
 					className={cn(

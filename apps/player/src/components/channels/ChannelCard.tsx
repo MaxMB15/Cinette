@@ -8,10 +8,12 @@ import type { Channel, EpgProgram } from "@/lib/types";
 import { EpgTimelineBar } from "./EpgTimelineBar";
 import { useDownloads, aggregateForSeries } from "@/hooks/useDownloads";
 import { useNow } from "@/hooks/useNow";
+import { PRESSABLE, usePressMenu } from "@/hooks/usePressMenu";
 import { DownloadButton } from "@/components/downloads/DownloadButton";
 import { DownloadProgressBar } from "@/components/downloads/DownloadProgressBar";
 import { enqueueMovieDownload, stopDownload, stopDownloads, removeDownload } from "@/lib/tauri";
 import { cn, isFromInnerButton } from "@/lib/utils";
+import type { PopoverAnchor } from "@/lib/popover";
 import type { WatchMark } from "@/lib/watched";
 import { PosterMark, WatchedButton } from "@/components/ui/watch-mark";
 import { aggregateIconState, downloadIconState, isActiveDownload } from "@/lib/download-status";
@@ -70,6 +72,8 @@ interface ChannelCardProps {
 	mark?: WatchMark | null;
 	/** Marks a poster's movie or show as watched, or as not watched. */
 	onSetWatched?: (channel: Channel, watched: boolean) => void;
+	/** Opens a poster's menu, on a right click or a held finger. Keep it the same between renders. */
+	onMenu?: (channel: Channel, at: PopoverAnchor) => void;
 	/** Programs in the EPG display window for this channel. */
 	epgPrograms?: EpgProgram[];
 	/**
@@ -258,7 +262,12 @@ const PosterCard = ({
 	onToggleFavorite,
 	mark = null,
 	onSetWatched,
-}: Pick<ChannelCardProps, "channel" | "onPlay" | "onToggleFavorite" | "mark" | "onSetWatched">) => {
+	onMenu,
+}: Pick<
+	ChannelCardProps,
+	"channel" | "onPlay" | "onToggleFavorite" | "mark" | "onSetWatched" | "onMenu"
+>) => {
+	const press = usePressMenu(onMenu && ((at) => onMenu(channel, at)));
 	const watched = mark?.done ?? false;
 	const hasSources = channel.sources.length > 0;
 	const [imgError, markImgFailed] = useImageFailed(channel.logoUrl);
@@ -278,7 +287,7 @@ const PosterCard = ({
 		: downloadIconState(dl);
 
 	return (
-		<div className="group flex flex-col text-left relative">
+		<div className={cn("group flex flex-col text-left relative", PRESSABLE)} {...press}>
 			<button
 				onClick={() => onPlay(channel)}
 				className="focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring rounded-lg w-full"
@@ -290,7 +299,7 @@ const PosterCard = ({
 							alt=""
 							className={cn(
 								"h-full w-full object-cover transition-[scale,opacity] duration-200 group-hover:scale-105",
-								watched && "opacity-40 group-hover:opacity-100"
+								watched && "opacity-50 group-hover:opacity-100"
 							)}
 							loading="lazy"
 							onError={markImgFailed}
@@ -299,7 +308,7 @@ const PosterCard = ({
 						<div
 							className={cn(
 								"h-full w-full bg-linear-to-br from-secondary via-secondary/80 to-secondary/50 flex flex-col items-center justify-center gap-1",
-								watched && "opacity-40"
+								watched && "opacity-50"
 							)}
 						>
 							<Film className="h-5 w-5 text-muted-foreground/25" />
@@ -318,7 +327,10 @@ const PosterCard = ({
 						<div
 							className={cn(
 								"absolute top-1.5 bg-black/70 text-white text-[9px] font-semibold px-1.5 py-0.5 rounded-full",
-								onSetWatched || watched ? "right-9" : "right-1.5"
+								// It makes room for the check, which a pointer brings up.
+								watched ? "right-9" : "right-1.5",
+								onSetWatched &&
+									"group-hover:right-9 group-has-focus-visible:right-9"
 							)}
 						>
 							{channel.sources.length + 1}
@@ -390,6 +402,7 @@ const ChannelCardView = ({
 	onToggleFavorite,
 	mark,
 	onSetWatched,
+	onMenu,
 	epgPrograms,
 	guidePending,
 	windowStart,
@@ -412,6 +425,7 @@ const ChannelCardView = ({
 			onToggleFavorite={onToggleFavorite}
 			mark={mark}
 			onSetWatched={onSetWatched}
+			onMenu={onMenu}
 		/>
 	) : (
 		<RowCard

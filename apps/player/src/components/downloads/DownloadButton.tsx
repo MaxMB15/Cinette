@@ -32,8 +32,8 @@ interface DownloadButtonProps {
 	/** Remove the finished downloads. If it rejects, the user sees the error. */
 	onRemove: () => Promise<unknown> | undefined;
 	removeSummary?: string;
-	/** Render a text label beside the icon (info page only). */
-	showLabel?: boolean;
+	/** Shows its state in words beside the icon, or this text, such as what it downloads. */
+	showLabel?: boolean | string;
 	className?: string;
 }
 
@@ -103,11 +103,15 @@ export const DownloadButton = ({
 			<button
 				key={itemId}
 				onClick={handleClick}
-				aria-label={label}
+				aria-label={typeof showLabel === "string" ? `${label} ${showLabel}` : label}
 				className={`flex items-center gap-1.5 ${className}`}
 			>
 				<Icon className={`h-3.5 w-3.5 ${color} ${busy ? "animate-pulse" : ""}`} />
-				{showLabel && <span className={`text-xs ${color}`}>{label}</span>}
+				{showLabel && (
+					<span className={`text-xs ${color}`}>
+						{showLabel === true ? label : showLabel}
+					</span>
+				)}
 			</button>
 
 			<ConfirmDialog
