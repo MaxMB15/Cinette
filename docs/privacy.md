@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated December 18, 2026. This policy covers Cinette, formerly called Max Video Player, on macOS, Linux, iPhone and iPad, and on Android, including Android TV and Fire TV.
+Last updated December 29, 2026. This policy covers Cinette, formerly called Max Video Player, on macOS, Linux, iPhone and iPad, and on Android, including Android TV and Fire TV.
 
 The developer of Cinette receives no data from the app. The app has no accounts, ads or analytics, and no server of its own. Your data stays on your device, unless you copy it to another of your devices yourself. The app sends data only to the services and devices listed under "Who the app talks to", and only when you use a feature that needs one. The one exception is remote control, which announces the device on your local network so your other devices running Cinette can find it, as "Remote control and transfers" explains.
 
@@ -60,7 +60,7 @@ To stop the app from contacting OMDb, OpenSubtitles or Gemini, remove its key in
 
 On macOS, Linux, iPhone, iPad and Android, one device running Cinette can control another on the same local network, and copy your history, providers or API keys to it. The two devices connect straight to each other over your local network, and the connection is encrypted. No server sits between them, the developer's or anyone else's.
 
-While Discoverable on this network is on in Settings, as it is at first, the app announces the device on your local network. The announcement gives the device's name, its type, such as Mac or iPhone, an ID made from its key, and whether it can be controlled. The name is the device type until you change it under Device name. Anyone on the same network can see the announcement, so on a shared network, such as a hotel's, others can see that a device running Cinette is there. The app starts announcing when it opens, except on iPhone and iPad, where it waits until you first open Devices or the remote control settings. On iPhone, iPad and Android, it announces only while you're using Cinette. Turning off Discoverable on this network stops the announcements and refuses new connections.
+While Discoverable on this network is on in Settings, as it is at first, the app announces the device on your local network. The announcement gives the device's name, its type, such as Mac or iPhone, an ID made from its key, and whether it can be controlled. At first, the name is the one the device's own settings give it, such as the computer name on a Mac or the device name on a Fire TV. On iPhone and iPad, and wherever the app can't read that name, it's the device type. You can change it under Device name. Anyone on the same network can see the announcement, so on a shared network, such as a hotel's, others can see that a device running Cinette is there. The app starts announcing when it opens, except on iPhone and iPad, where it waits until you first open Devices or the remote control settings. On iPhone, iPad and Android, it announces only while you're using Cinette. Turning off Discoverable on this network stops the announcements and refuses new connections.
 
 Who can control the device depends on the Remote control setting:
 
