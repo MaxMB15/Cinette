@@ -5,8 +5,8 @@
 
 use super::{Leveling, ListedTrack, MediaInfo, MpvEngine, PlayerState};
 use crate::test_support::{
-    after_seconds, headless, wait_for, wait_for_position, wait_until, wav, y4m, Hook, MediaDir,
-    Reply, Server, POSITION_SLACK,
+    after_seconds, headless, tone, wait_for, wait_for_position, wait_until, wav, y4m, Hook,
+    MediaDir, Reply, Server, POSITION_SLACK,
 };
 use libmpv2::Mpv;
 
@@ -346,23 +346,30 @@ fn moves_the_subtitles_mpv_draws() {
 /// in dB, once `leveling` has settled on it.
 fn level_with(leveling: Leveling, under: f64) -> f64 {
     let media = MediaDir::new();
-    let path = media.file("silence.wav", &wav(20));
-    // It plays as fast as it can, with no sound card to wait for.
-    let mut engine = engine(&[("pause", "yes"), ("ao-null-untimed", "yes")]);
+    let path = media.file("tone.wav", &tone(20, under));
+    // mpv writes the sound to a file, as fast as it can.
+    let sound = media.missing("sound.pcm");
+    let mut engine = engine(&[
+        ("pause", "yes"),
+        ("ao", "pcm"),
+        ("ao-pcm-file", &sound),
+        ("ao-pcm-waveheader", "no"),
+        ("audio-format", "s16"),
+    ]);
     start(&mut engine, &path, None);
-    let chain = [
-        format!("lavfi=[aeval=sin(440*2*PI*t),volume=-{under}dB]"),
-        leveling.filters(),
-        "@level:lavfi=[astats=metadata=1:reset=1]".to_string(),
-    ];
-    let chain: Vec<String> = chain.into_iter().filter(|f| !f.is_empty()).collect();
-    mpv(&engine).set_property("af", chain.join(",").as_str()).unwrap();
+    engine.set_leveling(leveling).unwrap();
     engine.play().unwrap();
-    wait_for("the level to settle", || {
-        let key = "af-metadata/level/lavfi.astats.Overall.RMS_level";
-        let level: String = mpv(&engine).get_property(key).ok()?;
-        (engine.get_state().position > 12.0).then(|| level.parse().unwrap())
-    })
+    wait_until("the end of the tone", || engine.get_state().reached_end);
+    // Closes the file.
+    drop(engine);
+
+    let sound = std::fs::read(&sound).unwrap();
+    let samples = sound.as_chunks().0.iter().map(|b| i16::from_le_bytes(*b));
+    let samples: Vec<f64> = samples.map(|s| f64::from(s) / f64::from(i16::MAX)).collect();
+    // From 14 to 18 of the 20 seconds.
+    let settled = &samples[samples.len() * 7 / 10..samples.len() * 9 / 10];
+    let mean = settled.iter().map(|s| s * s).sum::<f64>() / settled.len() as f64;
+    10.0 * mean.log10()
 }
 
 #[test]

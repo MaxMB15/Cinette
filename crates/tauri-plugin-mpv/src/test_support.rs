@@ -13,6 +13,7 @@ use crate::renderer::PlatformRenderer;
 use libmpv2::events::{mpv_event_id, Event};
 use libmpv2::Mpv;
 use std::collections::VecDeque;
+use std::f64::consts::TAU;
 use std::ffi::CStr;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -174,6 +175,18 @@ pub(crate) fn wav(seconds: usize) -> Vec<u8> {
     out.extend_from_slice(b"data");
     out.extend_from_slice(&data_len.to_le_bytes());
     out.resize(WAV_HEADER_LEN + data_len as usize, 0);
+    out
+}
+
+/// `wav` with a steady tone in it, `under` dB under full scale.
+pub(crate) fn tone(seconds: usize, under: f64) -> Vec<u8> {
+    let mut out = wav(seconds);
+    let peak = f64::from(i16::MAX) * 10f64.powf(-under / 20.0);
+    let samples = out[WAV_HEADER_LEN..].as_chunks_mut().0;
+    for (n, sample) in samples.iter_mut().enumerate() {
+        let turns = 440.0 * n as f64 / 8_000.0;
+        *sample = (((turns * TAU).sin() * peak) as i16).to_le_bytes();
+    }
     out
 }
 
