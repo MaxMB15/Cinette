@@ -607,7 +607,9 @@ impl MpvEngine {
         self.mpv
             .as_ref()
             .ok_or_else(|| "no mpv instance".to_string())?
-            .set_property("sub-pos", pos)
+            // As text, since an older mpv, such as Debian 12's, takes only a
+            // whole number here and turns down a float.
+            .set_property("sub-pos", pos.to_string().as_str())
             .map_err(|e| e.to_string())
     }
 
