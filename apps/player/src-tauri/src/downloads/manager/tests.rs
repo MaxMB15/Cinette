@@ -735,7 +735,6 @@ fn quitting_before_the_downloads_are_set_up_does_nothing() {
 }
 
 /// Save the Xtream provider `id`, so its channels' ids name it.
-#[cfg(desktop)]
 fn add_provider(app: &TestApp, id: &str) {
     use mvp_core::models::playlist::{Provider, ProviderType};
     let state = app.state();
