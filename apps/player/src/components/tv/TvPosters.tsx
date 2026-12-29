@@ -9,14 +9,16 @@ import { cn } from "@/lib/utils";
 import type { WatchMark } from "@/lib/watched";
 import { ALL_GROUPS, TvGroupList, groupIndex, useTvGroups } from "./TvGroups";
 import { useTvGroupTools } from "./TvGroupTools";
-import { TvList } from "./TvList";
+import { TvList, type TvListProps } from "./TvList";
 import { COLUMN_HEIGHT, TV_FADED, TvHeader } from "./ui";
 import { useRemembered } from "./tv-nav";
 
 /** A poster cell's size in rem. */
 export const POSTER_ROW = 12.75;
-/** Eight fit the 56.5rem beside the rail, and six fit beside the groups. */
-export const POSTER_WIDTH = 7.0625;
+const POSTER_WIDTH = 7.0625;
+/** How many posters fit a row: all of the page's width, and what a column beside them leaves. */
+export const POSTERS_WIDE = 8;
+export const POSTERS_BESIDE = 6;
 
 /** A poster with its title under it, and how far it's watched on it. */
 export const TvPosterCell = ({
@@ -28,8 +30,8 @@ export const TvPosterCell = ({
 }) => {
 	const faded = mark?.done && TV_FADED;
 	return (
-		<div className="flex h-full flex-col rounded-[0.375rem] p-[0.25rem]">
-			<div className="relative flex min-h-0 flex-1 overflow-clip rounded-[0.25rem]">
+		<div className="flex h-full flex-col p-[0.25rem]">
+			<div className="relative flex min-h-0 flex-1 overflow-clip rounded-[0.35rem]">
 				<ChannelLogo
 					url={channel.logoUrl}
 					className={cn("size-full bg-[hsl(220_14%_14%)] text-white", faded)}
@@ -54,6 +56,25 @@ export const TvPosterCell = ({
 	);
 };
 
+/** Posters in rows, for whatever a screen lists. */
+export const TvPosterGrid = <T,>({
+	className,
+	height = COLUMN_HEIGHT,
+	...props
+}: Omit<TvListProps<T>, "rowHeight" | "height" | "columnWidth" | "itemClassName"> & {
+	columns: number;
+	height?: number;
+}) => (
+	<TvList
+		{...props}
+		className={cn("min-w-0 flex-1", className)}
+		rowHeight={POSTER_ROW}
+		height={height}
+		columnWidth={POSTER_WIDTH}
+		itemClassName="rounded-[0.55rem]"
+	/>
+);
+
 /**
  * Movies or shows as a list of groups beside a grid of posters. A provider
  * with one group or none skips the list, and the grid gets its room.
@@ -77,28 +98,25 @@ export const TvPosters = ({
 		item: 0,
 		inGroups: false,
 	});
-	const { groups, itemsOf, sorting } = useTvGroups(items, "All", contentType);
+	const { groups, itemsOf, sortPicks } = useTvGroups(items, "All", contentType);
 	const markOf = useCardMarks();
 
-	// "All" and one group show the same items.
-	const showGroups = groups.length > 2;
-	const groupAt = showGroups ? groupIndex(groups, place.group) : 0;
-
+	const groupAt = groupIndex(groups, place.group);
 	const tools = useTvGroupTools({
 		contentType,
 		groups,
 		group: groups[groupAt],
-		sorting,
+		sortPicks,
 		onGoTo: (id) => setPlace({ group: id, item: 0, inGroups: true }),
 	});
 
 	return (
 		<div className="flex h-full flex-col">
-			<TvHeader title={title}>{tools.buttons}</TvHeader>
+			<TvHeader title={title} />
 			{tools.panels}
 			{tools.empty ?? (
 				<div className="flex gap-[1rem] px-[1.5rem]">
-					{showGroups && (
+					{tools.useful && (
 						<TvGroupList
 							groups={groups}
 							active={groupAt}
@@ -107,10 +125,10 @@ export const TvPosters = ({
 							}
 							start={place.inGroups}
 							onMenu={tools.openMenu}
+							hidden={tools.hidden}
 						/>
 					)}
-					<TvList
-						className="min-w-0 flex-1"
+					<TvPosterGrid
 						items={itemsOf(groups[groupAt])}
 						label={title}
 						itemKey={(ch) => ch.id}
@@ -118,12 +136,8 @@ export const TvPosters = ({
 						onActiveChange={(i) => setPlace({ ...place, item: i, inGroups: false })}
 						onSelect={onOpen}
 						onMenu={onMenu}
-						rowHeight={POSTER_ROW}
-						height={COLUMN_HEIGHT}
-						columns={showGroups ? 6 : 8}
-						columnWidth={POSTER_WIDTH}
-						start={!showGroups || !place.inGroups}
-						itemClassName="rounded-[0.375rem]"
+						columns={tools.useful ? POSTERS_BESIDE : POSTERS_WIDE}
+						start={!tools.useful || !place.inGroups}
 						renderItem={(ch) => <TvPosterCell channel={ch} mark={markOf(ch)} />}
 					/>
 				</div>

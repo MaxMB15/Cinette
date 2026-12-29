@@ -2,17 +2,16 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useState } from "react";
-import { ArrowUpDown, Check } from "lucide-react";
+import { ArrowDown, ArrowUpDown } from "lucide-react";
 import { Menu, MenuItem } from "@/components/ui/menu";
-import type { GroupSorting } from "@/hooks/useSortedGroups";
-import { groupSortLabel } from "@/lib/group-sort";
-import { writeGroupSort, type GroupSort } from "@/lib/player-prefs";
+import type { GroupSortPick } from "@/lib/group-sort";
+import { writeGroupSort } from "@/lib/player-prefs";
 import { cn } from "@/lib/utils";
 
-/** The button beside the groups that picks how they're sorted. */
-export const GroupSortMenu = ({ sorting }: { sorting: GroupSorting }) => {
+/** The button beside the groups that picks how they're sorted. The current way turns around. */
+export const GroupSortMenu = ({ picks }: { picks: readonly GroupSortPick[] }) => {
 	const [open, setOpen] = useState(false);
-	const label = `Sort groups: ${groupSortLabel(sorting.sort)}`;
+	const label = `Sort groups: ${picks.find((pick) => pick.current)!.order}`;
 	return (
 		<Menu
 			open={open}
@@ -30,26 +29,23 @@ export const GroupSortMenu = ({ sorting }: { sorting: GroupSorting }) => {
 			)}
 			className="right-0 top-full mt-1 w-56 border border-border bg-card text-sm"
 		>
-			{sorting.picks.map(({ key, label, detail }) => (
+			{picks.map(({ key, label, order, current, reversed, next }) => (
 				<MenuItem
 					key={key}
-					checked={key === sorting.sort}
-					onSelect={() => writeGroupSort(key as GroupSort)}
+					checked={current}
+					onSelect={() => writeGroupSort(next)}
 					className="pointer-coarse:min-h-11 hover:bg-accent focus-visible:bg-accent"
 				>
-					<Check
+					<ArrowDown
 						aria-hidden
 						className={cn(
 							"h-3.5 w-3.5 shrink-0 text-primary",
-							key !== sorting.sort && "opacity-0"
+							!current && "opacity-0",
+							reversed && "rotate-180"
 						)}
 					/>
-					<span className="min-w-0">
-						{label}
-						{detail && (
-							<span className="block text-xs text-muted-foreground">{detail}</span>
-						)}
-					</span>
+					<span className="flex-1">{label}</span>
+					<span className="text-xs text-muted-foreground">{order}</span>
 				</MenuItem>
 			))}
 		</Menu>

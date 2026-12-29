@@ -23,6 +23,7 @@ import {
 } from "./tv-buttons";
 import { TvControlledLine, TvCorner } from "./TvCorner";
 import { LiveChip } from "./TvNowPlaying";
+import { TvRoundButton } from "./TvRoundButton";
 
 /** A movie or episode's place in it. */
 export interface TvVideoBar {
@@ -252,59 +253,46 @@ const RowGroup = ({
 }) => (
 	<div className={cn("flex items-center gap-[0.8rem]", className)}>
 		{buttons.map((button) => (
-			<RoundButton key={button.id} button={button} end={end} />
+			<RowButton key={button.id} button={button} end={end} />
 		))}
 	</div>
 );
 
-/** A round button that shows its name under it while it has the focus. */
-const RoundButton = ({
-	button: { id, label, icon: Icon, badge, dot, disabled, onPress },
+/** A button of the row, with what's inside its icon or in its corner. */
+const RowButton = ({
+	button: { id, label, icon, badge, dot, disabled, onPress },
 	end,
 }: {
 	button: TvRowButton;
 	end?: boolean;
-}) => {
-	const main = id === "playback";
-	return (
-		<button
-			type="button"
-			data-id={id}
-			data-end={end || undefined}
-			aria-label={label}
-			aria-disabled={disabled || undefined}
-			onClick={disabled ? undefined : onPress}
-			className={cn(
-				"tv-cursor group/button relative flex shrink-0 items-center justify-center rounded-full text-white focus:shadow-[0_0.3rem_1.2rem_rgb(0_0_0/.45)]",
-				main ? "size-[3.6rem] bg-white/20" : "size-[2.8rem] bg-white/12",
-				disabled && "opacity-40"
-			)}
-		>
-			<Icon aria-hidden className={main ? "size-[1.5rem]" : "size-[1.3rem]"} />
-			{badge !== undefined && (
-				<span
-					data-testid="badge"
-					aria-hidden
-					className="absolute text-[0.45rem] leading-none font-bold tabular-nums"
-				>
-					{badge}
-				</span>
-			)}
-			{dot && (
-				<span
-					data-testid="dot"
-					className="absolute top-[0.45rem] right-[0.45rem] size-[0.45rem] rounded-full bg-primary shadow-[0_0_0_0.1rem_hsl(220_14%_10%)]"
-				/>
-			)}
+}) => (
+	<TvRoundButton
+		label={label}
+		icon={icon}
+		main={id === "playback"}
+		data-id={id}
+		data-end={end || undefined}
+		aria-disabled={disabled || undefined}
+		onClick={disabled ? undefined : onPress}
+		className={cn(disabled && "opacity-40")}
+	>
+		{badge !== undefined && (
 			<span
+				data-testid="badge"
 				aria-hidden
-				className="invisible absolute top-[calc(100%+0.5rem)] left-1/2 -translate-x-1/2 text-[0.8rem] leading-[1rem] font-semibold whitespace-nowrap text-white group-focus/button:visible"
+				className="absolute text-[0.45rem] leading-none font-bold tabular-nums"
 			>
-				{label}
+				{badge}
 			</span>
-		</button>
-	);
-};
+		)}
+		{dot && (
+			<span
+				data-testid="dot"
+				className="absolute top-[0.45rem] right-[0.45rem] size-[0.45rem] rounded-full bg-primary shadow-[0_0_0_0.1rem_hsl(220_14%_10%)]"
+			/>
+		)}
+	</TvRoundButton>
+);
 
 const Tile = ({ tile: { id, label, value, icon: Icon, disabled, onPress } }: { tile: TvTile }) => (
 	<button

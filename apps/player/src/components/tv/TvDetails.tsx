@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, Play, Repeat, Undo2 } from "lucide-react";
+import { Check, Heart, Layers, Play, RotateCcw, Undo2 } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
 import { RatingsRow } from "@/components/ui/ratings-row";
 import { useChannels } from "@/hooks/useChannels";
@@ -11,7 +11,7 @@ import { useLatestRef } from "@/hooks/useLatestRef";
 import { useSheetDetails } from "@/hooks/useMediaDetails";
 import { useSetWatched, useWatchMarks } from "@/hooks/useWatchMarks";
 import { WatchBar, WatchedIcon } from "@/components/ui/watch-mark";
-import { dedupeEpisodes, episodeLabel, sortEpisodes } from "@/lib/episodes";
+import { dedupeEpisodes, episodeName, sortEpisodes } from "@/lib/episodes";
 import { formatCount } from "@/lib/format";
 import { mediaFacts } from "@/lib/media-facts";
 import { playbackPositionsQuery } from "@/lib/queries";
@@ -19,16 +19,15 @@ import { channelSources, describeSource, withSource } from "@/lib/sources";
 import { focusTvStart } from "@/lib/tv-focus";
 import { cn } from "@/lib/utils";
 import type { Channel, OmdbData, WhatsonData } from "@/lib/types";
-import { markLine, timeLeft, watchMarks, watchedOf, type WatchMark } from "@/lib/watched";
-import { TvFavoriteButton } from "./TvFavoriteButton";
+import { timeLeft, watchMarks, type WatchMark } from "@/lib/watched";
 import { TvList } from "./TvList";
+import { TvRoundButton } from "./TvRoundButton";
 import { TvWatchMenu } from "./TvWatchMenu";
-import { TvButton, TvTextRow } from "./ui";
+import { TvButton, TvOptionsHint, TvTextRow } from "./ui";
 import { useRemembered } from "./tv-nav";
 
 const ROW_HEIGHT = 2.75;
-/** The episodes' rows, one less when a line about what's watched is above them. */
-const LISTS_ROWS = 7;
+const LISTS_HEIGHT = 7 * ROW_HEIGHT;
 
 export interface TvDetailsProps {
 	item: Channel;
@@ -36,7 +35,7 @@ export interface TvDetailsProps {
 	/** `resume` goes on from where it was left without asking. */
 	onPlay: (channel: Channel, episodes?: Channel[], resume?: boolean) => void;
 	episodesOf: (show: Channel) => Promise<Channel[]>;
-	/** What the movie's first button says. */
+	/** What the movie's first button says when it's playing already. */
 	playLabel?: string;
 	/** The episode to open a show on, instead of where the viewer last was. */
 	currentEpisode?: Channel;
@@ -57,7 +56,7 @@ export const TvDetails = ({
 	onClose,
 	onPlay,
 	episodesOf,
-	playLabel = "Play",
+	playLabel,
 	currentEpisode,
 	omdbData: prefetchedOmdbData,
 	whatsonData: prefetchedWhatsonData,
@@ -75,24 +74,15 @@ export const TvDetails = ({
 	const marks = useWatchMarks();
 	const { episodes, failed, start } = useEpisodes(isShow ? item : null, episodesOf);
 	const mark = isShow ? episodes && marks.ofShow(item.name, episodes) : marks.ofItem(item);
-	// A show's buttons are as wide as its poster, which is tight for their longer
-	// labels. In a wider font than most, they go on to a second line.
-	const buttonClassName = isShow
-		? "gap-[0.5rem] px-[0.75rem] text-left text-[0.875rem] leading-[1.1rem] whitespace-normal"
-		: undefined;
-
 	const buttons = (
 		<>
-			<TvFavoriteButton
-				isFavorite={favorite}
-				onToggle={() => void toggleFavorite(item.id)}
-				className={buttonClassName}
+			<TvRoundButton
+				icon={Heart}
+				filled={favorite}
+				label={favorite ? "Remove from favorites" : "Add to favorites"}
+				onClick={() => void toggleFavorite(item.id)}
 			/>
-			<WatchedButton
-				items={isShow ? episodes : [item]}
-				watched={mark?.done ?? false}
-				className={buttonClassName}
-			/>
+			<WatchedButton items={isShow ? episodes : [item]} watched={mark?.done ?? false} />
 		</>
 	);
 
@@ -101,13 +91,14 @@ export const TvDetails = ({
 			label={item.name}
 			onClose={onClose}
 			overlayClassName="bg-background"
-			className={`flex size-full gap-[2rem] p-[2rem] text-foreground ${isShow ? "" : "items-center"}`}
+			className={`group/page flex size-full gap-[2rem] p-[2rem] text-foreground ${isShow ? "" : "items-center"}`}
 		>
 			<div
 				className={`flex shrink-0 flex-col gap-[1rem] ${isShow ? "w-[13rem]" : "w-[17rem]"}`}
 			>
 				<Poster url={facts.poster} name={item.name} />
-				{isShow && buttons}
+				{/* The first one's name starts under it, and not left of the screen. */}
+				{isShow && <div className="flex gap-[0.7rem]">{buttons}</div>}
 			</div>
 			<div className="flex min-w-0 flex-1 flex-col">
 				<h2 className="line-clamp-2 text-[2rem] leading-[2.5rem] font-semibold">
@@ -124,12 +115,16 @@ export const TvDetails = ({
 						{facts.plot}
 					</p>
 				)}
-				{mark && (isShow || !mark.done) && <Progress mark={mark} />}
 				{!isShow ? (
 					<>
 						{facts.director && <Credit label="Directed by" names={facts.director} />}
 						{facts.actors && <Credit label="With" names={facts.actors} />}
-						<MovieActions movie={item} playLabel={playLabel} onPlay={onPlay}>
+						<MovieActions
+							movie={item}
+							mark={mark}
+							playLabel={playLabel}
+							onPlay={onPlay}
+						>
 							{buttons}
 						</MovieActions>
 					</>
@@ -138,7 +133,6 @@ export const TvDetails = ({
 						show={item}
 						episodes={episodes}
 						start={currentEpisode ?? start}
-						rows={mark ? LISTS_ROWS - 1 : LISTS_ROWS}
 						onPlay={onPlay}
 					/>
 				) : (
@@ -151,6 +145,7 @@ export const TvDetails = ({
 					</p>
 				)}
 			</div>
+			<TvOptionsHint className="absolute top-[2.2rem] right-[2rem]" />
 		</Dialog>
 	);
 };
@@ -200,48 +195,24 @@ const useEpisodes = (show: Channel | null, episodesOf: TvDetailsProps["episodesO
 	return loaded;
 };
 
-/** How far a movie or show is, in words and as a bar. */
-const Progress = ({ mark }: { mark: WatchMark }) => {
-	const { share, show } = mark;
-	return (
-		<div className="mt-[1rem] max-w-[44rem]">
-			<p className="flex items-baseline gap-[0.9rem] text-base font-semibold">
-				{markLine(mark)}
-				{show?.total && !mark.done && (
-					<span className="text-[0.9rem] font-normal opacity-70">
-						{watchedOf(show.watched, show.total)}
-					</span>
-				)}
-			</p>
-			{/* Its episodes are loaded by now, so a show's is known too. */}
-			<WatchBar share={share!} className="mt-[0.5rem] h-[0.3rem]" />
-		</div>
-	);
-};
-
 /** Marks a movie or a whole show as watched, or as not watched. */
 const WatchedButton = ({
 	items,
 	watched,
-	className,
 }: {
 	/** Null while a show's episodes load. */
 	items: readonly Channel[] | null;
 	watched: boolean;
-	className?: string;
 }) => {
 	const setWatched = useSetWatched()!;
-	const Icon = watched ? Undo2 : Check;
 	return (
-		<TvButton
-			className={className}
+		<TvRoundButton
+			icon={watched ? Undo2 : Check}
+			label={watched ? "Mark as not watched" : "Mark as watched"}
 			onClick={() => {
 				if (items) setWatched(items, !watched).catch(console.error);
 			}}
-		>
-			<Icon aria-hidden className="size-[1.25rem]" />
-			{watched ? "Mark as not watched" : "Mark as watched"}
-		</TvButton>
+		/>
 	);
 };
 
@@ -291,43 +262,69 @@ const Credit = ({ label, names }: { label: string; names: string }) => (
 	</p>
 );
 
-/** Play, the buttons a show has too, and the source, which OK steps through when the movie has several. */
+/**
+ * The movie's one main button, which goes on from where it was left and says
+ * how far that is, then the round ones: starting over, those a show has too,
+ * and the source, which OK steps through when the movie has several.
+ */
 const MovieActions = ({
 	movie,
+	mark,
 	playLabel,
 	children,
 	onPlay,
 }: {
 	movie: Channel;
-	playLabel: string;
-	/** The buttons after Play. */
+	mark: WatchMark | null;
+	playLabel?: string;
+	/** The buttons after the ones that play. */
 	children: ReactNode;
-	onPlay: (channel: Channel) => void;
+	onPlay: TvDetailsProps["onPlay"];
 }) => {
+	const setWatched = useSetWatched()!;
 	const sources = channelSources(movie);
 	const [source, setSource] = useRemembered(`source:${movie.id}`, 0);
-	const detail = describeSource(sources[source] ?? movie.url);
+	const url = sources[source] ?? movie.url;
+	const started = mark !== null && !mark.done;
+	const play = (resume: boolean) =>
+		onPlay(url === movie.url ? movie : withSource(movie, url), undefined, resume);
 	return (
-		<div className="mt-[1.5rem] flex flex-wrap gap-[0.75rem]">
-			<TvButton
-				onClick={() => {
-					const url = sources[source] ?? movie.url;
-					onPlay(url === movie.url ? movie : withSource(movie, url));
-				}}
-			>
-				<Play aria-hidden className="size-[1.25rem] fill-current" />
-				{playLabel}
+		<div className="mt-[1.6rem] flex items-center gap-[0.7rem]">
+			<TvButton className="relative overflow-clip pr-[1.2rem]" onClick={() => play(started)}>
+				<Play aria-hidden className="size-[1.1rem] fill-current" />
+				{playLabel ?? (started ? "Resume" : "Play")}
+				{started && (
+					<>
+						<span className="text-[0.85rem] font-normal opacity-65">
+							{timeLeft(mark.left)}
+						</span>
+						<WatchBar
+							share={mark.share!}
+							className="absolute inset-x-0 bottom-0 rounded-none"
+						/>
+					</>
+				)}
 			</TvButton>
+			{started && !playLabel && (
+				<TvRoundButton
+					icon={RotateCcw}
+					label="Start over"
+					onClick={() => {
+						setWatched([movie], false)
+							.then(() => play(false))
+							.catch(console.error);
+					}}
+				/>
+			)}
 			{children}
 			{sources.length > 1 && (
-				<TvButton
-					className="min-w-0"
+				<TvRoundButton
+					icon={Layers}
+					label={[`Source ${source + 1} of ${sources.length}`, describeSource(url)]
+						.filter(Boolean)
+						.join(", ")}
 					onClick={() => setSource((source + 1) % sources.length)}
-				>
-					<Repeat aria-hidden className="size-[1.25rem] shrink-0" />
-					Source {source + 1} of {sources.length}
-					{detail && <span className="min-w-0 truncate opacity-70">{detail}</span>}
-				</TvButton>
+				/>
 			)}
 		</div>
 	);
@@ -354,15 +351,12 @@ const Episodes = ({
 	show,
 	episodes,
 	start,
-	rows,
 	onPlay,
 }: {
 	show: Channel;
 	episodes: Channel[];
 	/** The episode to open on, instead of where the viewer last was. */
 	start?: EpisodePlace;
-	/** How many rows the lists show. */
-	rows: number;
 	onPlay: TvDetailsProps["onPlay"];
 }) => {
 	const [place, setPlace] = useRemembered(
@@ -398,7 +392,6 @@ const Episodes = ({
 		[episodes, marks]
 	);
 	const season = seasons[Math.min(place.season, seasons.length - 1)];
-	const height = ROW_HEIGHT * rows;
 	const menuFor: Channel | undefined = season.episodes[menuAt];
 
 	return (
@@ -412,7 +405,7 @@ const Episodes = ({
 					active={place.season}
 					onActiveChange={(i) => setPlace({ season: i, episode: 0, inSeasons: true })}
 					rowHeight={ROW_HEIGHT}
-					height={height}
+					height={LISTS_HEIGHT}
 					start={place.inSeasons}
 					itemClassName="rounded-[0.5rem]"
 					renderItem={(s) => {
@@ -421,10 +414,10 @@ const Episodes = ({
 						return (
 							<TvTextRow
 								label={seasonName(s.season)}
-								watched={done}
+								faded={done}
 								end={
 									done ? (
-										<WatchedIcon className="size-[1.25rem]" />
+										<WatchedIcon className="size-[1.1rem] opacity-60" />
 									) : s.watched > 0 ? (
 										`${s.watched} of ${total}`
 									) : (
@@ -450,14 +443,21 @@ const Episodes = ({
 				}}
 				onMenu={(_ep, i) => setMenuAt(i)}
 				rowHeight={ROW_HEIGHT}
-				height={height}
+				height={LISTS_HEIGHT}
 				start={!place.inSeasons}
 				itemClassName="rounded-[0.5rem]"
 				renderItem={(ep) => {
 					const mark = marks.ofItem(ep);
 					return (
 						<TvTextRow
-							label={episodeLabel(ep)}
+							lead={
+								ep.episode != null && (
+									<span className="w-[1.4rem] shrink-0 text-right text-[0.9rem] tabular-nums opacity-55">
+										{ep.episode}
+									</span>
+								)
+							}
+							label={episodeName(ep)}
 							mark={mark}
 							end={mark && !mark.done ? timeLeft(mark.left) : undefined}
 						/>
@@ -466,8 +466,7 @@ const Episodes = ({
 			/>
 			{menuFor && (
 				<TvWatchMenu
-					title={episodeLabel(menuFor)}
-					subtitle={[show.name, episodeNumber(menuFor)].filter(Boolean).join(", ")}
+					title={episodeName(menuFor)}
 					mark={marks.ofItem(menuFor)}
 					items={async () => [menuFor]}
 					upToHere={season.episodes.slice(0, menuAt + 1)}
@@ -478,6 +477,3 @@ const Episodes = ({
 		</div>
 	);
 };
-
-const episodeNumber = ({ season, episode }: Channel): string | null =>
-	season != null && episode != null ? `season ${season}, episode ${episode}` : null;

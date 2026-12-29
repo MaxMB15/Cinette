@@ -10,7 +10,7 @@ import type { ContentKind } from "@/lib/types";
 
 /** What was hidden last, for the notice that says so. */
 export interface HiddenLast {
-	/** Such as "US| News is hidden", or why it isn't. */
+	/** What was hidden, or why it wasn't. */
 	text: string;
 	/** Shows it again. Not there when hiding failed. */
 	undo?: () => void;
@@ -20,7 +20,7 @@ export interface HiddenLast {
 export const useHideGroups = (contentType: ContentKind) => {
 	const queryClient = useQueryClient();
 	const [last, setLast] = useState<HiddenLast | null>(null);
-	/** Hides the groups called `names`. `text` says so. */
+	/** Hides the groups called `names`. `text` is what to say about it. */
 	const hide = (names: readonly string[], text: string) => {
 		const hidden = hideGroups(queryClient, contentType, new Set(names));
 		const failed = (text: string) => () => setLast({ text });
@@ -37,23 +37,23 @@ export const useHideGroups = (contentType: ContentKind) => {
 };
 
 /**
- * Whether a list with nothing in it (`empty`) is empty because every group of
- * its kind is hidden. Without a kind, groups of any kind count. `checking`
- * until that's known, or while the channels load.
+ * Whether any group is hidden, of one kind or of any. It's for a list with
+ * little or nothing in it, which may be why, so it only looks when `ask` is
+ * set. `checking` until that's known, or while the channels load.
  */
-export const useAllHidden = (empty: boolean, contentType?: ContentKind) => {
+export const useHiddenGroups = (ask: boolean, contentType?: ContentKind) => {
 	const { initialized, providers } = useChannels();
 	const loading = useIsFetching({ queryKey: channelsQuery().queryKey, exact: true }) > 0;
 	const { data, isLoading } = useQuery({
 		...groupChoicesQuery(),
 		// Counting a big library's groups would hold up its first load.
-		enabled: empty && initialized && providers.length > 0 && !loading,
+		enabled: ask && initialized && providers.length > 0 && !loading,
 	});
 	const hidden = data?.groups.some(
 		(g) => g.hidden && (!contentType || g.contentType === contentType)
 	);
 	return {
-		allHidden: empty && !loading && hidden === true,
-		checking: empty && (loading || isLoading),
+		anyHidden: ask && !loading && hidden === true,
+		checking: ask && (loading || isLoading),
 	};
 };

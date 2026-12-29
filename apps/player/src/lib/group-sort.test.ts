@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { describe, expect, it } from "vitest";
-import { groupPlaces, groupSortLabel, groupSortPicks, sortGroups } from "./group-sort";
+import { groupPlaces, groupSortPicks, sortGroups } from "./group-sort";
 import type { GroupSort } from "./player-prefs";
 
 const group = (name: string, channelCount: number) => ({ id: name, name, channelCount });
@@ -20,7 +20,7 @@ const sorted = (sort: GroupSort, names: string[] = [], groups = GROUPS) =>
 
 describe("sortGroups", () => {
 	it("puts the largest first, and ties by name", () => {
-		expect(sorted("largest")).toEqual([
+		expect(sorted("size")).toEqual([
 			"##### AFRICA #####",
 			"Écran",
 			"news",
@@ -30,7 +30,7 @@ describe("sortGroups", () => {
 	});
 
 	it("puts the smallest first, and ties by name too", () => {
-		expect(sorted("smallest")).toEqual([
+		expect(sorted("size-reversed")).toEqual([
 			"Sports 2",
 			"Écran",
 			"news",
@@ -47,6 +47,10 @@ describe("sortGroups", () => {
 			"Sports 2",
 			"Sports 10",
 		]);
+	});
+
+	it("turns the names around", () => {
+		expect(sorted("name-reversed")).toEqual([...sorted("name")].reverse());
 	});
 
 	it("leaves out every sign at the start and none after it", () => {
@@ -73,6 +77,16 @@ describe("sortGroups", () => {
 			"##### AFRICA #####",
 			"Écran",
 			"Sports 2",
+		]);
+	});
+
+	it("turns the provider's order around, with the groups it doesn't name first", () => {
+		expect(sorted("provider-reversed", ["news", "Gone", "Sports 10"])).toEqual([
+			"##### AFRICA #####",
+			"Écran",
+			"Sports 2",
+			"Sports 10",
+			"news",
 		]);
 	});
 
@@ -106,22 +120,40 @@ describe("groupPlaces", () => {
 });
 
 describe("groupSortPicks", () => {
-	it("lists the ways to sort by name", () => {
-		expect(groupSortPicks(true)).toEqual([
-			{ key: "largest", label: "Largest first" },
-			{ key: "smallest", label: "Smallest first" },
-			{ key: "name", label: "A to Z" },
-			{ key: "provider", label: "Provider order" },
+	const lines = (...args: Parameters<typeof groupSortPicks>) =>
+		groupSortPicks(...args).map(
+			({ label, order, current, next }) =>
+				`${label}, ${order}${current ? ", now" : ""} > ${next}`
+		);
+
+	it("starts each one the usual way, and turns the current one around", () => {
+		expect(lines("size", true)).toEqual([
+			"Size, Largest first, now > size-reversed",
+			"Name, A to Z > name",
+			"Provider, As listed > provider",
 		]);
-		expect(groupSortLabel("provider")).toBe("Provider order");
+		expect(lines("size-reversed", true)[0]).toBe("Size, Smallest first, now > size");
+		expect(lines("name-reversed", true)).toEqual([
+			"Size, Largest first > size",
+			"Name, Z to A, now > name",
+			"Provider, As listed > provider",
+		]);
+		expect(lines("provider-reversed", true)[2]).toBe("Provider, Reversed, now > provider");
 	});
 
-	it("says what the provider's order shows until it's known", () => {
-		expect(groupSortPicks(false).map((pick) => pick.detail)).toEqual([
-			undefined,
-			undefined,
-			undefined,
-			"A to Z until the playlist refreshes",
+	it("tells them apart by key, and says which way the current one is", () => {
+		expect(
+			groupSortPicks("name-reversed", true).map((pick) => [pick.key, pick.reversed])
+		).toEqual([
+			["size", false],
+			["name", true],
+			["provider", false],
 		]);
+	});
+
+	it("leaves the provider's order out until it's known, unless it's the current one", () => {
+		expect(groupSortPicks("size", false).map((pick) => pick.key)).toEqual(["size", "name"]);
+		expect(groupSortPicks("provider", false)).toHaveLength(3);
+		expect(groupSortPicks("provider-reversed", false)).toHaveLength(3);
 	});
 });

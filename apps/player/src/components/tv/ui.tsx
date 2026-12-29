@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import type { ComponentProps, ReactNode } from "react";
-import { Heart } from "lucide-react";
+import { Heart, Menu } from "lucide-react";
 import { ChannelLogo } from "@/components/channels/ChannelLogo";
 import { WatchBar, WatchedIcon } from "@/components/ui/watch-mark";
 import { useNow } from "@/hooks/useNow";
@@ -19,7 +19,7 @@ export const HEADER_HEIGHT = 3.5;
 export const COLUMN_HEIGHT = SCREEN_HEIGHT - HEADER_HEIGHT - 0.5;
 
 /** Fades what's been watched, except in the row under the cursor. */
-export const TV_FADED = "[.tv-cursor:not(:focus)_&]:opacity-45";
+export const TV_FADED = "[.tv-cursor:not(:focus)_&]:opacity-50";
 
 /** The time, as a screen's corner shows it. */
 export const TvClock = () => {
@@ -31,13 +31,41 @@ export const TvClock = () => {
 	);
 };
 
-/** A screen's title, and its controls if it has any. The layout puts the time in the corner. */
-export const TvHeader = ({ title, children }: { title: string; children?: ReactNode }) => (
+/**
+ * Says that the Menu key does something with what's under the cursor, and only
+ * shows then. It goes inside a `group/page`.
+ */
+export const TvOptionsHint = ({ className }: { className?: string }) => (
+	<span
+		className={cn(
+			"hidden shrink-0 items-center gap-[0.45rem] text-[0.8rem] leading-[1rem] font-medium opacity-60 group-has-[[data-menu]:focus]/page:flex",
+			className
+		)}
+	>
+		<Menu aria-hidden strokeWidth={2.2} className="size-[0.9rem]" />
+		Options
+	</span>
+);
+
+/** A small heading over a column or a row of choices. */
+export const TvLabel = ({ className, children }: { className?: string; children: ReactNode }) => (
+	<p
+		className={cn(
+			"text-[0.7rem] leading-[0.9rem] font-semibold tracking-[0.09em] uppercase opacity-60",
+			className
+		)}
+	>
+		{children}
+	</p>
+);
+
+/** A screen's title, and what's beside it or, on Search, in its place. The layout puts the time in the corner. */
+export const TvHeader = ({ title, children }: { title?: string; children?: ReactNode }) => (
 	<header
 		className="flex items-center gap-[1.25rem] px-[1.5rem]"
 		style={{ height: `${HEADER_HEIGHT}rem` }}
 	>
-		<h1 className="text-[1.5rem] leading-[2rem] font-semibold">{title}</h1>
+		{title && <h1 className="text-[1.5rem] leading-[2rem] font-semibold">{title}</h1>}
 		{children}
 	</header>
 );
@@ -54,17 +82,6 @@ export const TvButton = ({ className, children, ...props }: ComponentProps<"butt
 	>
 		{children}
 	</button>
-);
-
-/** A smaller button, for the line beside a screen's title. */
-export const TvHeaderButton = ({ className, ...props }: ComponentProps<"button">) => (
-	<TvButton
-		className={cn(
-			"h-[2.25rem] gap-[0.5rem] px-[0.75rem] text-[0.875rem] [&>svg]:size-[1rem]",
-			className
-		)}
-		{...props}
-	/>
 );
 
 /** A small logo on a dark tile, which keeps white logos readable on the white cursor. */
@@ -90,27 +107,36 @@ export const TvLogo = ({
 
 /** One row of a text list, with the count or the like at its end. */
 export const TvTextRow = ({
+	lead,
 	label,
 	end,
 	mark = null,
-	watched = false,
+	faded = false,
 }: {
+	/** Before the label, such as an icon. */
+	lead?: ReactNode;
 	label: string;
 	end?: ReactNode;
 	/** How far an episode is watched. */
 	mark?: WatchMark | null;
-	/** Fades it, except under the cursor, as a mark does once it's done. */
-	watched?: boolean;
+	/** Fades the label, except under the cursor, as a mark does once it's done. */
+	faded?: boolean;
 }) => (
 	<div className="flex h-full items-center gap-[0.5rem] rounded-[0.5rem] px-[0.75rem] text-base font-medium">
-		<span
-			className={cn("tv-name min-w-0 flex-1 truncate", (watched || mark?.done) && TV_FADED)}
-		>
+		{lead}
+		<span className={cn("tv-name min-w-0 flex-1 truncate", (faded || mark?.done) && TV_FADED)}>
 			{label}
 		</span>
 		{mark && <TvRowMark mark={mark} />}
 		{end !== undefined && (
-			<span className="text-[0.8rem] leading-[1rem] tabular-nums opacity-70">{end}</span>
+			<span
+				className={cn(
+					"text-[0.8rem] leading-[1rem] tabular-nums",
+					typeof end === "string" && "opacity-70"
+				)}
+			>
+				{end}
+			</span>
 		)}
 	</div>
 );

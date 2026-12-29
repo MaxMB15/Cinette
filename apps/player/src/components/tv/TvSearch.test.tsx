@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { useWatchHistory } from "@/hooks/useWatchHistory";
 import { isFireTv } from "@/lib/platform";
 import { addRecentSearch, readRecentSearches } from "@/lib/recent-searches";
-import { TV_START_ATTRIBUTE } from "@/lib/tv-focus";
+import { TV_START_ATTRIBUTE, moveFocus } from "@/lib/tv-focus";
 import type { Channel, WatchHistoryEntry } from "@/lib/types";
 import { makeChannel, makeHistoryEntry } from "@/test/channel-fixtures";
 import { MISSING_TEXT } from "./TvHistory";
@@ -19,6 +19,10 @@ vi.mock("@/hooks/useWatchHistory", () => ({ useWatchHistory: vi.fn() }));
 vi.mock("@/lib/platform", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/platform")>()),
 	isFireTv: vi.fn(() => false),
+}));
+vi.mock("@/lib/tv-focus", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/tv-focus")>()),
+	moveFocus: vi.fn(() => true),
 }));
 const markOf = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/useWatchMarks", () => ({ useCardMarks: () => markOf }));
@@ -104,9 +108,10 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("TvSearch", () => {
-	it("starts on an empty field, with nothing under it to choose", () => {
+	it("starts on an empty field in the title's place, with nothing under it to choose", () => {
 		render(search());
-		expect(screen.getByRole("heading", { name: "Search" })).toBeInTheDocument();
+		expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+		expect(field().closest("header")).not.toBeNull();
 		expect(field()).toHaveValue("");
 		expect(field().placeholder).toBe("Channel, movie or show");
 		expect(field()).toHaveAttribute(TV_START_ATTRIBUTE, "");
@@ -122,23 +127,49 @@ describe("TvSearch", () => {
 	});
 
 	describe("before anything is typed", () => {
-		it("says how to speak on a Fire TV, and only there", () => {
-			const { rerender } = render(search());
-			expect(screen.queryByText(/microphone button/)).not.toBeInTheDocument();
+		it("shows a microphone in the field on a Fire TV, whose keyboard has one", () => {
+			const icon = () => field().closest(".tv-field")!.lastElementChild;
+			const { unmount } = render(search());
+			expect(icon()?.tagName).toBe("DIV");
+			unmount();
 			vi.mocked(isFireTv).mockReturnValue(true);
-			rerender(search({ missingId: "x" }));
-			type("a");
-			type("");
-			expect(screen.getByText(/hold the microphone button/)).toBeInTheDocument();
+			render(search());
+			expect(icon()).toHaveClass("lucide-mic");
 		});
 
-		it("searches for what was searched for before", () => {
+		it("lists what was searched for before, and searches for it again", () => {
 			addRecentSearch("newsr");
+			addRecentSearch("dune");
 			render(search());
-			expect(screen.getByRole("heading", { name: "Searched before" })).toBeInTheDocument();
-			fireEvent.click(screen.getByRole("button", { name: "newsr" }));
+			expect(screen.getByText("Searched before")).toBeInTheDocument();
+			const recent = list("Searched before");
+			expect(names(recent)).toEqual(["dune", "newsr"]);
+			expect(recent.style.height).toBe("30.2rem");
+			expect(active(recent).style.height).toBe("2.75rem");
+			fireEvent.keyDown(active(recent), { key: "ArrowDown" });
+			fireEvent.keyDown(active(recent), { key: "Enter" });
 			expect(field()).toHaveValue("newsr");
 			expect(names(kinds())).toEqual(["Movies1", "Series1"]);
+		});
+
+		it("fits what was watched beside what was searched for", () => {
+			historyIs(
+				Array.from({ length: 8 }, (_, i) =>
+					makeHistoryEntry({
+						channelId: `m${i}`,
+						channelName: `Movie ${i}`,
+						contentType: "movie",
+					})
+				)
+			);
+			const left = (name: RegExp) => screen.getByRole("option", { name }).style.left;
+			const { unmount } = render(search());
+			expect(left(/Movie 7$/)).toBe("49.4375rem");
+			unmount();
+			addRecentSearch("dune");
+			render(search());
+			expect(left(/Movie 5$/)).toBe("35.3125rem");
+			expect(left(/Movie 6$/)).toBe("0rem");
 		});
 
 		it("shows the movies and shows watched lately, each show once, and opens them", () => {
@@ -161,7 +192,7 @@ describe("TvSearch", () => {
 			historyIs(entries);
 			const onOpenEntry = vi.fn();
 			render(search({ onOpenEntry }));
-			expect(screen.getByRole("heading", { name: "Watched lately" })).toBeInTheDocument();
+			expect(screen.getByText("Watched lately")).toBeInTheDocument();
 			expect(useWatchHistory).toHaveBeenCalledWith(
 				40,
 				undefined,
@@ -176,9 +207,9 @@ describe("TvSearch", () => {
 			expect(onOpenEntry).toHaveBeenCalledExactlyOnceWith(entries[2]);
 		});
 
-		it("shows one row of what was watched", () => {
+		it("shows two rows of what was watched", () => {
 			historyIs(
-				Array.from({ length: 9 }, (_, i) =>
+				Array.from({ length: 17 }, (_, i) =>
 					makeHistoryEntry({
 						channelId: `m${i}`,
 						channelName: `Movie ${i}`,
@@ -187,7 +218,8 @@ describe("TvSearch", () => {
 				)
 			);
 			render(search());
-			expect(names(list("Watched lately"))).toHaveLength(8);
+			expect(names(list("Watched lately"))).toHaveLength(16);
+			expect(list("Watched lately").style.height).toBe("25.5rem");
 		});
 
 		it("follows the history as it loads and changes, and keeps what's still there", () => {
@@ -250,29 +282,29 @@ describe("TvSearch", () => {
 			expect(names(kinds())).toEqual(["Live TV200"]);
 		});
 
-		it("lays channels out two to a row, and posters eight", () => {
+		it("lists channels in rows, and lays posters out six to a row", () => {
 			render(search({ memory: startingAt({ text: "news" }) }));
-			expect(list("Live TV").style.height).toBe("25.5rem");
-			expect(active(list("Live TV")).style.width).toBe("27.75rem");
+			expect(list("Live TV").style.height).toBe("32rem");
+			expect(active(list("Live TV")).style.width).toBe("100%");
 			expect(active(list("Live TV")).style.height).toBe("3.4rem");
-			fireEvent.keyDown(active(kinds()), { key: "ArrowRight" });
+			fireEvent.keyDown(active(kinds()), { key: "ArrowDown" });
 			expect(active(list("Movies")).style.width).toBe("7.0625rem");
 			expect(active(list("Movies")).style.height).toBe("12.75rem");
+			expect(list("Movies").style.height).toBe("32rem");
 		});
 
-		it("shows the kind the cursor reaches, side by side", () => {
+		it("shows the kind the cursor reaches", () => {
 			render(search({ memory: startingAt({ text: "news" }) }));
-			fireEvent.keyDown(active(kinds()), { key: "ArrowRight" });
+			fireEvent.keyDown(active(kinds()), { key: "ArrowDown" });
 			expect(names(list("Movies"))).toEqual(["NNewsreel", "NNewsdesk"]);
-			fireEvent.keyDown(active(kinds()), { key: "ArrowRight" });
+			fireEvent.keyDown(active(kinds()), { key: "ArrowDown" });
 			expect(names(list("Series"))).toEqual(["NNewsroom"]);
 		});
 
 		it("goes from a kind to its results with OK", () => {
 			render(search({ memory: startingAt({ text: "news", kind: "Movies" }) }));
-			act(() => active(kinds()).focus());
 			fireEvent.keyDown(active(kinds()), { key: "Enter" });
-			expect(active(list("Movies"))).toHaveFocus();
+			expect(moveFocus).toHaveBeenCalledExactlyOnceWith("right");
 		});
 
 		it("goes to the first result when the keyboard is done", () => {
@@ -308,7 +340,7 @@ describe("TvSearch", () => {
 			render(search({ memory: startingAt({ text: "news" }), onMenu }));
 			fireEvent.keyDown(active(list("Live TV")), { key: "ContextMenu" });
 			expect(onMenu).not.toHaveBeenCalled();
-			fireEvent.keyDown(active(kinds()), { key: "ArrowRight" });
+			fireEvent.keyDown(active(kinds()), { key: "ArrowDown" });
 			fireEvent.keyDown(active(list("Movies")), { key: "ContextMenu" });
 			expect(onMenu.mock.lastCall?.[0]).toBe(NEWSREEL);
 		});
@@ -377,7 +409,7 @@ describe("TvSearch", () => {
 		it("is remembered as the cursor moves", () => {
 			const memory = startingAt({ text: "news" });
 			render(search({ memory }));
-			fireEvent.keyDown(active(kinds()), { key: "ArrowRight" });
+			fireEvent.keyDown(active(kinds()), { key: "ArrowDown" });
 			const place = { text: "news", kind: "Movies", item: 0, inResults: false };
 			expect(memory.get("search")).toEqual(place);
 			fireEvent.keyDown(active(list("Movies")), { key: "ArrowRight" });

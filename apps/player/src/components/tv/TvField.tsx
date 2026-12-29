@@ -61,6 +61,8 @@ export interface TvFieldProps extends Omit<
 	className?: string;
 	/** Before the text, such as an icon. */
 	lead?: ReactNode;
+	/** After it. */
+	trail?: ReactNode;
 }
 
 /**
@@ -73,7 +75,7 @@ export interface TvFieldProps extends Omit<
  * happens when OK is pressed on it. That keyboard also has the remote's
  * microphone, and its Done key closes it.
  */
-export const TvField = ({ ref, value, onDone, className, lead, ...props }: TvFieldProps) => {
+export const TvField = ({ ref, value, onDone, className, lead, trail, ...props }: TvFieldProps) => {
 	const own = useRef<HTMLInputElement>(null);
 	const fieldRef = ref ?? own;
 	const caretRef = useRef<HTMLSpanElement>(null);
@@ -173,6 +175,7 @@ export const TvField = ({ ref, value, onDone, className, lead, ...props }: TvFie
 					</div>
 				</div>
 			</div>
+			{trail}
 		</div>
 	);
 };

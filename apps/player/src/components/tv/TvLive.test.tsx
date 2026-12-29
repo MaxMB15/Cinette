@@ -3,7 +3,14 @@
 
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render as renderPlain, screen, within } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render as renderPlain,
+	screen,
+	within,
+} from "@testing-library/react";
 import { useChannels } from "@/hooks/useChannels";
 import { useNowNext } from "@/hooks/useNowNext";
 import { formatHHMM } from "@/lib/epg-window";
@@ -18,7 +25,11 @@ import { ChannelInfo, TvLive, timeSpan } from "./TvLive";
 import { TvNavContext } from "./tv-nav";
 
 vi.mock("@/hooks/useNow", () => ({ useNow: () => NOW }));
-vi.mock("@/lib/tauri", () => ({ getGroupOrder: vi.fn(async () => []) }));
+vi.mock("@/lib/tauri", () => ({
+	getGroupOrder: vi.fn(async () => []),
+	getGroupChoices: vi.fn(async () => ({ groups: [], hidingNew: [] })),
+	chooseGroups: vi.fn(),
+}));
 vi.mock("@/hooks/useChannels", () => ({ useChannels: vi.fn() }));
 vi.mock("@/hooks/useNowNext", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/hooks/useNowNext")>()),
@@ -106,20 +117,19 @@ describe("TvLive", () => {
 		expect(onPlay).toHaveBeenCalledExactlyOnceWith(news2, [news1, news2]);
 	});
 
-	it("says what the Menu key does while the cursor is on a group, which opens its menu", () => {
+	it("opens a group's menu with the Menu key, and keeps showing its channel", async () => {
 		render(live(new Map()));
-		expect(screen.queryByText("Hide or sort groups")).not.toBeInTheDocument();
 		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
-		const tip = screen.getByRole("complementary");
-		expect(tip).toHaveTextContent("News2 channelsHide or sort groups");
-		expect(within(tip).queryByRole("button")).not.toBeInTheDocument();
+		expect(within(screen.getByRole("complementary")).getByText("Headlines")).toBeVisible();
 		fireEvent.keyDown(active(groups()), { key: "ContextMenu" });
-		expect(screen.getByRole("dialog", { name: "News" })).toHaveTextContent("2 channels");
+		expect(screen.getByRole("dialog", { name: "News" })).toBeInTheDocument();
 		// Hiding it goes on to the next group, with the cursor still on the groups.
-		fireEvent.click(screen.getByRole("option", { name: "Hide this group" }));
+		await act(async () =>
+			fireEvent.click(screen.getByRole("button", { name: "Hide this group" }))
+		);
 		expect(active(groups())).toHaveTextContent("Sport1");
 		expect(active(groups())).toHaveAttribute(TV_START_ATTRIBUTE);
-		expect(screen.getByRole("complementary")).toHaveTextContent("Sport");
+		expect(names(groups())).toContain("NewsUndo");
 	});
 
 	it("shows the channels of the group the cursor reaches, from the first of them", () => {
@@ -162,11 +172,11 @@ describe("TvLive", () => {
 		expect(active(channelList("News"))).not.toHaveAttribute(TV_START_ATTRIBUTE);
 	});
 
-	it("sorts the groups from the header, and stays on the same group", () => {
+	it("sorts the groups from their menu, and stays on the same group", () => {
 		render(live(new Map()));
 		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
-		fireEvent.click(screen.getByRole("button", { name: "Sort groups: Largest first" }));
-		fireEvent.click(screen.getByRole("option", { name: "Smallest first" }));
+		fireEvent.keyDown(active(groups()), { key: "ContextMenu" });
+		fireEvent.click(screen.getByRole("button", { name: "SizeLargest first" }));
 		expect(names(groups())).toEqual(["All channels3", "Sport1", "News2"]);
 		expect(active(groups())).toHaveTextContent("News");
 		expect(names(channelList("News"))).toHaveLength(2);

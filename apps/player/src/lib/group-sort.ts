@@ -1,31 +1,51 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import type { PlaybackPick } from "./playback-options";
-import type { GroupSort } from "./player-prefs";
+import { GROUP_SORT_KEYS, type GroupSort, type GroupSortKey } from "./player-prefs";
 import type { Category } from "./types";
 
-const LABELS: Readonly<Record<GroupSort, string>> = {
-	largest: "Largest first",
-	smallest: "Smallest first",
-	name: "A to Z",
-	provider: "Provider order",
+/** What each one is called, and what its two ways around are. */
+const NAMES: Readonly<Record<GroupSortKey, { label: string; usual: string; reversed: string }>> = {
+	size: { label: "Size", usual: "Largest first", reversed: "Smallest first" },
+	name: { label: "Name", usual: "A to Z", reversed: "Z to A" },
+	provider: { label: "Provider", usual: "As listed", reversed: "Reversed" },
 };
 
-/** A way to sort groups as the viewer reads it. */
-export const groupSortLabel = (sort: GroupSort): string => LABELS[sort];
+/** Something to sort the groups by, as the viewer sees it. */
+export interface GroupSortPick {
+	key: GroupSortKey;
+	/** Such as "Size". */
+	label: string;
+	/** Which way around, such as "Largest first": how it is now, or how it would start. */
+	order: string;
+	/** The groups are sorted by it. */
+	current: boolean;
+	/** It's the other way around than usual. */
+	reversed: boolean;
+	/** What picking it sorts by. The current one turns around. */
+	next: GroupSort;
+}
 
 /**
- * The ways to sort groups, by name. `known` is whether any provider's order
- * is saved. One added before Cinette kept the order has none until it
- * refreshes.
+ * What the groups can be sorted by. `known` is whether any provider's order is
+ * saved. One added before Cinette kept the order has none until it refreshes,
+ * so that one is left out until then.
  */
-export const groupSortPicks = (known: boolean): PlaybackPick[] =>
-	(Object.keys(LABELS) as GroupSort[]).map((key) => ({
-		key,
-		label: LABELS[key],
-		...(key === "provider" && !known && { detail: "A to Z until the playlist refreshes" }),
-	}));
+export const groupSortPicks = (sort: GroupSort, known: boolean): GroupSortPick[] =>
+	GROUP_SORT_KEYS.flatMap((key) => {
+		const reversed = sort === `${key}-reversed`;
+		const current = reversed || sort === key;
+		if (key === "provider" && !known && !current) return [];
+		const { label, ...orders } = NAMES[key];
+		return {
+			key,
+			label,
+			order: reversed ? orders.reversed : orders.usual,
+			current,
+			reversed,
+			next: sort === key ? (`${key}-reversed` as const) : key,
+		};
+	});
 
 /** Makes one collator for every comparison, since making one is slow. */
 const { compare } = new Intl.Collator(undefined, { numeric: true });
@@ -42,20 +62,19 @@ export const groupPlaces = (names: readonly string[]): ReadonlyMap<string, numbe
 
 /**
  * `groups` in the order the viewer chose. Groups that tie go by name, as do
- * the ones no provider's order has, which come last there.
+ * the ones no provider's order has, which count as the last ones there.
  */
 export const sortGroups = <T extends Category>(
 	groups: readonly T[],
 	sort: GroupSort,
 	places: ReadonlyMap<string, number>
 ): T[] => {
-	const rank = ({ id, channelCount }: T): number => {
-		if (sort === "largest") return -channelCount;
-		if (sort === "smallest") return channelCount;
-		return sort === "provider" ? (places.get(id) ?? places.size) : 0;
-	};
+	const turn = sort.endsWith("-reversed") ? -1 : 1;
+	const byName = sort.startsWith("name");
+	const rank = ({ id, channelCount }: T): number =>
+		sort.startsWith("size") ? -channelCount : (places.get(id) ?? places.size);
 	return groups
-		.map((group) => ({ group, rank: rank(group), name: plainName(group.name) }))
-		.sort((a, b) => a.rank - b.rank || compare(a.name, b.name))
+		.map((group) => ({ group, rank: byName ? 0 : rank(group), name: plainName(group.name) }))
+		.sort((a, b) => turn * (a.rank - b.rank) || (byName ? turn : 1) * compare(a.name, b.name))
 		.map(({ group }) => group);
 };

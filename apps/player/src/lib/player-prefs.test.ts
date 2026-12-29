@@ -245,22 +245,31 @@ describe("player-prefs", () => {
 	});
 
 	describe("sorting groups", () => {
+		const WAYS = [
+			"size-reversed",
+			"name",
+			"name-reversed",
+			"provider",
+			"provider-reversed",
+			"size",
+		] as const;
+
 		it("starts with the largest first", () => {
-			expect(readGroupSort()).toBe("largest");
+			expect(readGroupSort()).toBe("size");
 		});
 
 		it("keeps the ways there are and nothing else, and says when it changed", () => {
 			const listener = vi.fn();
 			window.addEventListener(GROUP_SORT_EVENT, listener);
-			for (const sort of ["smallest", "name", "provider", "largest"] as const) {
+			for (const sort of WAYS) {
 				writeGroupSort(sort);
 				expect(readGroupSort()).toBe(sort);
 			}
-			expect(localStorage.getItem("mvp_group_sort")).toBe("largest");
+			expect(localStorage.getItem("mvp_group_sort")).toBe("size");
 			writeGroupSort("random" as GroupSort);
 			window.removeEventListener(GROUP_SORT_EVENT, listener);
-			expect(readGroupSort()).toBe("largest");
-			expect(listener).toHaveBeenCalledTimes(4);
+			expect(readGroupSort()).toBe("size");
+			expect(listener).toHaveBeenCalledTimes(6);
 			expect(GROUP_SORT_EVENT).toBe("mvp-group-sort");
 		});
 	});

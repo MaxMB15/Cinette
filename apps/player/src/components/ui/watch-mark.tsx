@@ -25,11 +25,11 @@ export const WatchedIcon = ({ className }: { className?: string }) => (
 	<Check aria-label="Watched" className={cn("shrink-0", className)} strokeWidth={2.75} />
 );
 
-/** The round check of what's watched. */
+/** The round check of what's watched, dark enough to show on any picture. */
 const WatchedBadge = ({ className, children }: { className?: string; children: ReactNode }) => (
 	<span
 		className={cn(
-			"flex size-[1.5rem] items-center justify-center rounded-full bg-[hsl(210_20%_96%)] text-[hsl(220_14%_7%)] ring-2 ring-black/70",
+			"flex size-[1.35rem] items-center justify-center rounded-full bg-black/60 text-white",
 			className
 		)}
 	>
@@ -37,21 +37,23 @@ const WatchedBadge = ({ className, children }: { className?: string; children: R
 	</span>
 );
 
-/** A mark over a poster: a check in the corner, or what's left and a bar along its foot. */
+/** A mark inside a poster: a check in the corner, or what's left over a short bar at its foot. */
 export const PosterMark = ({ mark, badge = true }: { mark: WatchMark; badge?: boolean }) => {
 	if (mark.done) {
 		return badge ? (
-			<WatchedBadge className="absolute top-[0.375rem] right-[0.375rem]">
-				<WatchedIcon className="size-[1rem]" />
+			<WatchedBadge className="absolute top-[0.4rem] right-[0.4rem]">
+				<WatchedIcon className="size-[0.85rem]" />
 			</WatchedBadge>
 		) : null;
 	}
 	return (
-		<div className="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/90 via-black/80 to-transparent pt-[1.5rem] text-white">
-			<p className="truncate px-[0.4rem] pb-[0.25rem] text-left text-[0.75rem] leading-[1rem] font-semibold">
+		<div className="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/90 via-black/75 to-transparent px-[0.45rem] pt-[2.2rem] pb-[0.45rem] text-left text-white">
+			<p className="truncate text-[0.725rem] leading-[0.95rem] font-semibold">
 				{markLabel(mark)}
 			</p>
-			{mark.share !== null && <WatchBar share={mark.share} className="rounded-none" />}
+			{mark.share !== null && (
+				<WatchBar share={mark.share} className="mt-[0.3rem] h-[0.2rem]" />
+			)}
 		</div>
 	);
 };
@@ -79,19 +81,17 @@ export const WatchedButton = ({
 			aria-label={label}
 			title={label}
 			className={cn(
-				"group/watched size-[1.5rem] shrink-0 rounded-full focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+				"group/watched size-[1.35rem] shrink-0 rounded-full focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
 				!watched &&
 					"opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100",
 				className
 			)}
 		>
-			<WatchedBadge
-				className={cn(!watched && "border-2 border-white/70 bg-black/40 text-white ring-0")}
-			>
+			<WatchedBadge className={cn(!watched && "border border-white/75 bg-black/35")}>
 				<Check
 					aria-hidden
 					className={cn(
-						"size-[1rem]",
+						"size-[0.85rem]",
 						!watched && "opacity-0 group-hover/watched:opacity-100"
 					)}
 					strokeWidth={2.75}

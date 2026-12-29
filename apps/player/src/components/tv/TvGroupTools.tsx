@@ -1,27 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useState, type ReactNode } from "react";
-import { Eye, Menu } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { GroupsHiddenNotice } from "@/components/channels/GroupsHiddenNotice";
-import { KIND_NOUNS } from "@/hooks/useGroupPicker";
-import { useAllHidden, useHideGroups } from "@/hooks/useHideGroups";
-import type { GroupSorting } from "@/hooks/useSortedGroups";
-import { formatCount } from "@/lib/format";
+import { useHiddenGroups, useHideGroups } from "@/hooks/useHideGroups";
+import { useLatestRef } from "@/hooks/useLatestRef";
+import type { GroupSortPick } from "@/lib/group-sort";
 import type { Category, ContentKind } from "@/lib/types";
 import { TvGroupMenu } from "./TvGroupMenu";
 import { TvGroupPicker } from "./TvGroupPicker";
-import { ALL_GROUPS } from "./TvGroups";
-import { TvGroupSortButton, TvGroupSortPanel } from "./TvGroupSort";
-import { TvButton, TvEmpty, TvHeaderButton } from "./ui";
+import { ALL_GROUPS, type TvHidden } from "./TvGroups";
+import { TvButton, TvEmpty } from "./ui";
+
+/** How long the row of what was hidden waits, from when it shows or the cursor reaches it. */
+export const HIDDEN_LIFE = 8_000;
 
 export interface TvGroupTools {
-	/** For the header: how the groups are sorted, and choosing them. */
-	buttons: ReactNode;
-	/** What's open over the page, and the notice that groups were hidden. */
+	/** What's open over the page, and why groups couldn't be hidden. */
 	panels: ReactNode;
 	/** In place of the page when every group is hidden. */
 	empty: ReactNode;
+	/** For the column of groups. */
+	hidden: TvHidden | null;
+	/** There are groups to go to, hide or show again, so the column has a use. */
+	useful: boolean;
 	/** Opens the menu of the group the cursor is on. */
 	openMenu: () => void;
 }
@@ -31,7 +33,7 @@ export const useTvGroupTools = ({
 	contentType,
 	groups,
 	group,
-	sorting,
+	sortPicks,
 	onGoTo,
 }: {
 	contentType: ContentKind;
@@ -39,15 +41,17 @@ export const useTvGroupTools = ({
 	groups: readonly Category[];
 	/** The one the cursor is on. */
 	group: Category;
-	sorting: GroupSorting;
+	sortPicks: readonly GroupSortPick[];
 	/** Puts the cursor on another group. */
 	onGoTo: (id: string) => void;
 }): TvGroupTools => {
-	const [open, setOpen] = useState<"menu" | "sort" | "choose" | null>(null);
+	const [open, setOpen] = useState<"menu" | "choose" | null>(null);
 	const { hide, last, dismiss } = useHideGroups(contentType);
-	// The group the cursor was on, to go back to on Undo.
-	const [from, setFrom] = useState(ALL_GROUPS);
-	const { allHidden } = useAllHidden(groups[0].channelCount === 0, contentType);
+	// The row of what was hidden, and the group to go back to on Undo.
+	const [row, setRow] = useState({ from: ALL_GROUPS, at: 0, active: false });
+	// "All" and one group show the same items.
+	const several = groups.length > 2;
+	const { anyHidden } = useHiddenGroups(!several, contentType);
 	const close = () => setOpen(null);
 	const choose = () => {
 		// Undo would no longer match what's picked there.
@@ -55,79 +59,72 @@ export const useTvGroupTools = ({
 		setOpen("choose");
 	};
 
-	const hideThese = (ids: readonly string[], text: string) => {
+	const undo = last?.undo;
+	const dismissRef = useLatestRef(dismiss);
+	useEffect(() => {
+		if (!undo) return;
+		const gone = setTimeout(() => dismissRef.current(), HIDDEN_LIFE);
+		return () => clearTimeout(gone);
+	}, [undo, row, dismissRef]);
+
+	const hideThese = (these: readonly Category[], text: string) => {
 		close();
-		setFrom(group.id);
-		hide(ids, text);
-		// The cursor goes on to the next group that's left.
-		const gone = new Set(ids);
+		const gone = new Set(these);
+		const left = (g: Category) => !gone.has(g);
 		const at = groups.indexOf(group);
-		const left = (g: Category) => !gone.has(g.id);
+		setRow({ from: group.id, at: groups.slice(0, at).filter(left).length, active: false });
+		hide(
+			these.map((g) => g.id),
+			text
+		);
+		// The cursor goes on to the next group that's left.
 		onGoTo((groups.slice(at).find(left) ?? [...groups].reverse().find(left)!).id);
 	};
-	const undo = () => {
-		close();
-		// Stryker disable next-line OptionalChaining: Undo only shows while there's something to undo.
-		last?.undo?.();
-		onGoTo(from);
-	};
+	const hidden: TvHidden | null = undo
+		? {
+				text: last.text,
+				at: row.at,
+				active: row.active,
+				onActiveChange: (active) => {
+					if (active !== row.active) setRow({ ...row, active });
+				},
+				undo: () => {
+					undo();
+					onGoTo(row.from);
+				},
+			}
+		: null;
 
 	return {
 		openMenu: () => setOpen("menu"),
-		buttons: (
-			<div className="flex gap-[0.6rem]">
-				{/* One group and the one with everything have no order. */}
-				{groups.length > 2 && (
-					<TvGroupSortButton sorting={sorting} onOpen={() => setOpen("sort")} />
-				)}
-				<TvHeaderButton onClick={choose}>
-					<Eye aria-hidden />
-					Choose groups
-				</TvHeaderButton>
-			</div>
-		),
-		empty: allHidden ? (
-			<TvEmpty title="Every group here is hidden">
-				<TvButton onClick={choose}>Choose groups</TvButton>
-			</TvEmpty>
-		) : null,
+		hidden,
+		useful: several || anyHidden || hidden !== null,
+		empty:
+			anyHidden && groups[0].channelCount === 0 ? (
+				<TvEmpty title="Every group here is hidden">
+					<div className="flex gap-[0.75rem]">
+						{hidden && <TvButton onClick={hidden.undo}>Undo</TvButton>}
+						<TvButton onClick={choose}>Choose groups</TvButton>
+					</div>
+				</TvEmpty>
+			) : null,
 		panels: (
 			<>
 				{open === "menu" && (
 					<TvGroupMenu
 						group={group}
 						groups={groups}
-						noun={KIND_NOUNS[contentType]}
-						sorting={sorting}
-						undoText={last?.undo && last.text}
+						sortPicks={sortPicks}
 						onHide={hideThese}
-						onUndo={undo}
 						onChoose={choose}
-						onSort={() => setOpen("sort")}
 						onClose={close}
 					/>
 				)}
-				{open === "sort" && <TvGroupSortPanel sorting={sorting} onClose={close} />}
 				{open === "choose" && <TvGroupPicker kind={contentType} onClose={close} />}
-				{/* It would lie over the menu, which has Undo too. */}
-				<GroupsHiddenNotice last={open ? null : last} onUndo={undo} onDismiss={dismiss} />
+				{last && !undo && (
+					<GroupsHiddenNotice last={last} onUndo={dismiss} onDismiss={dismiss} />
+				)}
 			</>
 		),
 	};
 };
-
-/** Beside a group, what the Menu key is for. */
-export const TvGroupTip = ({ group }: { group: Category }) => (
-	<aside className="min-w-0 flex-1 pt-[0.5rem]">
-		<p className="line-clamp-2 text-[1.2rem] leading-[1.6rem] font-semibold">{group.name}</p>
-		<p className="mt-[0.2rem] text-[0.9rem] leading-[1.2rem] opacity-70">
-			{formatCount(group.channelCount, "channel")}
-		</p>
-		<p className="mt-[1.25rem] flex items-center gap-[0.75rem] text-[0.9rem] leading-[1.2rem] opacity-80">
-			<span className="flex size-[2rem] shrink-0 items-center justify-center rounded-full border-2 border-white/50">
-				<Menu aria-label="Menu" className="size-[1.1rem]" />
-			</span>
-			Hide or sort groups
-		</p>
-	</aside>
-);

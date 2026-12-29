@@ -76,13 +76,15 @@ const OTHER_SHOW = makeEpisode(1, 1, "Start", { id: "other", seriesTitle: "Other
 const CHANNELS = [NEWS, SPORT, DUNE, ALIEN, FINALE, PILOT, OTHER_SHOW];
 
 const openSection = vi.fn();
+const toggleFavorite = vi.fn();
 
 const channelsAre = (channels: Channel[], loading = false) =>
-	vi
-		.mocked(useChannels)
-		.mockReturnValue({ channels, loading, initialized: false } as unknown as ReturnType<
-			typeof useChannels
-		>);
+	vi.mocked(useChannels).mockReturnValue({
+		channels,
+		loading,
+		initialized: false,
+		toggleFavorite,
+	} as unknown as ReturnType<typeof useChannels>);
 
 const browse = (section: TvSection, memory: TvNav["memory"]) => (
 	<TvNavContext.Provider value={{ section, openSection, memory }}>
@@ -509,6 +511,14 @@ describe("TvBrowse", () => {
 			await expect(menu().items()).resolves.toEqual([FINALE, PILOT]);
 			act(() => menu().onOpen!());
 			expect(screen.getByText(`Details of ${PILOT.name}`)).toBeInTheDocument();
+		});
+
+		it("adds what it's about to the favorites, or takes it out", () => {
+			show("movie");
+			act(() => propsOf(TvPosters).onMenu!({ ...DUNE, isFavorite: true }));
+			expect(menu().favorite?.on).toBe(true);
+			menu().favorite!.toggle();
+			expect(toggleFavorite).toHaveBeenCalledExactlyOnceWith(DUNE.id);
 		});
 
 		it("is there for a show on its own page too", () => {

@@ -7,7 +7,7 @@ import { formatHHMM } from "@/lib/epg-window";
 import type { Channel, EpgProgram } from "@/lib/types";
 import { TvFavoriteButton } from "./TvFavoriteButton";
 import { ALL_GROUPS, TvGroupList, groupIndex, useTvGroups } from "./TvGroups";
-import { TvGroupTip, useTvGroupTools } from "./TvGroupTools";
+import { useTvGroupTools } from "./TvGroupTools";
 import { TvList } from "./TvList";
 import { COLUMN_HEIGHT, TvChannelRow, TvHeader } from "./ui";
 import { useRemembered } from "./tv-nav";
@@ -35,7 +35,7 @@ export const TvLive = ({
 		channel: 0,
 		inGroups: false,
 	});
-	const { groups, itemsOf, sorting } = useTvGroups(live, "All channels", "live");
+	const { groups, itemsOf, sortPicks } = useTvGroups(live, "All channels", "live");
 
 	const groupAt = groupIndex(groups, place.group);
 	const group = groups[groupAt];
@@ -43,7 +43,7 @@ export const TvLive = ({
 		contentType: "live",
 		groups,
 		group,
-		sorting,
+		sortPicks,
 		onGoTo: (id) => setPlace({ group: id, channel: 0, inGroups: true }),
 	});
 	const channels = itemsOf(group);
@@ -51,7 +51,7 @@ export const TvLive = ({
 
 	return (
 		<div className="flex h-full flex-col">
-			<TvHeader title="Live TV">{tools.buttons}</TvHeader>
+			<TvHeader title="Live TV" />
 			{tools.panels}
 			{tools.empty ?? (
 				<div className="flex gap-[1rem] px-[1.5rem]">
@@ -63,6 +63,7 @@ export const TvLive = ({
 						}
 						start={place.inGroups}
 						onMenu={tools.openMenu}
+						hidden={tools.hidden}
 					/>
 					<TvList
 						className="w-[24rem] shrink-0"
@@ -80,17 +81,13 @@ export const TvLive = ({
 							<TvChannelRow channel={ch} line={nowNextOf(ch).now?.title} />
 						)}
 					/>
-					{place.inGroups ? (
-						<TvGroupTip group={group} />
-					) : (
-						channel && (
-							<ChannelInfo
-								channel={channel}
-								schedule={scheduleOf(channel)}
-								now={now}
-								onToggleFavorite={() => void toggleFavorite(channel.id)}
-							/>
-						)
+					{channel && (
+						<ChannelInfo
+							channel={channel}
+							schedule={scheduleOf(channel)}
+							now={now}
+							onToggleFavorite={() => void toggleFavorite(channel.id)}
+						/>
 					)}
 				</div>
 			)}

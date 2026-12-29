@@ -22,7 +22,7 @@ import { CategoryFilter } from "./CategoryFilter";
 import { ChannelCard, COMPACT_ROW_HEIGHT, ROW_CARD_LEFT_WIDTH } from "./ChannelCard";
 import { ChannelLogo } from "./ChannelLogo";
 import { useGroupHierarchy } from "@/hooks/useGroupHierarchy";
-import { useAllHidden, useHideGroups } from "@/hooks/useHideGroups";
+import { useHiddenGroups, useHideGroups } from "@/hooks/useHideGroups";
 import { useSortedGroups } from "@/hooks/useSortedGroups";
 import { groupsNamed, searchByName } from "@/lib/search";
 import { useCatalog } from "@/hooks/useCatalog";
@@ -267,7 +267,7 @@ export const ChannelList = () => {
 			return [];
 		return categoriesOf(channelsByGroup(byType[activeTab as "live" | "movie"]));
 	}, [byType, activeTab]);
-	const { sorted: sortedCategories, sorting } = useSortedGroups(categories, contentType);
+	const { sorted: sortedCategories, sortPicks } = useSortedGroups(categories, contentType);
 
 	const handleTabChange = (tab: Tab) => {
 		setActiveTab(tab);
@@ -589,7 +589,7 @@ export const ChannelList = () => {
 		[windowStart, windowEnd]
 	);
 
-	const { allHidden, checking } = useAllHidden(
+	const { anyHidden, checking } = useHiddenGroups(
 		local && browsing && activeChannels.length === 0,
 		contentType
 	);
@@ -603,7 +603,7 @@ export const ChannelList = () => {
 		);
 	}
 
-	if (channels.length === 0 && activeTab !== "downloads" && !allHidden) {
+	if (channels.length === 0 && activeTab !== "downloads" && !anyHidden) {
 		return (
 			<div className="flex flex-col items-center justify-center h-full gap-3 p-8 text-center">
 				<p className="text-base font-semibold">No channels yet</p>
@@ -833,7 +833,7 @@ export const ChannelList = () => {
 											onSelect={setSelectedCategory}
 											onHide={local ? hideGroup : undefined}
 										/>
-										<GroupSortMenu sorting={sorting} />
+										<GroupSortMenu picks={sortPicks} />
 									</div>
 								) : null}
 								{local &&
@@ -1238,7 +1238,7 @@ export const ChannelList = () => {
 					count={rowCount}
 					rowHeight={gridRowHeight}
 					placeholder={
-						allHidden ? (
+						anyHidden ? (
 							<div className="flex flex-col items-center justify-center h-full gap-3 text-center py-12">
 								<p className="text-sm text-muted-foreground">
 									Every group here is hidden

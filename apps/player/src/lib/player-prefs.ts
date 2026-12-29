@@ -257,16 +257,19 @@ export const readLeveling = (): Leveling => leveling.read().mode;
 /** Save the volume leveling. Unknown modes are ignored. */
 export const writeLeveling = (mode: Leveling): void => leveling.write("mode", mode);
 
-/** How the channel screens sort a provider's groups. */
-export type GroupSort = "largest" | "smallest" | "name" | "provider";
+/** What the channel screens sort a provider's groups by. */
+export const GROUP_SORT_KEYS = ["size", "name", "provider"] as const;
+export type GroupSortKey = (typeof GROUP_SORT_KEYS)[number];
+/** What the groups are sorted by, the usual way around or the other. */
+export type GroupSort = GroupSortKey | `${GroupSortKey}-reversed`;
 
 /** Window event fired after the groups' sorting changes. */
 export const GROUP_SORT_EVENT = "mvp-group-sort";
 
 const groupSort = choiceGroup<"sort", GroupSort>(
 	{ sort: "mvp_group_sort" },
-	["largest", "smallest", "name", "provider"],
-	"largest",
+	GROUP_SORT_KEYS.flatMap((key): GroupSort[] => [key, `${key}-reversed`]),
+	"size",
 	GROUP_SORT_EVENT,
 	(raw) => raw
 );

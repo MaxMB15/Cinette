@@ -217,6 +217,7 @@ export const TvList = <T,>({
 						tabIndex={current ? 0 : -1}
 						{...(current && start ? { [TV_START_ATTRIBUTE]: "" } : {})}
 						data-active={current ? "" : undefined}
+						data-menu={current && onMenu ? "" : undefined}
 						className={cn("tv-cursor absolute", itemClassName)}
 						style={{
 							top: `${row * rowHeight}rem`,

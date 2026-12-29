@@ -7,42 +7,43 @@ import { groupSortPicks } from "@/lib/group-sort";
 import { readGroupSort } from "@/lib/player-prefs";
 import { GroupSortMenu } from "./GroupSortMenu";
 
-const button = () => screen.getByRole("button", { name: "Sort groups: A to Z" });
+const button = () => screen.getByRole("button", { name: "Sort groups: Z to A" });
+const items = () => screen.getAllByRole("menuitemradio");
 
 describe("GroupSortMenu", () => {
 	beforeEach(() => localStorage.clear());
 	afterEach(cleanup);
 
 	it("says how the groups are sorted, and opens the ways there are", () => {
-		render(<GroupSortMenu sorting={{ sort: "name", picks: groupSortPicks(false) }} />);
-		expect(button()).toHaveAttribute("title", "Sort groups: A to Z");
+		render(<GroupSortMenu picks={groupSortPicks("name-reversed", true)} />);
+		expect(button()).toHaveAttribute("title", "Sort groups: Z to A");
 		expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 		fireEvent.click(button());
-		const items = screen.getAllByRole("menuitemradio");
-		expect(items.map((item) => item.textContent)).toEqual([
-			"Largest first",
-			"Smallest first",
-			"A to Z",
-			"Provider orderA to Z until the playlist refreshes",
+		expect(items().map((item) => item.textContent)).toEqual([
+			"SizeLargest first",
+			"NameZ to A",
+			"ProviderAs listed",
 		]);
-		expect(items.map((item) => item.getAttribute("aria-checked"))).toEqual([
-			"false",
+		expect(items().map((item) => item.getAttribute("aria-checked"))).toEqual([
 			"false",
 			"true",
 			"false",
 		]);
-		expect(items[2].querySelector("svg")).not.toHaveClass("opacity-0");
-		expect(items[0].querySelector("svg")).toHaveClass("opacity-0");
-		expect(items.map((item) => item.querySelectorAll("span span").length)).toEqual([
-			0, 0, 0, 1,
-		]);
+		const [size, name] = items().map((item) => item.querySelector("svg"));
+		expect(size).toHaveClass("opacity-0");
+		expect(size).not.toHaveClass("rotate-180");
+		expect(name).toHaveClass("rotate-180");
+		expect(name).not.toHaveClass("opacity-0");
 	});
 
-	it("saves the way that's picked and closes", () => {
-		render(<GroupSortMenu sorting={{ sort: "name", picks: groupSortPicks(true) }} />);
+	it("saves the way that's picked and closes, and turns the current one around", () => {
+		render(<GroupSortMenu picks={groupSortPicks("name-reversed", true)} />);
 		fireEvent.click(button());
-		fireEvent.click(screen.getByRole("menuitemradio", { name: "Provider order" }));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /^Provider/ }));
 		expect(readGroupSort()).toBe("provider");
 		expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+		fireEvent.click(button());
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /^Name/ }));
+		expect(readGroupSort()).toBe("name");
 	});
 });

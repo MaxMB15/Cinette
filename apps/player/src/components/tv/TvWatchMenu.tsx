@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useState, type ReactNode } from "react";
-import { Check, CheckCheck, Eraser, List, Play, RotateCcw, type LucideIcon } from "lucide-react";
+import { useState } from "react";
+import { Check, CheckCheck, Heart, List, Play, RotateCcw, Undo2 } from "lucide-react";
 import { useSetWatched } from "@/hooks/useWatchMarks";
 import type { Channel } from "@/lib/types";
 import { timeLeft, type WatchMark } from "@/lib/watched";
-import { TvList } from "./TvList";
-import { PANEL_LIST_HEIGHT, TvPanel } from "./TvPanel";
-
-const ROW_HEIGHT = 3.4;
+import { TvMenu, type TvMenuItem } from "./TvMenu";
 
 export interface TvWatchMenuProps {
+	/** What it's about, for a screen reader. */
 	title: string;
-	subtitle?: ReactNode;
 	mark: WatchMark | null;
 	/** What marking it covers: itself, or a show's episodes, which may have to load. */
 	items: () => Promise<readonly Channel[]>;
@@ -23,14 +20,9 @@ export interface TvWatchMenuProps {
 	onPlay?: (resume: boolean) => void;
 	/** Opens a show's episodes. */
 	onOpen?: () => void;
+	/** A movie or show can be a favorite. */
+	favorite?: { on: boolean; toggle: () => void };
 	onClose: () => void;
-}
-
-interface Option {
-	label: string;
-	detail?: string;
-	icon: LucideIcon;
-	run: () => void | Promise<void>;
 }
 
 /**
@@ -40,113 +32,76 @@ interface Option {
  */
 export const TvWatchMenu = ({
 	title,
-	subtitle,
 	mark,
 	items,
 	upToHere,
 	onPlay,
 	onOpen,
+	favorite,
 	onClose,
 }: TvWatchMenuProps) => {
 	// A TV shows its own library, whose marks can always change.
 	const setWatched = useSetWatched()!;
-	const [active, setActive] = useState(0);
 	const [status, setStatus] = useState("");
 
+	const item = (
+		icon: TvMenuItem["icon"],
+		label: string,
+		run: () => void | Promise<void>,
+		more?: Pick<TvMenuItem, "end" | "filled">
+	): TvMenuItem => ({
+		icon,
+		label,
+		...more,
+		run: async () => {
+			setStatus("One moment");
+			try {
+				await run();
+				onClose();
+			} catch (e) {
+				console.error("[TvWatchMenu] failed:", e);
+				setStatus("That didn't work. Try again.");
+			}
+		},
+	});
 	const set = async (watched: boolean) => setWatched(await items(), watched);
 	const started = mark !== null && !mark.done;
 
-	const options: Option[] = [];
+	const open: TvMenuItem[] = [];
 	if (onPlay) {
-		options.push({
-			label: started ? "Resume" : "Play",
-			detail: started ? timeLeft(mark.left) : undefined,
-			icon: Play,
-			run: () => onPlay(started),
-		});
+		open.push(
+			item(Play, started ? "Resume" : "Play", () => onPlay(started), {
+				end: started ? timeLeft(mark.left) : undefined,
+				filled: true,
+			})
+		);
 		if (started) {
-			options.push({
-				label: "Start over",
-				icon: RotateCcw,
-				run: () => set(false).then(() => onPlay(false)),
-			});
+			open.push(item(RotateCcw, "Start over", () => set(false).then(() => onPlay(false))));
 		}
 	}
-	if (onOpen) options.push({ label: "Show the episodes", icon: List, run: onOpen });
-	if (!mark?.done) {
-		options.push({ label: "Mark as watched", icon: Check, run: () => set(true) });
-	}
+	if (onOpen) open.push(item(List, "Show the episodes", onOpen));
+
+	const more: TvMenuItem[] = [];
+	if (!mark?.done) more.push(item(Check, "Mark as watched", () => set(true)));
 	if (upToHere && upToHere.length > 1) {
 		const [first, last] = [upToHere[0], upToHere[upToHere.length - 1]];
-		options.push({
-			label: "Mark up to here as watched",
-			detail: `Episodes ${first.episode} to ${last.episode} of this season`,
-			icon: CheckCheck,
-			run: () => setWatched(upToHere, true),
-		});
+		more.push(
+			item(CheckCheck, `Mark ${first.episode} to ${last.episode} as watched`, () =>
+				setWatched(upToHere, true)
+			)
+		);
 	}
-	if (mark) {
-		options.push(
-			mark.done
-				? { label: "Mark as not watched", icon: Eraser, run: () => set(false) }
-				: {
-						label: "Clear progress",
-						detail: "Puts it back to not started",
-						icon: Eraser,
-						run: () => set(false),
-					}
+	// A show can be partly watched, which starting one episode over doesn't undo.
+	if (mark?.done || (mark && onOpen)) {
+		more.push(item(Undo2, "Mark as not watched", () => set(false)));
+	}
+	if (favorite) {
+		const { on, toggle } = favorite;
+		more.push(
+			item(Heart, on ? "Remove from favorites" : "Add to favorites", toggle, { filled: on })
 		);
 	}
 
-	const pick = async ({ run }: Option) => {
-		setStatus("One moment");
-		try {
-			await run();
-			onClose();
-		} catch (e) {
-			console.error("[TvWatchMenu] failed:", e);
-			setStatus("That didn't work. Try again.");
-		}
-	};
-
-	return (
-		<TvPanel title={title} className="bg-card" onClose={onClose}>
-			{subtitle && (
-				<p className="-mt-[0.5rem] mb-[0.75rem] truncate px-[0.5rem] text-[0.9rem] leading-[1.2rem] opacity-70">
-					{subtitle}
-				</p>
-			)}
-			<TvList
-				items={options}
-				label="Options"
-				itemKey={(option) => option.label}
-				active={active}
-				onActiveChange={setActive}
-				onSelect={(option) => void pick(option)}
-				rowHeight={ROW_HEIGHT}
-				height={Math.min(PANEL_LIST_HEIGHT, options.length * ROW_HEIGHT)}
-				start
-				itemClassName="rounded-[0.5rem]"
-				renderItem={({ label, detail, icon: Icon }) => (
-					<div className="flex h-full items-center gap-[0.75rem] px-[0.75rem]">
-						<Icon aria-hidden className="size-[1.25rem] shrink-0" />
-						<div className="min-w-0">
-							<p className="truncate text-base font-medium">{label}</p>
-							{detail && (
-								<p className="truncate text-[0.8rem] leading-[1.1rem] opacity-70">
-									{detail}
-								</p>
-							)}
-						</div>
-					</div>
-				)}
-			/>
-			<p
-				role="status"
-				className="mt-[0.75rem] px-[0.75rem] text-[0.8rem] leading-[1.1rem] opacity-70"
-			>
-				{status}
-			</p>
-		</TvPanel>
-	);
+	const sections = [open, more].filter((items) => items.length > 0);
+	return <TvMenu label={title} sections={sections} status={status} onClose={onClose} />;
 };

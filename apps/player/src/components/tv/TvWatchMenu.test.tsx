@@ -28,9 +28,9 @@ const menu = (props: Partial<ComponentProps<typeof TvWatchMenu>> = {}) =>
 			{...props}
 		/>
 	);
-const labels = () => screen.getAllByRole("option").map((row) => row.textContent);
+const labels = () => screen.getAllByRole("button").map((row) => row.textContent);
 const pick = (name: RegExp) =>
-	act(async () => void fireEvent.click(screen.getByRole("option", { name })));
+	act(async () => void fireEvent.click(screen.getByRole("button", { name })));
 
 beforeEach(() => setWatched.mockResolvedValue(undefined));
 afterEach(() => {
@@ -40,10 +40,11 @@ afterEach(() => {
 
 describe("TvWatchMenu", () => {
 	it("offers to play something new, and starts on that", async () => {
-		menu({ onPlay, subtitle: "Season 1" });
-		expect(screen.getByRole("dialog", { name: "Sintel" })).toHaveTextContent("Season 1");
+		menu({ onPlay });
+		expect(screen.getByRole("dialog", { name: "Sintel" })).toBeInTheDocument();
 		expect(labels()).toEqual(["Play", "Mark as watched"]);
-		expect(document.activeElement).toBe(screen.getByRole("option", { name: "Play" }));
+		expect(document.activeElement).toBe(screen.getByRole("button", { name: "Play" }));
+		expect(document.activeElement!.querySelector("svg")).toHaveClass("fill-current");
 		await pick(/^Play$/);
 		expect(onPlay).toHaveBeenCalledExactlyOnceWith(false);
 		expect(onClose).toHaveBeenCalledOnce();
@@ -51,12 +52,7 @@ describe("TvWatchMenu", () => {
 
 	it("offers to go on with something started", async () => {
 		menu({ onPlay, mark: STARTED });
-		expect(labels()).toEqual([
-			"Resume42 min left",
-			"Start over",
-			"Mark as watched",
-			"Clear progressPuts it back to not started",
-		]);
+		expect(labels()).toEqual(["Resume42 min left", "Start over", "Mark as watched"]);
 		await pick(/^Resume/);
 		expect(onPlay).toHaveBeenCalledExactlyOnceWith(true);
 		expect(setWatched).not.toHaveBeenCalled();
@@ -74,10 +70,10 @@ describe("TvWatchMenu", () => {
 		expect(onPlay).toHaveBeenCalledExactlyOnceWith(false);
 	});
 
-	it("marks as watched, and clears the progress", async () => {
-		menu({ mark: STARTED });
+	it("takes the mark off a show that's partly watched too", async () => {
+		menu({ mark: STARTED, onOpen: vi.fn() });
 		await pick(/^Mark as watched/);
-		await pick(/^Clear progress/);
+		await pick(/^Mark as not watched/);
 		expect(setWatched.mock.calls).toEqual([
 			[[film], true],
 			[[film], false],
@@ -104,8 +100,8 @@ describe("TvWatchMenu", () => {
 	it("marks an episode and the ones before it", async () => {
 		const upToHere = [1, 2, 3].map((n) => makeEpisode(1, n, `Part ${n}`));
 		menu({ upToHere });
-		expect(labels()).toContain("Mark up to here as watchedEpisodes 1 to 3 of this season");
-		await pick(/^Mark up to here/);
+		expect(labels()).toContain("Mark 1 to 3 as watched");
+		await pick(/^Mark 1 to 3/);
 		expect(setWatched).toHaveBeenCalledExactlyOnceWith(upToHere, true);
 	});
 
@@ -126,27 +122,19 @@ describe("TvWatchMenu", () => {
 		logged.mockRestore();
 	});
 
-	it("is as tall as its options, with a second line only where there's more to say", () => {
-		menu({ onPlay, mark: STARTED });
-		expect(screen.getByRole("listbox", { name: "Options" }).style.height).toBe("13.6rem");
-		const lines = (name: RegExp) =>
-			screen.getByRole("option", { name }).querySelectorAll("p").length;
-		expect(lines(/^Resume/)).toBe(2);
-		expect(lines(/^Start over/)).toBe(1);
-	});
-
-	it("keeps an option's row when the ones above it change", () => {
-		const props = { title: "Sintel", items: async () => [film], onClose, onPlay };
-		const { rerender } = render(<TvWatchMenu {...props} mark={null} />);
-		const row = screen.getByRole("option", { name: "Mark as watched" });
-		rerender(<TvWatchMenu {...props} mark={STARTED} />);
-		expect(screen.getByRole("option", { name: "Mark as watched" })).toBe(row);
-	});
-
-	it("moves over its options with the arrows, and OK picks one", async () => {
-		menu({ onPlay });
-		fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
-		await act(async () => void fireEvent.keyDown(document.activeElement!, { key: "Enter" }));
-		expect(setWatched).toHaveBeenCalledExactlyOnceWith([film], true);
+	it("adds a movie or show to the favorites, or takes it out", async () => {
+		const toggle = vi.fn();
+		menu({ favorite: { on: false, toggle } });
+		await pick(/^Add to favorites$/);
+		expect(toggle).toHaveBeenCalledOnce();
+		expect(onClose).toHaveBeenCalledOnce();
+		cleanup();
+		menu({ favorite: { on: true, toggle } });
+		const remove = screen.getByRole("button", { name: "Remove from favorites" });
+		expect(remove.querySelector("svg")).toHaveClass("fill-current");
+		cleanup();
+		menu({ favorite: { on: false, toggle } });
+		const add = screen.getByRole("button", { name: "Add to favorites" });
+		expect(add.querySelector("svg")).not.toHaveClass("fill-current");
 	});
 });

@@ -1,137 +1,116 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useState } from "react";
-import { ArrowUpDown, Eye, EyeOff, ListChecks, Undo2, type LucideIcon } from "lucide-react";
-import type { GroupSorting } from "@/hooks/useSortedGroups";
+import { ArrowDown, Eye, EyeOff, ListChecks } from "lucide-react";
 import { formatCount } from "@/lib/format";
-import { byPrefix, groupPrefix } from "@/lib/group-prefix";
-import { groupSortLabel } from "@/lib/group-sort";
+import { byPrefix } from "@/lib/group-prefix";
+import type { GroupSortPick } from "@/lib/group-sort";
+import { writeGroupSort } from "@/lib/player-prefs";
 import type { Category } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { ALL_GROUPS } from "./TvGroups";
-import { TvList } from "./TvList";
-import { PANEL_LIST_HEIGHT, TvPanel } from "./TvPanel";
+import { TvMenu, type TvMenuItem } from "./TvMenu";
+import { TvLabel } from "./ui";
 
-const ROW_HEIGHT = 3.5;
-
-interface Item {
-	icon: LucideIcon;
-	label: string;
-	detail?: string;
-	run: () => void;
-}
+/** What the groups are sorted by. OK on the current one turns it around. */
+const SortTiles = ({ picks }: { picks: readonly GroupSortPick[] }) => (
+	<div className="flex gap-[0.4rem] px-[0.2rem] pb-[0.2rem]">
+		{picks.map(({ key, label, order, current, reversed, next }) => (
+			<button
+				key={key}
+				type="button"
+				aria-pressed={current}
+				onClick={() => writeGroupSort(next)}
+				className={cn(
+					"tv-cursor min-w-0 flex-1 rounded-[0.6rem] px-[0.55rem] py-[0.55rem] text-left",
+					current ? "bg-primary/16 text-[hsl(214_92%_74%)]" : "bg-white/7"
+				)}
+			>
+				<span className="flex items-center text-[0.9rem] leading-[1.2rem] font-semibold">
+					<span className="flex-1">{label}</span>
+					{current && (
+						<ArrowDown
+							aria-hidden
+							strokeWidth={2.6}
+							className={cn("size-[0.95rem]", reversed && "rotate-180")}
+						/>
+					)}
+				</span>
+				<span className="block truncate text-[0.75rem] leading-[1rem] opacity-75">
+					{order}
+				</span>
+			</button>
+		))}
+	</div>
+);
 
 /**
  * What the Menu key opens on a group: hiding it, the ones named like it or all
- * the others, and what else there is to do with the groups. OK twice, on Menu
- * and here, hides a group.
+ * the others, choosing the groups, and how they're sorted. It stays open while
+ * the groups are sorted, as they show beside it.
  */
 export const TvGroupMenu = ({
 	group,
 	groups,
-	noun,
-	sorting,
-	undoText,
+	sortPicks,
 	onHide,
-	onUndo,
 	onChoose,
-	onSort,
 	onClose,
 }: {
 	group: Category;
 	/** Every group in the column. */
 	groups: readonly Category[];
-	/** What the groups hold, such as "channel". */
-	noun: string;
-	sorting: GroupSorting;
-	/** What was hidden just now, while it can still be undone. */
-	undoText?: string;
+	sortPicks: readonly GroupSortPick[];
 	/** `text` says what was hidden. */
-	onHide: (ids: readonly string[], text: string) => void;
-	onUndo: () => void;
+	onHide: (hidden: readonly Category[], text: string) => void;
 	onChoose: () => void;
-	onSort: () => void;
 	onClose: () => void;
 }) => {
-	const [active, setActive] = useState(0);
-	const others = groups.filter((g) => g.id !== ALL_GROUPS && g.id !== group.id);
-	const prefix = groupPrefix(group.name);
-	// Hiding every group with it is no use when they all have it.
-	const alike = byPrefix(groups).find(
-		(p) => p.prefix !== null && p.groups.some((g) => g.id === group.id)
-	);
-	const ids = (of: readonly Category[]) => of.map((g) => g.id);
+	const all = groups.filter((g) => g.id !== ALL_GROUPS);
+	const others = all.filter((g) => g.id !== group.id);
+	const alike = byPrefix(all).find((p) => p.prefix !== null && p.groups.includes(group));
 
-	const items: Item[] = [];
+	const items: TvMenuItem[] = [];
 	if (group.id !== ALL_GROUPS) {
 		items.push({
 			icon: EyeOff,
 			label: "Hide this group",
-			run: () => onHide([group.id], `${group.name} is hidden`),
+			run: () => onHide([group], group.name),
 		});
-		if (alike && alike.groups.length <= others.length) {
-			const count = formatCount(alike.groups.length, `${prefix} group`);
+		// It's no use when they all have it.
+		if (alike && alike.groups.length < all.length) {
 			items.push({
 				icon: EyeOff,
-				label: `Hide all ${count}`,
-				run: () => onHide(ids(alike.groups), `${count} are hidden`),
+				label: `Hide every ${alike.prefix} group`,
+				end: String(alike.groups.length),
+				run: () =>
+					onHide(alike.groups, formatCount(alike.groups.length, `${alike.prefix} group`)),
 			});
 		}
 		if (others.length > 0) {
-			const count = formatCount(others.length, "other group");
 			items.push({
 				icon: Eye,
 				label: "Show only this group",
-				detail: `Hides ${count}`,
-				run: () =>
-					onHide(ids(others), `${count} ${others.length === 1 ? "is" : "are"} hidden`),
+				run: () => onHide(others, formatCount(others.length, "other group")),
 			});
 		}
 	}
-	if (undoText) {
-		items.push({ icon: Undo2, label: "Undo", detail: undoText, run: onUndo });
-	}
-	items.push(
-		{ icon: ListChecks, label: "Choose groups", run: onChoose },
-		{
-			icon: ArrowUpDown,
-			label: "Sort groups",
-			detail: groupSortLabel(sorting.sort),
-			run: onSort,
-		}
-	);
+	items.push({
+		icon: ListChecks,
+		label: "Choose groups",
+		end: all.length.toLocaleString(),
+		run: onChoose,
+	});
 
 	return (
-		<TvPanel title={group.name} className="bg-card" onClose={onClose}>
-			<p className="mb-[0.75rem] px-[0.5rem] text-[0.9rem] leading-[1.2rem] opacity-70">
-				{formatCount(group.channelCount, noun)}
-			</p>
-			<TvList
-				items={items}
-				label="What to do"
-				// Stryker disable next-line ArrowFunction: the rows stay as they are while the menu is open, so nothing tells their keys apart.
-				itemKey={(item) => item.label}
-				active={active}
-				onActiveChange={setActive}
-				onSelect={(item) => item.run()}
-				rowHeight={ROW_HEIGHT}
-				height={PANEL_LIST_HEIGHT}
-				start
-				itemClassName="rounded-[0.5rem]"
-				renderItem={({ icon: Icon, label, detail }) => (
-					<div className="flex h-full items-center gap-[0.875rem] rounded-[0.5rem] px-[0.75rem]">
-						<Icon aria-hidden className="size-[1.25rem] shrink-0" />
-						<div className="min-w-0 flex-1">
-							<p className="truncate text-base font-medium">{label}</p>
-							{detail && (
-								<p className="truncate text-[0.8rem] leading-[1.1rem] opacity-70">
-									{detail}
-								</p>
-							)}
-						</div>
-					</div>
-				)}
-			/>
-		</TvPanel>
+		<TvMenu label={group.name} sections={[items]} litList onClose={onClose}>
+			{/* One group has no order. */}
+			{all.length > 1 && (
+				<>
+					<TvLabel className="px-[0.7rem] pt-[0.2rem] pb-[0.45rem]">Sort by</TvLabel>
+					<SortTiles picks={sortPicks} />
+				</>
+			)}
+		</TvMenu>
 	);
 };

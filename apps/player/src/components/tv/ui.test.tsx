@@ -145,7 +145,7 @@ describe("TV screen parts", () => {
 			expect(screen.getByText("42 min left")).toBeInTheDocument();
 			expect(bar(container)?.style.width).toBe("50%");
 			expect(screen.getByText("Dune")).not.toHaveClass(TV_FADED);
-			expect(container.querySelector(`[class*="opacity-45"]`)).toBeNull();
+			expect(container.querySelector(`[class*="opacity-50"]`)).toBeNull();
 		});
 
 		it("fades and checks what's watched", () => {
@@ -154,7 +154,7 @@ describe("TV screen parts", () => {
 			);
 			expect(screen.getByLabelText("Watched")).toBeInTheDocument();
 			expect(screen.getByText("Dune")).toHaveClass(TV_FADED);
-			expect(container.querySelectorAll(`[class*="opacity-45"]`)).toHaveLength(2);
+			expect(container.querySelectorAll(`[class*="opacity-50"]`)).toHaveLength(2);
 			expect(bar(container)).toBeNull();
 		});
 
@@ -179,7 +179,7 @@ describe("TV screen parts", () => {
 			rerender(<TvTextRow label="Pilot" mark={done} />);
 			expect(screen.getByLabelText("Watched")).toBeInTheDocument();
 			expect(screen.getByText("Pilot")).toHaveClass(TV_FADED);
-			rerender(<TvTextRow label="Season 1" watched />);
+			rerender(<TvTextRow label="Season 1" faded />);
 			expect(screen.getByText("Season 1")).toHaveClass(TV_FADED);
 			expect(screen.queryByLabelText("Watched")).toBeNull();
 		});

@@ -9,12 +9,14 @@ import {
 	fireEvent,
 	render as renderPlain,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
 import { writeGroupSort } from "@/lib/player-prefs";
-import { getGroupOrder } from "@/lib/tauri";
+import { getGroupChoices, getGroupOrder } from "@/lib/tauri";
 import type { Channel } from "@/lib/types";
 import { makeMovie } from "@/test/detail-fixtures";
+import { makeGroup } from "@/test/group-fixtures";
 import { wrapperFor } from "@/test/query";
 import { TV_START_ATTRIBUTE } from "@/lib/tv-focus";
 import type { WatchMark } from "@/lib/watched";
@@ -24,8 +26,15 @@ import { TvNavContext } from "./tv-nav";
 
 vi.mock("@/hooks/useNow", () => ({ useNow: () => 1_800_000_000 }));
 vi.mock("@/hooks/useWatchMarks", () => ({ useCardMarks: () => markOf }));
-vi.mock("@/hooks/useChannels", () => ({ useChannels: () => ({ providers: [] }) }));
-vi.mock("@/lib/tauri", () => ({ getGroupOrder: vi.fn(async () => []) }));
+vi.mock("@/hooks/useChannels", () => ({
+	useChannels: () => ({ providers: [{ id: "p1", name: "Main" }], initialized: true }),
+	useProviderIds: () => ["p1"],
+}));
+vi.mock("@/lib/tauri", () => ({
+	getGroupOrder: vi.fn(async () => []),
+	getGroupChoices: vi.fn(async () => ({ groups: [], hidingNew: [] })),
+	chooseGroups: vi.fn(),
+}));
 
 const markOf = vi.hoisted(() => vi.fn<(item: unknown) => unknown>(() => null));
 
@@ -159,34 +168,43 @@ describe("TvPosters", () => {
 		expect(active(grid())).not.toHaveAttribute(TV_START_ATTRIBUTE);
 	});
 
-	it("sorts the groups from the header, and stays on the same group", () => {
+	it("sorts the groups from their menu, and stays on the same group", () => {
 		render(posters(new Map(), MIXED));
 		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
 		expect(names(groups())).toEqual(["All4", "Action3", "Comedy1"]);
 
-		fireEvent.click(screen.getByRole("button", { name: "Sort groups: Largest first" }));
-		fireEvent.click(screen.getByRole("option", { name: "Smallest first" }));
+		fireEvent.keyDown(active(groups()), { key: "ContextMenu" });
+		fireEvent.click(screen.getByRole("button", { name: "SizeLargest first" }));
 		expect(names(groups())).toEqual(["All4", "Comedy1", "Action3"]);
 		expect(active(groups())).toHaveTextContent("Action");
 		expect(names(grid())).toEqual(["Aa1", "Aa2", "Aa3"]);
 		expect(getGroupOrder).toHaveBeenLastCalledWith("movie");
 	});
 
-	it("has no sorting without groups to sort", () => {
-		render(posters(new Map(), SINGLE));
-		// The groups can still be chosen, or a hidden one would never come back.
-		expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Choose groups"]);
-	});
-
-	it("opens the menu of the group the cursor is on with the Menu key", () => {
+	it("hides the group the cursor is on, and puts it back from its place", async () => {
 		render(posters(new Map(), MIXED));
 		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
 		fireEvent.keyDown(active(groups()), { key: "ContextMenu" });
-		expect(screen.getByRole("dialog", { name: "Action" })).toHaveTextContent("3 movies");
-		// Hiding it goes on to the next group, with the cursor still on the groups.
-		fireEvent.click(screen.getByRole("option", { name: "Hide this group" }));
+		expect(screen.getByRole("dialog", { name: "Action" })).toBeInTheDocument();
+		// It goes on to the next group, with the cursor still on the groups.
+		await act(async () =>
+			fireEvent.click(screen.getByRole("button", { name: "Hide this group" }))
+		);
 		expect(active(groups())).toHaveTextContent("Comedy1");
 		expect(active(groups())).toHaveAttribute(TV_START_ATTRIBUTE);
+		expect(names(groups())).toContain("ActionUndo");
+	});
+
+	it("keeps the groups for one with others hidden, which come back from there", async () => {
+		vi.mocked(getGroupChoices).mockResolvedValue({
+			groups: [makeGroup("Comedy", { contentType: "movie", hidden: true })],
+			hidingNew: [],
+		});
+		const memory = new Map([["movie", { group: "Action", item: 0, inGroups: true }]]);
+		render(posters(memory, SINGLE));
+		await waitFor(() => expect(names(groups())).toEqual(["All2", "Action2"]));
+		expect(active(groups())).toHaveTextContent("Action2");
+		expect(within(grid()).getAllByRole("option")).toHaveLength(2);
 	});
 
 	it("starts in the posters when the groups it was in are gone", () => {
@@ -198,7 +216,7 @@ describe("TvPosters", () => {
 	it("keeps its place as the sorting changes while everything shows", () => {
 		render(posters(new Map(), MIXED));
 		fireEvent.keyDown(active(grid()), { key: "ArrowRight" });
-		act(() => writeGroupSort("smallest"));
+		act(() => writeGroupSort("size-reversed"));
 		expect(active(groups())).toHaveTextContent("All");
 		expect(active(grid())).toHaveTextContent("a2");
 	});

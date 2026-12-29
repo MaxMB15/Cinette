@@ -20,7 +20,7 @@ import { focusTvFirstColumn, focusTvStart, moveFocus } from "@/lib/tv-focus";
 import { TvNavContext, TvSessionsContext, type TvNav, type TvSection } from "./tv-nav";
 import { TvControlledLine, TvCorner } from "./TvCorner";
 import { TvRail, currentRailItem } from "./TvRail";
-import { HEADER_HEIGHT } from "./ui";
+import { HEADER_HEIGHT, TvOptionsHint } from "./ui";
 
 /**
  * Moves the focus into the page's first column, if a section just opened and
@@ -140,7 +140,7 @@ export const TvLayout = () => {
 						<TvRail ref={railRef} current={currentRailItem(pathname, section)} />
 						<main
 							ref={pageRef}
-							className="absolute inset-y-0 right-[0.5rem] left-[4rem] overflow-clip peer-focus-within/rail:opacity-35"
+							className="group/page absolute inset-y-0 right-[0.5rem] left-[4rem] overflow-clip peer-focus-within/rail:opacity-35"
 						>
 							<Outlet />
 							{/* After the page, so the first control of a page with no marked
@@ -149,6 +149,7 @@ export const TvLayout = () => {
 								className="absolute top-0 right-[1.5rem] z-30 flex items-center"
 								style={{ height: `${HEADER_HEIGHT}rem` }}
 							>
+								<TvOptionsHint className="mr-[1.3rem]" />
 								<TvCorner />
 							</div>
 						</main>

@@ -108,11 +108,15 @@ const ownTitle = (name: string): string => {
 	return /^ep(isode)?\s*\d+$/i.test(title) ? "" : title;
 };
 
-/** An episode's row in a list: "3 Title", or "Episode 3" when it has no title of its own. */
-export const episodeLabel = ({ name, episode }: Pick<Channel, "name" | "episode">): string => {
-	if (episode == null) return afterCode(name) || name;
-	const title = ownTitle(name);
-	return title ? `${episode} ${title}` : `Episode ${episode}`;
+/** An episode in a list that has its number beside it: "Title", or "Episode 3" when it has none of its own. */
+export const episodeName = ({ name, episode }: Pick<Channel, "name" | "episode">): string =>
+	episode == null ? episodeTitle(name) : ownTitle(name) || `Episode ${episode}`;
+
+/** An episode on a line of its own: "3 Title", or "Episode 3" when it has no title. */
+export const episodeLabel = (ep: Pick<Channel, "name" | "episode">): string => {
+	const name = episodeName(ep);
+	const numbered = ep.episode == null || name === `Episode ${ep.episode}`;
+	return numbered ? name : `${ep.episode} ${name}`;
 };
 
 /**

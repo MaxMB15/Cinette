@@ -24,8 +24,10 @@ const setUp = () =>
 		wrapper: wrapperFor(createTestQueryClient()),
 	});
 
-const hint = (result: ReturnType<typeof setUp>["result"]) =>
-	result.current.sorting.picks.find((pick) => pick.key === "provider")!.detail;
+const keys = (result: ReturnType<typeof setUp>["result"]) =>
+	result.current.sortPicks.map((pick) => pick.key);
+const current = (result: ReturnType<typeof setUp>["result"]) =>
+	result.current.sortPicks.find((pick) => pick.current)!.order;
 
 describe("useSortedGroups", () => {
 	beforeEach(() => {
@@ -37,10 +39,10 @@ describe("useSortedGroups", () => {
 	it("puts the largest group first until another way is picked", async () => {
 		const { result } = setUp();
 		expect(result.current.sorted).toEqual(SPORTS_FIRST);
-		expect(result.current.sorting.sort).toBe("largest");
-		act(() => writeGroupSort("smallest"));
+		expect(current(result)).toBe("Largest first");
+		act(() => writeGroupSort("size-reversed"));
 		expect(result.current.sorted).toEqual(GROUPS);
-		expect(result.current.sorting.sort).toBe("smallest");
+		expect(current(result)).toBe("Smallest first");
 	});
 
 	it("follows the order the backend has for the content type", async () => {
@@ -50,23 +52,22 @@ describe("useSortedGroups", () => {
 			expect(result.current.sorted.map((g) => g.name)).toEqual(["News", "Sports", "Kids"])
 		);
 		expect(getGroupOrder).toHaveBeenCalledExactlyOnceWith("live");
-		expect(hint(result)).toBeUndefined();
 	});
 
-	it("only says the order isn't known once the answer has none", async () => {
+	it("only leaves the provider's order out once the answer has none", async () => {
 		const answer = deferred<string[]>();
 		vi.mocked(getGroupOrder).mockReturnValue(answer.promise);
 		const { result } = setUp();
-		expect(hint(result)).toBeUndefined();
+		expect(keys(result)).toContain("provider");
 		await act(async () => answer.resolve([]));
-		await waitFor(() => expect(hint(result)).toBeDefined());
+		await waitFor(() => expect(keys(result)).toEqual(["size", "name"]));
 	});
 
 	it("goes by name with a device that can't say", async () => {
 		vi.mocked(getGroupOrder).mockRejectedValue(new Error("Invalid"));
-		writeGroupSort("provider");
 		const { result } = setUp();
-		await waitFor(() => expect(hint(result)).toBeDefined());
+		await waitFor(() => expect(keys(result)).toEqual(["size", "name"]));
+		act(() => writeGroupSort("provider"));
 		expect(result.current.sorted).toEqual(GROUPS);
 	});
 
@@ -74,10 +75,10 @@ describe("useSortedGroups", () => {
 		const { result, rerender } = setUp();
 		await waitFor(() => expect(getGroupOrder).toHaveBeenCalled());
 		await act(async () => {});
-		const { sorted, sorting } = result.current;
+		const { sorted, sortPicks } = result.current;
 		rerender({ groups: GROUPS });
 		expect(result.current.sorted).toBe(sorted);
-		expect(result.current.sorting).toBe(sorting);
+		expect(result.current.sortPicks).toBe(sortPicks);
 		rerender({ groups: GROUPS.slice(1) });
 		expect(result.current.sorted).toHaveLength(2);
 	});

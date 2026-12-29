@@ -1262,7 +1262,7 @@ describe("ChannelList categories without a hierarchy", () => {
 				.map((chip) => chip.textContent);
 		expect(chips()).toEqual(["News2", "Sports1"]);
 		fireEvent.click(screen.getByRole("button", { name: "Sort groups: Largest first" }));
-		fireEvent.click(screen.getByRole("menuitemradio", { name: "Provider order" }));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /^Provider/ }));
 		expect(chips()).toEqual(["Sports1", "News2"]);
 		expect(tauri.getGroupOrder).toHaveBeenCalledExactlyOnceWith("live");
 	});

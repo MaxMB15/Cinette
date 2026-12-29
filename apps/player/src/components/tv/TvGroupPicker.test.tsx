@@ -19,8 +19,15 @@ vi.mock("@/lib/tauri", () => ({
 	setHideNewGroups: vi.fn(),
 }));
 
+vi.mock("@/lib/tv-focus", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/tv-focus")>()),
+	moveFocus: vi.fn(() => true),
+}));
+
 import { chooseGroups, getGroupChoices, setHideNewGroups } from "@/lib/tauri";
+import { moveFocus } from "@/lib/tv-focus";
 import { TvGroupPicker } from "./TvGroupPicker";
+import { TV_FADED } from "./ui";
 
 const US_NEWS = makeGroup("US| News", { channelCount: 1200 });
 const US_KIDS = makeGroup("US| Kids", { channelCount: 20, hidden: true });
@@ -59,114 +66,115 @@ describe("TvGroupPicker", () => {
 
 	it("lists the groups and prefixes with what shows of each, and starts in the groups", async () => {
 		await setUp();
-		expect(rows("Groups")).toEqual([
-			"US| News Shown 1,200",
-			"US| Kids Hidden 20",
-			"Christmas Shown 5",
-		]);
-		expect(rows("Starts with")).toEqual(["US Some shown 1 of 2", "Other Shown 1 of 1"]);
-		expect(option("US| News Shown 1,200")).toHaveFocus();
-		expect(screen.getByRole("status")).toHaveTextContent(
-			"2 of 3groups show, with 1,205 channels"
-		);
+		expect(rows("Groups")).toEqual(["US| News1,200", "US| Kids20", "Christmas5"]);
+		expect(rows("Starts with")).toEqual(["All groups2 of 3", "US1 of 2", "Other1 of 1"]);
+		expect(option("US| News1,200")).toHaveFocus();
+		expect(screen.getByRole("status")).toHaveTextContent(/^2 of 3 show$/);
 		expect(screen.queryByRole("button", { name: /^Provider/ })).toBeNull();
+		expect(screen.getByRole("listbox", { name: "Groups" }).style.height).toBe("28.65rem");
 	});
 
-	it("ticks what shows, with a line for a prefix that shows in part", async () => {
+	it("has an open eye on what shows, and a crossed one on what's hidden, which fades", async () => {
 		await setUp();
-		const icon = (text: string) =>
-			[...option(text).querySelectorAll("svg")].map((svg) => svg.classList[1]);
-		expect(icon("US| News Shown 1,200")).toEqual(["lucide-check"]);
-		expect(icon("US| Kids Hidden 20")).toEqual([]);
-		expect(icon("US Some shown 1 of 2")).toEqual(["lucide-minus"]);
-	});
-
-	it("fits the prefixes under the buttons above them", async () => {
-		await setUp();
-		expect(screen.getByRole("listbox", { name: "Starts with" }).style.height).toBe("23.25rem");
+		const news = option("US| News1,200");
+		const kids = option("US| Kids20");
+		expect(within(news).getByLabelText("Shows")).toHaveClass("lucide-eye");
+		expect(within(kids).getByLabelText("Hidden")).toHaveClass("lucide-eye-off");
+		expect(news.firstElementChild).not.toHaveClass(TV_FADED);
+		expect(kids.firstElementChild).toHaveClass(TV_FADED);
 	});
 
 	it("says the groups load until they're there", () => {
 		vi.mocked(getGroupChoices).mockReturnValue(new Promise(() => {}));
 		render(<TvGroupPicker kind="live" onClose={onClose} />, { wrapper: wrapperFor() });
 		expect(screen.getByRole("status")).toHaveTextContent("Loading the groups");
-		// The columns take the focus once there's something in them.
-		expect(button("Show all")).not.toHaveFocus();
+		expect(screen.queryByText(/adds later/)).toBeNull();
 	});
 
 	it("hides a group that shows and shows one that's hidden, on OK", async () => {
 		await setUp();
-		await press(option("US| News Shown 1,200"));
+		await press(option("US| News1,200"));
 		expect(lastSaved()).toEqual(choicesFor([US_NEWS], true));
-		await press(option("US| Kids Hidden 20"));
+		await press(option("US| Kids20"));
 		expect(lastSaved()).toEqual(choicesFor([US_KIDS], false));
 	});
 
-	it("shows a prefix's groups, and hides them when they all show", async () => {
-		await setUp();
-		await press(option("US Some shown 1 of 2"));
-		expect(lastSaved()).toEqual(choicesFor([US_KIDS], false));
-		await press(option("US Shown 2 of 2"));
-		expect(lastSaved()).toEqual(choicesFor([US_NEWS, US_KIDS], true));
-	});
-
-	it("hides all and shows all", async () => {
-		await setUp();
-		await press(button("Hide all"));
-		expect(lastSaved()).toEqual(choicesFor([US_NEWS, XMAS], true));
-		expect(screen.getByRole("status").textContent).toBe("0 of 3groups show");
-		await press(button("Show all"));
-		expect(lastSaved()).toEqual(choicesFor([US_NEWS, US_KIDS, XMAS], false));
-	});
-
-	it("goes to another kind from its first group and prefix", async () => {
+	it("lists a prefix's groups from the first as the cursor reaches it", async () => {
 		await setUp();
 		fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
-		fireEvent.keyDown(option("US Some shown 1 of 2"), { key: "ArrowDown" });
-		expect(option("Other Shown 1 of 1")).toHaveAttribute("aria-selected", "true");
-		expect(button("Live TV")).toHaveAttribute("aria-pressed", "true");
-		expect(button("Live TV")).toHaveClass("bg-white/20");
-		expect(button("Movies")).toHaveAttribute("aria-pressed", "false");
-		expect(button("Movies")).toHaveClass("bg-transparent");
-		await press(button("Movies"));
-		expect(button("Movies")).toHaveAttribute("aria-pressed", "true");
-		expect(rows("Groups")).toEqual(["Films Shown 1"]);
-		expect(screen.queryByRole("listbox", { name: "Starts with" })).toBeNull();
-		await press(button("Live TV"));
-		expect(option("US| News Shown 1,200")).toHaveAttribute("aria-selected", "true");
-		expect(option("US Some shown 1 of 2")).toHaveAttribute("aria-selected", "true");
+		fireEvent.keyDown(option("All groups2 of 3"), { key: "ArrowDown" });
+		expect(rows("Groups")).toEqual(["US| News1,200", "US| Kids20"]);
+		expect(option("US| News1,200")).toHaveAttribute("aria-selected", "true");
+		fireEvent.keyDown(option("US1 of 2"), { key: "ArrowDown" });
+		expect(rows("Groups")).toEqual(["Christmas5"]);
+		expect(button("Hide all 1 other groups")).toBeInTheDocument();
 	});
 
-	it("picks another provider", async () => {
+	it("goes from a prefix to its groups with OK", async () => {
+		await setUp();
+		fireEvent.keyDown(option("All groups2 of 3"), { key: "Enter" });
+		expect(moveFocus).toHaveBeenCalledExactlyOnceWith("right");
+	});
+
+	it("hides all of them, or shows them once none does", async () => {
+		await setUp();
+		fireEvent.keyDown(option("All groups2 of 3"), { key: "ArrowDown" });
+		const hide = button("Hide all 2 US groups");
+		expect(hide.querySelector("svg")).toHaveClass("lucide-eye-off");
+		await press(hide);
+		expect(lastSaved()).toEqual(choicesFor([US_NEWS], true));
+		const show = button("Show all 2 US groups");
+		expect(show.querySelector("svg")).toHaveClass("lucide-eye");
+		await press(show);
+		expect(lastSaved()).toEqual(choicesFor([US_NEWS, US_KIDS], false));
+		fireEvent.keyDown(option("US2 of 2"), { key: "ArrowUp" });
+		await press(button("Hide all 3 groups"));
+		expect(screen.getByRole("status")).toHaveTextContent("0 of 3 show");
+	});
+
+	it("leaves the prefixes out when no groups share one", async () => {
+		await setUp([US_NEWS, XMAS]);
+		expect(screen.queryByRole("listbox", { name: "Starts with" })).toBeNull();
+		expect(rows("Groups")).toHaveLength(2);
+	});
+
+	it("picks another provider, and starts at the top of its groups", async () => {
 		providers.list.push({ id: "p2", name: "Backup" });
-		await setUp([US_NEWS, OTHER]);
-		await press(button("Provider: Main"));
+		await setUp([US_NEWS, US_KIDS, OTHER]);
+		fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+		fireEvent.keyDown(option("All groups1 of 2"), { key: "ArrowDown" });
+		await press(button("ProviderMain"));
 		const panel = screen.getByRole("dialog", { name: "Provider" });
 		fireEvent.keyDown(within(panel).getByRole("option", { selected: true }), {
 			key: "Escape",
 		});
 		expect(screen.queryByRole("dialog", { name: "Provider" })).toBeNull();
-		expect(rows("Groups")).toEqual(["US| News Shown 1,200"]);
-		await press(button("Provider: Main"));
+		expect(rows("Groups")).toHaveLength(2);
+		await press(button("ProviderMain"));
 		await press(option("Backup"));
 		expect(screen.queryByRole("dialog", { name: "Provider" })).toBeNull();
-		expect(rows("Groups")).toEqual(["NL| Nieuws Shown 10"]);
-		expect(screen.getByText("When Backup adds a group")).toBeInTheDocument();
+		expect(rows("Groups")).toEqual(["NL| Nieuws10"]);
+		expect(screen.getByText("New groups are the ones Backup adds later.")).toBeInTheDocument();
+		await press(button("ProviderBackup"));
+		await press(option("Main"));
+		expect(option("All groups1 of 2")).toHaveAttribute("aria-selected", "true");
+		expect(option("US| News1,200")).toHaveAttribute("aria-selected", "true");
 	});
 
 	it("turns hiding new groups on and off", async () => {
 		await setUp();
-		await press(button("Show it"));
+		await press(button("New groupsShow"));
 		expect(setHideNewGroups).toHaveBeenLastCalledWith("p1", true);
-		await press(button("Hide it"));
+		await press(button("New groupsHide"));
 		expect(setHideNewGroups).toHaveBeenLastCalledWith("p1", false);
-		expect(button("Show it")).toBeInTheDocument();
+		expect(button("New groupsShow")).toBeInTheDocument();
 	});
 
 	it("says when a change fails", async () => {
 		await setUp();
+		expect(screen.queryByRole("alert")).toBeNull();
 		vi.mocked(chooseGroups).mockRejectedValue("locked");
-		await press(button("Hide all"));
+		await press(button("Hide all 3 groups"));
 		expect(await screen.findByText("That didn't work. Try again.")).toBeInTheDocument();
 	});
 

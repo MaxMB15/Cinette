@@ -19,6 +19,7 @@ import { makeChannel } from "@/test/channel-fixtures";
 import { wrapperFor } from "@/test/query";
 import { TV_START_ATTRIBUTE } from "@/lib/tv-focus";
 import { ALL_GROUPS, TvGroupList, groupIndex, useTvGroups } from "./TvGroups";
+import { TV_FADED } from "./ui";
 
 vi.mock("@/lib/tv-focus", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/tv-focus")>()),
@@ -45,14 +46,14 @@ describe("useTvGroups", () => {
 		const { result } = groupsOf([sport, news1, news2], "All");
 		const names = () => result.current.groups.map((g) => g.name);
 		expect(names()).toEqual(["All", "News", "Sport"]);
-		act(() => writeGroupSort("smallest"));
+		act(() => writeGroupSort("size-reversed"));
 		expect(names()).toEqual(["All", "Sport", "News"]);
 		act(() => writeGroupSort("name"));
 		expect(names()).toEqual(["All", "News", "Sport"]);
 		act(() => writeGroupSort("provider"));
 		await waitFor(() => expect(names()).toEqual(["All", "Sport", "News"]));
 		expect(getGroupOrder).toHaveBeenCalledWith("live");
-		expect(result.current.sorting.sort).toBe("provider");
+		expect(result.current.sortPicks.find((pick) => pick.current)?.key).toBe("provider");
 	});
 
 	it("puts one group with everything first, then the groups, largest first", () => {
@@ -182,6 +183,65 @@ describe("TvGroupList", () => {
 			/>
 		);
 		expect(screen.getByRole("option", { name: "News2" })).toBe(news);
+	});
+
+	describe("with a row for what was just hidden", () => {
+		const hidden = {
+			text: "2 US groups",
+			at: 1,
+			active: false,
+			onActiveChange: vi.fn(),
+			undo: vi.fn(),
+		};
+		const onActiveChange = vi.fn();
+		const list = (active: number, on = false) => (
+			<TvGroupList
+				groups={GROUPS}
+				active={active}
+				onActiveChange={onActiveChange}
+				start={false}
+				hidden={{ ...hidden, active: on }}
+			/>
+		);
+		const cursor = () => screen.getByRole("option", { selected: true });
+		afterEach(() => vi.clearAllMocks());
+
+		it("shows it in its place, faded, with the cursor on the group it was on", () => {
+			const { rerender } = render(list(1));
+			expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual([
+				"All" + (12345).toLocaleString(),
+				"2 US groupsUndo",
+				"News2",
+			]);
+			expect(screen.getByText("2 US groups")).toHaveClass(TV_FADED);
+			expect(cursor()).toHaveTextContent("News");
+			rerender(list(0));
+			expect(cursor()).toHaveTextContent("All");
+		});
+
+		it("takes it back with OK, and never opens what isn't there", () => {
+			render(list(1, true));
+			expect(cursor()).toHaveTextContent("2 US groups");
+			fireEvent.keyDown(cursor(), { key: "Enter" });
+			expect(hidden.undo).toHaveBeenCalledOnce();
+			expect(moveFocus).not.toHaveBeenCalled();
+		});
+
+		it("tells when the cursor reaches it, and the group's place without it", () => {
+			const { rerender } = render(list(1));
+			fireEvent.keyDown(cursor(), { key: "ArrowUp" });
+			expect(hidden.onActiveChange).toHaveBeenLastCalledWith(true);
+			expect(onActiveChange).not.toHaveBeenCalled();
+			rerender(list(1, true));
+			fireEvent.keyDown(cursor(), { key: "ArrowUp" });
+			expect(hidden.onActiveChange).toHaveBeenLastCalledWith(false);
+			expect(onActiveChange).toHaveBeenLastCalledWith(0);
+			fireEvent.keyDown(cursor(), { key: "ArrowDown" });
+			expect(onActiveChange).toHaveBeenLastCalledWith(1);
+			rerender(list(1));
+			fireEvent.keyDown(cursor(), { key: "Enter" });
+			expect(moveFocus).toHaveBeenCalledExactlyOnceWith("right");
+		});
 	});
 
 	it("sizes its rows and its height for the screen", () => {

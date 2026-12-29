@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useChannels } from "@/hooks/useChannels";
-import { useAllHidden } from "@/hooks/useHideGroups";
+import { useHiddenGroups } from "@/hooks/useHideGroups";
 import { useHistoryStaleOnLeave } from "@/hooks/useWatchHistory";
 import { useCardMarks } from "@/hooks/useWatchMarks";
 import { seriesTitleOf, titleKey } from "@/lib/channels";
@@ -53,9 +53,16 @@ const BrowseFavorites = ({
 /** The channels page on a TV: the section the rail has open, and a movie or show opened from it. */
 export const TvBrowse = () => {
 	const { section, openSection } = useTvNav();
-	const { channels, loadingRest, loading, loadFailed, refreshProviders, refreshChannels } =
-		useChannels();
-	const { allHidden, checking } = useAllHidden(channels.length === 0);
+	const {
+		channels,
+		loadingRest,
+		loading,
+		loadFailed,
+		refreshProviders,
+		refreshChannels,
+		toggleFavorite,
+	} = useChannels();
+	const { anyHidden, checking } = useHiddenGroups(channels.length === 0);
 	const { byType, movieTitles, seriesShows, episodesOf, openHistoryEntry } = useCatalog(channels);
 	const navigate = useNavigate();
 	const [details, setDetails] = useRemembered<Channel | null>("details", null);
@@ -120,7 +127,7 @@ export const TvBrowse = () => {
 	// them, while the rest loads.
 	const waiting = loadingRest && section !== "live" && section !== "search";
 	// With every group hidden, each section offers to choose them.
-	if ((channels.length === 0 && !allHidden) || waiting) {
+	if ((channels.length === 0 && !anyHidden) || waiting) {
 		const busy = <TvEmpty title={waiting ? "Loading your library" : "Loading channels"} />;
 		if (loading) return busy;
 		if (loadFailed) {
@@ -197,6 +204,10 @@ export const TvBrowse = () => {
 					{...(menuFor.contentType === "series"
 						? { onOpen: () => setDetails(menuFor) }
 						: { onPlay: (resume) => play(menuFor, undefined, resume) })}
+					favorite={{
+						on: menuFor.isFavorite,
+						toggle: () => void toggleFavorite(menuFor.id),
+					}}
 					onClose={() => setMenuFor(null)}
 				/>
 			)}

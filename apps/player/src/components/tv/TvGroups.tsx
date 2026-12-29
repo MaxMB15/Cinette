@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useMemo } from "react";
+import { Undo2 } from "lucide-react";
 import { useSortedGroups } from "@/hooks/useSortedGroups";
 import { categoriesOf, channelsByGroup } from "@/lib/channels";
 import { moveFocus } from "@/lib/tv-focus";
@@ -13,6 +14,19 @@ import { COLUMN_HEIGHT, TvTextRow } from "./ui";
 /** The id of the group with every item. */
 export const ALL_GROUPS = "\0all";
 const ROW_HEIGHT = 2.75;
+
+/** What was just hidden, whose row waits in its place to take it back. */
+export interface TvHidden {
+	/** What the row is called, such as the group's name. */
+	text: string;
+	/** Where the row is, by how many of the column's groups come before it. */
+	at: number;
+	/** The cursor is on it. */
+	active: boolean;
+	onActiveChange: (active: boolean) => void;
+	undo: () => void;
+}
+const HIDDEN: Category = { id: "\0hidden", name: "", channelCount: 0 };
 
 /**
  * The groups of `items` as the viewer sorts them, after one with all of them,
@@ -27,12 +41,12 @@ export const useTvGroups = (items: readonly Channel[], allLabel: string, content
 				id === ALL_GROUPS ? items : (byGroup.get(id) ?? []),
 		};
 	}, [items]);
-	const { sorted, sorting } = useSortedGroups(found, contentType);
+	const { sorted, sortPicks } = useSortedGroups(found, contentType);
 	const groups = useMemo(
 		() => [{ id: ALL_GROUPS, name: allLabel, channelCount: items.length }, ...sorted],
 		[allLabel, items, sorted]
 	);
-	return { groups, itemsOf, sorting };
+	return { groups, itemsOf, sortPicks };
 };
 
 /**
@@ -46,13 +60,25 @@ export const groupIndex = (groups: readonly Category[], id: string): number =>
 		groups.findIndex((g) => g.id === id)
 	);
 
-/** The column of groups. What's in the group shows as the cursor reaches it, and OK goes there. */
+const UndoEnd = () => (
+	<span className="flex items-center gap-[0.35rem] font-semibold text-[hsl(214_92%_74%)] [.tv-cursor:focus_&]:text-current">
+		<Undo2 aria-hidden strokeWidth={2.3} className="size-[0.9rem]" />
+		Undo
+	</span>
+);
+
+/**
+ * The column of groups. What's in the group shows as the cursor reaches it, and
+ * OK goes there. On the row of what was just hidden, OK takes it back, and the
+ * page beside it stays on the group the cursor came from.
+ */
 export const TvGroupList = ({
 	groups,
 	active,
 	onActiveChange,
 	start,
 	onMenu,
+	hidden = null,
 	label = "Groups",
 }: {
 	groups: readonly Category[];
@@ -61,21 +87,38 @@ export const TvGroupList = ({
 	start: boolean;
 	/** The remote's Menu key on the group the cursor is on, or OK held on it. */
 	onMenu?: () => void;
+	hidden?: TvHidden | null;
 	label?: string;
-}) => (
-	<TvList
-		className="w-[13rem] shrink-0"
-		items={groups}
-		label={label}
-		itemKey={(g) => g.id}
-		active={active}
-		onActiveChange={onActiveChange}
-		onSelect={() => moveFocus("right")}
-		onMenu={onMenu}
-		rowHeight={ROW_HEIGHT}
-		height={COLUMN_HEIGHT}
-		start={start}
-		renderItem={(g) => <TvTextRow label={g.name} end={g.channelCount.toLocaleString()} />}
-		itemClassName="rounded-[0.5rem]"
-	/>
-);
+}) => {
+	const at = hidden ? hidden.at : groups.length;
+	const rows = hidden ? [...groups.slice(0, at), HIDDEN, ...groups.slice(at)] : groups;
+	return (
+		<TvList
+			className="w-[13rem] shrink-0"
+			items={rows}
+			label={label}
+			itemKey={(g) => g.id}
+			active={hidden?.active ? at : active + (active >= at ? 1 : 0)}
+			onActiveChange={(i) => {
+				hidden?.onActiveChange(i === at);
+				if (rows[i] !== HIDDEN) onActiveChange(i > at ? i - 1 : i);
+			}}
+			onSelect={(g) => {
+				if (g === HIDDEN) hidden!.undo();
+				else moveFocus("right");
+			}}
+			onMenu={onMenu}
+			rowHeight={ROW_HEIGHT}
+			height={COLUMN_HEIGHT}
+			start={start}
+			renderItem={(g) =>
+				g === HIDDEN ? (
+					<TvTextRow label={hidden!.text} faded end={<UndoEnd />} />
+				) : (
+					<TvTextRow label={g.name} end={g.channelCount.toLocaleString()} />
+				)
+			}
+			itemClassName="rounded-[0.5rem]"
+		/>
+	);
+};
