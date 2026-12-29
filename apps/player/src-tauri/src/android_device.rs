@@ -9,7 +9,7 @@
 
 use crate::remote::device::{AndroidFacts, TV_FEATURES};
 use crate::remote::held::Held;
-use jni::objects::{Global, JObject, JString, JValue, LoaderContext};
+use jni::objects::{Global, JClassLoader, JObject, JString, JValue, LoaderContext};
 use jni::{jni_sig, jni_str};
 use mvp_core::remote::message::DeviceType;
 use std::sync::{Mutex, OnceLock};
@@ -177,9 +177,19 @@ pub fn install_apk(path: &std::path::Path) -> jni::errors::Result<()> {
         let package = env.cast_local::<JString>(package)?.try_to_string(env)?;
         // The provider the manifest declares.
         let authority = env.new_string(format!("{package}.fileprovider"))?;
-        // FileProvider comes in the APK, so only the app's class loader has
-        // it, not the one this thread would use.
-        let provider = LoaderContext::FromObject(context).load_class(
+        // FileProvider comes in the APK, so only the app's own class loader
+        // has it. This thread's doesn't, and neither does the one behind the
+        // context's class, which is Android's.
+        let loader = env
+            .call_method(
+                context,
+                jni_str!("getClassLoader"),
+                jni_sig!(() -> java.lang.ClassLoader),
+                &[],
+            )?
+            .l()?;
+        let loader = env.cast_local::<JClassLoader>(loader)?;
+        let provider = LoaderContext::Loader(&loader).load_class(
             env,
             jni_str!("androidx.core.content.FileProvider"),
             false,
