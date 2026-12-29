@@ -2,11 +2,11 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { wrapperFor } from "@/test/query";
+import { createTestQueryClient, wrapperFor } from "@/test/query";
 import type { ComponentProps } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DownloadRecord, OmdbData, WhatsonData } from "@/lib/types";
+import type { DownloadRecord, OmdbData, PlaybackPosition, WhatsonData } from "@/lib/types";
 import { makeMovieDownload, makeMovie, makeOmdb } from "@/test/detail-fixtures";
 
 const tauri = vi.hoisted(() => ({
@@ -17,6 +17,10 @@ const tauri = vi.hoisted(() => ({
 	stopDownload: vi.fn<(id: string) => Promise<void>>(),
 	removeDownload: vi.fn<(id: string) => Promise<void>>(),
 	setDownloadKeep: vi.fn<(id: string, keep: boolean) => Promise<void>>(),
+	toggleFavorite: vi.fn<(id: string) => Promise<boolean>>(),
+	getPlaybackPositions: vi.fn<() => Promise<PlaybackPosition[]>>(),
+	setWatched: vi.fn<(keys: string[], watched: boolean) => Promise<void>>(),
+	remoteLibrary: vi.fn(async () => []),
 }));
 
 vi.mock("@/lib/tauri", () => tauri);
@@ -33,19 +37,22 @@ vi.mock("@/hooks/useDownloads", async (importOriginal) => ({
 }));
 
 import { MovieInfoDrawer } from "./MovieInfoDrawer";
+import { LibraryProvider } from "@/hooks/useLibrary";
+import { remoteSource } from "@/lib/library";
+import { channelsQuery } from "@/lib/queries";
 import { rememberHasOmdbKey } from "@/hooks/useHasOmdbKey";
 
 const MIRROR = "https://mirror.example.test/sintel.mp4";
 
 type Props = ComponentProps<typeof MovieInfoDrawer>;
 
-const renderDrawer = (props: Partial<Props> = {}) => {
+const renderDrawer = (props: Partial<Props> = {}, client = createTestQueryClient()) => {
 	const all: Props = { movie: makeMovie(), onClose: vi.fn(), onPlay: vi.fn(), ...props };
 	const result = render(
 		<MemoryRouter>
 			<MovieInfoDrawer {...all} />
 		</MemoryRouter>,
-		{ wrapper: wrapperFor() }
+		{ wrapper: wrapperFor(client) }
 	);
 	return { ...result, ...all };
 };
@@ -68,6 +75,8 @@ describe("MovieInfoDrawer", () => {
 		tauri.stopDownload.mockResolvedValue();
 		tauri.removeDownload.mockResolvedValue();
 		tauri.setDownloadKeep.mockResolvedValue();
+		tauri.getPlaybackPositions.mockResolvedValue([]);
+		tauri.setWatched.mockResolvedValue();
 		downloads.byChannel = new Map();
 		downloads.retentionDays = null;
 	});
@@ -216,13 +225,28 @@ describe("MovieInfoDrawer", () => {
 		});
 	});
 
+	describe("favorites", () => {
+		it("stars the movie from the drawer", async () => {
+			tauri.toggleFavorite.mockResolvedValue(true);
+			const client = createTestQueryClient();
+			client.setQueryData(channelsQuery().queryKey, [makeMovie()]);
+			renderDrawer({}, client);
+			await loaded();
+			fireEvent.click(screen.getByRole("button", { name: "Add to favorites" }));
+			expect(
+				await screen.findByRole("button", { name: "Remove from favorites" })
+			).toBeInTheDocument();
+			expect(tauri.toggleFavorite).toHaveBeenCalledExactlyOnceWith("mv1");
+		});
+	});
+
 	describe("playing", () => {
 		it("plays the movie as it is when it has one source", async () => {
 			const { movie, onPlay } = renderDrawer();
 			await loaded();
 			expect(screen.queryByRole("button", { name: "Select source" })).toBeNull();
 			fireEvent.click(screen.getByRole("button", { name: "Play" }));
-			expect(onPlay).toHaveBeenCalledExactlyOnceWith(movie);
+			expect(onPlay).toHaveBeenCalledExactlyOnceWith(movie, false);
 		});
 
 		it("plays the source picked from the list", async () => {
@@ -241,11 +265,10 @@ describe("MovieInfoDrawer", () => {
 			expect(sourceSelect()).toHaveTextContent("Source 2 · mirror.example.test · MP4");
 
 			fireEvent.click(screen.getByRole("button", { name: "Play" }));
-			expect(onPlay).toHaveBeenCalledExactlyOnceWith({
-				...movie,
-				url: MIRROR,
-				sourceList: [movie.url, MIRROR],
-			});
+			expect(onPlay).toHaveBeenCalledExactlyOnceWith(
+				{ ...movie, url: MIRROR, sourceList: [movie.url, MIRROR] },
+				false
+			);
 		});
 
 		it("starts on the source that's playing", async () => {
@@ -257,7 +280,98 @@ describe("MovieInfoDrawer", () => {
 			await loaded();
 			expect(sourceSelect()).toHaveTextContent("Source 2 · mirror.example.test · MP4");
 			fireEvent.click(screen.getByRole("button", { name: "Play" }));
-			expect(onPlay).toHaveBeenCalledExactlyOnceWith(movie);
+			expect(onPlay).toHaveBeenCalledExactlyOnceWith(movie, false);
+		});
+	});
+
+	describe("what's been watched", () => {
+		const place = (position: number, finished = false): PlaybackPosition => ({
+			contentKey: "movie:sintel",
+			positionSeconds: position,
+			durationSeconds: 3000,
+			updatedAt: 1,
+			finished,
+		});
+		const press = (name: string) =>
+			act(async () => void fireEvent.click(screen.getByRole("button", { name })));
+
+		it("goes on with a started movie, and shows how far it is", async () => {
+			tauri.getPlaybackPositions.mockResolvedValue([place(750)]);
+			const { movie, onPlay } = renderDrawer();
+			await loaded();
+			const main = screen.getByRole("button", { name: "Resume38 min left" });
+			expect(main.querySelector<HTMLElement>("[style]")?.style.width).toBe("25%");
+			fireEvent.click(main);
+			expect(onPlay).toHaveBeenCalledExactlyOnceWith(movie, true);
+			expect(tauri.setWatched).not.toHaveBeenCalled();
+		});
+
+		it("starts over once the place is forgotten, and not when it can't be", async () => {
+			const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+			tauri.getPlaybackPositions.mockResolvedValue([place(750)]);
+			tauri.setWatched.mockRejectedValueOnce("locked");
+			const { movie, onPlay } = renderDrawer();
+			await loaded();
+			await press("Start over");
+			expect(logged).toHaveBeenCalledWith("locked");
+			expect(onPlay).not.toHaveBeenCalled();
+			await press("Start over");
+			expect(tauri.setWatched).toHaveBeenLastCalledWith(["movie:sintel"], false);
+			expect(onPlay).toHaveBeenCalledExactlyOnceWith(movie, false);
+			logged.mockRestore();
+		});
+
+		it("marks it, and takes the mark off", async () => {
+			renderDrawer();
+			await loaded();
+			expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+			const mark = screen.getByRole("button", { name: "Mark as watched" });
+			expect(mark).toHaveTextContent(/^Mark as watched$/);
+			tauri.getPlaybackPositions.mockResolvedValue([place(3000, true)]);
+			await press("Mark as watched");
+			expect(tauri.setWatched).toHaveBeenLastCalledWith(["movie:sintel"], true);
+			expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+			await press("Mark as not watched");
+			expect(tauri.setWatched).toHaveBeenLastCalledWith(["movie:sintel"], false);
+		});
+
+		it("uses a shorter word on a computer when there are three buttons", async () => {
+			tauri.getPlaybackPositions.mockResolvedValue([place(750)]);
+			renderDrawer();
+			await loaded();
+			const mark = screen.getByRole("button", { name: "Mark as watched" });
+			expect([...mark.querySelectorAll("span")].map((el) => el.textContent)).toEqual([
+				"Mark as watched",
+				"Watched",
+			]);
+		});
+
+		it("has nothing to go on with while it plays", async () => {
+			tauri.getPlaybackPositions.mockResolvedValue([place(750)]);
+			renderDrawer({ playing: true });
+			await loaded();
+			expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+		});
+
+		it("changes nothing of another device's library", async () => {
+			const Query = wrapperFor(createTestQueryClient());
+			render(
+				<Query>
+					<MemoryRouter>
+						<LibraryProvider value={{ source: remoteSource(4) }}>
+							<MovieInfoDrawer
+								movie={makeMovie()}
+								onClose={vi.fn()}
+								onPlay={vi.fn()}
+							/>
+						</LibraryProvider>
+					</MemoryRouter>
+				</Query>
+			);
+			await loaded();
+			expect(screen.queryByRole("button", { name: /^Mark/ })).toBeNull();
 		});
 	});
 
@@ -270,7 +384,7 @@ describe("MovieInfoDrawer", () => {
 			renderDrawer();
 			await loaded();
 			fireEvent.click(screen.getByRole("button", { name: "Download" }));
-			expect(tauri.enqueueMovieDownload).toHaveBeenCalledExactlyOnceWith("mv1");
+			expect(tauri.enqueueMovieDownload).toHaveBeenCalledExactlyOnceWith("mv1", null);
 		});
 
 		it("stops a running download after asking", async () => {
@@ -307,7 +421,17 @@ describe("MovieInfoDrawer", () => {
 			renderDrawer();
 			await loaded();
 			fireEvent.click(screen.getByRole("button", { name: "Download failed — retry" }));
-			expect(tauri.enqueueMovieDownload).toHaveBeenCalledExactlyOnceWith("mv1");
+			expect(tauri.enqueueMovieDownload).toHaveBeenCalledExactlyOnceWith("mv1", null);
+		});
+
+		it("says which audio a download has in place of the one chosen", async () => {
+			withDownload({
+				status: "completed",
+				missingAudio: { wanted: "nld", kept: "eng" },
+			});
+			renderDrawer();
+			await loaded();
+			expect(screen.getByText("No Dutch audio, kept English")).toBeInTheDocument();
 		});
 
 		it("says when a finished download gets deleted and can keep it", async () => {

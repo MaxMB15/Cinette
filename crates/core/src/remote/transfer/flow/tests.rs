@@ -13,6 +13,14 @@ fn names(n: usize) -> Vec<ProviderName> {
         .collect()
 }
 
+/// A request for these providers and no API keys.
+fn providers_only(providers: Vec<ProviderName>) -> Asked {
+    Asked::Providers {
+        providers,
+        keys: vec![],
+    }
+}
+
 fn settings(name: &str) -> ProviderSettings {
     ProviderSettings {
         name: name.into(),
@@ -36,6 +44,7 @@ fn history_request(direction: Option<Direction>, what: Option<What>) -> Message 
             ..Counts::default()
         }),
         providers: None,
+        keys: None,
     }
 }
 
@@ -82,6 +91,7 @@ fn an_incomplete_history_request_isnt_read() {
             what: Some(What::ALL),
             counts: None,
             providers: None,
+            keys: None,
         },
         // A send that doesn't say what it carries.
         Message::Request {
@@ -92,6 +102,7 @@ fn an_incomplete_history_request_isnt_read() {
             what: Some(What::ALL),
             counts: None,
             providers: None,
+            keys: None,
         },
         Message::control_request(None),
         Message::Ping,
@@ -102,12 +113,12 @@ fn an_incomplete_history_request_isnt_read() {
 
 #[test]
 fn a_provider_request_names_one_to_thirty_two_providers() {
-    let ok = Asked::Providers(names(MAX_PROVIDERS));
+    let ok = providers_only(names(MAX_PROVIDERS));
     assert_eq!(Asked::from_request(&ok.request(1)), Some((1, ok)));
-    let one = Asked::Providers(names(1));
+    let one = providers_only(names(1));
     assert_eq!(Asked::from_request(&one.request(1)), Some((1, one)));
     for bad in [names(0), names(MAX_PROVIDERS + 1)] {
-        assert_eq!(Asked::from_request(&Asked::Providers(bad).request(1)), None);
+        assert_eq!(Asked::from_request(&providers_only(bad).request(1)), None);
     }
     let without = Message::Request {
         kind: RequestKind::Providers,
@@ -117,6 +128,7 @@ fn a_provider_request_names_one_to_thirty_two_providers() {
         what: None,
         counts: None,
         providers: None,
+        keys: None,
     };
     assert_eq!(Asked::from_request(&without), None);
 }
@@ -124,7 +136,7 @@ fn a_provider_request_names_one_to_thirty_two_providers() {
 #[test]
 fn a_provider_name_must_be_there_and_short() {
     let named = |name: String| {
-        Asked::Providers(vec![ProviderName {
+        providers_only(vec![ProviderName {
             name,
             kind: ProviderKind::M3u,
         }])
@@ -824,7 +836,7 @@ fn an_import_that_failed_to_export_is_refused() {
 
 fn granted_providers(now: Instant, n: usize) -> (TargetFlow, String) {
     let mut steps = Vec::new();
-    let flow = asking(Asked::Providers(
+    let flow = asking(providers_only(
         (0..n).map(|i| settings(&format!("P{i}")).named()).collect(),
     ))
     .granted(now, &mut steps)
@@ -848,6 +860,7 @@ fn providers_send(grant: &str, part: u32, last: bool, names: &[&str]) -> Message
         part,
         last,
         providers: names.iter().map(|n| settings(n)).collect(),
+        keys: vec![],
     }
 }
 
@@ -901,25 +914,31 @@ fn providers_can_come_in_parts() {
     assert_eq!(progress_of(&steps), [&Progress::Saving]);
 
     steps.clear();
-    let flow = flow.providers_saved("other", vec![], &mut steps).unwrap();
+    let flow = flow
+        .providers_saved("other", Saved::default(), &mut steps)
+        .unwrap();
     assert!(steps.is_empty());
-    let results = vec![ProviderResult {
-        name: "P0".into(),
-        outcome: ProviderOutcome::Exists,
-        error: None,
-        saved_as: None,
-    }];
+    let saved = Saved {
+        providers: vec![ProviderResult {
+            name: "P0".into(),
+            outcome: ProviderOutcome::Exists,
+            error: None,
+            saved_as: None,
+        }],
+        keys: vec![],
+    };
     assert!(flow
-        .providers_saved(&grant, results.clone(), &mut steps)
+        .providers_saved(&grant, saved.clone(), &mut steps)
         .is_none());
     assert_eq!(
         sent(&steps),
         [&Message::ProvidersAdded {
             grant,
-            results: results.clone(),
+            results: saved.providers.clone(),
+            keys: vec![],
         }]
     );
-    assert_eq!(progress_of(&steps), [&Progress::ProvidersDone(results)]);
+    assert_eq!(progress_of(&steps), [&Progress::ProvidersDone(saved)]);
 }
 
 #[test]
@@ -960,6 +979,7 @@ fn a_provider_without_a_url_is_refused() {
         part: 0,
         last: true,
         providers: vec![bare],
+        keys: vec![],
     };
     let mut steps = Vec::new();
     assert!(flow_of(flow, message, &mut steps).is_none());
@@ -976,6 +996,7 @@ fn a_provider_name_with_the_wrong_kind_is_refused() {
         part: 0,
         last: true,
         providers: vec![m3u],
+        keys: vec![],
     };
     let mut steps = Vec::new();
     assert!(flow_of(flow, message, &mut steps).is_none());
@@ -996,7 +1017,7 @@ fn the_flows_kind_follows_what_it_carries() {
     assert_eq!(receiving(now).0.kind(), RequestKind::History);
     assert_eq!(asking(send_history()).kind(), RequestKind::History);
     assert_eq!(
-        asking(Asked::Providers(names(1))).kind(),
+        asking(providers_only(names(1))).kind(),
         RequestKind::Providers
     );
 }
@@ -1459,7 +1480,7 @@ fn a_controller_step_that_doesnt_fit_ends_the_transfer() {
 fn granted_providers_go_in_parts_and_their_results_come_back() {
     let now = Instant::now();
     let (flow, out) = step(
-        controller_asking(Asked::Providers(vec![settings("P0").named()])),
+        controller_asking(providers_only(vec![settings("P0").named()])),
         granted(None, None),
         now,
     );
@@ -1471,11 +1492,11 @@ fn granted_providers_go_in_parts_and_their_results_come_back() {
     let mut out = ControllerOut::default();
     let flow = flow
         .unwrap()
-        .send_providers("other", vec![settings("P0")], now, &mut out)
+        .send_providers("other", vec![settings("P0")], vec![], now, &mut out)
         .unwrap();
     assert!(out.send.is_empty());
     let flow = flow
-        .send_providers("t", vec![settings("P0")], now, &mut out)
+        .send_providers("t", vec![settings("P0")], vec![], now, &mut out)
         .unwrap();
     assert_eq!(
         out.send,
@@ -1484,18 +1505,23 @@ fn granted_providers_go_in_parts_and_their_results_come_back() {
             part: 0,
             last: true,
             providers: vec![settings("P0")],
+            keys: vec![],
         }]
     );
     assert_eq!(flow.deadline(), Some(now + WRITE_TIMEOUT));
-    let results = vec![ProviderResult {
-        name: "P0".into(),
-        outcome: ProviderOutcome::Failed,
-        error: Some("Couldn't load".into()),
-        saved_as: None,
-    }];
+    let saved = Saved {
+        providers: vec![ProviderResult {
+            name: "P0".into(),
+            outcome: ProviderOutcome::Failed,
+            error: Some("Couldn't load".into()),
+            saved_as: None,
+        }],
+        keys: vec![],
+    };
     let added = Message::ProvidersAdded {
         grant: "t".into(),
-        results: results.clone(),
+        results: saved.providers.clone(),
+        keys: vec![],
     };
     let (next, out) = step(flow, added, now);
     assert!(next.is_none());
@@ -1503,7 +1529,7 @@ fn granted_providers_go_in_parts_and_their_results_come_back() {
         out.events,
         [ControllerEvent::Progress {
             transfer: "t".into(),
-            progress: Progress::ProvidersDone(results),
+            progress: Progress::ProvidersDone(saved),
         }]
     );
 }
@@ -1516,6 +1542,7 @@ fn providers_in_several_parts_number_them_and_mark_the_last() {
         names: (0..30)
             .map(|i| settings(&format!("P{i}")).named())
             .collect(),
+        services: vec![],
         deadline: later(),
     };
     let big: Vec<ProviderSettings> = (0..30)
@@ -1526,7 +1553,7 @@ fn providers_in_several_parts_number_them_and_mark_the_last() {
         })
         .collect();
     let mut out = ControllerOut::default();
-    flow.send_providers("g", big, now, &mut out);
+    flow.send_providers("g", big, vec![], now, &mut out);
     let parts: Vec<(u32, bool)> = out
         .send
         .iter()
@@ -1584,6 +1611,7 @@ fn controller_flows_name_their_transfer_and_deadline() {
         ControllerFlow::ProvidersGranted {
             grant: "b".into(),
             names: vec![],
+            services: vec![],
             deadline: now,
         },
         ControllerFlow::ProvidersSent {
@@ -1624,8 +1652,20 @@ fn progress_reads_as_a_state_with_its_data() {
         serde_json::json!({ "state": "failed", "data": "expired" })
     );
     assert_eq!(
-        json(Progress::ProvidersDone(vec![])),
-        serde_json::json!({ "state": "providersDone", "data": [] })
+        json(Progress::ProvidersDone(Saved {
+            providers: vec![],
+            keys: vec![KeyResult {
+                service: KeyService::OpenSubtitles,
+                outcome: KeyOutcome::Replaced,
+            }],
+        })),
+        serde_json::json!({
+            "state": "providersDone",
+            "data": {
+                "providers": [],
+                "keys": [{ "service": "openSubtitles", "outcome": "replaced" }],
+            },
+        })
     );
 }
 
@@ -2138,12 +2178,14 @@ fn only_the_granted_providers_go_each_once() {
     let flow = ControllerFlow::ProvidersGranted {
         grant: "g".into(),
         names: vec![settings("P0").named()],
+        services: vec![],
         deadline: later(),
     };
     let mut out = ControllerOut::default();
     flow.send_providers(
         "g",
         vec![settings("P0"), settings("Other"), settings("P0")],
+        vec![],
         now,
         &mut out,
     );
@@ -2154,15 +2196,19 @@ fn only_the_granted_providers_go_each_once() {
             part: 0,
             last: true,
             providers: vec![settings("P0")],
+            keys: vec![],
         }]
     );
     let flow = ControllerFlow::ProvidersGranted {
         grant: "g".into(),
         names: vec![settings("P0").named()],
+        services: vec![],
         deadline: later(),
     };
     let mut out = ControllerOut::default();
-    assert!(flow.send_providers("g", vec![], now, &mut out).is_none());
+    assert!(flow
+        .send_providers("g", vec![], vec![], now, &mut out)
+        .is_none());
     assert_eq!(
         out.send,
         [Message::TransferError {
@@ -2198,14 +2244,14 @@ fn provider_names_that_would_hide_or_reorder_the_dialog_are_refused() {
         " Home",
         "Home ",
     ] {
-        let request = Asked::Providers(vec![ProviderName {
+        let request = providers_only(vec![ProviderName {
             name: name.into(),
             kind: ProviderKind::M3u,
         }])
         .request(1);
         assert_eq!(Asked::from_request(&request), None, "{name:?}");
     }
-    let long = Asked::Providers(vec![ProviderName {
+    let long = providers_only(vec![ProviderName {
         name: "é".repeat(60),
         kind: ProviderKind::M3u,
     }]);
@@ -2251,4 +2297,327 @@ fn continue_watching_comes_only_with_the_history() {
     assert!(fits_grant(&with_current, What::ALL, None));
     assert!(!fits_grant(&with_current, favorites_only, None));
     assert!(fits_grant(&Export::default(), favorites_only, None));
+}
+
+// API keys
+
+const ALL_KEYS: [KeyService; 3] = KeyService::ALL;
+
+fn key(service: KeyService) -> ServiceKey {
+    ServiceKey {
+        service,
+        key: "made-up-key".into(),
+    }
+}
+
+fn keys_request(providers: Vec<ProviderName>, keys: &[KeyService]) -> Message {
+    Asked::Providers {
+        providers,
+        keys: keys.to_vec(),
+    }
+    .request(1)
+}
+
+#[test]
+fn a_request_can_name_keys_with_or_without_providers() {
+    for providers in [names(0), names(2)] {
+        let asked = Asked::Providers {
+            providers,
+            keys: ALL_KEYS.to_vec(),
+        };
+        assert_eq!(Asked::from_request(&asked.request(1)), Some((1, asked)));
+    }
+    assert_eq!(Asked::from_request(&keys_request(names(0), &[])), None);
+}
+
+#[test]
+fn a_request_names_each_service_once_and_no_unknown_one() {
+    let twice = [
+        KeyService::Gemini,
+        KeyService::Unknown,
+        KeyService::Omdb,
+        KeyService::Gemini,
+    ];
+    assert_eq!(
+        Asked::from_request(&keys_request(names(1), &twice)),
+        Some((
+            1,
+            Asked::Providers {
+                providers: names(1),
+                keys: vec![KeyService::Omdb, KeyService::Gemini],
+            }
+        ))
+    );
+    // Nothing is left to ask for.
+    let unknown = keys_request(names(0), &[KeyService::Unknown]);
+    assert_eq!(Asked::from_request(&unknown), None);
+}
+
+#[test]
+fn a_request_without_keys_says_nothing_of_them() {
+    let request = serde_json::to_value(keys_request(names(1), &[])).unwrap();
+    assert!(request.get("keys").is_none(), "{request}");
+    assert_eq!(providers_only(names(1)).needs(), [Feature::Providers]);
+    let with_keys = Asked::Providers {
+        providers: names(1),
+        keys: vec![KeyService::Omdb],
+    };
+    assert_eq!(with_keys.needs(), [Feature::Providers, Feature::ApiKeys]);
+    assert_eq!(send_history().needs(), [Feature::History]);
+}
+
+#[test]
+fn a_key_never_prints() {
+    let message = Message::ProvidersSend {
+        grant: "g".into(),
+        part: 0,
+        last: true,
+        providers: vec![],
+        keys: vec![key(KeyService::Omdb)],
+    };
+    let step = Step::SaveProviders {
+        grant: "g".into(),
+        providers: vec![],
+        keys: vec![key(KeyService::Omdb)],
+    };
+    for printed in [
+        format!("{:?}", key(KeyService::Omdb)),
+        format!("{message:?}"),
+        format!("{step:?}"),
+    ] {
+        assert!(printed.contains("Omdb"), "{printed}");
+        assert!(!printed.contains("made-up"), "{printed}");
+    }
+}
+
+#[test]
+fn a_key_isnt_blank_long_or_malformed() {
+    let fits = |text: String| {
+        ServiceKey {
+            service: KeyService::Omdb,
+            key: text,
+        }
+        .fits()
+    };
+    assert!(fits("AQ.made_up-key~1".into()));
+    assert!(fits("x".repeat(MAX_API_KEY)));
+    assert!(!fits("x".repeat(MAX_API_KEY + 1)));
+    for bad in ["", " ", "a b", " a", "a\n", "a\u{0}", "clé", "a\u{202e}b"] {
+        assert!(!fits(bad.into()), "{bad:?}");
+    }
+}
+
+/// A target flow granted the keys of `services` and no providers.
+fn granted_keys(services: &[KeyService]) -> (TargetFlow, String) {
+    let flow = asking(Asked::Providers {
+        providers: vec![],
+        keys: services.to_vec(),
+    })
+    .granted(Instant::now(), &mut Vec::new())
+    .unwrap();
+    let id = flow.transfer().unwrap().to_string();
+    (flow, id)
+}
+
+fn keys_send(grant: &str, part: u32, last: bool, keys: Vec<ServiceKey>) -> Message {
+    Message::ProvidersSend {
+        grant: grant.into(),
+        part,
+        last,
+        providers: vec![],
+        keys,
+    }
+}
+
+/// The services whose keys the steps say to save.
+fn keys_to_save(steps: &[Step]) -> Option<Vec<KeyService>> {
+    steps.iter().find_map(|s| match s {
+        Step::SaveProviders { keys, .. } => Some(keys.iter().map(|k| k.service).collect()),
+        _ => None,
+    })
+}
+
+#[test]
+fn keys_that_were_allowed_are_saved() {
+    let (flow, grant) = granted_keys(&ALL_KEYS);
+    let mut steps = Vec::new();
+    let first = keys_send(&grant, 0, false, vec![key(KeyService::Omdb)]);
+    let flow = flow_of(flow, first, &mut steps).unwrap();
+    assert_eq!(keys_to_save(&steps), None);
+    let rest = vec![key(KeyService::Gemini), key(KeyService::OpenSubtitles)];
+    let flow = flow_of(flow, keys_send(&grant, 1, true, rest), &mut steps).unwrap();
+    assert!(matches!(flow, TargetFlow::Saving { .. }));
+    assert_eq!(
+        keys_to_save(&steps),
+        Some(vec![
+            KeyService::Omdb,
+            KeyService::Gemini,
+            KeyService::OpenSubtitles
+        ])
+    );
+}
+
+#[test]
+fn a_key_that_wasnt_allowed_or_comes_twice_is_refused_with_the_rest() {
+    let omdb = || key(KeyService::Omdb);
+    for sent in [
+        vec![omdb(), key(KeyService::Gemini)],
+        vec![key(KeyService::Gemini)],
+        vec![omdb(), omdb()],
+        vec![],
+    ] {
+        let (flow, grant) = granted_keys(&[KeyService::Omdb]);
+        let mut steps = Vec::new();
+        let message = keys_send(&grant, 0, true, sent);
+        assert!(flow_of(flow, message, &mut steps).is_none());
+        assert_eq!(keys_to_save(&steps), None);
+        assert_eq!(progress_of(&steps), [&Progress::Failed(ErrorCode::Invalid)]);
+    }
+    // In a later part, too.
+    let (flow, grant) = granted_keys(&[KeyService::Omdb]);
+    let mut steps = Vec::new();
+    let flow = flow_of(flow, keys_send(&grant, 0, false, vec![omdb()]), &mut steps).unwrap();
+    assert!(flow_of(flow, keys_send(&grant, 1, true, vec![omdb()]), &mut steps).is_none());
+    assert_eq!(keys_to_save(&steps), None);
+}
+
+#[test]
+fn the_key_of_an_unknown_service_is_passed_over() {
+    let (flow, grant) = granted_keys(&[KeyService::Omdb]);
+    let mut steps = Vec::new();
+    let sent = vec![
+        key(KeyService::Unknown),
+        key(KeyService::Omdb),
+        key(KeyService::Unknown),
+    ];
+    flow_of(flow, keys_send(&grant, 0, true, sent), &mut steps).unwrap();
+    assert_eq!(keys_to_save(&steps), Some(vec![KeyService::Omdb]));
+}
+
+/// The providers and keys in each message a controller sends when `names`
+/// and `services` were allowed.
+fn keys_sent(
+    names: Vec<ProviderName>,
+    services: &[KeyService],
+    providers: Vec<ProviderSettings>,
+    keys: Vec<ServiceKey>,
+) -> (Vec<(usize, Vec<ServiceKey>)>, ControllerOut) {
+    let flow = ControllerFlow::ProvidersGranted {
+        grant: "g".into(),
+        names,
+        services: services.to_vec(),
+        deadline: later(),
+    };
+    let mut out = ControllerOut::default();
+    flow.send_providers("g", providers, keys, Instant::now(), &mut out);
+    let sent = out
+        .send
+        .iter()
+        .filter_map(|m| match m {
+            Message::ProvidersSend {
+                providers, keys, ..
+            } => Some((providers.len(), keys.clone())),
+            _ => None,
+        })
+        .collect();
+    (sent, out)
+}
+
+#[test]
+fn only_the_allowed_keys_go_each_once() {
+    let (sent, _) = keys_sent(
+        vec![],
+        &[KeyService::Omdb],
+        vec![settings("P0")],
+        vec![
+            key(KeyService::Gemini),
+            key(KeyService::Omdb),
+            key(KeyService::Omdb),
+        ],
+    );
+    assert_eq!(sent, [(0, vec![key(KeyService::Omdb)])]);
+    // With nothing allowed left to send, it ends instead.
+    let (sent, out) = keys_sent(
+        vec![],
+        &[KeyService::Omdb],
+        vec![],
+        vec![key(KeyService::Gemini)],
+    );
+    assert!(sent.is_empty());
+    assert_eq!(
+        out.send,
+        [Message::TransferError {
+            transfer: "g".into(),
+            code: ErrorCode::Invalid,
+        }]
+    );
+}
+
+#[test]
+fn what_cant_be_a_key_goes_out_blank() {
+    let long = ServiceKey {
+        service: KeyService::Gemini,
+        key: "x".repeat(60_000),
+    };
+    let (sent, _) = keys_sent(vec![], &ALL_KEYS, vec![], vec![key(KeyService::Omdb), long]);
+    let blank = ServiceKey {
+        service: KeyService::Gemini,
+        key: String::new(),
+    };
+    assert_eq!(sent, [(0, vec![key(KeyService::Omdb), blank])]);
+}
+
+#[test]
+fn keys_go_once_with_the_last_part_and_fit_its_frame() {
+    // The providers' parts are as full as they get, and each key is as long
+    // as it gets in JSON.
+    let first = settings_of_len("A", 20_000);
+    let second = settings_of_len("B", chunks::CHUNK_BYTES - 1);
+    let keys: Vec<ServiceKey> = ALL_KEYS
+        .into_iter()
+        .map(|service| ServiceKey {
+            service,
+            key: "\"".repeat(MAX_API_KEY),
+        })
+        .collect();
+    let (sent, out) = keys_sent(
+        vec![first.named(), second.named()],
+        &ALL_KEYS,
+        vec![first, second],
+        keys.clone(),
+    );
+    assert_eq!(sent, [(1, vec![]), (1, keys)]);
+    for message in &out.send {
+        let len = crate::remote::message::encode(message).len();
+        assert!(len <= crate::remote::message::MAX_MESSAGE, "{len}");
+    }
+}
+
+#[test]
+fn the_controller_hears_what_became_of_each_known_key() {
+    let result = |service| KeyResult {
+        service,
+        outcome: KeyOutcome::Same,
+    };
+    let sent = ControllerFlow::ProvidersSent {
+        grant: "t".into(),
+        deadline: later(),
+    };
+    let added = Message::ProvidersAdded {
+        grant: "t".into(),
+        results: vec![],
+        keys: vec![result(KeyService::Unknown), result(KeyService::Omdb)],
+    };
+    let (next, out) = step(sent, added, Instant::now());
+    assert!(next.is_none());
+    assert_eq!(
+        out.events,
+        [ControllerEvent::Progress {
+            transfer: "t".into(),
+            progress: Progress::ProvidersDone(Saved {
+                providers: vec![],
+                keys: vec![result(KeyService::Omdb)],
+            }),
+        }]
+    );
 }

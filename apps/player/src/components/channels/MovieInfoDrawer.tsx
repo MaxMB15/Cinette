@@ -1,25 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { AudioNote } from "@/components/downloads/AudioNote";
+import { useStartDownload } from "@/components/downloads/StartDownload";
 import { useState, useEffect } from "react";
-import { X, Play, Clapperboard, LoaderCircle } from "lucide-react";
+import { X, Clapperboard, LoaderCircle, RotateCcw } from "lucide-react";
 import { Select } from "@/components/ui/select";
 import type { Channel, OmdbData, WhatsonData } from "@/lib/types";
 import { enqueueMovieDownload, stopDownload, removeDownload } from "@/lib/tauri";
 import { channelSources, withSource, describeSource } from "@/lib/sources";
 import { downloadIconState } from "@/lib/download-status";
+import { mediaFacts } from "@/lib/media-facts";
 import { RatingsRow } from "@/components/ui/ratings-row";
 import { useDownloads } from "@/hooks/useDownloads";
 import { useSheetDetails } from "@/hooks/useMediaDetails";
 import { useSheetDrag } from "@/hooks/useSheetDrag";
+import { useSetWatched, useWatchMarks } from "@/hooks/useWatchMarks";
 import { DownloadButton } from "@/components/downloads/DownloadButton";
 import { RetentionNote } from "@/components/downloads/RetentionNote";
+import { MarkButton, PlayButton, SMALL_BUTTON, SmallButton } from "./drawer-buttons";
+import { InfoFavoriteButton } from "./InfoFavoriteButton";
 import { OmdbKeyHint } from "./OmdbKeyHint";
 
 interface MovieInfoDrawerProps {
 	movie: Channel;
 	onClose: () => void;
-	onPlay: (ch: Channel) => void;
+	/** `resume` goes on from where it was left without asking. */
+	onPlay: (ch: Channel, resume: boolean) => void;
+	/** It's what the player plays, so there's nothing to go on with. */
+	playing?: boolean;
 	// Optional pre-fetched data from PlayerView to avoid double-fetch
 	prefetchedOmdbData?: OmdbData | null;
 	prefetchedWhatsonData?: WhatsonData | null;
@@ -29,6 +38,7 @@ export const MovieInfoDrawer = ({
 	movie,
 	onClose,
 	onPlay,
+	playing = false,
 	prefetchedOmdbData,
 	prefetchedWhatsonData,
 }: MovieInfoDrawerProps) => {
@@ -52,7 +62,11 @@ export const MovieInfoDrawer = ({
 		return () => cancelAnimationFrame(id);
 	}, []);
 
+	const marks = useWatchMarks();
+	const setWatched = useSetWatched();
+	const mark = marks.ofItem(movie);
 	const { byChannel } = useDownloads();
+	const startDownload = useStartDownload();
 	const dl = byChannel.get(movie.id);
 	const downloadState = downloadIconState(dl);
 
@@ -62,6 +76,7 @@ export const MovieInfoDrawer = ({
 	};
 	const { sheetRef, handleProps } = useSheetDrag({ onClose: handleClose, enabled: visible });
 
+	const started = !playing && mark !== null && !mark.done;
 	const allSources = channelSources(movie);
 	const hasSources = allSources.length > 1;
 
@@ -71,31 +86,23 @@ export const MovieInfoDrawer = ({
 		return { value: idx, label: detail ? `${label} · ${detail}` : label };
 	});
 
-	const handlePlay = () => {
+	const handlePlay = (resume: boolean) => {
 		const url = allSources[selectedSourceIdx] ?? movie.url;
-		onPlay(url === movie.url ? movie : withSource(movie, url));
+		onPlay(url === movie.url ? movie : withSource(movie, url), resume);
 		handleClose();
 	};
 
 	// Derived display values
-	const posterSrc =
-		whatsonData?.image ??
-		(omdbData?.posterUrl && omdbData.posterUrl !== "N/A"
-			? omdbData.posterUrl
-			: (movie.logoUrl ?? null));
-
-	const year = omdbData?.year && omdbData.year !== "N/A" ? omdbData.year : null;
-	const rated =
-		whatsonData?.certification ??
-		(omdbData?.rated && omdbData.rated !== "N/A" ? omdbData.rated : null);
-	const genre = omdbData?.genre && omdbData.genre !== "N/A" ? omdbData.genre : null;
-	const runtime = omdbData?.runtime && omdbData.runtime !== "N/A" ? omdbData.runtime : null;
-	const director = omdbData?.director && omdbData.director !== "N/A" ? omdbData.director : null;
-	const actors = omdbData?.actors && omdbData.actors !== "N/A" ? omdbData.actors : null;
-	const plot =
-		(omdbData?.plot && omdbData.plot !== "N/A" ? omdbData.plot : null) ??
-		whatsonData?.tagline ??
-		null;
+	const {
+		poster: posterSrc,
+		year,
+		rated,
+		genre,
+		runtime,
+		director,
+		actors,
+		plot,
+	} = mediaFacts(omdbData, whatsonData, movie.logoUrl);
 
 	const truncatedActors = actors && actors.length > 60 ? actors.slice(0, 57) + "..." : actors;
 
@@ -123,8 +130,12 @@ export const MovieInfoDrawer = ({
 					<div className="w-9 h-1 rounded-full bg-border" />
 				</div>
 
-				{/* Close button */}
-				<div {...handleProps} className="flex justify-end px-5 pt-1 shrink-0 select-none">
+				{/* Favorite and close buttons */}
+				<div
+					{...handleProps}
+					className="flex justify-end items-center gap-2 px-5 pt-1 shrink-0 select-none"
+				>
+					<InfoFavoriteButton channelId={movie.id} />
 					<button
 						onClick={handleClose}
 						aria-label="Close"
@@ -134,8 +145,10 @@ export const MovieInfoDrawer = ({
 					</button>
 				</div>
 
-				{/* Side-by-side: movie info (left ~65%) + controls (right ~35%) */}
-				<div className="flex gap-4 px-5 pb-4 shrink-0">
+				{/* Side-by-side: movie info (left ~65%) + controls (right ~35%). On a
+				    phone the controls get a full-width row under the details, so the
+				    source names have room. */}
+				<div className="flex flex-wrap gap-4 px-5 pb-4 shrink-0">
 					{/* Poster */}
 					<div className="w-20 h-28 rounded-xl bg-secondary overflow-hidden shrink-0 flex items-center justify-center">
 						{posterSrc ? (
@@ -210,7 +223,7 @@ export const MovieInfoDrawer = ({
 					</div>
 
 					{/* Controls */}
-					<div className="flex flex-col justify-center gap-2.5 flex-1 min-w-0 shrink-0">
+					<div className="flex flex-col justify-center gap-2.5 flex-1 min-w-0 shrink-0 max-sm:basis-full">
 						{hasSources && (
 							<Select
 								value={selectedSourceIdx}
@@ -219,23 +232,43 @@ export const MovieInfoDrawer = ({
 								aria-label="Select source"
 							/>
 						)}
-						<button
-							onClick={handlePlay}
-							className="w-full flex items-center justify-center gap-2 bg-primary text-primary-foreground rounded-xl py-2.5 text-sm font-semibold hover:bg-primary/90 active:bg-primary/80 transition-colors"
-						>
-							<Play className="h-4 w-4 ml-0.5" />
-							Play
-						</button>
-						{movie.contentType !== "series" && (
-							<DownloadButton
-								showLabel
-								state={downloadState}
-								onStart={() => void enqueueMovieDownload(movie.id)}
-								onStop={() => dl && void stopDownload(dl.id)}
-								onRemove={() => dl && removeDownload(dl.id)}
-								className="w-full justify-center rounded-xl border border-border py-2.5 text-sm font-semibold hover:bg-accent"
+						<PlayButton mark={playing ? null : mark} onPlay={handlePlay} />
+						<div className="flex gap-2">
+							{started && setWatched && (
+								<SmallButton
+									icon={RotateCcw}
+									onClick={() => {
+										setWatched([movie], false)
+											.then(() => handlePlay(false))
+											.catch(console.error);
+									}}
+								>
+									Start over
+								</SmallButton>
+							)}
+							<MarkButton
+								items={[movie]}
+								watched={mark?.done ?? false}
+								short={started}
 							/>
-						)}
+							{movie.contentType !== "series" && (
+								<DownloadButton
+									showLabel
+									state={downloadState}
+									error={dl?.error}
+									onStart={() =>
+										startDownload({
+											url: movie.url,
+											start: (audio) => enqueueMovieDownload(movie.id, audio),
+										})
+									}
+									onStop={() => dl && void stopDownload(dl.id)}
+									onRemove={() => dl && removeDownload(dl.id)}
+									className={SMALL_BUTTON}
+								/>
+							)}
+						</div>
+						{dl && <AudioNote record={dl} className="px-1" />}
 						{dl && <RetentionNote records={[dl]} className="px-1" />}
 					</div>
 				</div>

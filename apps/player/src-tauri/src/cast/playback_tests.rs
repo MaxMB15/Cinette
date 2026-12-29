@@ -89,8 +89,20 @@ fn load(
     app: &TestApp,
     receiver: &str,
     channel: &Channel,
+    route: Value,
+    start_at: Option<f64>,
+) -> Result<Value, Value> {
+    load_with(app, receiver, channel, route, start_at, Value::Null)
+}
+
+/// [`load`] with `subtitle`, or none for `null`.
+fn load_with(
+    app: &TestApp,
+    receiver: &str,
+    channel: &Channel,
     mut route: Value,
     start_at: Option<f64>,
+    subtitle: Value,
 ) -> Result<Value, Value> {
     let handle = app.handle();
     let streams = handle.state::<crate::streams::StreamsState>();
@@ -100,7 +112,8 @@ fn load(
     }
     app.invoke(
         "cast_load",
-        json!({ "receiverId": receiver, "channel": channel, "route": route, "startAt": start_at, "restart": false }),
+        json!({ "receiverId": receiver, "channel": channel, "route": route, "startAt": start_at,
+                "restart": false, "freed": false, "subtitle": subtitle }),
     )
 }
 
@@ -504,7 +517,7 @@ fn restart(app: &TestApp, channel: &Channel, route: Value) -> Result<Value, Valu
     app.invoke(
         "cast_load",
         json!({ "receiverId": "cast:tv", "channel": channel, "route": route,
-                "startAt": null, "restart": true }),
+                "startAt": null, "restart": true, "freed": false }),
     )
 }
 
@@ -792,7 +805,7 @@ async fn a_converted_route_says_when_the_provider_refuses() {
     let route = json!({ "via": "converted", "source": 0, "container": "mkv", "video": "copy", "audio": "copy" });
     assert_eq!(
         load(&app, "cast:tv", &unreachable, route, None),
-        Err(json!("unreachable"))
+        Err(json!("streamUnreachable"))
     );
 }
 
@@ -830,7 +843,7 @@ fn load_in_background(
     let streams = handle.state::<crate::streams::StreamsState>();
     let generation = streams.remember(&channel.id, vec![channel.url.clone()]);
     route["generation"] = json!(generation);
-    let args = json!({ "receiverId": "cast:tv", "channel": channel, "route": route, "startAt": start_at, "restart": false });
+    let args = json!({ "receiverId": "cast:tv", "channel": channel, "route": route, "startAt": start_at, "restart": false, "freed": false });
     let handle = handle.clone();
     std::thread::spawn(move || crate::test_support::invoke_on(&handle, "cast_load", args))
 }
@@ -1166,7 +1179,7 @@ async fn keeps_a_plan_only_for_the_same_item_source_and_choices() {
                             "container": "mkv", "video": video, "audio": audio });
         app.invoke(
             "cast_load",
-            json!({ "receiverId": "cast:tv", "channel": movie, "route": route, "startAt": start, "restart": false }),
+            json!({ "receiverId": "cast:tv", "channel": movie, "route": route, "startAt": start, "restart": false, "freed": false }),
         )
         .unwrap();
     };
@@ -1198,7 +1211,7 @@ async fn keeps_a_plan_only_for_the_same_item_source_and_choices() {
                         "container": "mkv", "video": "none", "audio": "copy" });
     app.invoke(
         "cast_load",
-        json!({ "receiverId": "cast:tv", "channel": other, "route": route, "startAt": null, "restart": false }),
+        json!({ "receiverId": "cast:tv", "channel": other, "route": route, "startAt": null, "restart": false, "freed": false }),
     )
     .unwrap();
     next_of(&mut got, "LOAD").await;
@@ -1209,7 +1222,7 @@ async fn keeps_a_plan_only_for_the_same_item_source_and_choices() {
                         "container": "mkv", "video": "none", "audio": "copy" });
     app.invoke(
         "cast_load",
-        json!({ "receiverId": "cast:tv", "channel": movie, "route": route, "startAt": null, "restart": false }),
+        json!({ "receiverId": "cast:tv", "channel": movie, "route": route, "startAt": null, "restart": false, "freed": false }),
     )
     .unwrap();
     next_of(&mut got, "LOAD").await;
@@ -1378,6 +1391,35 @@ async fn a_seek_the_provider_turns_away_once_asks_again() {
         Err(json!("refused"))
     );
     assert_eq!(connections.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_cast_after_this_computers_player_let_go_asks_again() {
+    let app = TestApp::new();
+    if !converts(&app).await {
+        return;
+    }
+    let (addr, _, mut got) = fake_receiver::start().await;
+    add_receiver(&app, "tv", addr);
+    // The provider still counts the player's connection a moment after it
+    // closed, so it turns away the first ask.
+    let (source, connections) = refusing_source(wav16(), Duration::ZERO, false, vec![0]);
+    let movie = channel("m-1", &source, "movie");
+    add_channel(&app, &movie);
+    let generation = app
+        .handle()
+        .state::<crate::streams::StreamsState>()
+        .remember(&movie.id, vec![movie.url.clone()]);
+    let mut route = converted();
+    route["generation"] = json!(generation);
+    app.invoke(
+        "cast_load",
+        json!({ "receiverId": "cast:tv", "channel": movie, "route": route,
+                "startAt": null, "restart": false, "freed": true }),
+    )
+    .unwrap();
+    next_of(&mut got, "LOAD").await;
+    assert!(connections.load(Ordering::SeqCst) > 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1580,21 +1622,23 @@ async fn a_restart_whose_cast_ended_while_it_started_opens_none() {
     route["generation"] = json!(generation);
     let handle = app.handle();
     let args = json!({ "receiverId": "cast:tv", "channel": slow, "route": route,
-                       "startAt": null, "restart": true });
+                       "startAt": null, "restart": true, "freed": false });
     let restarting =
         std::thread::spawn(move || crate::test_support::invoke_on(&handle, "cast_load", args));
     wait_until("the probe's connection", || {
         connections.load(Ordering::SeqCst) >= 1
     })
     .await;
-    // The receiver ends the cast meanwhile.
+    // The receiver ends the cast meanwhile: its app ends and it closes the
+    // connection, which the session's try to rejoin the app finds.
+    first.end_app();
     first.hang_up();
     assert_eq!(restarting.join().unwrap(), Err(json!("notConnected")));
     assert!(!ffmpeg_runs_for(&source));
-    // It never connected again.
+    // It opened no app and loaded nothing again.
     let opened = tokio::time::timeout(Duration::from_millis(500), async {
         while let Some(message) = got.recv().await {
-            if message.connection > 0 {
+            if message.connection > 0 && matches!(message.kind(), "LAUNCH" | "LOAD") {
                 return true;
             }
         }
@@ -1768,21 +1812,20 @@ async fn a_session_that_went_with_the_old_address_connects_again() {
     assert_eq!(next_of(&mut got, "SET_VOLUME").await.connection, 1);
 }
 
-static GONE_FOR_GOOD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 #[tokio::test(flavor = "multi_thread")]
-async fn a_session_that_cant_connect_again_after_a_move_says_the_cast_was_lost() {
+async fn a_session_that_cant_connect_again_says_the_cast_was_lost() {
     let app = TestApp::new();
-    let ours = |ip| !(GONE_FOR_GOOD.load(Ordering::SeqCst) && ip == LOOPBACK);
-    let (events, _got, first) = quiet_cast(&app, Duration::from_secs(1), ours).await;
-    GONE_FOR_GOOD.store(true, Ordering::SeqCst);
-    first.go_quiet();
-    // The receiver can't be reached on the new network either.
+    let (events, _got, first) = quiet_cast(&app, Duration::from_secs(1), |_| true).await;
+    // The receiver can't be reached any more, as when it was turned off. It
+    // moves before the session drops, since trying again starts at once and
+    // would otherwise reach the fake receiver.
     let gone = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap();
     add_receiver(&app, "tv", gone);
+    first.go_quiet();
+    next_update(&events, "reconnecting");
     assert_eq!(
         closed_within(&events, Duration::from_secs(10)),
         Some(json!("timeout"))
@@ -1794,26 +1837,31 @@ async fn a_session_that_cant_connect_again_after_a_move_says_the_cast_was_lost()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_receiver_that_goes_quiet_on_the_same_address_is_lost() {
+async fn a_session_that_drops_on_the_same_network_picks_its_app_up_again() {
     let app = TestApp::new();
     let (events, mut got, first) = quiet_cast(&app, Duration::from_secs(5), |_| true).await;
+    // The connection drops, as while this computer sleeps, and the receiver
+    // app plays on. The frontend hears that the cast connects again.
     first.go_quiet();
-    assert_eq!(
-        closed_within(&events, Duration::from_secs(10)),
-        Some(json!("timeout"))
-    );
-    // It didn't connect again.
-    let opened = tokio::time::timeout(Duration::from_millis(500), async {
+    next_update(&events, "reconnecting");
+    // The session connects again and asks the app what it plays.
+    let again = tokio::time::timeout(Duration::from_secs(10), async {
         while let Some(message) = got.recv().await {
-            if message.connection > 0 {
+            if message.connection == 1
+                && message.namespace.ends_with(".media")
+                && message.kind() == "GET_STATUS"
+            {
                 return true;
             }
         }
         false
     })
-    .await
-    .unwrap_or(false);
-    assert!(!opened);
+    .await;
+    assert_eq!(again, Ok(true));
+    assert_eq!(closed_within(&events, Duration::from_secs(4)), None);
+    control(&app, "cast:tv", json!({ "action": "volume", "level": 0.3 })).unwrap();
+    let volume = next_of(&mut got, "SET_VOLUME").await;
+    assert_eq!(volume.connection, 1);
 }
 
 static GONE_WHILE_CONVERTING: std::sync::atomic::AtomicBool =
@@ -2147,14 +2195,10 @@ async fn a_reconnect_that_gives_up_after_a_load_connected_says_nothing() {
     control(&app, "cast:tv", json!({ "action": "volume", "level": 0.3 })).unwrap();
 }
 
-static GONE_THEN_ENDED: AtomicBool = AtomicBool::new(false);
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reconnect_finds_an_app_that_ended_meanwhile_and_says_so() {
     let app = TestApp::new();
-    let ours = |ip| !(GONE_THEN_ENDED.load(Ordering::SeqCst) && ip == LOOPBACK);
-    let (events, mut got, first) = quiet_cast(&app, Duration::from_secs(5), ours).await;
-    GONE_THEN_ENDED.store(true, Ordering::SeqCst);
+    let (events, mut got, first) = quiet_cast(&app, Duration::from_secs(5), |_| true).await;
     first.go_quiet();
     // Someone ends the app on the TV while the connection is gone.
     first.end_app();
@@ -2164,7 +2208,6 @@ async fn a_reconnect_finds_an_app_that_ended_meanwhile_and_says_so() {
         closed_within(&events, Duration::from_secs(10)),
         Some(json!("appStopped"))
     );
-    GONE_THEN_ENDED.store(false, Ordering::SeqCst);
     let opened = tokio::time::timeout(Duration::from_millis(500), async {
         while let Some(message) = got.recv().await {
             assert!(!(message.connection == 1 && message.kind() == "LAUNCH"));
@@ -2172,4 +2215,142 @@ async fn a_reconnect_finds_an_app_that_ended_meanwhile_and_says_so() {
     })
     .await;
     assert!(opened.is_err());
+}
+
+const VTT: &str = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n";
+
+fn english(vtt: &str) -> Value {
+    json!({ "vtt": vtt, "name": "English", "language": "en" })
+}
+
+/// Asks for `url` as the receiver would, and gives its status, content
+/// type and body.
+async fn fetch(url: &str) -> (u16, String, String) {
+    let response = tokio::time::timeout(
+        Duration::from_secs(10),
+        mvp_core::http::test_server::client().get(url).send(),
+    )
+    .await
+    .expect("an answer within 10 s")
+    .unwrap();
+    let status = response.status().as_u16();
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    (status, content_type, response.text().await.unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_direct_cast_serves_its_subtitle_from_this_computer() {
+    let app = TestApp::new();
+    let (addr, _, mut got) = fake_receiver::start().await;
+    add_receiver(&app, "tv", addr);
+    let movie = channel("m-1", "http://192.0.2.1/1.mp4", "movie");
+    add_channel(&app, &movie);
+    load_with(&app, "cast:tv", &movie, direct("mp4"), None, english(VTT)).unwrap();
+    let loaded = next_of(&mut got, "LOAD").await;
+    assert_eq!(loaded.body["activeTrackIds"], json!([1]));
+    let track = &loaded.body["media"]["tracks"][0];
+    assert_eq!(track["trackId"], 1);
+    assert_eq!(track["type"], "TEXT");
+    assert_eq!(track["trackContentType"], "text/vtt");
+    assert_eq!(track["name"], "English");
+    assert_eq!(track["language"], "en");
+    let url = track["trackContentId"].as_str().unwrap();
+    assert!(url.starts_with("http://127.0.0.1:"), "{url}");
+    assert!(url.ends_with("/subtitles.vtt"), "{url}");
+    // The cast keeps the server while it plays.
+    assert_eq!(fetch(url).await, (200, "text/vtt".into(), VTT.into()));
+    // A load without one takes it away.
+    load(&app, "cast:tv", &movie, direct("mp4"), None).unwrap();
+    let loaded = next_of(&mut got, "LOAD").await;
+    assert_eq!(loaded.body["activeTrackIds"], json!([]));
+    assert_eq!(loaded.body["media"].get("tracks"), None);
+    assert!(tokio::time::timeout(
+        Duration::from_secs(2),
+        mvp_core::http::test_server::client().get(url).send()
+    )
+    .await
+    .is_ok_and(|r| r.is_err()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_channel_is_cast_without_its_subtitle() {
+    let app = TestApp::new();
+    let (addr, _, mut got) = fake_receiver::start().await;
+    add_receiver(&app, "tv", addr);
+    let live = channel("l-1", "http://192.0.2.1/1.ts", "live");
+    add_channel(&app, &live);
+    load_with(&app, "cast:tv", &live, direct("ts"), None, english(VTT)).unwrap();
+    let loaded = next_of(&mut got, "LOAD").await;
+    assert_eq!(loaded.body["activeTrackIds"], json!([]));
+    assert_eq!(loaded.body["media"].get("tracks"), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subtitle_over_the_limit_is_turned_away() {
+    let app = TestApp::new();
+    let (addr, _, mut got) = fake_receiver::start().await;
+    add_receiver(&app, "tv", addr);
+    let movie = channel("m-1", "http://192.0.2.1/1.mp4", "movie");
+    add_channel(&app, &movie);
+    let limit = super::playback::SUBTITLE_LIMIT;
+    assert_eq!(limit, 2_097_152);
+    let over = "a".repeat(limit + 1);
+    assert_eq!(
+        load_with(&app, "cast:tv", &movie, direct("mp4"), None, english(&over)),
+        Err(json!("subtitleTooLarge"))
+    );
+    // Up to the limit goes.
+    let full = "a".repeat(limit);
+    load_with(&app, "cast:tv", &movie, direct("mp4"), None, english(&full)).unwrap();
+    let loaded = next_of(&mut got, "LOAD").await;
+    assert_eq!(loaded.body["activeTrackIds"], json!([1]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_subtitle_shows_and_hides() {
+    let app = TestApp::new();
+    let events = updates(&app);
+    let (addr, _, mut got) = fake_receiver::start().await;
+    add_receiver(&app, "tv", addr);
+    let movie = channel("m-1", "http://192.0.2.1/1.mp4", "movie");
+    add_channel(&app, &movie);
+    load_with(&app, "cast:tv", &movie, direct("mp4"), None, english(VTT)).unwrap();
+    next_of(&mut got, "LOAD").await;
+    // Once the receiver says what it plays.
+    while next_update(&events, "media")["update"]["media"].is_null() {}
+    control(&app, "cast:tv", json!({ "action": "tracks", "on": false })).unwrap();
+    let hidden = next_of(&mut got, "EDIT_TRACKS_INFO").await;
+    assert_eq!(hidden.body["activeTrackIds"], json!([]));
+    control(&app, "cast:tv", json!({ "action": "tracks", "on": true })).unwrap();
+    let shown = next_of(&mut got, "EDIT_TRACKS_INFO").await;
+    assert_eq!(shown.body["activeTrackIds"], json!([1]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_converted_cast_serves_its_subtitle_beside_the_stream() {
+    let app = TestApp::new();
+    if !converts(&app).await {
+        return;
+    }
+    let (addr, _, mut got) = fake_receiver::start().await;
+    add_receiver(&app, "tv", addr);
+    let (source, _) = serve_routes(vec![route("/movie/", "200 OK", wav16_lasting(24))]);
+    let movie = channel("m-1", &format!("{source}/movie/1.wav"), "movie");
+    add_channel(&app, &movie);
+    let route = json!({ "via": "converted", "source": 0, "container": "mkv", "video": "copy", "audio": "aac" });
+    load_with(&app, "cast:tv", &movie, route, None, english(VTT)).unwrap();
+    let loaded = next_of(&mut got, "LOAD").await;
+    let stream = loaded.body["media"]["contentId"].as_str().unwrap();
+    let base = stream.strip_suffix("stream.mkv").unwrap();
+    let track = &loaded.body["media"]["tracks"][0];
+    assert_eq!(track["trackContentId"], format!("{base}subtitles.vtt"));
+    let url = track["trackContentId"].as_str().unwrap();
+    assert_eq!(fetch(url).await, (200, "text/vtt".into(), VTT.into()));
+    app.invoke("cast_release", json!({ "receiverId": "cast:tv" }))
+        .unwrap();
 }

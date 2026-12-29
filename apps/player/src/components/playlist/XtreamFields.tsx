@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { Field } from "@/components/ui/field";
+import { HiddenInput } from "@/components/ui/hidden-input";
 import { Input } from "@/components/ui/input";
 
 interface XtreamFieldsProps {
@@ -34,19 +35,27 @@ export const XtreamFields = ({
 	return (
 		<>
 			<Field label="Server URL" hideLabel={!editing}>
-				{(id) => (
-					<Input
-						id={id}
-						value={url}
-						onChange={(e) => onUrlChange(e.target.value)}
-						placeholder={
-							editing
-								? "http://example.com:8080"
-								: "Server URL (e.g. http://example.com:8080)"
-						}
-						{...inputProps}
-					/>
-				)}
+				{(id) =>
+					// An address can have a login in it, so a saved one is hidden.
+					editing ? (
+						<HiddenInput
+							id={id}
+							name="server URL"
+							value={url}
+							onChange={(e) => onUrlChange(e.target.value)}
+							placeholder="http://example.com:8080"
+							{...inputProps}
+						/>
+					) : (
+						<Input
+							id={id}
+							value={url}
+							onChange={(e) => onUrlChange(e.target.value)}
+							placeholder="Server URL (e.g. http://example.com:8080)"
+							{...inputProps}
+						/>
+					)
+				}
 			</Field>
 			<Field label="Username" hideLabel={!editing}>
 				{(id) => (

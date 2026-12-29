@@ -72,7 +72,7 @@ fn names_go_out_in_the_order_picked() {
 }
 
 #[test]
-fn nothing_picked_a_gone_provider_or_a_file_cant_be_sent() {
+fn a_gone_provider_or_a_file_cant_be_sent() {
     let file = provider(
         "m3u-f",
         "Mine",
@@ -81,10 +81,8 @@ fn nothing_picked_a_gone_provider_or_a_file_cant_be_sent() {
         None,
     );
     let cache = cache(&[home(), file]);
-    assert_eq!(
-        names_for(&cache, &[]).unwrap_err(),
-        "Pick a provider to send."
-    );
+    // API keys can go without a provider.
+    assert_eq!(names_for(&cache, &[]), Ok(vec![]));
     assert_eq!(
         names_for(&cache, &ids(&["xt-9"])).unwrap_err(),
         "One of those providers was removed."

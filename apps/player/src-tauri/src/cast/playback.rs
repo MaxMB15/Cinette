@@ -17,7 +17,7 @@ use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use mvp_core::cast::message::{LoadRequest, StreamType};
+use mvp_core::cast::message::{LoadRequest, StreamType, TextTrack};
 use mvp_core::cast::session::{Session, PING_INTERVAL, SILENCE_LIMIT};
 use mvp_core::convert::{matroska_copies, pick_audio, AudioPlan, Plan, VideoPlan, CAST_AUDIO};
 use mvp_core::models::channel::Channel;
@@ -32,10 +32,10 @@ use tokio::sync::mpsc;
 
 use super::link::{drive, CastUpdate, Command};
 use super::tls;
-use super::CastReceivers;
+use super::{CastReceivers, Subtitle};
 use crate::commands::AppState;
 use crate::convert::{Conversion, ConvertError, Ended};
-use crate::lan_server::{route_to, NoRoute};
+use crate::lan_server::{route_to, LanServer, NoRoute};
 use crate::streams::{StreamsState, REFUSED};
 
 /// The event that carries each [`CastUpdate`], with its receiver's id.
@@ -106,6 +106,31 @@ pub enum CastAction {
     Volume {
         level: f64,
     },
+    /// Shows the subtitle the load gave, or hides it.
+    Tracks {
+        on: bool,
+    },
+}
+
+/// The most WebVTT a load takes, many times a film's subtitles.
+pub const SUBTITLE_LIMIT: usize = 2 * 1024 * 1024;
+
+/// The receiver's id for the subtitle.
+const SUBTITLE_TRACK: i64 = 1;
+
+/// The name the subtitle is served as.
+const SUBTITLE_FILE: &str = "subtitles.vtt";
+
+/// How a load starts, beside the item and its route.
+pub struct LoadOptions {
+    /// Where to start, in seconds, for an item with a length.
+    pub start_at: Option<f64>,
+    /// It starts the cast's stream again by itself.
+    pub restart: bool,
+    /// Something on this computer just let go of the provider's stream.
+    pub freed: bool,
+    /// Shown from the start. A live channel's cast leaves it out.
+    pub subtitle: Option<Subtitle>,
 }
 
 #[derive(Serialize, Clone)]
@@ -128,6 +153,9 @@ struct Active {
     local: Option<IpAddr>,
     /// The converter serving the receiver, for a converted route.
     conversion: Option<Conversion>,
+    /// The server for a direct route's subtitle. A converted route's
+    /// converter serves its own.
+    subtitles: Option<LanServer>,
     /// The plan the converter follows, which a seek or a resume of the
     /// same item reuses. It lasts only as long as this cast, since a
     /// channel's tracks can change between casts.
@@ -199,16 +227,16 @@ pub(super) fn is_ours(ip: IpAddr) -> bool {
 /// of change doesn't end a stream that would have gone on.
 const MOVED_CHECKS: u32 = 2;
 
-/// How long a session whose connection went with this computer's old
-/// address tries to connect to its receiver again, as while Wi-Fi comes
-/// back, before it says the cast was lost.
+/// How long a session whose connection dropped tries to connect to its
+/// receiver again, as while Wi-Fi comes back, before it says the cast was
+/// lost.
 const RECONNECT_FOR: Duration = Duration::from_secs(30);
 
 /// How often it tries.
 const RECONNECT_EVERY: Duration = Duration::from_secs(1);
 
 /// How long a session waits on a silent receiver, and how it connects again
-/// after this computer's address changed. Tests give their own.
+/// after its connection dropped. Tests give their own.
 #[derive(Clone, Copy)]
 struct Timing {
     ping: Duration,
@@ -411,7 +439,6 @@ where
         let id = receiver_id.to_string();
         tauri::async_runtime::spawn(async move {
             let state = app.state::<CastPlayback>();
-            let ours = lock(&state.addresses).ours;
             let mut lost = None;
             let joined = drive(stream, session, first, receiver, |update| {
                 let dropped = matches!(
@@ -420,23 +447,25 @@ where
                         reason: "timeout" | "connectionLost"
                     }
                 );
-                if dropped && local.is_some_and(|ip| !ours(ip)) {
-                    // The connection went with this computer's old address,
-                    // as after a sleep on another network. It's taken up
-                    // again below, and the frontend hears of it only if
-                    // that fails.
+                // The connection dropped, as while the computer slept or
+                // after it moved to another network, and the receiver app may
+                // play on. It's taken up again below, so the frontend hears
+                // that it reconnects, and of the end only if that fails.
+                let update = if dropped {
                     lost = Some(update);
+                    CastUpdate::Reconnecting
                 } else {
-                    // Under the lock `begin` replaces a session under, so a
-                    // session a newer one replaced says nothing more, even
-                    // about what it read just before. No Rust code listens
-                    // to the update event; one that did must not call back
-                    // into `CastPlayback` from its handler, or it would wait
-                    // on this lock forever.
-                    let active = lock(&state.active);
-                    if !replaced(active.as_ref(), &id, generation) {
-                        emit(&app, &id, update);
-                    }
+                    update
+                };
+                // Under the lock `begin` replaces a session under, so a
+                // session a newer one replaced says nothing more, even about
+                // what it read just before. No Rust code listens to the
+                // update event; one that did must not call back into
+                // `CastPlayback` from its handler, or it would wait on this
+                // lock forever.
+                let active = lock(&state.active);
+                if !replaced(active.as_ref(), &id, generation) {
+                    emit(&app, &id, update);
                 }
             })
             .await;
@@ -458,9 +487,11 @@ where
     };
     let mut old = active.take();
     // A new connection to the same receiver goes on with its cast.
-    let (conversion, plan) = match old.as_mut() {
-        Some(old) if old.receiver_id == receiver_id => (old.conversion.take(), old.plan.take()),
-        _ => (None, None),
+    let (conversion, plan, subtitles) = match old.as_mut() {
+        Some(old) if old.receiver_id == receiver_id => {
+            (old.conversion.take(), old.plan.take(), old.subtitles.take())
+        }
+        _ => (None, None, None),
     };
     *active = Some(Active {
         receiver_id: receiver_id.to_string(),
@@ -470,12 +501,14 @@ where
         local,
         conversion,
         plan,
+        subtitles,
     });
     drop(active);
     match old {
-        // The same receiver on a new connection, as after this computer's
-        // address changed. The old one goes without a word, so the receiver
-        // keeps its app and the frontend sees no end.
+        // The same receiver on a new connection, as after the old one
+        // dropped or this computer's address changed. The old one goes
+        // without a word, so the receiver keeps its app and the frontend sees
+        // no end.
         Some(old) if old.receiver_id == receiver_id => {
             #[cfg(test)]
             if state
@@ -521,10 +554,10 @@ fn replaced(active: Option<&Active>, receiver_id: &str, generation: u64) -> bool
 }
 
 /// Connects to `receiver_id` again after session `generation` lost its
-/// connection with this computer's old address, trying for a while, as
-/// while Wi-Fi comes back. Says whether the cast goes on: on the new
-/// connection, on one a load opened meanwhile, or not at all because it
-/// ended or went to another receiver meanwhile, which says so itself.
+/// connection, trying for a while, as while Wi-Fi comes back. Says whether
+/// the cast goes on: on the new connection, on one a load opened meanwhile,
+/// or not at all because it ended or went to another receiver meanwhile,
+/// which says so itself.
 async fn reconnect<R: Runtime>(
     app: &AppHandle<R>,
     receiver_id: &str,
@@ -614,7 +647,7 @@ async fn ensure_connected<R: Runtime>(
     }
     // A receiver that doesn't answer shows as unavailable for a while. One
     // that isn't listed, the only other way this fails, isn't marked. A
-    // reconnect after a move doesn't mark it either, since one try that
+    // reconnect after a drop doesn't mark it either, since one try that
     // fails while Wi-Fi comes back says nothing about the receiver.
     let (stream, local) = connect(app, receiver_id)
         .await
@@ -693,7 +726,7 @@ async fn conversion_plan<R: Runtime>(
         .await
         .map_err(|e| match e {
             ProbeError::Refused(_) => REFUSED.to_string(),
-            _ => "unreachable".to_string(),
+            _ => "streamUnreachable".to_string(),
         })?;
     // AAC from MPEG-TS or HLS can't be copied into the Matroska the
     // converter writes, so it's converted like any other.
@@ -742,13 +775,13 @@ async fn start_conversion<R: Runtime>(
             ConvertError::NoEncoder => "noEncoder".to_string(),
             ConvertError::Unsupported => "unsupported".to_string(),
             ConvertError::NoRoute => "noRoute".to_string(),
-            ConvertError::Unreachable => "unreachable".to_string(),
+            ConvertError::Unreachable => "streamUnreachable".to_string(),
             ConvertError::Failed(_) => "converterFailed".to_string(),
         })
 }
 
-/// Plays `channel` on `receiver_id` the way `route` says, from `start_at`
-/// seconds for an item with a length. Connects first when needed.
+/// Plays `channel` on `receiver_id` the way `route` says, started as
+/// `options` say. Connects first when needed.
 ///
 /// The receiver's conversion, if any, stops before this asks the provider
 /// for anything, since many accounts allow one connection. The receiver
@@ -757,19 +790,33 @@ async fn start_conversion<R: Runtime>(
 /// a stop for the same receiver makes this one give up wherever it is, with
 /// [`SUPERSEDED`], dropping what it started.
 ///
-/// Rejects with `notFound`, `unreachable`, `refused`,
-/// `noConverter`, `noEncoder`, `unsupported`, `noRoute`, `converterFailed`,
-/// `stale` or `superseded`, or, for a direct HLS route, `notPlaylist` or
-/// `cors`, after which the frontend routes the item again without that
-/// format.
+/// A subtitle goes to the receiver from this computer: from the converter's
+/// server, or from one of the cast's own for a direct route.
+///
+/// Rejects with `subtitleTooLarge`, `notFound`, `unreachable`, `refused`,
+/// `streamUnreachable`, `noConverter`, `noEncoder`, `unsupported`, `noRoute`,
+/// `converterFailed`, `stale` or `superseded`, or, for a direct HLS route,
+/// `notPlaylist` or `cors`, after which the frontend routes the item again
+/// without that format.
 pub async fn load<R: Runtime>(
     app: &AppHandle<R>,
     receiver_id: &str,
     channel: &Channel,
     route: CastRoute,
-    start_at: Option<f64>,
-    restart: bool,
+    options: LoadOptions,
 ) -> Result<(), String> {
+    let LoadOptions {
+        start_at,
+        restart,
+        freed: freed_here,
+        subtitle,
+    } = options;
+    if subtitle
+        .as_ref()
+        .is_some_and(|s| s.vtt.len() > SUBTITLE_LIMIT)
+    {
+        return Err("subtitleTooLarge".into());
+    }
     let state = app.state::<CastPlayback>();
     // Starting a stream again goes on with the cast it belongs to, and
     // never opens one: a cast that ended, or went to another receiver,
@@ -791,8 +838,9 @@ pub async fn load<R: Runtime>(
         .as_mut()
         .filter(|a| a.receiver_id == receiver_id)
         .and_then(|a| Some((a.conversion.take()?, a.commands.clone())));
-    // This load closed the receiver's connection to the provider.
-    let freed = old.is_some();
+    // This load closed the receiver's connection to the provider, or
+    // something on this computer, such as its player, just closed its own.
+    let freed = old.is_some() || freed_here;
     if let Some((old, commands)) = old {
         // The receiver ends the old media as cancelled before its stream
         // goes away, rather than fetch from a stream that's gone and give
@@ -846,12 +894,7 @@ pub async fn load<R: Runtime>(
             audio,
             ..
         } => {
-            let receiver = app
-                .state::<CastReceivers>()
-                .registry()
-                .get(receiver_id)
-                .map(|r| r.addr)
-                .ok_or("notFound")?;
+            let receiver = receiver_addr(app, receiver_id)?;
             let made_for = |known: &KnownPlan| {
                 known.channel_id == channel.id
                     && known.generation == generation
@@ -937,6 +980,23 @@ pub async fn load<R: Runtime>(
             plan_used = Some(known);
         }
     }
+    // A live channel's cast shows no subtitle, as this computer's player.
+    let subtitle = subtitle.filter(|_| !live);
+    let mut subtitles = match (&subtitle, &conversion) {
+        (Some(_), None) => Some(
+            LanServer::start(receiver_addr(app, receiver_id)?)
+                .await
+                .map_err(|_| "noRoute")?,
+        ),
+        _ => None,
+    };
+    let server = subtitles
+        .as_ref()
+        .or(conversion.as_ref().map(|(started, _)| &started.server));
+    if let (Some(subtitle), Some(server)) = (subtitle, server) {
+        request.text_tracks = vec![serve_subtitle(server, subtitle)];
+        request.active_track_ids = vec![SUBTITLE_TRACK];
+    }
     let sent = async {
         // A restart whose cast ended while it started stays out of the
         // way, rather than open a cast the user just ended.
@@ -966,6 +1026,7 @@ pub async fn load<R: Runtime>(
             active.conversion = Some(started);
         }
         active.plan = plan_used;
+        active.subtitles = subtitles.take();
         Ok(())
     }
     .await;
@@ -977,6 +1038,29 @@ pub async fn load<R: Runtime>(
         started.stop().await;
     }
     sent
+}
+
+/// The address of the receiver `receiver_id`, or `notFound`.
+fn receiver_addr<R: Runtime>(app: &AppHandle<R>, receiver_id: &str) -> Result<IpAddr, String> {
+    app.state::<CastReceivers>()
+        .registry()
+        .get(receiver_id)
+        .map(|r| r.addr)
+        .ok_or_else(|| "notFound".to_string())
+}
+
+/// Serves `subtitle` from `server`, as the receiver's track for it.
+fn serve_subtitle(server: &LanServer, subtitle: Subtitle) -> TextTrack {
+    server
+        .files
+        .put(SUBTITLE_FILE, "text/vtt", subtitle.vtt.into_bytes());
+    TextTrack {
+        id: SUBTITLE_TRACK,
+        url: server.url(SUBTITLE_FILE),
+        content_type: "text/vtt".into(),
+        name: subtitle.name,
+        language: subtitle.language,
+    }
 }
 
 /// Drops the plan of the cast on `receiver_id`, if it has one.
@@ -1075,6 +1159,9 @@ pub fn control(state: &CastPlayback, receiver_id: &str, action: CastAction) -> R
         CastAction::Pause => Command::Pause,
         CastAction::Seek { to } => Command::Seek(to),
         CastAction::Volume { level } => Command::Volume(level),
+        CastAction::Tracks { on } => {
+            Command::Tracks(if on { vec![SUBTITLE_TRACK] } else { Vec::new() })
+        }
     };
     commands
         .send(command)

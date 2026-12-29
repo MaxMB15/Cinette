@@ -11,6 +11,7 @@
  */
 
 import {
+	destinationControls,
 	positionNow,
 	UnsupportedError,
 	type PlaybackCapabilities,
@@ -20,6 +21,7 @@ import {
 	type PlaybackState,
 	type Track,
 } from "@/lib/destination";
+import { convertWarning, REFUSED_MESSAGE, tvFailureMessage } from "@/lib/device-picker";
 import { chooseRoute, type PlayRoute, type RouteDecision, type SenderProfile } from "@/lib/route";
 
 type Blocked = Extract<RouteDecision, { ok: false }>;
@@ -97,39 +99,28 @@ export const AIRPLAY_RECEIVER = airplayTvProfile;
 export const airplaySender = (support: ConverterSupport): SenderProfile =>
 	iosSender(support, { needsScreen: false });
 
-/** What the confirm step says before a conversion starts. */
+/** What the confirm step says before an iPhone or iPad converts. */
 export const CONVERT_WARNING =
 	"This iPhone converts the stream and sends it to the TV. Keep it on Wi-Fi and charged. It can lock.";
 
-/** The same, on a Mac. */
-export const MAC_CONVERT_WARNING =
-	"This Mac converts the stream and sends it to the TV. It stays awake while it does. Keep it on the TV's network.";
-
-/** The confirm step's warning for this device. */
-export const airplayConvertWarning = (mac: boolean) =>
-	mac ? MAC_CONVERT_WARNING : CONVERT_WARNING;
+/** The confirm step's warning for this device, sending to `name`. A Mac
+ *  says what Cast says. */
+export const airplayConvertWarning = (mac: boolean, name = "the TV") =>
+	mac ? convertWarning(name, "on") : CONVERT_WARNING;
 
 const tracks = (list: AirPlayNativeState["subtitles"]): Track[] =>
 	list.map((t, i) => ({ id: String(i), label: t.label, language: t.language }));
 
 /** What the player says about an error AVPlayer reported. */
 export const airplayErrorMessage = (error: NonNullable<AirPlayNativeState["error"]>) => {
-	if (error.code === "refused")
-		return "The provider refused the stream. The login may have expired, or another device may be using it.";
+	if (error.code === "refused") return REFUSED_MESSAGE;
 	if (error.unsupported) return "The TV can't play this stream as it is.";
 	if (error.code === "openFailed") return "Couldn't start the stream on the TV.";
 	return "The stream stopped on the TV.";
 };
 
-/**
- * What the player says when sending to AirPlay failed: the provider's
- * refusal, the backend's own message, or a plain one.
- */
-export const airplayFailureMessage = (error: unknown): string => {
-	if (error === REFUSED) return airplayErrorMessage({ code: "refused" });
-	if (typeof error === "string" && error !== "") return error;
-	return "Couldn't start AirPlay.";
-};
+/** Why AirPlay ended when no TV took the video, on a Mac. */
+export const NOT_PICKED = "No TV took the video.";
 
 /** What a converted load answers when a later load or a stop came first.
  *  The same text as `SUPERSEDED` in src-tauri/src/airplay/conversion.rs. */
@@ -137,9 +128,7 @@ export const SUPERSEDED = "superseded";
 
 /** What the player says when a seek on the TV failed. */
 export const airplaySeekMessage = (error: unknown): string =>
-	typeof error === "string" && error !== ""
-		? airplayFailureMessage(error)
-		: "Couldn't move the stream on the TV.";
+	tvFailureMessage("the TV", error, "Couldn't move the stream on the TV.");
 
 const NAMES: Record<string, string> = {
 	mkv: "MKV files",
@@ -250,10 +239,13 @@ export type AirPlayKey =
 	| { kind: "play" }
 	| { kind: "pause" }
 	| { kind: "seek"; to: number }
-	/** The player handles it as usual: full screen, the shortcut list, Escape. */
+	/** The TV's volume, from 0 to 100. */
+	| { kind: "volume"; to: number }
+	/** The player handles it as usual: full screen, the shortcut list, Escape,
+	 *  and the subtitle picker, which picks them for the TV. */
 	| { kind: "pass" }
-	/** Nothing: the volume is the phone's, and episodes, subtitles and the
-	 *  info sheet would start or change playback here. */
+	/** Nothing: a TV whose volume this device can't set keeps it, and
+	 *  episodes and the info sheet would start or change playback here. */
 	| { kind: "ignore" };
 
 /** What `action` does while AirPlay plays `state`. Nothing starts here, so
@@ -279,8 +271,16 @@ export const airplayKey = (
 			return seekTo(positionNow(state, now) + action.seconds);
 		case "seekToPercent":
 			return seekTo((state.duration * action.percent) / 100);
+		case "volumeBy":
+			return destinationControls(state, capabilities, now).volume
+				? {
+						kind: "volume",
+						to: Math.min(100, Math.max(0, Math.round(state.volume + action.delta))),
+					}
+				: { kind: "ignore" };
 		case "toggleFullscreen":
 		case "toggleShortcuts":
+		case "toggleSubtitles":
 		case "escape":
 			return { kind: "pass" };
 		default:
@@ -337,6 +337,12 @@ export interface AirPlayDestination extends PlaybackDestination {
 	/** No receiver took the video, on a Mac, so the player plays it here
 	 *  again. */
 	readonly notPicked: boolean;
+	/** Whether this device converts what plays. */
+	converted(): boolean;
+	/** Ends this device's conversion, if one runs, so the provider allows
+	 *  another connection, and keeps the item. Resolves to whether one ran:
+	 *  a TV that fetches the stream itself keeps it. */
+	release(): Promise<boolean>;
 	/** Stops listening. The destination can't be used after. */
 	dispose(): void;
 }
@@ -469,6 +475,18 @@ export const createAirPlayDestination = (
 		return seeking;
 	};
 
+	/** Ends the conversion that runs, if one does, and waits until the
+	 *  provider's connection is closed, before something else plays.
+	 *  Resolves to whether one ran. */
+	const letGo = async () => {
+		takeOver();
+		const wasConverted = converted !== null;
+		converted = null;
+		if (wasConverted) await bridge.endConversion();
+		else await ending;
+		return wasConverted;
+	};
+
 	const index = (trackId: string) => {
 		const i = Number(trackId);
 		if (!Number.isInteger(i) || i < 0) throw new Error(`No track ${trackId}`);
@@ -502,9 +520,13 @@ export const createAirPlayDestination = (
 			const source = listed?.sources[route.format];
 			if (!listed || source === undefined) throw new Error("Check the route before loading");
 			const { channel } = target;
-			takeOver();
+			// Whatever this device converted for the last item lets go first.
+			// The load goes even if that fails, and says for itself if it can't
+			// play.
+			const released = letGo().catch(() => {});
 			live = channel.contentType === "live";
-			item = { title: channel.name, contentType: channel.contentType, ref: channel.id };
+			const mine = { title: channel.name, contentType: channel.contentType, ref: channel.id };
+			item = mine;
 			native = { ...IDLE_NATIVE_STATE, status: "opening" };
 			const { generation } = listed;
 			converted = route.via === "converted" ? { channel, generation, source } : null;
@@ -512,9 +534,22 @@ export const createAirPlayDestination = (
 			// after it's set, and subscribers read both together.
 			publish();
 			const from = live ? undefined : startAt;
-			await ending;
-			if (converted) await bridge.loadConverted(channel, generation, source, from);
-			else await bridge.load(channel, generation, source, from);
+			await released;
+			const loading = converted
+				? bridge.loadConverted(channel, generation, source, from)
+				: bridge.load(channel, generation, source, from);
+			// One that didn't start shows why, unless another took over.
+			await loading.catch((error: unknown) => {
+				if (item === mine && error !== SUPERSEDED) {
+					native = {
+						...native,
+						status: "error",
+						error: { code: error === REFUSED ? "refused" : "openFailed" },
+					};
+					publish();
+				}
+				throw error;
+			});
 		},
 		// Nothing plays or pauses while the TV is lost: a Mac would play it
 		// itself.
@@ -532,12 +567,10 @@ export const createAirPlayDestination = (
 		selectSubtitle: async (trackId) =>
 			bridge.selectSubtitle(trackId === null ? null : index(trackId)),
 		selectAudio: async (trackId) => bridge.selectAudio(index(trackId)),
+		converted: () => converted !== null,
+		release: letGo,
 		stop: async () => {
-			takeOver();
-			const wasConverted = converted !== null;
-			converted = null;
-			if (wasConverted) await bridge.endConversion();
-			else await ending;
+			await letGo();
 			await bridge.stop();
 			native = IDLE_NATIVE_STATE;
 			item = null;

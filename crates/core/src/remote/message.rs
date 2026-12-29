@@ -9,9 +9,12 @@
 //! [`ErrorCode::Unsupported`] rather than ending the connection.
 
 use super::catalog::{CatalogItem, CatalogQuery};
+use super::library::{LibraryCall, LibraryChange};
 use super::identity::DeviceId;
 use super::transfer::chunks::Chunk;
-use super::transfer::flow::{Direction, ProviderName, ProviderResult, ProviderSettings};
+use super::transfer::flow::{
+    Direction, KeyResult, KeyService, ProviderName, ProviderResult, ProviderSettings, ServiceKey,
+};
 use super::transfer::merge::Report;
 use super::transfer::{Counts, What};
 use serde::{Deserialize, Serialize};
@@ -47,6 +50,12 @@ pub enum DeviceType {
 }
 
 impl DeviceType {
+    /// Whether it plays on once Cinette leaves the screen, as iPhones and
+    /// iPads do. An Android device pauses, with nothing to control it from.
+    pub fn plays_in_background(self) -> bool {
+        matches!(self, DeviceType::Iphone | DeviceType::Ipad)
+    }
+
     pub const ALL: [DeviceType; 9] = [
         DeviceType::Mac,
         DeviceType::LinuxPc,
@@ -90,8 +99,15 @@ pub enum Feature {
     History,
     /// Sending providers to the target, answer 4 to spec 5.
     Providers,
+    /// Sending API keys along with providers, or on their own.
+    ApiKeys,
     /// Reading [`Message::Renamed`], so a new name reaches an open session.
     Rename,
+    /// Reading [`Message::AppOpen`], so a controller can say when someone
+    /// left Cinette on the target.
+    AppOpen,
+    /// Reading and editing the target's library with [`Message::Library`].
+    Library,
     /// A feature from a newer version of Cinette, which this one ignores.
     #[serde(other)]
     Unknown,
@@ -127,8 +143,9 @@ pub enum RequestKind {
     /// Copying history one way or the other, spec 5, inside a session. It
     /// always needs its own consent, whatever the control setting.
     History,
-    /// Sending providers, with their logins, to the target, inside a
-    /// session. It always needs its own consent, separate from history.
+    /// Sending providers, with their logins, and API keys to the target,
+    /// inside a session. It always needs its own consent, separate from
+    /// history.
     Providers,
 }
 
@@ -176,6 +193,8 @@ pub enum ErrorCode {
     NotFound,
     /// The command was about an item that is no longer playing.
     StaleItem,
+    /// Too many messages came at once, or a transfer was asked for during
+    /// the pause after a denial.
     RateLimited,
     /// The target couldn't carry it out, for example because its player failed.
     Failed,
@@ -236,6 +255,14 @@ pub struct Track {
     pub language: Option<String>,
 }
 
+/// One line of subtitles, shown from `start` to `end` seconds into the item.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Cue {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
 /// What the target's player can do right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -246,6 +273,9 @@ pub struct Capabilities {
     pub subtitles: bool,
     pub audio_tracks: bool,
     pub resume_at: bool,
+    /// Shows the subtitles a controller sends with
+    /// [`Command::ExternalSubtitle`]. Older targets leave it out.
+    pub external_subtitles: bool,
 }
 
 /// The target's playback, as controllers see it.
@@ -293,6 +323,11 @@ pub enum Command {
         item_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         start_at: Option<f64>,
+        /// Which of the item's sources to play, counted from 0 in the order
+        /// the target lists them. Left out, the target plays the first.
+        /// Older targets ignore it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<u32>,
     },
     Play {
         item_id: String,
@@ -321,7 +356,36 @@ pub enum Command {
         item_id: String,
         track_id: String,
     },
+    /// Shows subtitles the controller downloaded over the item, in place of
+    /// its subtitle track. They come in parts that each fit a message, in
+    /// order: part 0 starts them again, and the part with `last` set shows
+    /// them. No cues at all takes them away. `delay` is in seconds, and a
+    /// positive one shows each cue later.
+    ExternalSubtitle {
+        item_id: String,
+        part: u32,
+        last: bool,
+        cues: Vec<Cue>,
+        delay: f64,
+    },
     Stop,
+}
+
+impl Command {
+    /// Its action, for the log, which never names the item.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::Load { .. } => "load",
+            Command::Play { .. } => "play",
+            Command::Pause { .. } => "pause",
+            Command::Seek { .. } => "seek",
+            Command::Volume { .. } => "volume",
+            Command::Subtitle { .. } => "subtitle",
+            Command::Audio { .. } => "audio",
+            Command::ExternalSubtitle { .. } => "externalSubtitle",
+            Command::Stop => "stop",
+        }
+    }
 }
 
 /// Every message after the handshake.
@@ -343,7 +407,8 @@ pub enum Message {
     /// Asks for control, or to resume the session with this id. Inside a
     /// session, asks for a transfer: history with `direction` and `what`
     /// (and the controller's `counts` when it sends), or the `providers`
-    /// named. A transfer request has an `id` its answers name.
+    /// named and the services whose `keys` will come. A transfer request
+    /// has an `id` its answers name.
     Request {
         kind: RequestKind,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -358,6 +423,8 @@ pub enum Message {
         counts: Option<Counts>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         providers: Option<Vec<ProviderName>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keys: Option<Vec<KeyService>>,
     },
     /// The target is asking its user. The request ends after this many
     /// seconds. `re` names a transfer request.
@@ -391,6 +458,28 @@ pub enum Message {
         items: Vec<CatalogItem>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         next: Option<String>,
+    },
+    /// A call on the target's library. The answer comes in
+    /// [`Message::LibraryData`] pieces, or as an [`Message::Error`].
+    Library {
+        id: u64,
+        call: LibraryCall,
+    },
+    /// Piece `seq` of the answer to `re`: deflated JSON, in base64.
+    LibraryData {
+        re: u64,
+        seq: u32,
+        #[serde(default)]
+        last: bool,
+        /// The whole deflated answer's length, on the first piece, so the
+        /// controller can show how much came.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<u64>,
+        data: String,
+    },
+    LibraryAck {
+        re: u64,
+        seq: u32,
     },
     Ok {
         re: u64,
@@ -439,22 +528,39 @@ pub enum Message {
     TransferCancel {
         transfer: String,
     },
-    /// The settings of the providers a grant named, logins included.
+    /// The settings of the providers a grant named, logins included, and
+    /// the API keys of the services it named.
     ProvidersSend {
         grant: String,
         part: u32,
         #[serde(default)]
         last: bool,
         providers: Vec<ProviderSettings>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keys: Vec<ServiceKey>,
     },
     ProvidersAdded {
         grant: String,
         results: Vec<ProviderResult>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keys: Vec<KeyResult>,
     },
     /// The sender's name changed. Either side sends it in a session, and
     /// only to a device whose hello offers [`Feature::Rename`].
     Renamed {
         name: String,
+    },
+    /// Whether Cinette is on the target's screen. Only a phone, tablet or TV
+    /// leaves it, and the session goes on meanwhile. A session starts with it
+    /// open. The target sends it only to a controller whose hello offers
+    /// [`Feature::AppOpen`].
+    AppOpen {
+        open: bool,
+    },
+    /// The target's library changed, so a controller showing it reloads
+    /// that part. An older controller skips a type it doesn't know.
+    LibraryChanged {
+        change: LibraryChange,
     },
 }
 
@@ -469,6 +575,7 @@ impl Message {
             what: None,
             counts: None,
             providers: None,
+            keys: None,
         }
     }
 }
@@ -486,6 +593,9 @@ pub(crate) const KNOWN_TYPES: &[&str] = &[
     "command",
     "catalog",
     "catalogPage",
+    "library",
+    "libraryData",
+    "libraryAck",
     "ok",
     "error",
     "ping",
@@ -500,6 +610,8 @@ pub(crate) const KNOWN_TYPES: &[&str] = &[
     "providersSend",
     "providersAdded",
     "renamed",
+    "appOpen",
+    "libraryChanged",
 ];
 
 /// Why a message couldn't be read.

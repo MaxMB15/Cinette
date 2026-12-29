@@ -2,22 +2,28 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 use crate::commands::AppState;
+use crate::downloads::checks::{self, Checks};
 use crate::downloads::recordings;
-use crate::downloads::scheduler::{start_queued, waits_for_recording};
+use crate::downloads::scheduler::{start_queued, waits_for_recording, OneAtATime, REST_SECS};
 use mvp_core::cache::store::{CacheError, CacheStore};
 use mvp_core::downloads::ffmpeg::{
-    build_ffmpeg_args, container_from_part_path, fold_progress_line, ProgressUpdate,
+    build_ffmpeg_args, container_from_part_path, fold_progress_line, muxer_for_container,
+    MissingPart, ProgressUpdate,
 };
 use mvp_core::downloads::model::{DownloadKind, DownloadRecord, DownloadStatus};
 use mvp_core::downloads::paths::{
     derive_dest_path, part_path, path_key, unique_dest_path, PART_SUFFIX,
 };
+use mvp_core::downloads::recording::{self, StreamError};
 use mvp_core::downloads::redact::redact_credentials;
 use mvp_core::downloads::size::media_size;
+use mvp_core::downloads::tracks::{keep, AudioChoice, Kept, MissingAudio};
+use mvp_core::streams::probe::Probed;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
@@ -55,6 +61,8 @@ pub struct DownloadManager {
     pump_lock: Mutex<()>,
     /// The downloads being deleted right now.
     pub(crate) deleting: Deleting,
+    pub(crate) checks: Checks,
+    one_at_a_time: Mutex<OneAtATime>,
 }
 
 impl DownloadManager {
@@ -67,6 +75,8 @@ impl DownloadManager {
             exiting: AtomicBool::new(false),
             pump_lock: Mutex::new(()),
             deleting: Deleting::default(),
+            checks: Checks::default(),
+            one_at_a_time: Mutex::default(),
         }
     }
 
@@ -94,14 +104,22 @@ impl DownloadManager {
         *self.retention_days.lock().unwrap() = days;
     }
 
+    fn one_at_a_time(&self) -> MutexGuard<'_, OneAtATime> {
+        self.one_at_a_time
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// The running children. Nothing panics while holding this lock, but a
     /// poisoned one still holds valid handles, and quitting mustn't panic.
     fn running(&self) -> MutexGuard<'_, HashMap<String, RunningChildHandle>> {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Kill the ffmpeg running for `id`, if there is one.
+    /// Kill the ffmpeg running for `id`, if there is one, or end the check
+    /// before it.
     fn kill(&self, id: &str) {
+        self.checks.cancel(id);
         let child = self.running().remove(id);
         if let Some(handle) = child {
             let _ = handle.child.kill();
@@ -135,6 +153,23 @@ pub fn restore_settings<R: Runtime>(app: &AppHandle<R>) {
         // 0 is "never" in the app, so a hand-edited 0 mustn't mean "delete now".
         manager.set_retention_days(u32::try_from(days).ok().filter(|&d| d > 0));
     }
+}
+
+/// Why a download failed when ffmpeg's own reason isn't one the app knows.
+const CUT_SHORT: &str = "The download stopped before it was done.";
+
+/// Checks that downloads can go into `folder`, and makes it when it isn't
+/// there yet.
+pub fn check_folder(folder: &str) -> Result<(), String> {
+    let folder = Path::new(folder);
+    if !folder.is_absolute() {
+        return Err("Enter the folder's full path, starting with a slash.".into());
+    }
+    let test = folder.join(".cinette-check");
+    std::fs::create_dir_all(folder)
+        .and_then(|()| std::fs::write(&test, ""))
+        .and_then(|()| std::fs::remove_file(&test))
+        .map_err(|e| format!("Cinette can't save files in that folder: {e}"))
 }
 
 /// Save the download folder so the next launch uses it.
@@ -187,8 +222,15 @@ fn save_setting<R: Runtime>(
     store.save().map_err(|e| e.to_string())
 }
 
+/// The show an episode belongs to.
+#[derive(Clone, Copy)]
+pub struct Series<'a> {
+    pub channel_id: &'a str,
+    pub title: &'a str,
+}
+
 /// Create a queued DownloadRecord for a channel and persist it. Returns the id.
-/// `series_channel_id` is set for episodes so aggregate state can be computed.
+/// `series` is set for episodes, so the show's aggregate state can be computed.
 /// A channel that already has a finished download keeps it, and its id is
 /// returned instead of downloading the channel again.
 pub fn enqueue_record<R: Runtime>(
@@ -197,8 +239,8 @@ pub fn enqueue_record<R: Runtime>(
     title: &str,
     url: &str,
     kind: DownloadKind,
-    series_channel_id: Option<String>,
-    series_title: Option<&str>,
+    series: Option<Series>,
+    audio: Option<AudioChoice>,
 ) -> Result<String, String> {
     let app_state = app.state::<AppState>();
     let finished = {
@@ -217,7 +259,7 @@ pub fn enqueue_record<R: Runtime>(
 
     let manager = app.state::<DownloadManager>();
     let root = manager.root();
-    let dest = derive_dest_path(&root, kind, title, series_title, url);
+    let dest = derive_dest_path(&root, kind, title, series.map(|s| s.title), url);
 
     let id = format!("dl-{}", uuid_like());
     let now = now_secs();
@@ -226,7 +268,7 @@ pub fn enqueue_record<R: Runtime>(
         channel_id: channel_id.to_string(),
         title: title.to_string(),
         kind,
-        series_channel_id,
+        series_channel_id: series.map(|s| s.channel_id.to_string()),
         status: DownloadStatus::Queued,
         dest_path: String::new(),
         total_bytes: None,
@@ -243,6 +285,8 @@ pub fn enqueue_record<R: Runtime>(
         program_title: None,
         program_start: None,
         program_end: None,
+        audio,
+        missing_audio: None,
     };
     {
         // One lock for choosing the path and saving the record, so two
@@ -323,20 +367,25 @@ pub fn pump<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
             let cache = app_state.cache.lock().map_err(|e| e.to_string())?;
             let active = cache.list_active_downloads().map_err(|e| e.to_string())?;
             let recording = recordings::recording_channels(&cache)?;
-            let providers = if recording.is_empty() {
+            let one_at_a_time = manager.one_at_a_time();
+            let providers = if recording.is_empty() && one_at_a_time.is_empty() {
                 Vec::new()
             } else {
                 recordings::provider_ids(&cache)?
             };
-            Ok(active
+            let active = active
                 .into_iter()
                 // A download that waits for a recording doesn't take a slot.
                 .filter(|r| {
                     r.status != DownloadStatus::Queued
                         || !waits_for_recording(&r.channel_id, &recording, &providers)
                 })
-                .map(|r| (r.id, r.status))
-                .collect())
+                .map(|r| {
+                    let provider = recording::provider_of(&r.channel_id, &providers);
+                    (r.id, r.status, provider)
+                })
+                .collect();
+            Ok(one_at_a_time.without_waiting(active, now_secs()))
         },
         |id| {
             let claimed = {
@@ -347,9 +396,55 @@ pub fn pump<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
             let Some(rec) = claimed else {
                 return Ok(());
             };
-            start_process(app, rec.clone()).inspect_err(|e| fail_to_start(app, &rec, e))
+            if rec.audio.is_some() {
+                check_and_start(app, rec);
+                return Ok(());
+            }
+            start_process(app, rec.clone(), None).inspect_err(|e| fail_to_start(app, &rec, e))
         },
     )
+}
+
+/// Notes that the provider of `channel_id` refused its download `id`. Returns
+/// whether that's because another download uses the only connection it allows,
+/// so this one should wait its turn.
+fn refused_for_another<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    channel_id: &str,
+) -> Result<bool, String> {
+    let app_state = app.state::<AppState>();
+    let cache = app_state.cache.lock().map_err(|e| e.to_string())?;
+    let providers = recordings::provider_ids(&cache)?;
+    let Some(provider) = recording::provider_of(channel_id, &providers) else {
+        return Ok(false);
+    };
+    let active = cache.list_active_downloads().map_err(|e| e.to_string())?;
+    let others = active.iter().any(|r| {
+        r.id != id
+            && r.status == DownloadStatus::Downloading
+            && recording::provider_of(&r.channel_id, &providers) == Some(provider)
+    });
+    let manager = app.state::<DownloadManager>();
+    let waits = manager
+        .one_at_a_time()
+        .refused(provider, others, now_secs());
+    Ok(waits)
+}
+
+/// Notes that a download of `channel_id` finished, so its provider's refusals
+/// are counted from the start again.
+fn note_finished<R: Runtime>(app: &AppHandle<R>, channel_id: &str) {
+    let app_state = app.state::<AppState>();
+    let Ok(cache) = app_state.cache.lock() else {
+        return;
+    };
+    let providers = recordings::provider_ids(&cache).unwrap_or_default();
+    if let Some(provider) = recording::provider_of(channel_id, &providers) {
+        app.state::<DownloadManager>()
+            .one_at_a_time()
+            .finished(provider);
+    }
 }
 
 /// Mark the queued download `id` as downloading and return it, or `None` when
@@ -433,6 +528,7 @@ pub fn stop_all_for_exit<R: Runtime>(app: &AppHandle<R>) {
         return;
     };
     manager.exiting.store(true, Ordering::SeqCst);
+    manager.checks.cancel_all();
     let children: Vec<_> = manager.running().drain().collect();
     for (_, handle) in children {
         let _ = handle.child.kill();
@@ -472,10 +568,74 @@ async fn probe_total_bytes(url: &str) -> Option<i64> {
     media_size(resp.url().as_str(), resp.status(), resp.headers())
 }
 
+/// Find out which tracks the source of a record `claim_queued` returned has,
+/// then start it with the audio the user chose. The record is `Downloading`
+/// meanwhile, so it holds its slot. A stop ends the check.
+fn check_and_start<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) {
+    let mut check = app.state::<DownloadManager>().checks.begin(&rec.id);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let manager = app.state::<DownloadManager>();
+        let url = {
+            let app_state = app.state::<AppState>();
+            let cache = app_state.cache.lock().map_err(|e| e.to_string());
+            cache.and_then(|cache| source_url(&cache, &rec))
+        };
+        let probed = match &url {
+            // `start_process` finds the same error, and says so.
+            Err(_) => None,
+            Ok(url) => match manager.checks.take_found(url) {
+                Some(found) => Some(found),
+                None => checks::before_download(&app, url, &mut check).await,
+            },
+        };
+        let ours = manager.checks.finish(&check);
+        // The next launch queues it again.
+        if manager.exiting.load(Ordering::SeqCst) {
+            return;
+        }
+        if ours && let Err(e) = start_process(&app, rec.clone(), probed) {
+            tracing::warn!("[Downloads] {e}");
+            fail_to_start(&app, &rec, &e);
+        } else if ours {
+            return;
+        }
+        // It was stopped or put back in the queue, or couldn't start, so its
+        // slot is free.
+        emit_progress(&app, &rec.id);
+        let _ = pump(&app);
+    });
+}
+
+/// The tracks `rec` keeps of what `probed` found, and whether it lacks the
+/// audio the user chose.
+fn tracks_for(
+    rec: &DownloadRecord,
+    probed: Option<&Probed>,
+    container: &str,
+) -> (Option<Kept>, Option<MissingAudio>) {
+    let Some(probed) = probed else {
+        // Not checked, so nobody knows what ffmpeg will pick.
+        let wanted = rec.audio.as_ref().and_then(|audio| audio.language.clone());
+        let missing = wanted.map(|wanted| MissingAudio {
+            wanted: Some(wanted),
+            kept: None,
+        });
+        return (None, missing);
+    };
+    let kept = keep(probed, rec.audio.as_ref(), muxer_for_container(container));
+    let missing = kept.as_ref().and_then(|kept| kept.missing.clone());
+    (kept, missing)
+}
+
 /// Start ffmpeg for a record `claim_queued` returned. Spawns the sidecar,
 /// streams progress, persists updates, emits `download://progress`, and
-/// finalizes on exit.
-fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<(), String> {
+/// finalizes on exit. `probed` is what a check found out about its source.
+fn start_process<R: Runtime>(
+    app: &AppHandle<R>,
+    rec: DownloadRecord,
+    probed: Option<Probed>,
+) -> Result<(), String> {
     let app_state = app.state::<AppState>();
     let url = {
         let cache = app_state.cache.lock().map_err(|e| e.to_string())?;
@@ -493,12 +653,15 @@ fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<
         let _ = std::fs::remove_file(&rec.dest_path);
     }
 
+    // The final file's extension (dest_path minus ".part") selects the muxer.
+    let container = container_from_part_path(&rec.dest_path).to_string();
+    let (kept, missing) = tracks_for(&rec, probed.as_ref(), &container);
+    update_record(app, &rec.id, |r| r.missing_audio = missing);
+
     // Surface the downloading transition immediately.
     emit_progress(app, &rec.id);
 
-    // The final file's extension (dest_path minus ".part") selects the muxer.
-    let container = container_from_part_path(&rec.dest_path).to_string();
-    let args = build_ffmpeg_args(&url, &rec.dest_path, &container);
+    let args = build_ffmpeg_args(&url, &rec.dest_path, &container, kept.as_ref());
     let sidecar = app
         .shell()
         .sidecar(super::FFMPEG_SIDECAR)
@@ -521,6 +684,8 @@ fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<
             let _ = child.kill();
         } else {
             running.insert(rec.id.clone(), RunningChildHandle { child });
+            #[cfg(desktop)]
+            crate::keep_awake::hold_while_running(pid, crate::keep_awake::Reason::Downloading);
         }
     }
     // A stop, or a recording putting the download back in the queue, between
@@ -535,6 +700,7 @@ fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<
 
     let app = app.clone();
     let id = rec.id.clone();
+    let channel_id = rec.channel_id.clone();
     let url_for_probe = url.clone();
     // rec.dest_path is the ".part" path; the final path strips that suffix.
     let final_path = rec.dest_path.trim_end_matches(PART_SUFFIX).to_string();
@@ -551,6 +717,7 @@ fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<
         let mut last_bytes: i64 = 0;
         let mut exit_ok = false;
         let mut err_text: Option<String> = None;
+        let mut missing = MissingPart::default();
 
         while let Some(event) = rx.recv().await {
             match event {
@@ -571,8 +738,9 @@ fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<
                     }
                 }
                 CommandEvent::Stderr(line) => {
-                    let line = String::from_utf8_lossy(&line);
-                    err_text = Some(redact_credentials(&line));
+                    let line = redact_credentials(&String::from_utf8_lossy(&line));
+                    missing.read(&line);
+                    err_text = Some(line);
                 }
                 CommandEvent::Terminated(payload) => {
                     exit_ok = payload.code == Some(0);
@@ -617,14 +785,23 @@ fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<
             return;
         }
 
-        if exit_ok {
-            // Rename .part -> final.
-            let _ = std::fs::rename(format!("{final_path}{PART_SUFFIX}"), &final_path);
+        // When ffmpeg says it failed, its last line is the reason.
+        let missing = missing.error().filter(|_| exit_ok);
+        let part = format!("{final_path}{PART_SUFFIX}");
+        // The finished file gets its own name last. When that fails there's no
+        // file to play, so the download failed.
+        let saved = if exit_ok && missing.is_none() {
+            std::fs::rename(&part, &final_path).map_err(|e| Some(e.to_string()))
+        } else {
+            Err(err_text)
+        };
+        if saved.is_ok() {
             update_record(&app, &id, |r| {
                 r.status = DownloadStatus::Completed;
                 r.dest_path = final_path.clone();
                 r.finished_at = Some(now_secs());
             });
+            note_finished(&app, &channel_id);
         } else {
             // A download the user stopped is already Cancelled, and one put
             // back in the queue is Queued. Neither failed.
@@ -632,14 +809,35 @@ fn start_process<R: Runtime>(app: &AppHandle<R>, rec: DownloadRecord) -> Result<
                 current_status(&app, &id),
                 Some(DownloadStatus::Cancelled | DownloadStatus::Queued)
             );
-            if !was_stopped {
+            let refused = missing.is_none()
+                && matches!(&saved, Err(Some(e)) if StreamError::classify(e) == Some(StreamError::Refused));
+            let waits = !was_stopped
+                && refused
+                && refused_for_another(&app, &id, &channel_id).unwrap_or(false);
+            if waits {
+                update_record(&app, &id, |r| {
+                    r.status = DownloadStatus::Queued;
+                    r.downloaded_bytes = 0;
+                    r.avg_rate_bps = None;
+                });
+                // The next download to end starts it, or this does when there's
+                // none and its provider has to rest first.
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(REST_SECS as u64)).await;
+                    let _ = pump(&app);
+                });
+            } else if !was_stopped {
                 update_record(&app, &id, |r| {
                     r.status = DownloadStatus::Failed;
-                    r.error = err_text.clone().or(Some("ffmpeg exited non-zero".into()));
+                    r.error = Some(missing.unwrap_or_else(|| {
+                        let detail = saved.err().flatten();
+                        recording::failure_message(CUT_SHORT, detail.as_deref())
+                    }));
                     r.finished_at = Some(now_secs());
                 });
             }
-            let _ = std::fs::remove_file(format!("{final_path}{PART_SUFFIX}"));
+            let _ = std::fs::remove_file(part);
         }
         emit_progress(&app, &id);
 
@@ -659,7 +857,10 @@ pub fn stop_one<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<(), String> 
     let kind = {
         let app_state = app.state::<AppState>();
         let cache = app_state.cache.lock();
-        cache.ok().and_then(|c| c.get_download(id).ok().flatten()).map(|r| r.kind)
+        cache
+            .ok()
+            .and_then(|c| c.get_download(id).ok().flatten())
+            .map(|r| r.kind)
     };
     match kind {
         Some(DownloadKind::Recording) => return recordings::stop(app, id),

@@ -37,7 +37,7 @@ fn ids(page: &CatalogPage) -> Vec<&str> {
 
 #[test]
 fn groups_are_listed_once_each_in_name_order_for_one_type() {
-    let page = answer_from(&channels(), &[], groups_query(None, 10));
+    let page = answer_from(&channels(), &ProviderSites::default(), groups_query(None, 10));
     let (items, next) = page.as_ref().unwrap();
     assert_eq!(ids(&page), ["News", "news", "UK"]);
     assert_eq!(items[2].name, "UK");
@@ -59,27 +59,27 @@ fn groups_come_a_page_at_a_time() {
     let many: Vec<Channel> = (0..MAX_PAGE + 5)
         .map(|i| channel(&format!("c{i}"), "x", "live", &format!("g{i:03}")))
         .collect();
-    let first = answer_from(&many, &[], groups_query(None, 500)).unwrap();
+    let first = answer_from(&many, &ProviderSites::default(), groups_query(None, 500)).unwrap();
     assert_eq!(first.0.len(), MAX_PAGE, "no more than a page");
     assert_eq!(first.0[0].id, "g000");
     assert_eq!(first.1.as_deref(), Some("g100"));
 
-    let rest = answer_from(&many, &[], groups_query(Some("g100"), 10)).unwrap();
+    let rest = answer_from(&many, &ProviderSites::default(), groups_query(Some("g100"), 10)).unwrap();
     let names: Vec<&str> = rest.0.iter().map(|g| g.id.as_str()).collect();
     assert_eq!(names, ["g100", "g101", "g102", "g103", "g104"]);
     assert_eq!(rest.1, None, "the last page has no next");
 
-    let two = answer_from(&many, &[], groups_query(Some("g001"), 2)).unwrap();
+    let two = answer_from(&many, &ProviderSites::default(), groups_query(Some("g001"), 2)).unwrap();
     assert_eq!(two.0.len(), 2);
     assert_eq!(two.1.as_deref(), Some("g003"));
-    let one = answer_from(&many, &[], groups_query(None, 0)).unwrap();
+    let one = answer_from(&many, &ProviderSites::default(), groups_query(None, 0)).unwrap();
     assert_eq!(one.0.len(), 1, "at least one");
 }
 
 #[test]
 fn a_cursor_for_a_group_thats_gone_starts_at_the_next_one() {
     // "Sport" sorts between "news" and "UK".
-    let page = answer_from(&channels(), &[], groups_query(Some("Sport"), 10));
+    let page = answer_from(&channels(), &ProviderSites::default(), groups_query(Some("Sport"), 10));
     assert_eq!(ids(&page), ["UK"]);
 }
 
@@ -89,12 +89,12 @@ fn a_group_name_too_long_to_come_back_doesnt_stop_the_paging() {
     let mut all = channels();
     all.push(channel("live-6", "Match", "live", &long));
     all.push(channel("live-7", "Weather", "live", "Weather"));
-    let first = answer_from(&all, &[], groups_query(None, 3));
+    let first = answer_from(&all, &ProviderSites::default(), groups_query(None, 3));
     assert_eq!(ids(&first), ["News", "news", "UK"]);
     let next = first.unwrap().1;
     assert_eq!(next.as_deref(), Some("Weather"));
     let query = groups_query(next.as_deref(), 3).validate().unwrap();
-    let rest = answer_from(&all, &[], query);
+    let rest = answer_from(&all, &ProviderSites::default(), query);
     assert_eq!(ids(&rest), ["Weather"]);
     assert_eq!(rest.unwrap().1, None);
 }
@@ -111,18 +111,18 @@ fn items_query(cursor: Option<&str>, limit: u32) -> CatalogQuery {
 #[test]
 fn items_come_a_page_at_a_time() {
     let all = channels();
-    let first = answer_from(&all, &[], items_query(None, 2));
+    let first = answer_from(&all, &ProviderSites::default(), items_query(None, 2));
     assert_eq!(ids(&first), ["live-1", "live-2"]);
     let next = first.unwrap().1;
     assert_eq!(next.as_deref(), Some("live-5"));
-    let second = answer_from(&all, &[], items_query(next.as_deref(), 2));
+    let second = answer_from(&all, &ProviderSites::default(), items_query(next.as_deref(), 2));
     assert_eq!(ids(&second), ["live-5"]);
     assert_eq!(second.unwrap().1, None);
 }
 
 #[test]
 fn a_page_that_ends_exactly_at_the_last_item_has_no_next() {
-    let page = answer_from(&channels(), &[], items_query(None, 3));
+    let page = answer_from(&channels(), &ProviderSites::default(), items_query(None, 3));
     assert_eq!(ids(&page), ["live-1", "live-2", "live-5"]);
     assert_eq!(page.unwrap().1, None);
 }
@@ -133,14 +133,14 @@ fn items_limits_are_kept_between_one_and_a_page() {
         .map(|i| channel(&format!("c{i}"), "x", "live", "UK"))
         .collect();
     assert_eq!(
-        answer_from(&many, &[], items_query(None, 0))
+        answer_from(&many, &ProviderSites::default(), items_query(None, 0))
             .unwrap()
             .0
             .len(),
         1
     );
     assert_eq!(
-        answer_from(&many, &[], items_query(None, 1000))
+        answer_from(&many, &ProviderSites::default(), items_query(None, 1000))
             .unwrap()
             .0
             .len(),
@@ -151,7 +151,7 @@ fn items_limits_are_kept_between_one_and_a_page() {
 #[test]
 fn an_unknown_cursor_is_not_found() {
     assert_eq!(
-        answer_from(&channels(), &[], items_query(Some("live-3"), 2)),
+        answer_from(&channels(), &ProviderSites::default(), items_query(Some("live-3"), 2)),
         Err(ErrorCode::NotFound),
         "live-3 is in another group"
     );
@@ -163,7 +163,7 @@ fn search_matches_names_without_case_like_the_channel_list() {
     let search = |query: &str, content_type: Option<&str>, limit| {
         answer_from(
             &all,
-            &[],
+            &ProviderSites::default(),
             CatalogQuery::Search {
                 query: query.into(),
                 content_type: content_type.map(str::to_owned),
@@ -183,7 +183,8 @@ fn items_never_carry_the_stream_url_and_drop_provider_logos() {
     let mut all = channels();
     all[0].logo_url = Some("http://iptv.example/logo.png".into());
     all[1].logo_url = Some("https://logos.example/bbc2.png".into());
-    let page = answer_from(&all, &["iptv.example".into()], items_query(None, 10)).unwrap();
+    let sites = ProviderSites::of(&[], &all);
+    let page = answer_from(&all, &sites, items_query(None, 10)).unwrap();
     assert_eq!(page.0[0].logo, None);
     assert_eq!(
         page.0[1].logo.as_deref(),
@@ -260,7 +261,7 @@ fn episodes_are_not_answered_from_the_channel_list() {
     assert_eq!(
         answer_from(
             &channels(),
-            &[],
+            &ProviderSites::default(),
             CatalogQuery::Episodes {
                 series_id: "x".into(),
                 cursor: None,

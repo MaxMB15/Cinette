@@ -10,6 +10,8 @@ declare global {
 	interface Window {
 		/** Set by the app's init script on Android TV, Google TV and Fire TV. See android_device.rs. */
 		__CINETTE_TV__?: boolean;
+		/** Set by the app's init script on Android: "google", "amazon" or "github". See android_device.rs. */
+		__CINETTE_STORE__?: string;
 	}
 }
 
@@ -29,15 +31,38 @@ export const getPlatform = (): Platform => {
 	}
 };
 
-/** Phones, tablets and TVs: no downloads, no updater, no donation prompts. */
+/** Phones, tablets and TVs: no downloads, no donation prompts. */
 export const isMobilePlatform = (p: Platform = getPlatform()): boolean =>
 	p === "ios" || p === "android" || p === "tv";
+
+/**
+ * Whether the app updates itself: on a computer, and in the Android build from
+ * GitHub. An app store updates the others.
+ */
+export const updatesItself = (p: Platform = getPlatform()): boolean =>
+	!isMobilePlatform(p) || window.__CINETTE_STORE__ === "github";
 
 /**
  * Whether this device can control other Cinette devices. Every device can
  * be controlled, but a TV doesn't control others.
  */
 export const controlsOthers = (p: Platform = getPlatform()): boolean => p !== "tv";
+
+/** Whether its player can even out the volume. The mpv the iPhone and iPad
+ *  app gets from MPVKit is built without the audio filters for it. */
+export const levelsVolume = (p: Platform): boolean => p !== "ios";
+
+/** Whether this is a Fire TV, whose models all start with AFT. */
+export const isFireTv = (): boolean => /; AFT\w+/.test(navigator.userAgent);
+
+/** Whether it can play on a TV over Google Cast, on macOS and Linux. */
+export const castsFrom = (p: Platform): boolean => p === "macos" || p === "linux";
+
+/** Whether it can play video on a TV over AirPlay, on iOS and macOS. */
+export const airplaysFrom = (p: Platform): boolean => p === "ios" || p === "macos";
+
+/** Whether it can play on a TV over AirPlay or Google Cast. */
+export const playsOnTvs = (p: Platform): boolean => castsFrom(p) || airplaysFrom(p);
 
 /** The narrowest iPad, an iPad mini in portrait. Below this a tablet gets the phone layout. */
 export const TABLET_MIN_WIDTH = 744;

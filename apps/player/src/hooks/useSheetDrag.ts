@@ -10,6 +10,7 @@ import {
 	type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useLatestRef } from "@/hooks/useLatestRef";
+import { dropNextClick } from "@/lib/drop-click";
 
 /** Height cap of a sheet when it opens, and after a drag up expands it. */
 const SHEET_HEIGHT = "85vh";
@@ -131,18 +132,6 @@ const hidesContent = (sheet: Element): boolean =>
 const inDialog = (target: EventTarget | null, container: Element): boolean => {
 	const dialog = target instanceof Element ? target.closest('[role="dialog"]') : null;
 	return dialog !== null && container.contains(dialog);
-};
-
-// After a mouse drag the browser still clicks whatever the drag started on,
-// such as the close button. This drops that click.
-const dropNextClick = () => {
-	const drop = (e: MouseEvent) => {
-		e.stopPropagation();
-		e.preventDefault();
-	};
-	window.addEventListener("click", drop, { capture: true, once: true });
-	// The click comes in the same task as the pointerup, if at all.
-	setTimeout(() => window.removeEventListener("click", drop, { capture: true }), 0);
 };
 
 // Down slides the sheet, up grows it towards full height. Written straight to
@@ -373,6 +362,7 @@ export const useSheetDrag = ({
 			if (wasPending && g.mode === "drag") e.currentTarget.setPointerCapture(e.pointerId);
 		},
 		onPointerUp: (e: ReactPointerEvent<HTMLElement>) => {
+			// The browser would still click what the drag started on, such as the close button.
 			if (ownsPointer(e) && end(false)) dropNextClick();
 		},
 		onPointerCancel: (e: ReactPointerEvent<HTMLElement>) => {

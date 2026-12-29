@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-use crate::downloads::manager::{self, DownloadManager};
+use crate::downloads::checks::{self, DownloadTrack};
+use crate::downloads::manager::{self, DownloadManager, Series};
 use crate::downloads::recordings;
 use crate::downloads::retention;
 use mvp_core::cache::store::{
-    CacheStore, GroupHierarchyEntry, PinnedGroup, PlaybackPosition, WatchHistoryEntry,
+    CacheStore, GroupChoice, GroupHierarchyEntry, PinnedGroup, PlaybackPosition, ProviderGroup,
+    WatchHistoryEntry,
 };
 use mvp_core::downloads::model::{DownloadKind, DownloadRecord};
 use mvp_core::downloads::recording::GuideProgram;
+use mvp_core::downloads::tracks::AudioChoice;
 use mvp_core::iptv::m3u::{fetch_and_parse_m3u_with_epg, parse_m3u_file};
 use mvp_core::iptv::mdblist::MdbListData;
 use mvp_core::iptv::omdb::{fetch_omdb, OmdbData, OmdbError};
@@ -19,7 +22,8 @@ use mvp_core::iptv::skip_segments::{
 use mvp_core::iptv::whatson::WhatsonData;
 use mvp_core::iptv::xtream::{fetch_xtream_channels, fetch_xtream_series_episodes, get_xtream_epg_url};
 use mvp_core::models::channel::Channel;
-use mvp_core::models::playlist::{Provider, ProviderType};
+use mvp_core::models::playlist::{ContentCounts, Provider, ProviderType};
+use mvp_core::remote::library::LibraryChange;
 use std::sync::Mutex;
 use serde::Serialize;
 use tauri::{command, AppHandle, Manager, Runtime, State};
@@ -27,6 +31,9 @@ use tauri_plugin_store::StoreExt;
 
 pub struct AppState {
     pub cache: Mutex<CacheStore>,
+    /// The library as controllers get it, once one asked for it.
+    #[cfg(remote)]
+    pub shared: crate::remote::library::Kept,
 }
 
 fn prefix_channel_ids(provider_id: &str, channels: &mut [Channel]) {
@@ -36,12 +43,15 @@ fn prefix_channel_ids(provider_id: &str, channels: &mut [Channel]) {
 }
 
 #[command]
-pub async fn load_m3u_playlist(
+pub async fn load_m3u_playlist<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     name: String,
     url: String,
 ) -> Result<Vec<Channel>, String> {
-    add_m3u_url(&state.cache, name, url).await
+    let channels = add_m3u_url(&state.cache, name, url).await?;
+    crate::remote::providers_changed(&app);
+    Ok(channels)
 }
 
 /// Loads an M3U playlist from `url` and saves it as a new provider with its
@@ -99,7 +109,8 @@ pub(crate) async fn add_m3u_url(
 
 /// Load an M3U file from a local filesystem path (streaming, low memory).
 #[command]
-pub async fn load_m3u_file(
+pub async fn load_m3u_file<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     name: String,
     path: String,
@@ -141,19 +152,24 @@ pub async fn load_m3u_file(
         e.to_string()
     })?;
     tracing::info!("[IPTV] saved file provider={} with {} channels", provider_id, channels.len());
+    drop(cache);
+    crate::remote::providers_changed(&app);
 
     Ok(channels)
 }
 
 #[command]
-pub async fn load_xtream_provider(
+pub async fn load_xtream_provider<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     name: String,
     url: String,
     username: String,
     password: String,
 ) -> Result<Vec<Channel>, String> {
-    add_xtream(&state.cache, name, url, username, password).await
+    let channels = add_xtream(&state.cache, name, url, username, password).await?;
+    crate::remote::providers_changed(&app);
+    Ok(channels)
 }
 
 /// Loads an Xtream account's lists and saves it as a new provider with its
@@ -170,13 +186,13 @@ pub(crate) async fn add_xtream(
         name,
         mvp_core::http::origin_for_log(&url)
     );
-    let mut channels = fetch_xtream_channels(&url, &username, &password)
+    let fetched = fetch_xtream_channels(&url, &username, &password)
         .await
         .map_err(|e| {
             tracing::error!("[IPTV] Xtream connect failed: {e}");
             format!("Failed to connect: {e}")
-        })?
-        .channels;
+        })?;
+    let mut channels = fetched.channels;
     tracing::info!("[IPTV] fetched {} channels from Xtream", channels.len());
 
     let provider_id = format!("xt-{}", uuid_simple());
@@ -197,7 +213,7 @@ pub(crate) async fn add_xtream(
 
     let cache = cache.lock().map_err(|e| e.to_string())?;
     cache.upsert_provider(&provider).map_err(|e| e.to_string())?;
-    if let Err(e) = cache.save_channels(&provider_id, &channels) {
+    if let Err(e) = cache.save_channels_keeping(&provider_id, &channels, &[], &fetched.groups) {
         // A provider without its channels would look added.
         let _ = cache.remove_provider(&provider_id);
         return Err(e.to_string());
@@ -215,35 +231,90 @@ pub async fn get_providers(state: State<'_, AppState>) -> Result<Vec<Provider>, 
     Ok(providers)
 }
 
+/// How many live channels, movies and shows a provider has.
 #[command]
-pub async fn remove_provider(state: State<'_, AppState>, id: String) -> Result<(), String> {
+pub async fn get_content_counts(
+    state: State<'_, AppState>,
+    provider_id: String,
+) -> Result<ContentCounts, String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache.content_counts(&provider_id).map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn remove_provider<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
     tracing::info!("[IPTV] removing provider id={}", id);
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    cache.remove_provider(&id).map_err(|e| e.to_string())
+    cache.remove_provider(&id).map_err(|e| e.to_string())?;
+    drop(cache);
+    crate::remote::providers_changed(&app);
+    Ok(())
 }
 
+/// How many channels [`get_all_channels`] sends at once. A TV stick takes
+/// about 50 ms to read these, so its remote keeps working meanwhile.
+const CHANNELS_PER_PART: usize = 5_000;
+
+/// Sends every channel, by name, to `parts`, and says how many there are. A
+/// big library in one answer is over 50 MB, and the page stands still while
+/// it reads that.
 #[command]
-pub async fn get_all_channels(state: State<'_, AppState>) -> Result<Vec<Channel>, String> {
-    let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    let channels = cache.get_all_channels().map_err(|e| e.to_string())?;
+pub async fn get_all_channels(
+    state: State<'_, AppState>,
+    parts: tauri::ipc::Channel<Vec<Channel>>,
+) -> Result<usize, String> {
+    // This holds the database only while it reads.
+    let channels = state
+        .cache
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get_all_channels()
+        .map_err(|e| e.to_string())?;
     tracing::debug!("[IPTV] get_all_channels -> {} channels", channels.len());
-    Ok(channels)
+    let count = channels.len();
+    let mut rest = channels.into_iter().peekable();
+    while rest.peek().is_some() {
+        let part = rest.by_ref().take(CHANNELS_PER_PART).collect();
+        parts.send(part).map_err(|e| e.to_string())?;
+    }
+    Ok(count)
+}
+
+/// The live channels, which a TV shows while the rest loads.
+#[command]
+pub async fn get_live_channels(state: State<'_, AppState>) -> Result<Vec<Channel>, String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache.get_live_channels().map_err(|e| e.to_string())
 }
 
 #[command]
-pub async fn toggle_favorite(
+pub async fn toggle_favorite<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     channel_id: String,
 ) -> Result<bool, String> {
     tracing::info!("[IPTV] toggle_favorite channel_id={}", channel_id);
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    cache
+    let favorite = cache
         .toggle_favorite(&channel_id)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(
+        &app,
+        LibraryChange::Favorite {
+            id: channel_id,
+            favorite,
+        },
+    );
+    Ok(favorite)
 }
 
 #[command]
-pub async fn refresh_provider(
+pub async fn refresh_provider<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
@@ -257,7 +328,7 @@ pub async fn refresh_provider(
 
     // `kept` names the content types whose list didn't load, so the channels
     // saved for them stay until a later refresh loads the list again.
-    let (mut channels, refreshed_epg_url, kept) = match provider.provider_type {
+    let (mut channels, refreshed_epg_url, kept, groups) = match provider.provider_type {
         ProviderType::M3u => {
             if provider.url.starts_with("file://") {
                 let path = provider.url.trim_start_matches("file://").to_string();
@@ -266,12 +337,12 @@ pub async fn refresh_provider(
                     .await
                     .map_err(|e| format!("task error: {e}"))?
                     .map_err(|e| format!("Failed to parse file: {e}"))?;
-                (ch, None, Vec::new())
+                (ch, None, Vec::new(), Vec::new())
             } else {
                 let playlist = fetch_and_parse_m3u_with_epg(&provider.url)
                     .await
                     .map_err(|e| format!("Failed to fetch: {e}"))?;
-                (playlist.channels, playlist.epg_url, Vec::new())
+                (playlist.channels, playlist.epg_url, Vec::new(), Vec::new())
             }
         }
         ProviderType::Xtream => {
@@ -281,10 +352,15 @@ pub async fn refresh_provider(
                 .await
                 .map_err(|e| format!("Failed to connect: {e}"))?;
             let epg = Some(get_xtream_epg_url(&provider.url, &username, &password));
-            (fetched.channels, epg, fetched.failed_content_types)
+            (fetched.channels, epg, fetched.failed_content_types, fetched.groups)
         }
     };
 
+    // A panel or a playlist address can answer without any channels for a while,
+    // such as during maintenance. Saving that would delete the library.
+    if channels.is_empty() {
+        return Err("Your provider sent no channels, so the ones you have stay as they are".into());
+    }
     prefix_channel_ids(&id, &mut channels);
 
     if !kept.is_empty() {
@@ -296,10 +372,18 @@ pub async fn refresh_provider(
     }
 
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    // The user can change the provider while its lists load, which can take
+    // minutes, so only what the refresh found out is saved.
+    let mut updated = cache.get_provider(&id).map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Provider not found: {id}"))?;
+    let source = |p: &Provider| (p.url.clone(), p.username.clone(), p.password.clone());
+    if source(&updated) != source(&provider) {
+        tracing::info!("[IPTV] provider={id} changed during its refresh, which is dropped");
+        return Ok(());
+    }
     let channel_count = cache
-        .save_channels_keeping(&id, &channels, &kept)
+        .save_channels_keeping(&id, &channels, &kept, &groups)
         .map_err(|e| e.to_string())?;
-    let mut updated = provider;
     updated.last_updated = Some(now_rfc3339());
     updated.channel_count = channel_count;
     if refreshed_epg_url.is_some() {
@@ -311,12 +395,15 @@ pub async fn refresh_provider(
         id,
         channel_count
     );
+    drop(cache);
+    crate::remote::providers_changed(&app);
 
     Ok(())
 }
 
 #[command]
-pub async fn update_provider(
+pub async fn update_provider<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     id: String,
     name: String,
@@ -328,7 +415,11 @@ pub async fn update_provider(
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .update_provider_credentials(&id, &name, &url, username.as_deref(), password.as_deref())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    drop(cache);
+    // Only the provider's own fields change, not its channels.
+    crate::remote::library_changed(&app, LibraryChange::Providers);
+    Ok(())
 }
 
 /// Lazy-fetch episodes for an Xtream series when the user opens its drawer.
@@ -413,15 +504,26 @@ pub struct EpgProgramDto {
     pub category: Option<String>,
 }
 
+/// What a guide refresh saved.
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpgRefresh {
+    /// How many programs it saved.
+    pub saved: usize,
+    /// When the saved guide runs out, in seconds since the epoch, as
+    /// `CacheStore::epg_runs_out` works it out. None when it has no programs.
+    pub runs_out: Option<i64>,
+}
+
 /// Fetch and store EPG programs for a provider from its configured EPG URL,
-/// and return how many were saved.
+/// and return how many were saved and when the saved guide runs out.
 ///
 /// A guide that comes back without any programs leaves the saved guide alone
-/// and returns 0. It still counts as a refresh, because many Xtream servers
+/// and saves 0. It still counts as a refresh, because many Xtream servers
 /// have no guide and asking again soon wouldn't help. A refresh by hand tells
 /// the user.
 #[command]
-pub async fn refresh_epg<R: Runtime>(app: AppHandle<R>, provider_id: String) -> Result<usize, String> {
+pub async fn refresh_epg<R: Runtime>(app: AppHandle<R>, provider_id: String) -> Result<EpgRefresh, String> {
     use mvp_core::iptv::epg::{epg_data_to_stored, fetch_and_parse_epg, EpgError};
 
     let epg_url = {
@@ -440,25 +542,34 @@ pub async fn refresh_epg<R: Runtime>(app: AppHandle<R>, provider_id: String) -> 
 
     tracing::info!("[EPG] fetching EPG from {}", mvp_core::http::origin_for_log(&url));
     let epg_data = match fetch_and_parse_epg(&url).await {
-        Ok(data) => data,
+        Ok(data) => {
+            tracing::info!("[EPG] parsed {} programs", data.programs.len());
+            Some(data)
+        }
         Err(EpgError::Empty) => {
             tracing::warn!("[EPG] the guide for {provider_id} has no programs, keeping the saved one");
-            return Ok(0);
+            None
         }
         Err(e) => return Err(format!("Failed to fetch EPG: {e}")),
     };
-    tracing::info!("[EPG] parsed {} programs", epg_data.programs.len());
 
     // A large guide takes seconds to convert and save, so it runs off the
     // async workers.
     tokio::task::spawn_blocking(move || {
-        let stored = epg_data_to_stored(&epg_data, &provider_id);
+        let stored = epg_data.map(|data| epg_data_to_stored(&data, &provider_id));
         let state = app.state::<AppState>();
         let cache = state.cache.lock().map_err(|e| e.to_string())?;
-        cache
-            .save_epg_programmes(&provider_id, &stored)
-            .map(|()| stored.len())
-            .map_err(|e| e.to_string())
+        if let Some(stored) = &stored {
+            cache
+                .save_epg_programmes(&provider_id, stored)
+                .map_err(|e| e.to_string())?;
+        }
+        // Kept or new, the saved guide is the one that runs out.
+        let runs_out = cache.epg_runs_out(&provider_id).map_err(|e| e.to_string())?;
+        Ok(EpgRefresh {
+            saved: stored.map_or(0, |s| s.len()),
+            runs_out,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -527,7 +638,7 @@ pub async fn set_epg_url(
         .map_err(|e| e.to_string())
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EpgSearchResultDto {
     pub channel_id: String,
@@ -599,8 +710,8 @@ pub async fn search_epg_programmes(
 
 // --- OMDB Commands ---
 
-const OMDB_STORE_FILE: &str = "settings.json";
-const OMDB_API_KEY: &str = "omdb_api_key";
+pub(crate) const OMDB_STORE_FILE: &str = "settings.json";
+pub(crate) const OMDB_API_KEY: &str = "omdb_api_key";
 /// 30-day TTL in seconds
 const OMDB_CACHE_TTL: i64 = 30 * 24 * 60 * 60;
 
@@ -626,7 +737,11 @@ fn non_empty_key(value: Option<serde_json::Value>) -> Option<String> {
 
 /// The saved key under `name` in the store file `file`, or None when there
 /// isn't one.
-fn saved_key<R: Runtime>(app: &AppHandle<R>, file: &str, name: &str) -> Result<Option<String>, String> {
+pub(crate) fn saved_key<R: Runtime>(
+    app: &AppHandle<R>,
+    file: &str,
+    name: &str,
+) -> Result<Option<String>, String> {
     let store = app.store(file).map_err(|e| e.to_string())?;
     Ok(non_empty_key(store.get(name)))
 }
@@ -639,7 +754,7 @@ fn trimmed_key(key: &str) -> Option<&str> {
 
 /// Saves an API key under `name` in the store file `file`. A blank key
 /// removes the saved one.
-fn save_key<R: Runtime>(
+pub(crate) fn save_key<R: Runtime>(
     app: &AppHandle<R>,
     file: &str,
     name: &str,
@@ -989,7 +1104,7 @@ fn keep_skip_times(
 
 // --- OpenSubtitles Commands ---
 
-const OPENSUBTITLES_API_KEY: &str = "opensubtitles_api_key";
+pub(crate) const OPENSUBTITLES_API_KEY: &str = "opensubtitles_api_key";
 
 #[command]
 pub async fn get_opensubtitles_api_key<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
@@ -1113,7 +1228,7 @@ pub async fn download_subtitle<R: Runtime>(
 
 // --- Watch History Commands ---
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchHistoryEntryDto {
     pub channel_id: String,
@@ -1144,7 +1259,8 @@ impl From<WatchHistoryEntry> for WatchHistoryEntryDto {
 }
 
 #[command]
-pub async fn record_play_start(
+pub async fn record_play_start<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     channel_id: String,
     channel_name: String,
@@ -1154,11 +1270,14 @@ pub async fn record_play_start(
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .record_play_start(&channel_id, &channel_name, channel_logo.as_deref(), &content_type)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 #[command]
-pub async fn record_play_end(
+pub async fn record_play_end<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     channel_id: String,
     duration_seconds: i64,
@@ -1166,7 +1285,9 @@ pub async fn record_play_end(
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .record_play_end(&channel_id, duration_seconds)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 /// The newest `limit` history entries, of one content type when `content_type` is given.
@@ -1190,45 +1311,58 @@ pub async fn get_watch_history(
 }
 
 #[command]
-pub async fn delete_history_entry(
+pub async fn delete_history_entry<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     channel_id: String,
 ) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .delete_history_entry(&channel_id)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 /// Delete the history of every episode of one show.
 #[command]
-pub async fn delete_history_series(
+pub async fn delete_history_series<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     series_title: String,
 ) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .delete_history_series(&series_title)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 #[command]
-pub async fn clear_watch_history(state: State<'_, AppState>) -> Result<(), String> {
+pub async fn clear_watch_history<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    cache.clear_watch_history().map_err(|e| e.to_string())
+    cache.clear_watch_history().map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 /// Delete the history of one content type, leaving the others and resume positions.
 #[command]
-pub async fn clear_watch_history_of_type(
+pub async fn clear_watch_history_of_type<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     content_type: String,
 ) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     cache
         .clear_watch_history_of_type(&content_type)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 #[command]
@@ -1267,6 +1401,31 @@ pub async fn get_playback_position(
     cache
         .get_playback_position(&content_key)
         .map_err(|e| e.to_string())
+}
+
+/// Every saved position, for marking what's watched in the lists.
+#[command]
+pub async fn get_playback_positions(
+    state: State<'_, AppState>,
+) -> Result<Vec<PlaybackPosition>, String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache.get_playback_positions().map_err(|e| e.to_string())
+}
+
+/// Marks movies and episodes as watched, or as not watched.
+#[command]
+pub async fn set_watched<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    content_keys: Vec<String>,
+    watched: bool,
+) -> Result<(), String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache
+        .set_watched(&content_keys, watched)
+        .map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::History);
+    Ok(())
 }
 
 #[command]
@@ -1367,7 +1526,8 @@ pub async fn delete_group_hierarchy(
 }
 
 #[command]
-pub async fn pin_group(
+pub async fn pin_group<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     provider_id: String,
     content_type: String,
@@ -1375,18 +1535,23 @@ pub async fn pin_group(
     sort_order: i64,
 ) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    cache.pin_group(&provider_id, &content_type, &group_name, sort_order).map_err(|e| e.to_string())
+    cache.pin_group(&provider_id, &content_type, &group_name, sort_order).map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::PinnedGroups);
+    Ok(())
 }
 
 #[command]
-pub async fn unpin_group(
+pub async fn unpin_group<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     provider_id: String,
     content_type: String,
     group_name: String,
 ) -> Result<(), String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
-    cache.unpin_group(&provider_id, &content_type, &group_name).map_err(|e| e.to_string())
+    cache.unpin_group(&provider_id, &content_type, &group_name).map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::PinnedGroups);
+    Ok(())
 }
 
 #[command]
@@ -1399,10 +1564,75 @@ pub async fn get_pinned_groups(
     cache.get_pinned_groups(&provider_id, &content_type).map_err(|e| e.to_string())
 }
 
+/// The names of the groups of one content type, in the providers' own order.
+#[command]
+pub async fn get_group_order(
+    state: State<'_, AppState>,
+    content_type: String,
+) -> Result<Vec<String>, String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache.get_group_order(&content_type).map_err(|e| e.to_string())
+}
+
+/// Every provider's groups, and which of them the viewer hides.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupChoices {
+    pub groups: Vec<ProviderGroup>,
+    /// The providers whose new groups are hidden as they come.
+    pub hiding_new: Vec<String>,
+}
+
+#[command]
+pub async fn get_group_choices(state: State<'_, AppState>) -> Result<GroupChoices, String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    Ok(GroupChoices {
+        groups: cache.provider_groups().map_err(|e| e.to_string())?,
+        hiding_new: cache.providers_hiding_new_groups().map_err(|e| e.to_string())?,
+    })
+}
+
+/// Hides or shows any number of groups at once.
+#[command]
+pub async fn choose_groups<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    choices: Vec<GroupChoice>,
+) -> Result<(), String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache.choose_groups(&choices).map_err(|e| e.to_string())?;
+    crate::remote::library_changed(&app, LibraryChange::Channels);
+    Ok(())
+}
+
+/// Sets whether the groups a provider adds from now on are hidden.
+#[command]
+pub async fn set_hide_new_groups(
+    state: State<'_, AppState>,
+    provider_id: String,
+    hide: bool,
+) -> Result<(), String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache.set_hide_new_groups(&provider_id, hide).map_err(|e| e.to_string())
+}
+
+/// The channels a watch history entry opens, for one the lists leave out
+/// because its group is hidden. `title` is the movie's name or the show's.
+#[command]
+pub async fn get_history_channels(
+    state: State<'_, AppState>,
+    content_type: String,
+    channel_id: String,
+    title: String,
+) -> Result<Vec<Channel>, String> {
+    let cache = state.cache.lock().map_err(|e| e.to_string())?;
+    cache.history_channels(&content_type, &channel_id, &title).map_err(|e| e.to_string())
+}
+
 // --- Gemini API Commands ---
 
-const GEMINI_STORE_FILE: &str = "gemini.json";
-const GEMINI_KEY: &str = "apiKey";
+pub(crate) const GEMINI_STORE_FILE: &str = "gemini.json";
+pub(crate) const GEMINI_KEY: &str = "apiKey";
 
 #[command]
 pub async fn get_gemini_api_key<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
@@ -1556,7 +1786,7 @@ pub async fn delete_super_category(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallInfo {
-    /// "appimage" | "deb" | "rpm" | "native"
+    /// "appimage" | "deb" | "rpm" | "native" | "apk" | "store"
     pub install_type: String,
     /// The release download URL for manual updates.
     pub release_url: String,
@@ -1564,8 +1794,11 @@ pub struct InstallInfo {
 
 #[command]
 pub fn get_install_info() -> InstallInfo {
-    let install_type = if cfg!(mobile) {
-        // The App Store updates the app.
+    let install_type = if sideloaded_apk() {
+        // The GitHub build for Android updates itself.
+        "apk"
+    } else if cfg!(mobile) {
+        // The App Store, Google Play or the Amazon Appstore updates the app.
         "store"
     } else if cfg!(target_os = "linux") {
         if std::env::var("APPIMAGE").is_ok() {
@@ -1588,9 +1821,75 @@ pub fn get_install_info() -> InstallInfo {
     }
 }
 
-/// The newest release's latest.json, which lists the Linux packages.
+/// Whether this is the GitHub build for Android, which installs its own
+/// updates. The stores' builds can't.
+#[cfg(target_os = "android")]
+fn sideloaded_apk() -> bool {
+    crate::android_device::store() == "github"
+}
+
+#[cfg(not(target_os = "android"))]
+fn sideloaded_apk() -> bool {
+    false
+}
+
+/// The newest release's latest.json, which lists the Linux packages and the
+/// Android APKs.
 const LATEST_RELEASE_JSON: &str =
     "https://github.com/MaxMB15/Cinette/releases/latest/download/latest.json";
+
+/// The key latest.json lists this build's APK under, by the ABI it was
+/// built for.
+const ANDROID_PACKAGE: &str = if cfg!(target_arch = "aarch64") {
+    "android-arm64-v8a"
+} else {
+    "android-armeabi-v7a"
+};
+
+/// Fetches the latest.json at `url`.
+async fn latest_release(url: &str) -> Result<serde_json::Value, String> {
+    mvp_core::http::client().get(url)
+        .send().await.map_err(|e| format!("Failed to fetch latest.json: {e}"))?
+        .json().await.map_err(|e| format!("Failed to parse latest.json: {e}"))
+}
+
+/// A release newer than the app, with the fields the update banner shows.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct NewerRelease {
+    pub version: String,
+    pub body: Option<String>,
+}
+
+/// The newest release, when it's newer than the app and has an APK for this
+/// device. Only the GitHub build for Android asks, since Tauri's updater
+/// doesn't run there.
+#[command]
+pub async fn check_android_update<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Option<NewerRelease>, String> {
+    newer_release(&app.package_info().version, LATEST_RELEASE_JSON, ANDROID_PACKAGE).await
+}
+
+/// The release in the latest.json at `latest_url`, when it's newer than
+/// `current` and lists a `pkg_key` package.
+async fn newer_release(
+    current: &semver::Version,
+    latest_url: &str,
+    pkg_key: &str,
+) -> Result<Option<NewerRelease>, String> {
+    let latest = latest_release(latest_url).await?;
+    let version = latest.get("version")
+        .and_then(|v| v.as_str())
+        .ok_or("latest.json has no version")?;
+    let newer = semver::Version::parse(version)
+        .map_err(|e| format!("latest.json's version {version} isn't valid: {e}"))?
+        > *current;
+    let listed = latest.get("packages").and_then(|p| p.get(pkg_key)).is_some();
+    Ok((newer && listed).then(|| NewerRelease {
+        version: version.to_string(),
+        body: latest.get("notes").and_then(|n| n.as_str()).map(str::to_string),
+    }))
+}
 
 /// Downloads the `pkg_key` package listed in the latest.json at `latest_url` to
 /// a temp file ending in `.extension`, which is deleted when the returned path
@@ -1604,9 +1903,7 @@ async fn download_package<R: Runtime>(
     use tauri::Emitter;
 
     // 1. Fetch latest.json to get the package URL
-    let latest: serde_json::Value = mvp_core::http::client().get(latest_url)
-        .send().await.map_err(|e| format!("Failed to fetch latest.json: {e}"))?
-        .json().await.map_err(|e| format!("Failed to parse latest.json: {e}"))?;
+    let latest = latest_release(latest_url).await?;
 
     let pkg_url = latest.get("packages")
         .and_then(|p| p.get(pkg_key))
@@ -1662,13 +1959,48 @@ async fn download_package<R: Runtime>(
     Ok(tmp_path)
 }
 
-/// Fetch latest.json, download the appropriate package, and install it via pkexec.
+/// What restarting the app now would end, such as a recording, in words for
+/// the user. None when nothing. A phone or a TV has no downloads.
+#[command]
+pub async fn quit_risk<R: Runtime>(app: AppHandle<R>) -> Option<String> {
+    #[cfg(desktop)]
+    return crate::quit::risk_now(&app);
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        None
+    }
+}
+
+/// Fetch latest.json, download the appropriate package, and install it via
+/// pkexec, or on Android with Android's installer.
 /// Emits "package-update://progress" events with { percent: u8 } payloads.
 #[command]
 pub async fn package_update<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     let info = get_install_info();
+    #[cfg(target_os = "android")]
+    if info.install_type == "apk" {
+        return install_android_update(&app).await;
+    }
     let pkexec = || tokio::process::Command::new("pkexec");
     update_package(&app, &info.install_type, LATEST_RELEASE_JSON, pkexec).await
+}
+
+/// The name the downloaded APK keeps in the temp folder, the app's cache,
+/// while Android's installer reads it. The next start deletes it.
+#[cfg(target_os = "android")]
+pub const UPDATE_APK: &str = "cinette-update.apk";
+
+/// Downloads the newest APK for this device and opens Android's installer on
+/// it. Android asks before it installs, then restarts the app.
+#[cfg(target_os = "android")]
+async fn install_android_update<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let download = download_package(app, LATEST_RELEASE_JSON, ANDROID_PACKAGE, "apk").await?;
+    // The installer reads the file after this returns, so it's kept.
+    let apk = std::env::temp_dir().join(UPDATE_APK);
+    download.persist(&apk).map_err(|e| format!("Failed to keep the update: {e}"))?;
+    crate::android_device::install_apk(&apk)
+        .map_err(|e| format!("Failed to open Android's installer: {e}"))
 }
 
 /// The work of [`package_update`] for an `install_type` install, with the
@@ -1759,6 +2091,7 @@ pub async fn enqueue_movie_download<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
     channel_id: String,
+    audio: Option<AudioChoice>,
 ) -> Result<String, String> {
     ensure_downloads_supported()?;
     let (title, url) = {
@@ -1770,7 +2103,7 @@ pub async fn enqueue_movie_download<R: Runtime>(
         (ch.name, ch.url)
     };
     let id = manager::enqueue_record(
-        &app, &channel_id, &title, &url, DownloadKind::Movie, None, None,
+        &app, &channel_id, &title, &url, DownloadKind::Movie, None, audio,
     )?;
     manager::pump(&app)?;
     Ok(id)
@@ -1785,20 +2118,22 @@ pub async fn enqueue_episode_download<R: Runtime>(
     episode: Channel,
     series_channel_id: String,
     series_title: String,
+    audio: Option<AudioChoice>,
 ) -> Result<String, String> {
     ensure_downloads_supported()?;
     {
         let cache = state.cache.lock().map_err(|e| e.to_string())?;
         cache.upsert_channel("__downloads__", &episode).map_err(|e| e.to_string())?;
     }
+    crate::remote::library_changed(&app, LibraryChange::Channels);
     let id = manager::enqueue_record(
         &app,
         &episode.id,
         &episode.name,
         &episode.url,
         DownloadKind::Episode,
-        Some(series_channel_id),
-        Some(&series_title),
+        Some(Series { channel_id: &series_channel_id, title: &series_title }),
+        audio,
     )?;
     manager::pump(&app)?;
     Ok(id)
@@ -1813,6 +2148,7 @@ pub async fn enqueue_episodes_batch<R: Runtime>(
     episodes: Vec<Channel>,
     series_channel_id: String,
     series_title: String,
+    audio: Option<AudioChoice>,
 ) -> Result<Vec<String>, String> {
     ensure_downloads_supported()?;
     let mut ids = Vec::new();
@@ -1827,13 +2163,27 @@ pub async fn enqueue_episodes_batch<R: Runtime>(
             &ep.name,
             &ep.url,
             DownloadKind::Episode,
-            Some(series_channel_id.clone()),
-            Some(&series_title),
+            Some(Series { channel_id: &series_channel_id, title: &series_title }),
+            audio.clone(),
         )?;
         ids.push(id);
     }
+    crate::remote::library_changed(&app, LibraryChange::Channels);
     manager::pump(&app)?;
     Ok(ids)
+}
+
+/// The audio tracks a download of `url` can keep, for the user to choose from.
+/// Empty when ffmpeg picks.
+#[command]
+pub async fn get_download_audio<R: Runtime>(
+    app: AppHandle<R>,
+    url: String,
+) -> Result<Vec<DownloadTrack>, String> {
+    ensure_downloads_supported()?;
+    let manager = app.state::<DownloadManager>();
+    let tracks = checks::audio_tracks(&app, &manager.checks, &url).await;
+    tracks.map_err(|e| e.to_string())
 }
 
 #[command]
@@ -1936,6 +2286,7 @@ pub async fn set_download_folder<R: Runtime>(
     app: AppHandle<R>,
     path: String,
 ) -> Result<(), String> {
+    manager::check_folder(&path)?;
     // Save first, so a failed write doesn't switch the folder for this session only.
     manager::save_folder(&app, &path)?;
     manager.set_root(std::path::PathBuf::from(&path));

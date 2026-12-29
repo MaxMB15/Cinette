@@ -85,13 +85,17 @@ const loads = () => vi.mocked(getGroupHierarchy).mock.calls.length;
 /** Lets the hierarchy load, and any handler waiting on the mocks, finish. */
 const flush = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
-const renderManager = async (saved: GroupHierarchyEntry[] = hierarchy, contentType = "movie") => {
+const renderManager = async (
+	saved: GroupHierarchyEntry[] = hierarchy,
+	contentType = "movie",
+	shown = channels
+) => {
 	vi.mocked(getGroupHierarchy).mockResolvedValue(saved);
 	render(
 		<CategoryManager
 			providerId="p1"
 			contentType={contentType}
-			channels={channels}
+			channels={shown}
 			onClose={onClose}
 		/>,
 		{ wrapper: wrapperFor(client) }
@@ -135,13 +139,13 @@ describe("CategoryManager counts", () => {
 	});
 
 	it("doesn't make a count of one plural", async () => {
-		await renderManager([entry("Action", "Films", 0)]);
+		await renderManager([entry("Action", "Films", 0)], "movie", []);
 		expect(screen.getByText("movie · 1 group · 1 category")).toBeInTheDocument();
 		expect(within(card("Films")).getByText("1 group")).toBeInTheDocument();
 	});
 
 	it("doesn't make a count of one uncategorized group plural", async () => {
-		await renderManager([entry("Action", "Films", 0), entry("Drama", null, 1)]);
+		await renderManager([entry("Action", "Films", 0), entry("Drama", null, 1)], "movie", []);
 		expect(within(card("Uncategorized")).getByText("1 group")).toBeInTheDocument();
 	});
 
@@ -157,6 +161,28 @@ describe("CategoryManager counts", () => {
 		}
 		// With no categories there's nothing to assign to.
 		expect(screen.queryByRole("button", { name: /Assign All/ })).toBeNull();
+	});
+
+	it("still lists the other groups once one is in a category", async () => {
+		// Moving Action was the first change, so only Action is saved.
+		await renderManager([entry("Action", "Films", 0)]);
+		expect(screen.getByText("movie · 4 groups · 1 category")).toBeInTheDocument();
+		expect(within(card("Films")).getByText("1 group")).toBeInTheDocument();
+		const rest = within(card("Uncategorized"));
+		for (const group of ["Drama", "Kids", "Documentary"]) {
+			expect(rest.getByRole("button", { name: group })).toBeInTheDocument();
+		}
+		expect(rest.queryByRole("button", { name: "Action" })).toBeNull();
+	});
+
+	it("renumbers only the groups that are saved", async () => {
+		await renderManager([entry("Action", "Films", 0), entry("Kids", "Family", 1)]);
+		fireEvent.click(screen.getAllByRole("button", { name: "Move down" })[0]);
+		await flush();
+		expect(vi.mocked(reorderGroupHierarchyEntry).mock.calls).toEqual([
+			["p1", "movie", "Kids", 0],
+			["p1", "movie", "Action", 1000],
+		]);
 	});
 
 	it("lists a provider group that turns up while it's open", async () => {
@@ -598,7 +624,7 @@ describe("CategoryManager with Gemini", () => {
 	});
 
 	it("says so when no group is left to add", async () => {
-		await renderManager([entry("Action", "Films", 0)]);
+		await renderManager([entry("Action", "Films", 0)], "movie", []);
 		fireEvent.click(within(card("Films")).getByRole("button", { name: /^AI:/ }));
 		await click("Find & Add Groups");
 		expect(screen.getByText("No other groups available to assign.")).toBeInTheDocument();

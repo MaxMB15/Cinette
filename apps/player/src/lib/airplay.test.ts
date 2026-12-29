@@ -5,13 +5,11 @@ import { describe, expect, it, vi } from "vitest";
 import {
 	AIRPLAY_RECEIVER,
 	CONVERT_WARNING,
-	MAC_CONVERT_WARNING,
 	airplayConvertWarning,
 	IDLE_NATIVE_STATE,
 	airplayBlockedMessage,
 	airplayCapabilities,
 	airplayErrorMessage,
-	airplayFailureMessage,
 	airplaySeekMessage,
 	SUPERSEDED,
 	airplaySender,
@@ -23,6 +21,7 @@ import {
 	type AirPlayNativeState,
 } from "@/lib/airplay";
 import { UnsupportedError, type PlaybackState } from "@/lib/destination";
+import { REFUSED_MESSAGE } from "@/lib/device-picker";
 import { airplayTvProfile, desktopSender, NOT_READY, REFUSED } from "@/lib/route-profiles";
 import type { StreamFormat } from "@/lib/route";
 import type { Channel } from "@/lib/types";
@@ -143,10 +142,14 @@ describe("the AirPlay profiles", () => {
 
 	it("warns about the device that converts", () => {
 		expect(airplayConvertWarning(false)).toBe(CONVERT_WARNING);
-		expect(airplayConvertWarning(true)).toBe(MAC_CONVERT_WARNING);
-		expect(MAC_CONVERT_WARNING).toBe(
-			"This Mac converts the stream and sends it to the TV. It stays awake while it does. Keep it on the TV's network."
+		// A Mac's says what Cast's does, lid included.
+		expect(airplayConvertWarning(true)).toBe(
+			"Playing this on the TV needs this computer to stay on and connected. Closing the lid ends it."
 		);
+		expect(airplayConvertWarning(true, "Den")).toBe(
+			"Playing this on Den needs this computer to stay on and connected. Closing the lid ends it."
+		);
+		expect(airplayConvertWarning(false, "Den")).toBe(CONVERT_WARNING);
 	});
 });
 
@@ -453,6 +456,72 @@ describe("createAirPlayDestination", () => {
 		fake.bridge.loadConverted.mockClear();
 		return { ...fake, d, film };
 	};
+
+	it("ends its conversion before the next item plays, even a direct one", async () => {
+		const { bridge, d } = await convertedMovie();
+		expect(d.converted()).toBe(true);
+		const other = channel({ id: "movie-8", name: "Another" });
+		bridge.formats.mockResolvedValueOnce({
+			formats: [mp4],
+			sources: [5],
+			duration: null,
+			generation: 9,
+		});
+		await d.route({ kind: "local", channel: other });
+		await d.load({ kind: "local", channel: other }, { route: { via: "direct", format: 0 } });
+		expect(bridge.endConversion).toHaveBeenCalledTimes(1);
+		expect(bridge.endConversion.mock.invocationCallOrder[0]).toBeLessThan(
+			bridge.load.mock.invocationCallOrder[0]
+		);
+		expect(d.converted()).toBe(false);
+	});
+
+	it("lets go of the provider for another item and keeps its own", async () => {
+		const { bridge, d } = await convertedMovie();
+		expect(await d.release()).toBe(true);
+		expect(bridge.endConversion).toHaveBeenCalledTimes(1);
+		expect(d.converted()).toBe(false);
+		expect(d.getState().item?.ref).toBe("movie-7");
+		// Nothing to end the second time, and the TV keeps what it fetches.
+		expect(await d.release()).toBe(false);
+		expect(bridge.endConversion).toHaveBeenCalledTimes(1);
+	});
+
+	it("loads the next item even when the conversion couldn't end", async () => {
+		const { bridge, d, film } = await convertedMovie();
+		bridge.endConversion.mockRejectedValueOnce(new Error("gone"));
+		await d.load({ kind: "local", channel: film }, { route: converting });
+		expect(bridge.loadConverted).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows why an item didn't start on the TV", async () => {
+		const { bridge, emit } = fakeBridge();
+		const d = createAirPlayDestination(receiver, bridge, noConverter);
+		await settle();
+		const film = channel();
+		await d.route({ kind: "local", channel: film });
+		const direct = { route: { via: "direct" as const, format: 0 } };
+		bridge.load.mockRejectedValueOnce(REFUSED);
+		await expect(d.load({ kind: "local", channel: film }, direct)).rejects.toBe(REFUSED);
+		expect(d.getState()).toMatchObject({ status: "error", error: { code: "refused" } });
+		bridge.load.mockRejectedValueOnce("gone");
+		await expect(d.load({ kind: "local", channel: film }, direct)).rejects.toBe("gone");
+		expect(d.getState()).toMatchObject({ status: "error", error: { code: "openFailed" } });
+		// One a newer load or a stop took over says nothing.
+		emit(playing);
+		bridge.load.mockRejectedValueOnce(SUPERSEDED);
+		await expect(d.load({ kind: "local", channel: film }, direct)).rejects.toBe(SUPERSEDED);
+		expect(d.getState().error).toBeNull();
+		let fail: (e: unknown) => void = () => {};
+		bridge.load.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+		const older = d.load({ kind: "local", channel: film }, direct);
+		const newer = channel({ id: "movie-9" });
+		await d.route({ kind: "local", channel: newer });
+		await d.load({ kind: "local", channel: newer }, direct);
+		fail("gone");
+		await expect(older).rejects.toBe("gone");
+		expect(d.getState().error).toBeNull();
+	});
 
 	it("runs one converted seek at a time, and only the last of those asked meanwhile", async () => {
 		const { bridge, d, film } = await convertedMovie();
@@ -858,8 +927,10 @@ describe("createAirPlayDestination", () => {
 		expect(bridge.load).toHaveBeenCalledWith(film, 9, 1, undefined);
 		await d.seek(5);
 		expect(bridge.seek).toHaveBeenCalledWith(5);
+		// The direct load ended the conversion, so a stop has none to end.
+		expect(bridge.endConversion).toHaveBeenCalledTimes(1);
 		await d.stop();
-		expect(bridge.endConversion).not.toHaveBeenCalled();
+		expect(bridge.endConversion).toHaveBeenCalledTimes(1);
 	});
 
 	it("follows the backend's state, and the capabilities with it", async () => {
@@ -974,26 +1045,17 @@ describe("createAirPlayDestination", () => {
 	});
 });
 
-describe("airplayFailureMessage", () => {
-	it("words the provider's refusal, passes the backend's message, or says it plainly", () => {
-		expect(airplayFailureMessage("refused")).toBe(airplayErrorMessage({ code: "refused" }));
-		expect(airplayFailureMessage("Connect to Wi-Fi to send this to the TV.")).toBe(
-			"Connect to Wi-Fi to send this to the TV."
-		);
-		expect(airplayFailureMessage("")).toBe("Couldn't start AirPlay.");
-		expect(airplayFailureMessage(new Error("x"))).toBe("Couldn't start AirPlay.");
-		expect(airplayFailureMessage(undefined)).toBe("Couldn't start AirPlay.");
-	});
-});
-
 describe("airplaySeekMessage", () => {
-	it("words the refusal, passes the backend's message, or says it plainly", () => {
-		expect(airplaySeekMessage(REFUSED)).toBe(airplayFailureMessage(REFUSED));
-		expect(airplaySeekMessage("Couldn't reach the stream to convert it.")).toBe(
+	it("words the backend's code as a TV's, or says it plainly", () => {
+		expect(airplaySeekMessage(REFUSED)).toBe(REFUSED_MESSAGE);
+		expect(airplaySeekMessage("streamUnreachable")).toBe(
 			"Couldn't reach the stream to convert it."
 		);
-		expect(airplaySeekMessage("")).toBe("Couldn't move the stream on the TV.");
-		expect(airplaySeekMessage(new Error("x"))).toBe("Couldn't move the stream on the TV.");
+		expect(airplaySeekMessage("noRoute")).toBe(
+			"This device has no network address the TV can reach."
+		);
+		for (const error of ["stale", SUPERSEDED, "something new", "", new Error("x"), undefined])
+			expect(airplaySeekMessage(error)).toBe("Couldn't move the stream on the TV.");
 		expect(SUPERSEDED).toBe("superseded");
 	});
 });
@@ -1096,8 +1158,13 @@ describe("airplayKey", () => {
 		).toEqual({ kind: "ignore" });
 	});
 
-	it("leaves full screen, the shortcut list and Escape to the player", () => {
-		for (const type of ["toggleFullscreen", "toggleShortcuts", "escape"] as const)
+	it("leaves full screen, the shortcut list, subtitles and Escape to the player", () => {
+		for (const type of [
+			"toggleFullscreen",
+			"toggleShortcuts",
+			"toggleSubtitles",
+			"escape",
+		] as const)
 			expect(airplayKey({ type }, state, caps)).toEqual({ kind: "pass" });
 	});
 
@@ -1107,12 +1174,26 @@ describe("airplayKey", () => {
 			{ type: "volumeBy", delta: 5 },
 			{ type: "nextEpisode" },
 			{ type: "prevEpisode" },
-			{ type: "toggleSubtitles" },
 			{ type: "toggleInfo" },
 			{ type: "skipSegment" },
 		] as const;
 		for (const action of ignored)
 			expect(airplayKey(action, state, caps)).toEqual({ kind: "ignore" });
+	});
+
+	it("turns the volume up and down on a TV that can set it", () => {
+		const volume = { ...caps, volume: "absolute" as const };
+		const up = { type: "volumeBy", delta: 5 } as const;
+		const down = { type: "volumeBy", delta: -5 } as const;
+		expect(airplayKey(up, at({ volume: 40 }), volume)).toEqual({ kind: "volume", to: 45 });
+		expect(airplayKey(down, at({ volume: 40 }), volume)).toEqual({ kind: "volume", to: 35 });
+		// Whole steps, within 0 to 100.
+		expect(airplayKey(up, at({ volume: 40.4 }), volume)).toEqual({ kind: "volume", to: 45 });
+		expect(airplayKey(up, at({ volume: 98 }), volume)).toEqual({ kind: "volume", to: 100 });
+		expect(airplayKey(down, at({ volume: 3 }), volume)).toEqual({ kind: "volume", to: 0 });
+		// Not while the TV is lost, nor once playback is over.
+		expect(airplayKey(up, at({ connection: "lost" }), volume)).toEqual({ kind: "ignore" });
+		expect(airplayKey(up, at({ status: "ended" }), volume)).toEqual({ kind: "ignore" });
 	});
 });
 

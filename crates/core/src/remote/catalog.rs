@@ -5,7 +5,9 @@
 //! but never a stream URL, a provider or a login.
 
 use crate::models::channel::Channel;
+use crate::models::playlist::Provider;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// The most items in one catalog page.
 pub const MAX_PAGE: usize = 100;
@@ -42,13 +44,17 @@ pub struct CatalogItem {
     /// episodes, and never a URL. Older targets leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub series_id: Option<String>,
+    /// Which of its sources plays, counted from 0, in a target's state.
+    /// Older targets leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<u32>,
 }
 
 impl CatalogItem {
-    /// The item for one of the target's channels. `provider_hosts` are the
-    /// hosts of every provider's server, since a logo there could tell a
-    /// controller where the target's subscription is.
-    pub fn from_channel(channel: &Channel, provider_hosts: &[String]) -> Self {
+    /// The item for one of the target's channels. A logo on one of `sites`
+    /// is left out, since it could tell a controller where the target's
+    /// subscription is.
+    pub fn from_channel(channel: &Channel, sites: &ProviderSites) -> Self {
         Self {
             id: channel.id.clone(),
             name: channel.name.clone(),
@@ -57,13 +63,14 @@ impl CatalogItem {
             logo: channel
                 .logo_url
                 .as_deref()
-                .filter(|logo| shareable_logo(logo, provider_hosts))
+                .filter(|logo| sites.shareable(logo))
                 .map(str::to_owned),
             series_title: channel.series_title.clone(),
             season: channel.season,
             episode: channel.episode,
             now_playing: None,
             series_id: None,
+            source: None,
         }
     }
 }
@@ -88,12 +95,95 @@ pub fn shareable_logo(logo: &str, provider_hosts: &[String]) -> bool {
             .any(|provider| provider.eq_ignore_ascii_case(host))
 }
 
-/// The host of a provider's server URL, for [`CatalogItem::from_channel`].
+/// The host of a provider's server URL.
 pub fn provider_host(server: &str) -> Option<String> {
     url::Url::parse(server)
         .ok()?
         .host_str()
         .map(|host| host.to_ascii_lowercase())
+}
+
+/// The scheme and server of `url`, like `http://panel.example:8080`, when
+/// they alone say which host it's on. `None` when that takes the whole URL.
+pub(crate) fn server(url: &str) -> Option<&str> {
+    let start = ["http://", "https://", "xtream://"]
+        .iter()
+        .find(|scheme| url.starts_with(**scheme))?
+        .len();
+    let end = url[start..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |at| start + at);
+    let name = &url[start..end];
+    let plain = |b: u8| b.is_ascii_graphic() && b != b'\\';
+    (!name.is_empty() && name.bytes().all(plain)).then(|| &url[..end])
+}
+
+/// The sites no logo may be on: those of the providers' servers, their
+/// guides and their streams. A provider often keeps its logos next to its
+/// streams, on a host its playlist's address doesn't name.
+#[derive(Debug, Clone, Default)]
+pub struct ProviderSites {
+    sites: HashSet<String>,
+    /// The servers added already. A library's many streams are on a few,
+    /// and reading a URL takes longer than looking here.
+    servers: HashSet<String>,
+}
+
+impl ProviderSites {
+    /// The sites of these providers and channels.
+    pub fn of(providers: &[Provider], channels: &[Channel]) -> Self {
+        let mut sites = Self::default();
+        for provider in providers {
+            sites.add(&provider.url);
+            provider.epg_url.iter().for_each(|guide| sites.add(guide));
+        }
+        for channel in channels {
+            sites.add(&channel.url);
+            channel.sources.iter().for_each(|source| sites.add(source));
+        }
+        sites
+    }
+
+    /// Adds the site `url` is on, if it has a host.
+    pub(crate) fn add(&mut self, url: &str) {
+        let server = server(url);
+        if server.is_some_and(|server| self.servers.contains(server)) {
+            return;
+        }
+        self.servers.extend(server.map(str::to_owned));
+        if let Some(host) = provider_host(url) {
+            self.add_host(&host);
+        }
+    }
+
+    /// Adds the site `host` is on.
+    pub fn add_host(&mut self, host: &str) {
+        self.sites
+            .insert(site(&host.to_ascii_lowercase()).to_owned());
+    }
+
+    /// Whether a logo may go to another device: [`shareable_logo`], and not
+    /// on one of the sites, such as `logos.panel.example` next to
+    /// `panel.example`.
+    pub fn shareable(&self, logo: &str) -> bool {
+        shareable_logo(logo, &[])
+            && provider_host(logo).is_some_and(|host| !self.sites.contains(site(&host)))
+    }
+}
+
+/// The part of a host name its sibling hosts share: the last two labels,
+/// or an IP address as it is. That's too broad for a name like
+/// `panel.co.uk`, which only drops more logos.
+fn site(host: &str) -> &str {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if bare.parse::<std::net::IpAddr>().is_ok() {
+        return host;
+    }
+    let trimmed = host.trim_end_matches('.');
+    match trimmed.rmatch_indices('.').nth(1) {
+        Some((dot, _)) => &trimmed[dot + 1..],
+        None => trimmed,
+    }
 }
 
 /// A catalog request from a controller.

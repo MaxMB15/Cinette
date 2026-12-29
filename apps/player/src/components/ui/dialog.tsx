@@ -4,6 +4,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { isTopFocusTrap, useFocusTrap } from "@/hooks/useFocusTrap";
 import { useLatestRef } from "@/hooks/useLatestRef";
+import { floatingOver } from "@/lib/tv-focus";
 import { cn } from "@/lib/utils";
 
 type DialogName = { labelledBy: string; label?: never } | { label: string; labelledBy?: never };
@@ -45,6 +46,8 @@ export const Dialog = ({
 		const handleKey = (e: KeyboardEvent) => {
 			if (e.key !== "Escape" || !isTopFocusTrap(dialogRef.current)) return;
 			if (e.target instanceof Node && overlayRef.current?.contains(e.target)) return;
+			// A notice over the dialog on a TV, where Back closes the notice first.
+			if (e.target instanceof Element && floatingOver(e.target)) return;
 			e.stopPropagation();
 			onCloseRef.current();
 		};

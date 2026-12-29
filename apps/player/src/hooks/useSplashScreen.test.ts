@@ -3,21 +3,26 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
+import { platform } from "@tauri-apps/plugin-os";
 import { useSplashScreen } from "./useSplashScreen";
 import { createRefreshTracker, type RefreshTracker } from "@/lib/refresh-schedule";
 import { makeUpdateState } from "@/test/app-fixtures";
 
+vi.mock("@tauri-apps/plugin-os", () => ({ platform: vi.fn(() => "macos") }));
+
 // Mock Tauri API calls
 vi.mock("@/lib/tauri", () => ({
 	refreshProvider: vi.fn(),
-	refreshEpg: vi.fn(),
 }));
 
 vi.mock("./useChannels", () => ({
 	useChannels: vi.fn(),
-	loadProviderSettings: vi.fn(),
-	getEpgLastRefresh: vi.fn(),
-	setEpgLastRefresh: vi.fn(),
+	refreshLookups: {
+		settingsFor: vi.fn(),
+		epgLastRefreshFor: vi.fn(),
+		epgRunsOutFor: vi.fn(() => null),
+	},
+	refreshProviderGuide: vi.fn(),
 }));
 
 import * as tauri from "@/lib/tauri";
@@ -25,10 +30,9 @@ import * as channelsHook from "./useChannels";
 
 const mockUseChannels = vi.mocked(channelsHook.useChannels);
 const mockRefreshProvider = vi.mocked(tauri.refreshProvider);
-const mockRefreshEpg = vi.mocked(tauri.refreshEpg);
-const mockLoadProviderSettings = vi.mocked(channelsHook.loadProviderSettings);
-const mockGetEpgLastRefresh = vi.mocked(channelsHook.getEpgLastRefresh);
-const mockSetEpgLastRefresh = vi.mocked(channelsHook.setEpgLastRefresh);
+const mockRefreshGuide = vi.mocked(channelsHook.refreshProviderGuide);
+const mockLoadProviderSettings = vi.mocked(channelsHook.refreshLookups.settingsFor);
+const mockGetEpgLastRefresh = vi.mocked(channelsHook.refreshLookups.epgLastRefreshFor);
 
 describe("useSplashScreen", () => {
 	let tracker: RefreshTracker;
@@ -147,14 +151,13 @@ describe("useSplashScreen", () => {
 				epgRefreshIntervalHours: 24,
 			});
 			mockGetEpgLastRefresh.mockReturnValue(0); // never refreshed
-			mockRefreshEpg.mockResolvedValue(saved);
+			mockRefreshGuide.mockResolvedValue(saved);
 
 			const updateState = makeUpdateState();
 			const { result } = renderHook(() => useSplashScreen({ updateState }));
 			await waitFor(() => expect(result.current.allDone).toBe(true));
 
-			expect(mockRefreshEpg).toHaveBeenCalledWith("p1");
-			expect(mockSetEpgLastRefresh).toHaveBeenCalledWith("p1");
+			expect(mockRefreshGuide).toHaveBeenCalledWith("p1");
 			expect(result.current.steps.find((s) => s.id === "epg")?.status).toBe("done");
 		}
 	);
@@ -198,7 +201,7 @@ describe("useSplashScreen", () => {
 		consoleError.mockRestore();
 	});
 
-	it("does not call refreshEpg when epgAutoRefresh=true but interval not elapsed", async () => {
+	it("does not refresh the guide when epgAutoRefresh=true but interval not elapsed", async () => {
 		mockUseChannels.mockReturnValue({
 			providers: [
 				{
@@ -222,7 +225,7 @@ describe("useSplashScreen", () => {
 		const { result } = renderHook(() => useSplashScreen({ updateState }));
 		await waitFor(() => expect(result.current.allDone).toBe(true));
 
-		expect(mockRefreshEpg).not.toHaveBeenCalled();
+		expect(mockRefreshGuide).not.toHaveBeenCalled();
 	});
 
 	it("shows update step as 'Update available' when update is found", async () => {
@@ -289,7 +292,7 @@ describe("useSplashScreen", () => {
 			epgRefreshIntervalHours: 24,
 		});
 		mockGetEpgLastRefresh.mockReturnValue(0);
-		mockRefreshEpg.mockRejectedValue(new Error("offline"));
+		mockRefreshGuide.mockRejectedValue(new Error("offline"));
 
 		const updateState = makeUpdateState();
 		const { result } = renderHook(() => useSplashScreen({ updateState }));
@@ -320,7 +323,7 @@ describe("useSplashScreen", () => {
 			epgAutoRefresh: true,
 			epgRefreshIntervalHours: 24,
 		});
-		mockRefreshEpg.mockImplementation((id: string) =>
+		mockRefreshGuide.mockImplementation((id: string) =>
 			id === "p2" ? Promise.reject(new Error("offline")) : Promise.resolve(120)
 		);
 
@@ -391,7 +394,7 @@ describe("useSplashScreen", () => {
 
 		finish();
 		await waitFor(() => expect(result.current.allDone).toBe(true));
-		expect(mockRefreshEpg).not.toHaveBeenCalled();
+		expect(mockRefreshGuide).not.toHaveBeenCalled();
 		expect(result.current.steps.find((s) => s.id === "epg")?.label).toBe("EPG refreshed");
 	});
 
@@ -460,6 +463,24 @@ describe("useSplashScreen", () => {
 		expect(result.current.progress).toBe(1);
 		expect(updateState.checkForUpdates).not.toHaveBeenCalled();
 		expect(onComplete).toHaveBeenCalledExactlyOnceWith(false);
+	});
+
+	it("doesn't wait for the update check on a TV, where a notice offers the update", async () => {
+		vi.mocked(platform).mockReturnValue("android");
+		vi.stubGlobal("__CINETTE_TV__", true);
+		const onComplete = vi.fn();
+		const updateState = makeUpdateState({
+			update: { version: "2.1.0", body: null } as never,
+			checkForUpdates: vi.fn(() => new Promise<null>(() => {})),
+		});
+		const { result } = renderHook(() => useSplashScreen({ updateState, onComplete }));
+
+		expect(result.current.steps.map((s) => s.id)).toEqual(["providers", "playlists", "epg"]);
+		await waitFor(() => expect(result.current.allDone).toBe(true));
+		expect(onComplete).toHaveBeenCalledExactlyOnceWith(false);
+		expect(result.current.update).toBeNull();
+		vi.unstubAllGlobals();
+		vi.mocked(platform).mockReturnValue("macos");
 	});
 
 	it("gives up on the update check after seven seconds", async () => {

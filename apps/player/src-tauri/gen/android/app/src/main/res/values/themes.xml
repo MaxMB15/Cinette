@@ -1,6 +1,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Base application theme. -->
     <style name="Theme.max_video_player" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
+        <!-- The window shows through the page where the video was, until the
+             next page covers it. The theme's own background is nearly white. -->
+        <item name="android:windowBackground">@android:color/black</item>
     </style>
 </resources>

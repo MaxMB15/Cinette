@@ -3,7 +3,7 @@
 
 import { StrictMode } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, act, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, act, waitFor, fireEvent, within } from "@testing-library/react";
 import type { EventCallback } from "@tauri-apps/api/event";
 
 const handlers = vi.hoisted(() => new Map<string, EventCallback<unknown>>());
@@ -14,12 +14,20 @@ vi.mock("@tauri-apps/api/event", () => ({
 	}),
 }));
 
+const os = vi.hoisted(() => ({ platform: "macos" }));
+vi.mock("@/lib/platform", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/platform")>()),
+	getPlatform: () => os.platform,
+}));
+
 vi.mock("@/lib/tauri", () => ({
 	remoteAnswerConsent: vi.fn(() => Promise.resolve()),
 	remotePendingConsent: vi.fn(() => Promise.resolve(null)),
 }));
 
 import { remoteAnswerConsent, remotePendingConsent } from "@/lib/tauri";
+import { FOCUSABLE } from "@/hooks/useFocusTrap";
+import { installPointerEvent } from "@/test/pointer-event";
 import { ARM_MS, ConsentDialog } from "./ConsentDialog";
 
 const ask = (request = 3, expiresInMs = 30_000, asked?: object) =>
@@ -62,7 +70,9 @@ const shownOnFakeTime = async () => {
 
 const armed = () => act(() => vi.advanceTimersByTime(ARM_MS));
 
-const QUESTION = "Allow “Max's iPhone” to control this device?";
+const QUESTION = "Max's iPhone wants to control this Mac";
+
+installPointerEvent();
 
 beforeEach(() => {
 	handlers.clear();
@@ -71,6 +81,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.useRealTimers();
+	os.platform = "macos";
 });
 
 describe("ConsentDialog", () => {
@@ -84,10 +95,13 @@ describe("ConsentDialog", () => {
 		ask();
 		const dialog = screen.getByRole("dialog", { name: QUESTION });
 		expect(screen.getByText("Max's iPhone").tagName, "the name is set apart").toBe("BDI");
-		expect(dialog).toHaveTextContent("iPhone on your network");
-		expect(screen.getByText("042 917")).toHaveAttribute("aria-hidden");
+		expect(dialog).toHaveTextContent("Allow it only if your iPhone shows the same code.");
+		expect(dialog).toHaveTextContent("Deny also blocks this iPhone.");
+		expect(
+			[...dialog.querySelectorAll("p > span[aria-hidden]")].map((tile) => tile.textContent)
+		).toEqual(["0", "4", "2", "9", "1", "7"]);
 		expect(screen.getByText("Code 0 4 2 9 1 7")).toHaveClass("sr-only");
-		expect(dialog).toHaveTextContent("Expires in 30 s");
+		expect(dialog).toHaveTextContent("30 seconds left to answer");
 		expect(
 			screen.getByRole("heading", { name: QUESTION }),
 			"focus starts on the question, not on a button"
@@ -98,15 +112,67 @@ describe("ConsentDialog", () => {
 		);
 	});
 
+	it("answers nothing when a stray OK lands right as it opens", async () => {
+		await shown();
+		ask();
+
+		const focused = screen.getByRole("heading", { name: QUESTION });
+		expect(focused).toHaveFocus();
+		fireEvent.keyDown(focused, { key: "Enter" });
+		fireEvent.keyUp(focused, { key: "Enter" });
+		fireEvent.click(focused);
+
+		expect(remoteAnswerConsent).not.toHaveBeenCalled();
+		expect(screen.getByRole("heading", { name: QUESTION })).toBeInTheDocument();
+	});
+
+	it("starts on Allow on a TV, which a center press uses once it has waited", async () => {
+		os.platform = "tv";
+		await shownOnFakeTime();
+		ask(7);
+		const allow = screen.getByRole("button", { name: "Allow" });
+		expect(allow, "the remote's cursor is on a button it can press").toHaveFocus();
+		expect(
+			[...screen.getByRole("dialog").querySelectorAll(FOCUSABLE)],
+			"the remote moves only between the two answers"
+		).toEqual([screen.getByRole("button", { name: "Deny" }), allow]);
+		// A center press is a click with no pointer press and no click count.
+		fireEvent.click(allow);
+		expect(remoteAnswerConsent, "a stray OK right as it opens").not.toHaveBeenCalled();
+		armed();
+		fireEvent.click(allow);
+		expect(remoteAnswerConsent).toHaveBeenCalledWith(7, "allow");
+	});
+
 	it("asks about a transfer from a device in control, with the same code", async () => {
 		await shown();
 		ask(4, 30_000, { kind: "providers", providers: [{ name: "Home", kind: "xtream" }] });
-		const dialog = screen.getByRole("dialog", { name: "Add a provider from “Max's iPhone”?" });
+		const dialog = screen.getByRole("dialog", {
+			name: "Max's iPhone is sending you a provider",
+		});
 		expect(screen.getByText("Max's iPhone").tagName).toBe("BDI");
-		expect(dialog).toHaveTextContent(
-			"“Home”, with its login, will be saved on this device as its own."
-		);
-		expect(screen.getByText("042 917")).toBeInTheDocument();
+		expect(dialog).toHaveTextContent("Home, Xtream Codes");
+		expect(screen.getByText("Code 0 4 2 9 1 7")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Add it" })).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Don't add it" }));
+		expect(remoteAnswerConsent).toHaveBeenCalledWith(4, "deny");
+	});
+
+	it("names the services whose keys come and the one this device would lose", async () => {
+		await shown();
+		ask(4, 30_000, {
+			kind: "providers",
+			providers: [],
+			keys: [
+				{ service: "omdb", replaces: true },
+				{ service: "gemini", replaces: false },
+			],
+		});
+		const dialog = screen.getByRole("dialog", {
+			name: "Max's iPhone is sending you 2 API keys",
+		});
+		expect(dialog).toHaveTextContent("OMDb API key, in place of the one saved here");
+		expect(dialog).toHaveTextContent("Gemini API key");
 	});
 
 	it("scrolls a long list inside the dialog, so Deny and Allow stay on screen", async () => {
@@ -117,8 +183,10 @@ describe("ConsentDialog", () => {
 		await shown();
 		ask(4, 30_000, { kind: "providers", providers });
 		const dialog = screen.getByRole("dialog");
-		expect(dialog).toHaveTextContent("Provider 39");
-		expect(dialog).toHaveClass("max-h-[calc(100dvh-2rem)]", "overflow-y-auto");
+		const list = within(dialog).getByRole("list");
+		expect(list).toHaveTextContent("Provider 39");
+		const scrolls = list.closest(".overflow-y-auto")!;
+		expect(scrolls).not.toContainElement(screen.getByRole("button", { name: "Add them" }));
 	});
 
 	it("allows once it has been on screen for a moment", async () => {
@@ -147,6 +215,51 @@ describe("ConsentDialog", () => {
 		armed();
 		fireEvent.click(allow);
 		expect(remoteAnswerConsent).toHaveBeenCalledWith(7, "allow");
+	});
+
+	// On iOS the page gets its focus from the first touch, after the press
+	// and before the click.
+	it.each([
+		["a first touch, which gives the page its focus", "touch", true],
+		["a mouse click that brings the window back", "mouse", false],
+	])("handles %s", async (_, pointerType, allows) => {
+		await shownOnFakeTime();
+		ask(7);
+		armed();
+		const allow = screen.getByRole("button", { name: "Allow" });
+		fireEvent.pointerDown(allow, { pointerType });
+		act(() => window.dispatchEvent(new Event("focus")));
+		fireEvent.click(allow, { detail: 1 });
+		expect(vi.mocked(remoteAnswerConsent).mock.calls).toEqual(allows ? [[7, "allow"]] : []);
+	});
+
+	it("ignores a touch too soon after the prompt shows or the app comes back", async () => {
+		await shownOnFakeTime();
+		ask(7);
+		const allow = screen.getByRole("button", { name: "Allow" });
+		const tap = () => {
+			fireEvent.pointerDown(allow, { pointerType: "touch" });
+			fireEvent.click(allow, { detail: 1 });
+		};
+		tap();
+		armed();
+		act(() => window.dispatchEvent(new Event("focus")));
+		tap();
+		expect(remoteAnswerConsent).not.toHaveBeenCalled();
+		armed();
+		tap();
+		expect(remoteAnswerConsent).toHaveBeenCalledExactlyOnceWith(7, "allow");
+	});
+
+	it("doesn't count an earlier touch for a key pressed as the window comes back", async () => {
+		await shownOnFakeTime();
+		ask(7);
+		armed();
+		const allow = screen.getByRole("button", { name: "Allow" });
+		fireEvent.pointerDown(allow, { pointerType: "touch" });
+		act(() => window.dispatchEvent(new Event("focus")));
+		fireEvent.click(allow);
+		expect(remoteAnswerConsent).not.toHaveBeenCalled();
 	});
 
 	it("works exactly a moment after it shows", async () => {
@@ -208,7 +321,7 @@ describe("ConsentDialog", () => {
 		});
 		await shown();
 		expect(await screen.findByRole("dialog", { name: QUESTION })).toHaveTextContent(
-			"Expires in 12 s"
+			"12 seconds left to answer"
 		);
 	});
 
@@ -269,7 +382,7 @@ describe("ConsentDialog", () => {
 		render(<ConsentDialog />);
 		await act(async () => {});
 		ask(1);
-		expect(vi.getTimerCount()).toBe(1);
+		expect(vi.getTimerCount()).toBeGreaterThan(0);
 		fireEvent.click(screen.getByRole("button", { name: "Deny" }));
 		expect(vi.getTimerCount()).toBe(0);
 	});
@@ -304,12 +417,12 @@ describe("ConsentDialog", () => {
 		render(<ConsentDialog />);
 		await act(async () => {});
 		ask(1, 2_000);
-		expect(screen.getByRole("dialog")).toHaveTextContent("Expires in 2 s");
+		expect(screen.getByRole("dialog")).toHaveTextContent("2 seconds left to answer");
 		const said = () =>
 			Array.from(document.querySelectorAll("[aria-live]")).map((n) => n.textContent);
 		expect(said(), "the count isn't read out").toStrictEqual([""]);
 		act(() => vi.advanceTimersByTime(1_000));
-		expect(screen.getByRole("dialog")).toHaveTextContent("Expires in 1 s");
+		expect(screen.getByRole("dialog")).toHaveTextContent("1 second left to answer");
 		expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled();
 		act(() => vi.advanceTimersByTime(1_000));
 		expect(screen.getByRole("dialog")).toHaveTextContent("Expired");

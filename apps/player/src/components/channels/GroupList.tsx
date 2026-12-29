@@ -48,8 +48,11 @@ export const GroupList = ({
 						<button
 							type="button"
 							// The label stays fixed and aria-pressed says whether it's pinned.
-							aria-label={`Pin ${name}`}
+							// A pinned group shows under Pinned Groups, at the top of the
+							// categories.
+							aria-label={`Pin ${name} to top`}
 							aria-pressed={isPinned(name)}
+							title={isPinned(name) ? "Unpin from top" : "Pin to top"}
 							onClick={() => onTogglePin(name)}
 							className={`p-1 rounded hover:bg-background transition-colors ${
 								isPinned(name) ? "text-primary" : "text-muted-foreground"

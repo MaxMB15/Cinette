@@ -8,7 +8,7 @@
  */
 
 import type { PlayRoute, RouteDecision } from "@/lib/route";
-import type { Channel, PolledMpvState } from "@/lib/types";
+import type { Channel, MpvTrack, PlayerState, PolledMpvState, SubtitleCue } from "@/lib/types";
 
 export type DestinationKind = "local" | "cast" | "airplay" | "cinette";
 
@@ -21,7 +21,13 @@ export type CatalogSource = { kind: "local" } | { kind: "remote"; deviceId: stri
  * here only by its id, never by a URL.
  */
 export type PlaybackItem =
-	{ kind: "local"; channel: Channel } | { kind: "remote"; itemId: string; title: string };
+	/** A channel of this device, with its series' episodes where another
+	 *  device asked for an episode, for the player's episode list. */
+	| { kind: "local"; channel: Channel; episodes?: Channel[] }
+	/** An item of another device's catalog, with its series for an
+	 *  episode, where that device names it, and which of its sources,
+	 *  counted from 0, where it's not the first. */
+	| { kind: "remote"; itemId: string; title: string; seriesId?: string; source?: number };
 
 export type PlaybackStatus =
 	"idle" | "opening" | "playing" | "paused" | "buffering" | "ended" | "error";
@@ -42,7 +48,16 @@ export interface PlaybackError {
 
 export interface PlaybackState {
 	status: PlaybackStatus;
-	item: { title: string; contentType: Channel["contentType"]; ref: string } | null;
+	item: {
+		title: string;
+		contentType: Channel["contentType"];
+		ref: string;
+		/** For an episode, its series, where the destination knows it. */
+		seriesId?: string;
+		/** Which of its sources plays, counted from 0, where the
+		 *  destination says and it's not the first. */
+		source?: number;
+	} | null;
 	/** Seconds, as of `positionAt`. */
 	position: number;
 	/** `performance.now()` on this device when `position` was read. */
@@ -64,7 +79,8 @@ export interface PlaybackCapabilities {
 	volume: "absolute" | "none";
 	/** Picking one of the destination's own subtitle tracks. */
 	subtitles: "select" | "none";
-	/** Subtitle files this device downloads and draws, local only. */
+	/** Subtitle files this device downloads, which it draws or, as a Cast
+	 *  receiver does, takes with `setExternalSubtitle`. */
 	externalSubtitles: boolean;
 	audioTracks: boolean;
 	/** Loading at a start position. */
@@ -81,6 +97,78 @@ export const positionNow = (state: PlaybackState, now: number): number => {
 	return state.duration > 0 ? Math.min(moved, state.duration) : moved;
 };
 
+/** Where to start the item again on a destination, as of `now`: where it
+ *  is, or 0 where it can't start partway or the item has no length, as
+ *  live TV. */
+export const resumePoint = (
+	state: PlaybackState,
+	capabilities: PlaybackCapabilities,
+	now: number
+): number => (capabilities.resumeAt && state.duration > 0 ? positionNow(state, now) : 0);
+
+/** What the player's controls show for a destination, and which of them
+ *  it has. */
+export interface DestinationControls {
+	/** The state the controls show, with the position as of `now`. */
+	player: PlayerState;
+	/** It stopped: lost, failed, at the end, or idle with its item. Only the
+	 *  ways out are left then. */
+	over: boolean;
+	pause: boolean;
+	/** A seek bar and skips: it can seek and the item has a length. */
+	seek: boolean;
+	volume: boolean;
+}
+
+/** Maps a destination's state and capabilities to the player's controls at
+ *  `now`. A control it can't carry out isn't offered. */
+export const destinationControls = (
+	state: PlaybackState,
+	capabilities: PlaybackCapabilities,
+	now: number
+): DestinationControls => {
+	const over =
+		state.connection === "lost" ||
+		state.error !== null ||
+		state.status === "ended" ||
+		state.status === "error" ||
+		(state.status === "idle" && state.item !== null);
+	const seek = !over && capabilities.seek && state.duration > 0;
+	return {
+		player: {
+			isPlaying: state.status === "playing" || state.status === "buffering",
+			isPaused: state.status === "paused",
+			currentUrl: state.item?.ref ?? null,
+			volume: state.volume,
+			position: positionNow(state, now),
+			// No length, no seek bar.
+			duration: seek ? state.duration : 0,
+		},
+		over,
+		pause: !over && capabilities.pause,
+		seek,
+		volume: !over && capabilities.volume === "absolute",
+	};
+};
+
+/** What a destination's view says about where playback stands, or null
+ *  while it plays. `failure` words an error's message where the destination
+ *  has its own words for it. */
+export const destinationStatus = (
+	state: PlaybackState,
+	name: string,
+	failure: (message: string) => string = (message) => message
+): string | null => {
+	if (state.connection === "lost") return `Lost the connection to ${name}.`;
+	if (state.error)
+		return state.error.message ? failure(state.error.message) : `It stopped on ${name}.`;
+	if (state.connection === "reconnecting") return "Reconnecting…";
+	if (state.status === "opening") return `Starting on ${name}…`;
+	if (state.status === "buffering") return "Buffering…";
+	if (state.status === "ended") return "Finished.";
+	return null;
+};
+
 /** A method a destination doesn't support rejects with this. */
 export class UnsupportedError extends Error {
 	readonly code = "unsupported";
@@ -88,6 +176,15 @@ export class UnsupportedError extends Error {
 		super(`${what} isn't supported here`);
 		this.name = "UnsupportedError";
 	}
+}
+
+/** A subtitle file this device read, for a destination that shows it. */
+export interface ExternalSubtitle {
+	cues: SubtitleCue[];
+	/** In seconds. A positive delay shows each cue later. */
+	delay: number;
+	name: string;
+	language: string | null;
 }
 
 export interface PlaybackDestination {
@@ -104,9 +201,20 @@ export interface PlaybackDestination {
 	 *  before `load`, so the UI can warn about a converted route first. */
 	route(item: PlaybackItem): Promise<RouteDecision>;
 	/** `route` is what `route()` gave for this item, so the destination plays
-	 *  the format the UI warned about. Resolves once the item has started
-	 *  loading there, and rejects if it couldn't. */
-	load(item: PlaybackItem, opts?: { startAt?: number; route?: PlayRoute }): Promise<void>;
+	 *  the format the UI warned about. `freed` says something on this device
+	 *  just let go of the provider's stream, which a provider can count for
+	 *  a moment after. Resolves once the item has started loading there, and
+	 *  rejects if it couldn't. */
+	load(
+		item: PlaybackItem,
+		opts?: {
+			startAt?: number;
+			route?: PlayRoute;
+			freed?: boolean;
+			/** Shown from the start, where the destination shows one. */
+			subtitle?: ExternalSubtitle | null;
+		}
+	): Promise<void>;
 	play(): Promise<void>;
 	pause(): Promise<void>;
 	/** To an absolute position, in seconds. */
@@ -115,6 +223,17 @@ export interface PlaybackDestination {
 	selectSubtitle(trackId: string | null): Promise<void>;
 	selectAudio(trackId: string): Promise<void>;
 	stop(): Promise<void>;
+	/** Lets go of the provider's stream and keeps the session, so the
+	 *  provider allows another connection, where the destination can.
+	 *  Resolves to whether it let go of anything. */
+	release?(): Promise<boolean>;
+	/** Lets go of what it holds once it's done with, where it holds any. */
+	dispose?(): void;
+	/** Shows `subtitle` with what plays, or hides it for `null`, where the
+	 *  destination shows one. */
+	setExternalSubtitle?(subtitle: ExternalSubtitle | null): void;
+	/** Whether this device converts what plays there, where it can. */
+	converted?(): boolean;
 
 	/** The latest state. The same object until the state changes, so it
 	 *  works with `useSyncExternalStore`. */
@@ -152,6 +271,32 @@ const localError = (report: LocalPlayerReport): PlaybackError | null => {
 	return null;
 };
 
+/** mpv's tracks of one type as the destination lists them. A subtitle file
+ *  the app added has its file name for a title, so it goes by what it is. */
+const mpvTracks = (tracks: MpvTrack[], type: MpvTrack["type"]): Track[] =>
+	tracks
+		.filter((t) => t.type === type)
+		.map((t) => ({
+			id: String(t.id),
+			label: t.external ? "Downloaded subtitles" : (t.title ?? t.lang ?? `Track ${t.id}`),
+			language: t.lang ?? undefined,
+		}));
+
+/** The id of the track of one type mpv plays, or null for none. */
+const mpvTrackInUse = (tracks: MpvTrack[], type: MpvTrack["type"]): string | null => {
+	const track = tracks.find((t) => t.type === type && t.selected);
+	return track ? String(track.id) : null;
+};
+
+/** The subtitle tracks in the stream mpv plays, without the files the app
+ *  added, and the one of them in use, or null. */
+export const streamSubtitles = (
+	tracks: MpvTrack[]
+): { tracks: Track[]; selected: string | null } => {
+	const own = tracks.filter((t) => !t.external);
+	return { tracks: mpvTracks(own, "sub"), selected: mpvTrackInUse(own, "sub") };
+};
+
 /** The local player's state in the destination's terms. */
 export const localPlaybackState = (
 	report: LocalPlayerReport,
@@ -165,25 +310,28 @@ export const localPlaybackState = (
 	positionAt: report.state.positionAt,
 	duration: report.state.duration,
 	volume: report.state.volume,
-	// mpv's own tracks aren't offered yet. Subtitles come from files the
-	// app downloads, as `externalSubtitles` says.
-	subtitles: [],
-	subtitleId: null,
-	audio: [],
-	audioId: null,
+	subtitles: mpvTracks(report.state.tracks, "sub"),
+	subtitleId: mpvTrackInUse(report.state.tracks, "sub"),
+	audio: mpvTracks(report.state.tracks, "audio"),
+	audioId: mpvTrackInUse(report.state.tracks, "audio"),
 	connection: "connected",
 	error: localError(report),
 });
 
-/** What this device's player can do. Seeking needs a known length, so live
+/** What this device's player can do with `subtitleTracks` subtitle tracks
+ *  and `audioTracks` audio tracks. Seeking needs a known length, so live
  *  channels can't seek. */
-export const localCapabilities = (seekable: boolean): PlaybackCapabilities => ({
+export const localCapabilities = (
+	seekable: boolean,
+	subtitleTracks: number,
+	audioTracks: number
+): PlaybackCapabilities => ({
 	seek: seekable,
 	pause: true,
 	volume: "absolute",
-	subtitles: "none",
+	subtitles: subtitleTracks > 0 ? "select" : "none",
 	externalSubtitles: true,
-	audioTracks: false,
+	audioTracks: audioTracks > 1,
 	resumeAt: true,
 	catalog: false,
 });

@@ -6,8 +6,9 @@
 
 use super::*;
 use crate::downloads::test_support::{
-    add_channel, add_download, download, ffmpeg_writes_into, finished, missing_url, movie,
-    process_runs, record, stalls, video_url, wait_until, DownloadEvent, Events, VIDEO_BYTES,
+    add_channel, add_download, download, dropping_url, empty_url, ffmpeg_writes_into, finished,
+    missing_url, movie, no_segments_url, one_connection_server, process_runs, record, stalls,
+    video_url, wait_until, DownloadEvent, Events, Rest, VIDEO_BYTES,
 };
 use crate::test_support::{poison, TestApp};
 use mvp_core::models::channel::Channel;
@@ -525,6 +526,125 @@ fn a_download_the_server_refuses_fails_with_ffmpegs_reason() {
 }
 
 #[test]
+fn a_download_missing_part_of_the_video_fails_though_ffmpeg_exits_fine() {
+    for (url, reason) in [
+        (dropping_url(Rest::Refuses), "HTTP error 403 Forbidden"),
+        (dropping_url(Rest::CantResume), "Error during demuxing"),
+        (empty_url("dune"), "Output file is empty"),
+    ] {
+        let app = TestApp::new();
+        let events = Events::watch(&app);
+        let id = enqueue(&app, "c1", "Dune (2021)", &url);
+        pump(&app.handle()).unwrap();
+
+        let failed = events.wait_for(&id, DownloadStatus::Failed);
+        let error = failed.error.clone().unwrap();
+        let (plain, detail) = error.split_once('\n').unwrap();
+        assert_eq!(plain, "Part of the video couldn't be downloaded.");
+        assert!(detail.contains(reason), "{detail}");
+        assert!(failed.finished_at.is_some());
+        assert!(!Path::new(&failed.dest_path).exists());
+        assert!(!app.downloads_dir().join("movies/Dune (2021).mkv").exists());
+        assert!(!is_running(&app, &id));
+    }
+}
+
+#[test]
+fn a_download_ffmpeg_cannot_open_keeps_ffmpegs_reason() {
+    let app = TestApp::new();
+    let events = Events::watch(&app);
+    let id = enqueue(&app, "c1", "Dune (2021)", &no_segments_url());
+    pump(&app.handle()).unwrap();
+
+    let error = events.wait_for(&id, DownloadStatus::Failed).error.unwrap();
+    let (plain, detail) = error.split_once('\n').unwrap();
+    assert_eq!(plain, CUT_SHORT);
+    assert!(detail.starts_with("Error opening input files"), "{error}");
+}
+
+#[test]
+fn downloads_take_turns_on_an_account_with_one_connection() {
+    let app = TestApp::new();
+    let events = Events::watch(&app);
+    add_provider(&app, "p1");
+    let server = one_connection_server();
+    let ids = [1, 2, 3].map(|n| {
+        let url = format!("{server}/{n}.mkv");
+        enqueue(&app, &format!("p1-vod-{n}"), &format!("Part {n}"), &url)
+    });
+    pump(&app.handle()).unwrap();
+    for id in &ids {
+        let done = events.wait_for(id, DownloadStatus::Completed);
+        assert_eq!(done.error, None);
+        assert!(events
+            .progress(id)
+            .iter()
+            .all(|r| r.status != DownloadStatus::Failed));
+    }
+}
+
+#[test]
+fn a_refused_download_fails_when_no_other_one_runs() {
+    let app = TestApp::new();
+    let events = Events::watch(&app);
+    add_provider(&app, "p1");
+    let server = one_connection_server();
+    // Someone else, such as a TV, uses the connection.
+    let mut other = std::net::TcpStream::connect(server.trim_start_matches("http://")).unwrap();
+    std::io::Write::write_all(&mut other, b"GET / HTTP/1.1\r\n").unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let id = enqueue(&app, "p1-vod-1", "Dune (2021)", &format!("{server}/1.mkv"));
+    pump(&app.handle()).unwrap();
+    let failed = events.wait_for(&id, DownloadStatus::Failed);
+    let error = failed.error.unwrap();
+    assert!(error.starts_with("The provider refused the stream."), "{error}");
+}
+
+#[test]
+fn a_missing_file_fails_at_once_while_another_download_runs() {
+    let app = TestApp::new();
+    let events = Events::watch(&app);
+    add_provider(&app, "p1");
+    let running = enqueue(&app, "p1-vod-1", "Dune (2021)", stalls());
+    let gone = enqueue(&app, "p1-vod-2", "Gone", &missing_url("gone"));
+    pump(&app.handle()).unwrap();
+    events.wait_for(&gone, DownloadStatus::Failed);
+    // It didn't wait for the other one, as a refused download does.
+    assert_eq!(status(&app, &running), DownloadStatus::Downloading);
+    stop_one(&app.handle(), &running).unwrap();
+}
+
+#[test]
+fn a_finished_download_gives_its_provider_all_its_tries_back() {
+    let app = TestApp::new();
+    let events = Events::watch(&app);
+    add_provider(&app, "p1");
+    let handle = app.handle();
+    let manager = handle.state::<DownloadManager>();
+    let refused = |others| manager.one_at_a_time().refused("p1", others, 0);
+    assert!(refused(true));
+    while refused(false) {}
+
+    let id = enqueue(&app, "p1-vod-1", "Dune (2021)", &video_url("dune"));
+    pump(&handle).unwrap();
+    events.wait_for(&id, DownloadStatus::Completed);
+    assert!(refused(false));
+}
+
+#[test]
+fn a_download_whose_connection_drops_and_comes_back_is_whole() {
+    let app = TestApp::new();
+    let events = Events::watch(&app);
+    let id = enqueue(&app, "c1", "Dune (2021)", &dropping_url(Rest::Sends));
+    pump(&app.handle()).unwrap();
+
+    let done = events.wait_for(&id, DownloadStatus::Completed);
+    assert_eq!(done.error, None);
+    let size = std::fs::metadata(&done.dest_path).unwrap().len() as i64;
+    assert!(size >= VIDEO_BYTES, "{size}");
+}
+
+#[test]
 fn stopping_a_running_download_deletes_its_partial_file_and_starts_the_next() {
     let app = TestApp::new();
     let handle = app.handle();
@@ -565,7 +685,7 @@ fn a_download_stopped_while_it_starts_is_killed_at_once() {
     let events = Events::watch(&app);
     stop_one(&handle, &id).unwrap();
 
-    start_process(&handle, claimed).unwrap();
+    start_process(&handle, claimed, None).unwrap();
     assert!(!is_running(&app, &id));
     // The stop and the start each send the record, and so does the end of
     // ffmpeg, which never comes unless it was killed.
@@ -599,7 +719,7 @@ fn quitting_kills_ffmpeg_and_leaves_its_download_for_the_next_launch() {
     assert_eq!(status(&app, &waiting), DownloadStatus::Queued);
 
     // One that was already starting is killed rather than tracked.
-    start_process(&handle, claim(&app, &waiting)).unwrap();
+    start_process(&handle, claim(&app, &waiting), None).unwrap();
     assert!(manager.running().is_empty());
     wait_until("the starting ffmpeg ends", || {
         !ffmpeg_writes_into(&app.downloads_dir())
@@ -615,7 +735,6 @@ fn quitting_before_the_downloads_are_set_up_does_nothing() {
 }
 
 /// Save the Xtream provider `id`, so its channels' ids name it.
-#[cfg(desktop)]
 fn add_provider(app: &TestApp, id: &str) {
     use mvp_core::models::playlist::{Provider, ProviderType};
     let state = app.state();
@@ -904,7 +1023,11 @@ fn renaming_a_folder_saves_no_download_folder_when_none_was_saved() {
     let app = TestApp::new();
     let handle = app.handle();
     move_saved_folder(&handle, Path::new("/data/old"), Path::new("/data/new")).unwrap();
-    assert!(handle.store(SETTINGS_STORE_FILE).unwrap().get(FOLDER_KEY).is_none());
+    assert!(handle
+        .store(SETTINGS_STORE_FILE)
+        .unwrap()
+        .get(FOLDER_KEY)
+        .is_none());
 }
 
 #[test]

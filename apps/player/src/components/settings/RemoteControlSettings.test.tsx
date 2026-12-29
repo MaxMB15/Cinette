@@ -28,6 +28,12 @@ vi.mock("@/hooks/useRemoteTarget", () => ({
 	useRemoteBlocked: () => sessions.blocked,
 }));
 
+const platform = vi.hoisted(() => ({ controller: true }));
+vi.mock("@/lib/platform", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/platform")>()),
+	controlsOthers: () => platform.controller,
+}));
+
 import {
 	remoteDisconnect,
 	remoteGetSettings,
@@ -38,6 +44,7 @@ import {
 	remoteUnblock,
 } from "@/lib/tauri";
 import { LOCAL_NETWORK_DENIED } from "@/lib/remote-devices";
+import { readHandOff } from "@/lib/player-prefs";
 import {
 	ALWAYS_WARNING,
 	NOT_STARTED,
@@ -84,6 +91,8 @@ beforeEach(() => {
 	sessions.list = [];
 	sessions.blocked = [];
 	limit.text = null;
+	platform.controller = true;
+	localStorage.clear();
 	vi.mocked(remoteSetSettings).mockImplementation(async (s) => ({
 		...defaults,
 		...s,
@@ -128,6 +137,35 @@ describe("RemoteControlSettings", () => {
 		await waitFor(() => expect(screen.getByLabelText("Device name")).toHaveValue("Den"));
 		await act(async () => late({ ...defaults, deviceName: "Old" }));
 		expect(screen.getByLabelText("Device name")).toHaveValue("Den");
+	});
+
+	it("keeps what plays going on the device it starts to control, until turned off", async () => {
+		await shown();
+		const handOff = screen.getByRole("button", {
+			name: "Keep playing on the device you control",
+		});
+		expect(handOff).toHaveTextContent("On");
+		expect(handOff).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByText(/goes on there from the same point/)).toBeInTheDocument();
+
+		fireEvent.click(handOff);
+		expect(handOff).toHaveTextContent("Off");
+		expect(handOff).toHaveAttribute("aria-pressed", "false");
+		expect(readHandOff()).toBe(false);
+		expect(remoteSetSettings).not.toHaveBeenCalled();
+
+		fireEvent.click(handOff);
+		expect(handOff).toHaveAttribute("aria-pressed", "true");
+		expect(readHandOff()).toBe(true);
+	});
+
+	it("leaves out keeping what plays going on a TV, which controls nothing", async () => {
+		platform.controller = false;
+		await shown();
+		expect(screen.getByRole("button", { name: "Discoverable on this network" })).toBeVisible();
+		expect(
+			screen.queryByRole("button", { name: "Keep playing on the device you control" })
+		).toBeNull();
 	});
 
 	it("saves nothing when the default name is left empty", async () => {
@@ -597,6 +635,37 @@ describe("RemoteControlSettings", () => {
 		expect(heading).toHaveFocus();
 		// It takes focus from code, but isn't a Tab stop.
 		expect(heading).toHaveAttribute("tabindex", "-1");
+	});
+
+	it("moves focus on even when its first effects were still to run at the press", async () => {
+		const devices = (list: number[]) =>
+			list.map((i) => ({ deviceId: `d${i}abcdefgh`, name: `Device ${i}` }));
+		sessions.blocked = devices([1, 2]);
+		vi.mocked(remoteGetSettings).mockResolvedValue(defaults);
+		const view = render(<RemoteControlSettings />);
+		// Goes on as soon as the card shows, before React has run that
+		// render's effects, which findBy only waits for most of the time.
+		await new Promise<void>((resolve) => {
+			const seen = new MutationObserver(() => {
+				if (!screen.queryByRole("button", { name: /^Unblock Device 1/ })) return;
+				seen.disconnect();
+				resolve();
+			});
+			seen.observe(document.body, { childList: true, subtree: true });
+		});
+		unblock(1).focus();
+		fireEvent.click(unblock(1));
+		sessions.blocked = devices([2]);
+		view.rerender(<RemoteControlSettings />);
+		expect(unblock(2)).toHaveFocus();
+	});
+
+	it("moves focus on when another device is blocked as the row goes", async () => {
+		const backendLists = await showBlocked(1, 2);
+		unblock(1).focus();
+		fireEvent.click(unblock(1));
+		backendLists(2, 3);
+		expect(unblock(2)).toHaveFocus();
 	});
 
 	it("moves focus to the row now in the first one's place, not the last", async () => {
