@@ -25,6 +25,7 @@ import {
 import {
 	clearAllCaches,
 	clearWatchHistory,
+	countToday,
 	getOmdbApiKey,
 	getOpenSubtitlesApiKey,
 	remoteDisconnect,
@@ -35,10 +36,12 @@ import {
 	remoteUnblock,
 	setOmdbApiKey,
 	setOpenSubtitlesApiKey,
+	setTallyAllowed,
 	testOmdbApiKey,
 	testOpenSubtitlesApiKey,
 	type RemoteSettings,
 } from "@/lib/tauri";
+import { TALLY_ABOUT } from "@/lib/tally-text";
 import type { UpdateState } from "@/hooks/useUpdateChecker";
 import { fakeUpdate, makeProvider, makeUpdateState } from "@/test/app-fixtures";
 import { deferred } from "@/test/deferred";
@@ -68,6 +71,13 @@ vi.mock("@/lib/tauri", async (importOriginal) => ({
 	setOpenSubtitlesApiKey: vi.fn(),
 	testOmdbApiKey: vi.fn(),
 	testOpenSubtitlesApiKey: vi.fn(),
+	getTally: vi.fn(async () => ({ allowed: null, firstDay: null, lastDay: null })),
+	setTallyAllowed: vi.fn(async (allowed: boolean) => ({
+		allowed,
+		firstDay: null,
+		lastDay: null,
+	})),
+	countToday: vi.fn(async () => {}),
 }));
 
 const devices = vi.hoisted(() => ({ sessions: [] as unknown[], blocked: [] as unknown[] }));
@@ -186,8 +196,21 @@ describe("TvSettings", () => {
 			"Services",
 			"Remote control",
 			"History and cache",
+			"Privacy",
 			"About",
 		]);
+	});
+
+	it("counts the device once that's turned on", async () => {
+		await showSection("Privacy");
+		expect(cursorTo("Privacy", "Count this device")).toHaveTextContent("Off");
+		expect(screen.getByText(TALLY_ABOUT)).toBeInTheDocument();
+
+		pressOk("Privacy", "Count this device");
+		await act(async () => {});
+		expect(setTallyAllowed).toHaveBeenCalledExactlyOnceWith(true);
+		expect(cursorTo("Privacy", "Count this device")).toHaveTextContent("On");
+		expect(countToday).toHaveBeenCalledOnce();
 	});
 
 	it("lists the providers first, with their channels, and the app's sections in a group under them", async () => {
@@ -243,6 +266,7 @@ describe("TvSettings", () => {
 			["services", ["omdb", "opensubtitles"]],
 			["remote", ["discoverable", "mode", "name", "session/s1", "blocked/d2", "reset"]],
 			["data", ["history", "caches"]],
+			["privacy", ["tally"]],
 			[
 				"about",
 				[
@@ -529,6 +553,7 @@ describe("TvSettings", () => {
 				"Playback",
 				"Services",
 				"History and cache",
+				"Privacy",
 				"About",
 			]);
 		});

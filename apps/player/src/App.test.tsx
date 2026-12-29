@@ -55,6 +55,7 @@ vi.mock("./components/remote/RemoteControls", async (importOriginal) => ({
 vi.mock("./components/remote/HandOff", () => ({ HandOff: () => <p>Hand-off</p> }));
 
 let providers: Provider[] = [];
+let allowed: boolean | null = false;
 
 /** What the Rust side answers, by command. */
 const backend = (command: string, args: Record<string, unknown>): unknown => {
@@ -68,6 +69,10 @@ const backend = (command: string, args: Record<string, unknown>): unknown => {
 			return [];
 		case "get_download_retention":
 			return null;
+		case "get_tally":
+			return { allowed, firstDay: null, lastDay: null };
+		case "set_tally_allowed":
+			return { allowed: args.allowed, firstDay: null, lastDay: null };
 		case "get_install_info":
 			return {
 				installType: "native",
@@ -103,6 +108,7 @@ const autoRefreshPlaylist = (id: string) =>
 
 beforeEach(() => {
 	providers = [];
+	allowed = false;
 	sessionStorage.clear();
 	localStorage.clear();
 	invoke.mockImplementation(async (command: string, args = {}) => backend(command, args));
@@ -161,6 +167,46 @@ describe("App", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Dismiss donation prompt" }));
 		expect(screen.queryByText("Enjoying Cinette?")).not.toBeInTheDocument();
 		expect(localStorage.getItem("donation-last-shown")).toMatch(/^\d+$/);
+	});
+
+	it("asks once whether it may count the device, and for no donation then", async () => {
+		allowed = null;
+		providers = [makeProvider({ lastUpdated: new Date().toISOString() })];
+		renderApp();
+		await waitForStartupChecks();
+		expect(screen.queryByText("Can we count you?")).not.toBeInTheDocument();
+
+		fireEvent.click(getStarted());
+		expect(screen.getByText("Can we count you?")).toBeInTheDocument();
+		expect(screen.queryByText("Enjoying Cinette?")).not.toBeInTheDocument();
+		// It asks to count today as it opens. Nothing leaves before a yes.
+		expect(callsTo("count_today")).toHaveLength(1);
+
+		fireEvent.click(screen.getByRole("button", { name: "Yes, count me" }));
+		await waitFor(() =>
+			expect(screen.queryByText("Can we count you?")).not.toBeInTheDocument()
+		);
+		expect(callsTo("set_tally_allowed")).toEqual([["set_tally_allowed", { allowed: true }]]);
+		expect(callsTo("count_today")).toHaveLength(2);
+		expect(screen.queryByText("Enjoying Cinette?")).not.toBeInTheDocument();
+	});
+
+	it("doesn't ask to count before there's a playlist, over the player, or on a yes", async () => {
+		allowed = null;
+		sessionStorage.setItem("splash-shown", "true");
+		const settled = async (path = "/") => {
+			const { unmount } = renderApp(path);
+			await waitFor(() => expect(callsTo("get_tally").length).toBeGreaterThan(0));
+			await act(async () => {});
+			expect(screen.queryByText("Can we count you?")).not.toBeInTheDocument();
+			unmount();
+			invoke.mockClear();
+		};
+		await settled();
+		providers = [makeProvider({ lastUpdated: new Date().toISOString() })];
+		await settled("/player");
+		allowed = true;
+		await settled();
 	});
 
 	it("listens for consent requests and its own links on the desktop", async () => {

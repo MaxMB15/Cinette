@@ -13,6 +13,7 @@ import {
 	getDownloadRetention,
 	getGroupChoices,
 	getLiveChannels,
+	getTally,
 	listDownloads,
 } from "./tauri";
 import { LOCAL, libraryOf, type Source } from "./library";
@@ -386,6 +387,14 @@ export const downloadsQuery = (source: Source = LOCAL) =>
 	});
 
 /** Days finished downloads are kept, or null to keep them until removed. */
+/** Whether this device may be counted. App uses it for as long as it runs. */
+export const tallyQuery = () =>
+	queryOptions({
+		queryKey: [LOCAL, "tally"] as const,
+		queryFn: () => getTally(),
+		gcTime: Infinity,
+	});
+
 export const downloadRetentionQuery = (source: Source = LOCAL) =>
 	queryOptions({
 		queryKey: [source, "downloadRetention"] as const,

@@ -64,3 +64,6 @@ apps/player/src-tauri/binaries
 
 # Copied in by tauri-plugin-mpv's build script for the iOS Swift package
 crates/tauri-plugin-mpv/.tauri/
+
+# What wrangler keeps while it runs or uploads the counter
+counter/.wrangler/

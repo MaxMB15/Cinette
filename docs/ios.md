@@ -194,8 +194,11 @@ git.
 
 ### Privacy manifest
 
-`max-video-player_iOS/PrivacyInfo.xcprivacy` says the app doesn't track anyone or
-collect data, and gives Apple's reasons for the APIs that need one. The calls come
+`max-video-player_iOS/PrivacyInfo.xcprivacy` says the app doesn't track anyone, and
+collects one thing: that it was used, which Apple calls product interaction, for
+analytics, and not linked to who used it. That's the count the app asks about, in
+[privacy.md](privacy.md#counting-how-many-people-use-cinette). The file also gives
+Apple's reasons for the APIs that need one. The calls come
 from code linked into the app binary, such as the Rust standard library, SQLite and
 mpv:
 
@@ -366,9 +369,13 @@ and signing through the key needs Admin.
 - **Export compliance.** `Info.plist` sets `ITSAppUsesNonExemptEncryption` to
   `false`, because the app only uses encryption for HTTPS and other TLS connections.
   App Store Connect then doesn't ask about it for each build.
-- **App Privacy.** Answer **Data Not Collected**. This is required before
-  submitting to the App Store, and it matches the privacy manifest. The app has no
-  server and no analytics. Requests for metadata, subtitles and category sorting go
+- **App Privacy.** This is required before submitting to the App Store, and has to
+  match the privacy manifest. Up to 0.8.0 the answer was Data Not Collected. From
+  1.0.0 on, choose **Usage Data → Product Interaction**, for **Analytics**, **not
+  linked** to the user and **not** used for tracking. It's only that the app was
+  used, once a day at most, and only after a yes. Apple lets an app leave out data
+  that's optional for the user only under conditions this doesn't meet, so it has to
+  be listed. Requests for metadata, subtitles and category sorting go
   straight from the device to those services, with the user's own keys where one is
   needed.
 

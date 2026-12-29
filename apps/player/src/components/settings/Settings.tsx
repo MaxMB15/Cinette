@@ -43,6 +43,8 @@ import { ConfirmDialog } from "@/components/downloads/ConfirmDialog";
 import { OnOffRow } from "@/components/settings/OnOffRow";
 import { RemoteControlSettings } from "@/components/settings/RemoteControlSettings";
 import { useDownloads } from "@/hooks/useDownloads";
+import { useTally } from "@/hooks/useTally";
+import { TALLY_ABOUT, TALLY_SETTING } from "@/lib/tally-text";
 import { RETENTION_OPTIONS } from "@/lib/retention";
 import { MARGIN_OPTIONS, readMargins, writeMargins } from "@/lib/recordings";
 import {
@@ -158,6 +160,7 @@ interface SettingsProps {
 
 export const Settings = ({ updateState }: SettingsProps) => {
 	const { platform } = usePlatform();
+	const tally = useTally();
 	const queryClient = useQueryClient();
 	const [appVersion, setAppVersion] = useState("");
 	const [hwAccel, setHwAccel] = useState(readHwdecEnabled);
@@ -859,6 +862,21 @@ export const Settings = ({ updateState }: SettingsProps) => {
 						</CardContent>
 					</Card>
 				)}
+
+				<Card>
+					<CardHeader>
+						<CardTitle className="text-base">Privacy</CardTitle>
+					</CardHeader>
+					<CardContent>
+						<OnOffRow
+							title={TALLY_SETTING}
+							on={tally.allowed === true}
+							onChange={(on) => void tally.answer(on)}
+						>
+							<p className="text-xs text-muted-foreground">{TALLY_ABOUT}</p>
+						</OnOffRow>
+					</CardContent>
+				</Card>
 
 				<Card>
 					<CardHeader>

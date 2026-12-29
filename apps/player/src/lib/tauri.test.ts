@@ -700,6 +700,15 @@ describe("backend commands", () => {
 		["packageUpdate", () => tauri.packageUpdate(), "package_update"],
 		["quitRisk", () => tauri.quitRisk(), "quit_risk"],
 		["checkAndroidUpdate", () => tauri.checkAndroidUpdate(), "check_android_update"],
+		// Counting
+		["getTally", () => tauri.getTally(), "get_tally"],
+		[
+			"setTallyAllowed",
+			() => tauri.setTallyAllowed(true),
+			"set_tally_allowed",
+			{ allowed: true },
+		],
+		["countToday", () => tauri.countToday(), "count_today"],
 		// Downloads
 		[
 			"enqueueMovieDownload",

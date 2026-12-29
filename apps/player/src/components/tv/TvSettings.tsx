@@ -5,7 +5,7 @@ import { forgetGuideRefreshes } from "@/hooks/useChannels";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
-import { Database, Info, KeyRound, SlidersHorizontal, Smartphone } from "lucide-react";
+import { Database, Info, KeyRound, ShieldCheck, SlidersHorizontal, Smartphone } from "lucide-react";
 import { KeyStatus } from "@/components/settings/ApiKeyField";
 import {
 	LEGAL_COPYRIGHT,
@@ -28,6 +28,7 @@ import {
 	REMOTE_MODES,
 	useRemoteControlSettings,
 } from "@/hooks/useRemoteControlSettings";
+import { useTally } from "@/hooks/useTally";
 import { useTvTasks } from "@/hooks/useTvTasks";
 import type { UpdateState } from "@/hooks/useUpdateChecker";
 import {
@@ -51,6 +52,7 @@ import {
 	writeLeveling,
 } from "@/lib/player-prefs";
 import { clearCacheData, clearHistoryData } from "@/lib/queries";
+import { TALLY_ABOUT, TALLY_SETTING } from "@/lib/tally-text";
 import { TvPrompt } from "./TvPrompt";
 import { useTvProviderSections } from "./TvProviders";
 import {
@@ -140,6 +142,7 @@ export const TvSettings = ({ updateState }: { updateState: UpdateState }) => {
 	const omdb = useApiKey(OMDB_KEY);
 	const openSubtitles = useApiKey(OPENSUBTITLES_KEY);
 	const remote = useRemoteControlSettings();
+	const tally = useTally();
 	const tasks = useTvTasks();
 	const providerSections = useTvProviderSections();
 	const [version, setVersion] = useState("");
@@ -412,6 +415,21 @@ export const TvSettings = ({ updateState }: { updateState: UpdateState }) => {
 		],
 	};
 
+	const privacy: TvSettingsSection = {
+		id: "privacy",
+		label: "Privacy",
+		icon: <ShieldCheck aria-hidden />,
+		settings: [
+			toggleRow(
+				"tally",
+				TALLY_SETTING,
+				tally.allowed === true,
+				(on) => void tally.answer(on),
+				TALLY_ABOUT
+			),
+		],
+	};
+
 	const about: TvSettingsSection = {
 		id: "about",
 		label: "About",
@@ -448,6 +466,7 @@ export const TvSettings = ({ updateState }: { updateState: UpdateState }) => {
 							services,
 							...(remoteControl ? [remoteControl] : []),
 							data,
+							privacy,
 							about,
 						],
 					},
