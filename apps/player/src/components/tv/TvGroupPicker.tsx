@@ -114,17 +114,19 @@ export const TvGroupPicker = ({ kind, onClose }: { kind: ContentKind; onClose: (
 					/>
 				)}
 				<div className="w-[24rem] shrink-0">
-					<TvButton
-						className="mb-[0.6rem] w-full px-[0.75rem]"
-						onClick={() => picker.set(part.groups, hides)}
-					>
-						{hides ? (
-							<EyeOff aria-hidden className="size-[1.1rem]" />
-						) : (
-							<Eye aria-hidden className="size-[1.1rem]" />
-						)}
-						{`${hides ? "Hide" : "Show"} all ${part.groups.length} ${part.noun}`}
-					</TvButton>
+					{part.groups.length > 0 && (
+						<TvButton
+							className="mb-[0.6rem] w-full px-[0.75rem]"
+							onClick={() => picker.set(part.groups, hides)}
+						>
+							{hides ? (
+								<EyeOff aria-hidden className="size-[1.1rem]" />
+							) : (
+								<Eye aria-hidden className="size-[1.1rem]" />
+							)}
+							{`${hides ? "Hide" : "Show"} all ${part.groups.length} ${part.noun}`}
+						</TvButton>
+					)}
 					<TvList
 						items={part.groups}
 						label="Groups"

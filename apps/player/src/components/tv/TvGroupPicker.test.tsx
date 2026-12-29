@@ -89,6 +89,7 @@ describe("TvGroupPicker", () => {
 		render(<TvGroupPicker kind="live" onClose={onClose} />, { wrapper: wrapperFor() });
 		expect(screen.getByRole("status")).toHaveTextContent("Loading the groups");
 		expect(screen.queryByText(/adds later/)).toBeNull();
+		expect(screen.queryByRole("button")).toBeNull();
 	});
 
 	it("hides a group that shows and shows one that's hidden, on OK", async () => {
