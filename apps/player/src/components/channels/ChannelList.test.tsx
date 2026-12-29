@@ -2794,6 +2794,35 @@ describe("ChannelList virtual list", () => {
 		expect(rendered()).toContain("Channel 201");
 	});
 
+	it("starts at the top again for another tab, group, search or filter", async () => {
+		state.channels = Array.from({ length: 40 }, (_, i) =>
+			makeChannel({
+				id: `m${i}`,
+				name: `Movie ${i}`,
+				contentType: i < 30 ? "movie" : "series",
+				groupTitle: i % 2 ? "Drama" : "Action",
+				isFavorite: true,
+			})
+		);
+		saveBrowseTab("movie");
+		await renderList();
+		const scroller = () =>
+			screen.getAllByText(/^Movie \d+$/)[0].closest(".overflow-auto") as HTMLElement;
+		for (const change of [
+			() => fireEvent.click(screen.getByRole("button", { name: /^Drama15$/ })),
+			() => fireEvent.click(screen.getByRole("button", { name: "Show favorites only" })),
+			() => {
+				typeSearch("movie");
+				return act(() => new Promise((done) => setTimeout(done, 300)));
+			},
+			() => openTab("Series"),
+		]) {
+			scroller().scrollTop = 500;
+			await change();
+			expect(scroller().scrollTop).toBe(0);
+		}
+	});
+
 	it("puts as many posters in a row as fit the width", async () => {
 		const { resize } = watchResizes();
 		state.channels = Array.from({ length: 9 }, (_, i) =>

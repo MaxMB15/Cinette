@@ -141,7 +141,7 @@ const Sidebar = ({ hidden }: { hidden: boolean }) => (
 const TabBar = ({ hidden }: { hidden: boolean }) => (
 	<nav
 		className={cn(
-			"flex items-center justify-around border-t border-border bg-card/80 backdrop-blur-xs pb-safe pl-safe pr-safe shrink-0",
+			"flex select-none items-center justify-around border-t border-border bg-card/80 backdrop-blur-xs pb-safe pl-safe pr-safe shrink-0",
 			hidden && "hidden"
 		)}
 	>

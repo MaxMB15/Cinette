@@ -708,7 +708,7 @@ export const ChannelList = () => {
 	const timelineLeft = ROW_CARD_LEFT_WIDTH;
 
 	return (
-		<div ref={measureRoot} className="flex flex-col h-full">
+		<div ref={measureRoot} className="flex flex-col h-full pointer-coarse:select-none">
 			{/* Tab bar. The tabs scroll sideways when they don't fit; on phones the
 			    search and filters move to a row of their own below them. */}
 			<div
@@ -1269,7 +1269,17 @@ export const ChannelList = () => {
 			) : !showChannelList ? null : (
 				/* Virtualised list — live/movie/series tabs */
 				<VirtualList
-					key={columnsPerRow}
+					// Each list starts at its top. Without this, an iPhone keeps showing
+					// where the last one was scrolled to, even past the end of this one.
+					key={[
+						columnsPerRow,
+						activeTab,
+						effectiveCategory,
+						searchQuery,
+						showFavoritesOnly,
+						showDownloadsOnly,
+						hideWatched,
+					].join()}
 					className="flex-1 scrollbar-hide px-3 pb-3"
 					count={rowCount}
 					rowHeight={gridRowHeight}
