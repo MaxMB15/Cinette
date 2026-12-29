@@ -99,6 +99,7 @@ export const TvGroupPicker = ({ kind, onClose }: { kind: ContentKind; onClose: (
 						className="w-[13rem] shrink-0"
 						items={parts}
 						label="Starts with"
+						// Stryker disable next-line ArrowFunction: without keys React goes by the place, which gives the same rows.
 						itemKey={(p) => p.label}
 						active={partAt}
 						onActiveChange={(i) => {
@@ -127,6 +128,7 @@ export const TvGroupPicker = ({ kind, onClose }: { kind: ContentKind; onClose: (
 					<TvList
 						items={part.groups}
 						label="Groups"
+						// Stryker disable next-line ArrowFunction: without keys React goes by the place, which gives the same rows.
 						itemKey={(g) => g.id}
 						active={groupAt}
 						onActiveChange={setGroupAt}

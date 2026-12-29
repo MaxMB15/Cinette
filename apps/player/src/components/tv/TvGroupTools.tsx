@@ -45,6 +45,7 @@ export const useTvGroupTools = ({
 	const [open, setOpen] = useState<"menu" | "choose" | null>(null);
 	const { hide, last, dismiss } = useHideGroups(contentType);
 	// The group to go back to on Undo, and whether the cursor is on its row.
+	// Stryker disable next-line ObjectLiteral,BooleanLiteral: hiding sets both before either is read.
 	const [row, setRow] = useState({ from: ALL_GROUPS, active: false });
 	// "All" and one group show the same items.
 	const several = groups.length > 2;
@@ -59,7 +60,7 @@ export const useTvGroupTools = ({
 	const undo = last?.undo;
 	useHiddenLife(last, row, dismiss);
 
-	const hideThese = (these: readonly Category[], text: string) => {
+	const hideThese = (group: Category, these: readonly Category[], text: string) => {
 		close();
 		setRow({ from: group.id, active: false });
 		// "All" is always left.

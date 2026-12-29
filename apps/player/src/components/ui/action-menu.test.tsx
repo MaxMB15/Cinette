@@ -144,6 +144,17 @@ describe("ActionMenu", () => {
 			expect(place(openOn({ at: { box, under: true } }).card)).toEqual(["400px", "100px"]);
 		});
 
+		it("follows what it's told", () => {
+			const at = (left: number) => ({ box: { left, right: left, top: 90, bottom: 90 } });
+			const menu = (left: number) => (
+				<ActionMenu label="It" sections={[[hide]]} at={at(left)} onClose={onClose} />
+			);
+			const { rerender } = render(menu(400));
+			rerender(menu(500));
+			const card = screen.getByRole("dialog").lastElementChild as HTMLElement;
+			expect(place(card)).toEqual(["510px", "90px"]);
+		});
+
 		it("says what it's about, and more when there is more", () => {
 			openOn({ detail: "41 channels" });
 			expect(screen.getByText("US| News").nextElementSibling).toHaveTextContent(

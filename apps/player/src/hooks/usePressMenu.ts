@@ -4,6 +4,7 @@
 import { useEffect, useRef, type MouseEvent, type PointerEvent } from "react";
 import { dropNextClick } from "@/lib/drop-click";
 import { pointOf, type PopoverAnchor } from "@/lib/popover";
+import { cn } from "@/lib/utils";
 
 /** How long a finger stays down to open a menu, in milliseconds. */
 export const PRESS_MS = 450;
@@ -11,7 +12,7 @@ export const PRESS_MS = 450;
 const SLOP = 8;
 
 /** For what a menu opens on, so a held finger doesn't also select its text or lift its picture. */
-export const PRESSABLE = "select-none [-webkit-touch-callout:none]";
+export const PRESSABLE = cn("select-none [-webkit-touch-callout:none]");
 
 /**
  * Opens a menu on a right click, or on a finger held still, which an iPhone
@@ -20,6 +21,7 @@ export const PRESSABLE = "select-none [-webkit-touch-callout:none]";
  */
 export const usePressMenu = (open: ((at: PopoverAnchor) => void) | undefined) => {
 	const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+	// Stryker disable next-line ObjectLiteral: a press sets it before a move reads it.
 	const from = useRef({ x: 0, y: 0 });
 	/** The finger that opened it is still down, and its press isn't a click. */
 	const held = useRef(false);

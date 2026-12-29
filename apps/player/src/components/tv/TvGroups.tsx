@@ -26,7 +26,6 @@ export interface TvHidden {
 	onActiveChange: (active: boolean) => void;
 	undo: () => void;
 }
-const HIDDEN: Category = { id: "\0hidden", name: "", channelCount: 0 };
 
 /**
  * The groups of `items` as the viewer sorts them, after one with all of them,
@@ -91,31 +90,34 @@ export const TvGroupList = ({
 	label?: string;
 }) => {
 	const at = hidden ? hidden.at : groups.length;
-	const rows = hidden ? [...groups.slice(0, at), HIDDEN, ...groups.slice(at)] : groups;
+	// The row of what was hidden is null.
+	const rows = hidden ? [...groups.slice(0, at), null, ...groups.slice(at)] : groups;
 	return (
 		<TvList
 			className="w-[13rem] shrink-0"
 			items={rows}
 			label={label}
-			itemKey={(g) => g.id}
+			// Stryker disable next-line StringLiteral: anything no group is called tells the row apart.
+			itemKey={(g) => g?.id ?? "\0hidden"}
 			active={hidden?.active ? at : active + (active >= at ? 1 : 0)}
 			onActiveChange={(i) => {
 				hidden?.onActiveChange(i === at);
-				if (rows[i] !== HIDDEN) onActiveChange(i > at ? i - 1 : i);
+				if (i < at) onActiveChange(i);
+				else if (i > at) onActiveChange(i - 1);
 			}}
 			onSelect={(g) => {
-				if (g === HIDDEN) hidden!.undo();
-				else moveFocus("right");
+				if (g) moveFocus("right");
+				else hidden!.undo();
 			}}
 			onMenu={onMenu}
 			rowHeight={ROW_HEIGHT}
 			height={COLUMN_HEIGHT}
 			start={start}
 			renderItem={(g) =>
-				g === HIDDEN ? (
-					<TvTextRow label={hidden!.text} faded end={<UndoEnd />} />
-				) : (
+				g ? (
 					<TvTextRow label={g.name} end={g.channelCount.toLocaleString()} />
+				) : (
+					<TvTextRow label={hidden!.text} faded end={<UndoEnd />} />
 				)
 			}
 			itemClassName="rounded-[0.5rem]"

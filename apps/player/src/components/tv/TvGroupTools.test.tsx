@@ -230,6 +230,16 @@ describe("useTvGroupTools", () => {
 		expect(hiddenRow()).toBeUndefined();
 	});
 
+	it("says so for as long as any notice, not only as long as the row", async () => {
+		vi.mocked(chooseGroups).mockRejectedValue("locked");
+		vi.useFakeTimers();
+		setUp();
+		await pick("Hide this group");
+		act(() => void vi.advanceTimersByTime(HIDDEN_LIFE));
+		expect(screen.getByRole("status")).toHaveTextContent("Couldn't hide them.");
+		vi.useRealTimers();
+	});
+
 	it("says when showing them again fails", async () => {
 		setUp();
 		await pick("Hide this group");
@@ -280,7 +290,12 @@ describe("useTvGroupTools", () => {
 		cleanup();
 		setUp("Christmas", ["Christmas"]);
 		expect(screen.getByText("No groups")).toBeInTheDocument();
+		cleanup();
+		// The way back is there before the choices are.
+		vi.mocked(getGroupChoices).mockReturnValue(new Promise(() => {}));
+		setUp("Christmas", ["Christmas"]);
 		await pick("Hide this group");
+		expect(hiddenRow()).toBeDefined();
 		expect(screen.getByText("Groups")).toBeInTheDocument();
 		cleanup();
 		vi.mocked(getGroupChoices).mockResolvedValue({

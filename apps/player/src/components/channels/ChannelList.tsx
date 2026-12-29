@@ -297,28 +297,27 @@ export const ChannelList = () => {
 		groupHiding.dismiss();
 		setShowGroupPicker(true);
 	};
-	/** Hides groups from a group's menu. The next one opens in place of the open one. */
-	const hideFrom = (group: Category) => (these: readonly Category[], text: string) => {
-		setGroupMenu(null);
-		const next = groupHiding.hide(sortedCategories, group, these, text);
-		if (these.some((g) => g.name === selectedCategory)) {
-			setSelectedCategory(next?.name ?? null);
-		}
-		if (navState.level === "group" && these.some((g) => g.name === navState.name)) {
-			setNavState(
-				navState.parentCategory
-					? { level: "category", name: navState.parentCategory }
-					: { level: "home" }
-			);
-		}
-	};
-
 	const effectiveCategory =
 		navState.level === "group"
 			? navState.name
 			: hierarchy.hasHierarchy
 				? null
 				: selectedCategory;
+
+	/** Hides groups from the menu of `group`. When the open one goes, the next one opens. */
+	const hideFrom = (group: Category, these: readonly Category[], text: string) => {
+		setGroupMenu(null);
+		const next = groupHiding.hide(sortedCategories, group, these, text);
+		if (!these.some((g) => g.name === effectiveCategory)) return;
+		// Without categories, the chips show it. With them, this goes a step back.
+		setSelectedCategory(next?.name ?? null);
+		setNavState(
+			// Stryker disable next-line ConditionalExpression: only an open group has a parent category.
+			navState.level === "group" && navState.parentCategory
+				? { level: "category", name: navState.parentCategory }
+				: { level: "home" }
+		);
+	};
 
 	// Filtering uses the debounced search, so typing doesn't re-render the
 	// list on every key. Spaces around the search don't count.
@@ -480,6 +479,7 @@ export const ChannelList = () => {
 
 	const openCardMenu = useCallback(
 		(channel: Channel, at: PopoverAnchor) => setCardMenu({ channel, at }),
+		// Stryker disable next-line ArrayDeclaration: a list that never changes keeps the callback either way.
 		[]
 	);
 	const playMovie = (channel: Channel, resume: boolean) =>
@@ -615,7 +615,6 @@ export const ChannelList = () => {
 	// The groups are a row of chips, one of which can be what was just hidden.
 	const chipsShown =
 		browsing &&
-		hierarchy.loaded &&
 		!hierarchy.hasHierarchy &&
 		navState.level === "home" &&
 		(categories.length > 1 || groupHiding.last?.undo !== undefined);
@@ -1402,7 +1401,7 @@ export const ChannelList = () => {
 							: undefined
 					}
 					at={groupMenu.at}
-					onHide={groupMenu.group && local ? hideFrom(groupMenu.group) : undefined}
+					onHide={local ? hideFrom : undefined}
 					onChoose={local ? chooseGroups : undefined}
 					onClose={() => setGroupMenu(null)}
 				/>

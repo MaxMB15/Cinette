@@ -99,8 +99,7 @@ export const ActionMenu = ({
 	const tv = getPlatform() === "tv";
 	const [opener] = useState(() => document.activeElement!);
 	const [place, setPlace] = useState<CSSProperties>();
-	const [lit] = useState((): CSSProperties | undefined => {
-		if (!tv) return undefined;
+	const [lit] = useState((): CSSProperties => {
 		const list = litList ? opener.closest(`[${TV_LIST_ATTRIBUTE}]`) : null;
 		const { left, top, width, height } = (list ?? opener).getBoundingClientRect();
 		return { left, top, width, height };

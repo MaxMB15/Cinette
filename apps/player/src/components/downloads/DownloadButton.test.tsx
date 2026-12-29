@@ -41,6 +41,24 @@ describe("DownloadButton", () => {
 		expect(screen.queryByRole("button")).toBeNull();
 	});
 
+	it("shows its state in words, or what it's for, only when asked", () => {
+		const props = {
+			state: "idle",
+			onStart: vi.fn(),
+			onStop: vi.fn(),
+			onRemove: vi.fn(),
+		} as const;
+		const { rerender } = render(<DownloadButton {...props} />);
+		const button = () => screen.getByRole("button");
+		expect(button()).toHaveTextContent(/^$/);
+		expect(button().querySelector("span")).toBeNull();
+		rerender(<DownloadButton {...props} showLabel />);
+		expect(button()).toHaveTextContent(/^Download$/);
+		rerender(<DownloadButton {...props} showLabel="Season 2" />);
+		expect(button()).toHaveTextContent(/^Season 2$/);
+		expect(button()).toHaveAccessibleName("Download Season 2");
+	});
+
 	it("is busy until the download is added, and starts it once", async () => {
 		let added = () => {};
 		const onStart = vi.fn(() => new Promise<void>((resolve) => (added = resolve)));

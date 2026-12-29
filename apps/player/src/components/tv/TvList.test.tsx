@@ -576,6 +576,15 @@ describe("TvList", () => {
 		const press = () => fireEvent.keyDown(activeRow(), { key: "Enter" });
 		const letGo = () => fireEvent.keyUp(activeRow(), { key: "Enter" });
 
+		it("marks its active row, for the hint that there's a menu", () => {
+			const { unmount } = withMenu();
+			expect(activeRow()).toHaveAttribute("data-menu", "");
+			expect(row("Item 1")).not.toHaveAttribute("data-menu");
+			unmount();
+			withMenu({ onMenu: undefined });
+			expect(activeRow()).not.toHaveAttribute("data-menu");
+		});
+
 		it("acts on OK as it's let go", () => {
 			const { onSelect, onMenu } = withMenu();
 			expect(press()).toBe(false);

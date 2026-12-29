@@ -71,7 +71,7 @@ export const WatchMenu = ({
 			}
 		},
 	});
-	const set = async (watched: boolean) => setWatched?.(await items(), watched);
+	const set = async (watched: boolean) => setWatched!(await items(), watched);
 	const started = mark !== null && !mark.done;
 
 	const open: ActionMenuItem[] = [];

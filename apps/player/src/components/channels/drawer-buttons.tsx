@@ -68,7 +68,7 @@ export const MarkButton = ({
 }: {
 	items: readonly Channel[];
 	watched: boolean;
-	/** Two buttons beside it leave a computer's little room for its words. */
+	/** Two buttons beside it leave a computer's little room for its words, before it's watched. */
 	short?: boolean;
 }) => {
 	const setWatched = useSetWatched();
@@ -85,7 +85,7 @@ export const MarkButton = ({
 			{short ? (
 				<>
 					<span className="sm:hidden">{label}</span>
-					<span className="max-sm:hidden">{watched ? "Not watched" : "Watched"}</span>
+					<span className="max-sm:hidden">Watched</span>
 				</>
 			) : (
 				label

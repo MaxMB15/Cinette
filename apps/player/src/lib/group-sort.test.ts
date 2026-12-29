@@ -39,6 +39,13 @@ describe("sortGroups", () => {
 		]);
 	});
 
+	it("leaves groups called the same as they came", () => {
+		const names = ["##News", "#News", "News"];
+		const same = names.map((name) => group(name, 1));
+		expect(sorted("size", [], same)).toEqual(names);
+		expect(sorted("name-reversed", [], same)).toEqual(names);
+	});
+
 	it("sorts by name without leading signs, capitals or accents, and numbers by value", () => {
 		expect(sorted("name")).toEqual([
 			"##### AFRICA #####",

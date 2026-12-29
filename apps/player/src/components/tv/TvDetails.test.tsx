@@ -270,6 +270,11 @@ describe("TvDetails", () => {
 				expect(button("Source 2 of 2, other.example.test · MKV")).toBeInTheDocument();
 			});
 
+			it("only counts a source that says nothing about itself", () => {
+				render(details({ item: makeMovie({ sourceList: ["here", "there"] }) }));
+				expect(button("Source 1 of 2")).toBeInTheDocument();
+			});
+
 			it("remembers the source for each movie", () => {
 				const memory = new Map<string, unknown>();
 				render(details({ item: MANY }, memory));

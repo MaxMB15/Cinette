@@ -10,7 +10,7 @@ export const dropNextClick = (): void => {
 		e.stopPropagation();
 		e.preventDefault();
 	};
-	window.addEventListener("click", drop, { capture: true, once: true });
+	window.addEventListener("click", drop, { capture: true });
 	// The click comes in the same task as the pointerup, if at all.
 	setTimeout(() => window.removeEventListener("click", drop, { capture: true }), 0);
 };

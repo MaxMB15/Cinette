@@ -23,6 +23,9 @@ describe("popoverPlace", () => {
 	it("fits on the right to the last pixel", () => {
 		expect(place(box(480, 150, 200, 40)).left).toBe(690);
 		expect(place(box(481, 150, 200, 40)).left).toBe(171);
+		// With no room on the left either.
+		expect(place(box(100, 150, 580, 40))).toEqual({ left: 690, top: 150 });
+		expect(place(box(100, 150, 581, 40)).top).toBe(200);
 	});
 
 	it("goes on the left when the right has no room", () => {

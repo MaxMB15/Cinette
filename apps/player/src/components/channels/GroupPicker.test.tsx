@@ -132,6 +132,8 @@ describe("GroupPicker", () => {
 		expect(button("Other2 of 2")).toHaveAttribute("aria-pressed", "false");
 		await press("US1 of 2");
 		expect(button("US1 of 2")).toHaveAttribute("aria-pressed", "true");
+		expect(button("US1 of 2")).toHaveClass("bg-primary");
+		expect(button("All groups3 of 4")).not.toHaveClass("bg-primary");
 		expect(shown()).toEqual(["+ US| News", "- US| Kids"]);
 		expect(button("Hide all 2 US groups").querySelector("svg")).toHaveClass("lucide-eye-off");
 		await press("Hide all 2 US groups");
@@ -175,7 +177,11 @@ describe("GroupPicker", () => {
 	});
 
 	it("goes to another provider that has groups, with the filters off", async () => {
-		await setUp();
+		await setUp([
+			...GROUPS,
+			makeGroup("NL| Sport", { providerId: "p2" }),
+			makeGroup("Extra", { providerId: "p2" }),
+		]);
 		await press("US1 of 2");
 		fireEvent.change(screen.getByRole("textbox"), { target: { value: "News" } });
 		fireEvent.click(button("Provider"));
@@ -186,7 +192,8 @@ describe("GroupPicker", () => {
 				.map((o) => o.textContent)
 		).toEqual(["Main", "Backup"]);
 		fireEvent.click(within(list).getByRole("option", { name: "Backup" }));
-		expect(shown()).toEqual(["+ NL| Nieuws"]);
+		expect(button("All groups3 of 3")).toHaveAttribute("aria-pressed", "true");
+		expect(shown()).toHaveLength(3);
 		expect(screen.getByRole("textbox")).toHaveValue("");
 		await press("Hide");
 		expect(setHideNewGroups).toHaveBeenCalledExactlyOnceWith("p2", true);

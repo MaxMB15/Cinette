@@ -305,6 +305,7 @@ describe("SeriesDetailModal", () => {
 			renderModal({ episodes: [] });
 			expect(await screen.findByText("Series · —")).toBeInTheDocument();
 			expect(screen.getByText("No episodes found")).toBeInTheDocument();
+			expect(screen.queryByText(/0 seasons/)).toBeNull();
 			expect(screen.queryByRole("button", { name: /^(Play|Mark|Download)/ })).toBeNull();
 			expect(tauri.fetchOmdbData).not.toHaveBeenCalled();
 		});
@@ -340,6 +341,7 @@ describe("SeriesDetailModal", () => {
 					Node.DOCUMENT_POSITION_FOLLOWING
 			).toBeTruthy();
 			expect(within(rowOf("Pilot")).getByText("1")).toBeInTheDocument();
+			expect(screen.queryByText("No episodes found")).toBeNull();
 			expect(within(rowOf("Second")).getByText("2")).toBeInTheDocument();
 			expect(
 				within(rowOf("Pilot")).getByRole("button", { name: "Choose from 2 sources" })
@@ -434,6 +436,15 @@ describe("SeriesDetailModal", () => {
 			renderModal({ episodes: [bonus] });
 			await loaded();
 			expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+			for (const half of [
+				{ ...pilot, season: undefined },
+				{ ...pilot, episode: undefined },
+			]) {
+				cleanup();
+				renderModal({ episodes: [half] });
+				await loaded();
+				expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+			}
 		});
 
 		it("isn't there in the player, which opens on what plays", async () => {
@@ -442,6 +453,16 @@ describe("SeriesDetailModal", () => {
 			expect(screen.queryByRole("button", { name: /^(Play|Resume)/ })).toBeNull();
 			expect(seasonChip("Season 2")).toHaveAttribute("aria-pressed", "true");
 			expect(rowOf("Comeback")).toHaveAttribute("data-next");
+			openSeason("Season 1");
+			expect(rowOf("Pilot")).not.toHaveAttribute("data-next");
+			// Also when it plays from another source than its first.
+			cleanup();
+			renderModal({
+				episodes: [pilot, { ...comeback, sources: [MIRROR] }],
+				currentUrl: MIRROR,
+			});
+			await loaded();
+			expect(seasonChip("Season 2")).toHaveAttribute("aria-pressed", "true");
 		});
 	});
 
@@ -833,6 +854,27 @@ describe("SeriesDetailModal", () => {
 			await act(async () => void fireEvent.click(mark));
 			expect([...tauri.setWatched.mock.lastCall![0]].sort()).toEqual(all);
 			expect(tauri.setWatched.mock.lastCall![1]).toBe(true);
+		});
+
+		it("goes on inside a season, and takes every mark off", async () => {
+			tauri.getPlaybackPositions.mockResolvedValue([place("s1e1", 3000, true)]);
+			renderModal({ episodes: [pilot, second] });
+			await loaded();
+			expect(await screen.findByRole("button", { name: "Play S1 E2" })).toBeInTheDocument();
+			const [all] = screen.getAllByRole("button", { name: "Mark as watched" });
+			expect(all).toHaveTextContent(/^Mark as watched$/);
+			tauri.getPlaybackPositions.mockResolvedValue([
+				place("s1e1", 3000, true),
+				place("s1e2", 3000, true),
+			]);
+			await act(async () => void fireEvent.click(all));
+			const [off] = screen.getAllByRole("button", { name: "Mark as not watched" });
+			expect(off).toHaveTextContent(/^Mark as not watched$/);
+			await act(async () => void fireEvent.click(off));
+			expect(tauri.setWatched).toHaveBeenLastCalledWith(
+				["series:show:s1e1", "series:show:s1e2"],
+				false
+			);
 		});
 
 		it("has a menu for an episode, which marks the ones before it too", async () => {

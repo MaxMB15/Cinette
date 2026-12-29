@@ -141,8 +141,9 @@ describe("TvGroupPicker", () => {
 	it("picks another provider, and starts at the top of its groups", async () => {
 		providers.list.push({ id: "p2", name: "Backup" });
 		await setUp([US_NEWS, US_KIDS, OTHER]);
-		fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
 		fireEvent.keyDown(option("All groups1 of 2"), { key: "ArrowDown" });
+		fireEvent.keyDown(option("US| News1,200"), { key: "ArrowDown" });
+		expect(option("US| Kids20")).toHaveAttribute("aria-selected", "true");
 		await press(button("ProviderMain"));
 		const panel = screen.getByRole("dialog", { name: "Provider" });
 		fireEvent.keyDown(within(panel).getByRole("option", { selected: true }), {

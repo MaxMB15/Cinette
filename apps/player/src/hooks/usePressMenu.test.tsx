@@ -45,6 +45,8 @@ describe("usePressMenu", () => {
 		fireEvent.click(card());
 		expect(onClick).not.toHaveBeenCalled();
 		wait(0);
+		fireEvent.pointerDown(card(), finger);
+		fireEvent.pointerUp(card(), finger);
 		fireEvent.click(card());
 		expect(onClick).toHaveBeenCalledOnce();
 	});

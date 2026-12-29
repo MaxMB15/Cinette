@@ -303,6 +303,7 @@ describe("TvSearch", () => {
 
 		it("goes from a kind to its results with OK", () => {
 			render(search({ memory: startingAt({ text: "news", kind: "Movies" }) }));
+			expect(active(kinds())).not.toHaveAttribute(TV_START_ATTRIBUTE);
 			fireEvent.keyDown(active(kinds()), { key: "Enter" });
 			expect(moveFocus).toHaveBeenCalledExactlyOnceWith("right");
 		});

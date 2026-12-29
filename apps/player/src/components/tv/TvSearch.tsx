@@ -82,6 +82,7 @@ const Before = ({
 					<TvList
 						items={recent}
 						label="Searched before"
+						// Stryker disable next-line ArrowFunction: without keys React goes by the place, which gives the same rows.
 						itemKey={(text) => text}
 						active={recentAt}
 						onActiveChange={setRecentAt}

@@ -37,7 +37,7 @@ export const CategoryFilter = ({
 	useEffect(() => {
 		const row = rowRef.current!;
 		const chips = [...row.querySelectorAll<HTMLElement>("[data-keep]")];
-		if (chips.length === 0) return;
+		// With none, these are infinite, and the row stays where it is.
 		const left = Math.min(...chips.map((chip) => chip.offsetLeft)) - PEEK;
 		const right = Math.max(...chips.map((chip) => chip.offsetLeft + chip.offsetWidth)) + PEEK;
 		row.scrollLeft = Math.min(left, Math.max(row.scrollLeft, right - row.clientWidth));

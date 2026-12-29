@@ -83,6 +83,7 @@ describe("CategoryFilter", () => {
 		it("shows it in its place, with a way back", () => {
 			show(1);
 			expect(names()).toEqual(["All", "News12", "2 US groupsUndo", "Sports4"]);
+			expect(chip(/Undo$/)).not.toHaveClass("bg-primary");
 			fireEvent.click(chip(/Undo$/));
 			expect(undo).toHaveBeenCalledOnce();
 		});

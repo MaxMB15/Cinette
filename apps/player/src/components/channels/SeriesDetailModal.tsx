@@ -185,7 +185,7 @@ export const SeriesDetailModal = ({
 
 	const showMark = marks.ofShow(showTitle, deduped);
 	const next = showMark?.show.next;
-	const playing = deduped.find((ep) => channelSources(ep).includes(currentUrl ?? ""));
+	const playing = deduped.find((ep) => channelSources(ep).some((url) => url === currentUrl));
 	/** The episode that plays, or else the one to go on with, or the first. */
 	const nextUp: Channel | undefined =
 		playing ??

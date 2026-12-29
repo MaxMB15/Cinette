@@ -1320,6 +1320,57 @@ describe("ChannelList categories without a hierarchy", () => {
 			expect(chip(/^1 other groupUndo$/)).toBeInTheDocument();
 		});
 
+		it("goes past every group it hid", async () => {
+			state.channels = ["US| News", "US| Kids", "Plain"].map((groupTitle, i) =>
+				makeChannel({ id: `c${i}`, name: `Channel ${i}`, groupTitle })
+			);
+			await renderList();
+			openMenu(/^US\| News1$/);
+			openMenu(/^US\| News1$/);
+			await pick(/^Hide every US group/);
+			expect(chip(/^Plain1$/)).toHaveClass("bg-primary");
+		});
+
+		it("closes its menu without a pick", async () => {
+			await renderList();
+			openMenu("View options");
+			const menu = screen.getByRole("dialog", { name: "Groups" });
+			fireEvent.keyDown(within(menu).getAllByRole("button")[0], { key: "Escape" });
+			expect(screen.queryByRole("dialog")).toBeNull();
+		});
+
+		it("keeps the chips for the way back when one group is left", async () => {
+			const view = await renderList();
+			openMenu(/^News2$/);
+			openMenu(/^News2$/);
+			await pick("Hide this group");
+			state.channels = [sport];
+			view.rerender(<ChannelList />);
+			expect(chip(/^NewsUndo$/)).toBeInTheDocument();
+			expect(chip(/^Sports1$/)).toBeInTheDocument();
+		});
+
+		it("says what was hidden in a notice where there are no chips", async () => {
+			await renderList();
+			openMenu(/^News2$/);
+			openMenu(/^News2$/);
+			await pick("Hide this group");
+			await openTab("Favorites");
+			expect(screen.getByRole("status")).toHaveTextContent("News hidden");
+		});
+
+		it("hides a group that was opened from the pinned ones", async () => {
+			tauri.getPinnedGroups.mockResolvedValue([pinned("News")]);
+			await renderList();
+			fireEvent.click(screen.getAllByRole("button", { name: /^News/ })[0]);
+			expect(screen.getByRole("button", { name: "All Categories" })).toBeInTheDocument();
+			openMenu("View options");
+			expect(screen.queryByRole("button", { name: /^Size/ })).toBeNull();
+			await pick("Hide this group");
+			expect(screen.queryByRole("button", { name: "All Categories" })).toBeNull();
+			tauri.getPinnedGroups.mockResolvedValue([]);
+		});
+
 		it("takes the way back away after a while", async () => {
 			await renderList();
 			openMenu(/^News2$/);
@@ -1431,6 +1482,18 @@ describe("ChannelList categories without a hierarchy", () => {
 			expect(screen.getAllByRole("button", { name: "View options" })).toHaveLength(1);
 		});
 
+		it("goes a step back from the only group there is", async () => {
+			state.channels = [makeChannel({ id: "goal", groupTitle: "Football" })];
+			tauri.getGroupHierarchy.mockResolvedValue([hierarchyEntry("Football", "Sports")]);
+			await renderList();
+			fireEvent.click(chip(/^Sports/));
+			fireEvent.click(chip(/^Football/));
+			openMenu("View options");
+			await pick("Hide this group");
+			expect(screen.queryByRole("button", { name: "Sports" })).toBeNull();
+			expect(screen.getByText("Sports")).toBeInTheDocument();
+		});
+
 		it("counts the groups only for a tab of this device with nothing in it", async () => {
 			const view = await renderList();
 			await openTab("History");
@@ -1468,6 +1531,27 @@ describe("ChannelList categories without a hierarchy", () => {
 			expect(chip(/^All$/)).toHaveClass("bg-primary");
 			await openTab("Series");
 			expect(screen.queryByRole("button", { name: "View options" })).toBeNull();
+		});
+
+		it("only leaves watched movies out of another device's, with a group open", async () => {
+			tauri.getGroupHierarchy.mockResolvedValue([]);
+			tauri.remoteLibrary.mockImplementation(async (_link, call: { name: string }) =>
+				call.name === "groupHierarchy"
+					? [{ ...hierarchyEntry("Drama", "Films"), contentType: "movie" }]
+					: []
+			);
+			state.channels = [{ ...dune, groupTitle: "Drama" }];
+			saveBrowseTab("movie");
+			await renderList(() => (
+				<LibraryProvider value={{ source: remoteSource(1) }}>
+					<ChannelList />
+				</LibraryProvider>
+			));
+			fireEvent.click(chip(/^Films/));
+			fireEvent.click(chip(/^Drama/));
+			openMenu("View options");
+			const all = within(screen.getByRole("dialog")).getAllByRole("button");
+			expect(all.map((b) => b.textContent)).toEqual(["Hide watched moviesOff"]);
 		});
 	});
 
@@ -2902,6 +2986,13 @@ describe("ChannelList watched marks", () => {
 			expect(screen.queryByRole("dialog")).toBeNull();
 			await press(menuOf("Arrival").getByRole("button", { name: "Play" }));
 			expect(played()[1].state).toMatchObject({ channelName: "Arrival", resume: false });
+		});
+
+		it("marks a movie", async () => {
+			saveBrowseTab("movie");
+			await renderList();
+			await press(menuOf("Dune").getByRole("button", { name: "Mark as watched" }));
+			expect(tauri.setWatched).toHaveBeenLastCalledWith(["movie:dune"], true);
 		});
 
 		it("favorites and downloads it", async () => {

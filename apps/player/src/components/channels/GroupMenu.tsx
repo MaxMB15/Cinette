@@ -82,14 +82,14 @@ export const GroupMenu = ({
 	more?: readonly ActionMenuItem[];
 	/** Where it opens, when that's not what has the focus. */
 	at?: PopoverAnchor;
-	/** `text` says what they are. Neither this nor `onChoose` is there for another device's library. */
-	onHide?: (hidden: readonly Category[], text: string) => void;
+	/** Hides `these`, picked on `group`. `text` says what they are. Neither this nor `onChoose` is there for another device's library. */
+	onHide?: (group: Category, these: readonly Category[], text: string) => void;
 	onChoose?: () => void;
 	onClose: () => void;
 }) => {
 	const others = groups.filter((g) => g !== group);
 	const alike = byPrefix(groups).find(
-		(p) => p.prefix !== null && group !== null && p.groups.includes(group)
+		(p) => p.prefix !== null && p.groups.some((g) => g === group)
 	);
 
 	const items: ActionMenuItem[] = [];
@@ -97,7 +97,7 @@ export const GroupMenu = ({
 		items.push({
 			icon: EyeOff,
 			label: "Hide this group",
-			run: () => onHide([group], group.name),
+			run: () => onHide(group, [group], group.name),
 		});
 		// It's no use when they all have it.
 		if (alike && alike.groups.length < groups.length) {
@@ -106,14 +106,14 @@ export const GroupMenu = ({
 				icon: EyeOff,
 				label: `Hide every ${prefix} group`,
 				end: String(these.length),
-				run: () => onHide(these, formatCount(these.length, `${prefix} group`)),
+				run: () => onHide(group, these, formatCount(these.length, `${prefix} group`)),
 			});
 		}
 		if (others.length > 0) {
 			items.push({
 				icon: Eye,
 				label: "Show only this group",
-				run: () => onHide(others, formatCount(others.length, "other group")),
+				run: () => onHide(group, others, formatCount(others.length, "other group")),
 			});
 		}
 	}
