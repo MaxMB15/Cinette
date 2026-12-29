@@ -56,6 +56,7 @@ pub async fn set_tally_allowed<R: Runtime>(
     change(&app, |tally| tally.allowed = Some(allowed))
 }
 
+// mutants: skip FnValue: A test build sends nothing, so it can't tell. `count`, which sends, is tested.
 /// Counts today, when it's allowed and hasn't been yet. The page calls it
 /// while it's in use. When it fails, a later call tries again.
 #[command]
