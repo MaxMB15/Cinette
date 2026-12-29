@@ -323,6 +323,36 @@ fn subtitles_reach_only_the_stream_they_are_for() {
 }
 
 #[test]
+fn picks_tracks_only_of_the_stream_that_plays() {
+    let app = TestApp::new();
+    let media = MediaDir::new();
+    let path = media.file("tone.wav", &wav(10));
+    let dub = media.file("dub.wav", &wav(10));
+    let subtitles = media.file("en.srt", SRT);
+    let state = app.state();
+    let not_playing = Err(NOT_PLAYING.to_string());
+    load(&app, &path);
+    wait_for_playback(&state);
+    state.sub_add(&subtitles, true, &path).unwrap();
+    let client = state.inner.lock().unwrap().create_event_client().unwrap();
+    client.command("audio-add", &[&dub, "auto"]).unwrap();
+
+    let other = "http://example.test/other.ts";
+    assert_eq!(state.select_subtitle(None, other), not_playing);
+    assert_eq!(state.select_audio(2, other), not_playing);
+    assert_eq!(property(&state, "sid"), "1");
+    assert_eq!(property(&state, "aid"), "1");
+
+    state.select_audio(2, &path).unwrap();
+    assert_eq!(property(&state, "aid"), "2");
+    // A track of the stream takes the place of the file, which a load for
+    // the same item doesn't bring back.
+    state.select_subtitle(None, &path).unwrap();
+    assert_eq!(property(&state, "sid"), "no");
+    assert_eq!(*state.subtitles.lock().unwrap(), KeptSubtitles::default());
+}
+
+#[test]
 fn closing_the_fallback_window_stops_playback() {
     let app = TestApp::new();
     let events = app.record(&[WINDOW_CLOSED]);
@@ -392,7 +422,7 @@ fn drops_a_renderer_that_cannot_attach_before_the_fallback_starts() {
     let mut dropped_before_fallback = None;
 
     state
-        .load_with(true, false, || {
+        .load_with(true, false, None, || {
             let embedded = (renderer, headless_options().to_vec());
             state.load_embedded(&path, None, &app.handle(), Ok(embedded), || {
                 dropped_before_fallback = Some(log.lock().unwrap().dropped);
@@ -415,7 +445,7 @@ fn falls_back_when_mpv_rejects_an_embedded_option() {
     let embedded = (renderer, headless(&[("no-such-option", "1")]));
 
     state
-        .load_with(true, false, || {
+        .load_with(true, false, None, || {
             state.load_embedded(&path, None, &app.handle(), Ok(embedded), || {
                 headless_options().to_vec()
             })
@@ -440,7 +470,7 @@ fn a_load_fails_when_the_fallback_cannot_start_either() {
     let path = media.file("tone.wav", &wav(10));
     let state = app.state();
 
-    let result = state.load_with(true, false, || {
+    let result = state.load_with(true, false, None, || {
         state.load_embedded(&path, None, &app.handle(), Err("no window".into()), || {
             headless(&[("no-such-option", "1")])
         })
@@ -531,7 +561,7 @@ fn hardware_decoding_follows_the_setting() {
         let (renderer, _log) = FakeRenderer::working();
         let embedded = (renderer, headless(&[("hwdec", "auto")]));
         state
-            .load_with(enabled, false, || {
+            .load_with(enabled, false, None, || {
                 state.load_embedded(&path, None, &app.handle(), Ok(embedded), || {
                     headless_options().to_vec()
                 })
@@ -542,6 +572,16 @@ fn hardware_decoding_follows_the_setting() {
             expected,
             "hwdec enabled: {enabled}"
         );
+    }
+}
+
+#[test]
+fn each_load_sets_the_back_buffer_for_the_next_instance() {
+    let state = MpvState::new();
+    let read = || state.back_buffer_mib.load(Ordering::Acquire);
+    for (asked, kept) in [(Some(150), 150), (None, 0)] {
+        let _ = state.load_with(true, false, asked, || Err("no renderer".into()));
+        assert_eq!(read(), kept, "asked for {asked:?}");
     }
 }
 

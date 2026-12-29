@@ -24,12 +24,16 @@ vi.mock("@/lib/tauri", () => ({
 	}),
 	packageUpdate: vi.fn().mockResolvedValue(undefined),
 	checkAndroidUpdate: vi.fn().mockResolvedValue(null),
+	quitRisk: vi.fn().mockResolvedValue(null),
 }));
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn() }));
 
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { listen, type EventCallback } from "@tauri-apps/api/event";
-import { checkAndroidUpdate, getInstallInfo, packageUpdate } from "@/lib/tauri";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { checkAndroidUpdate, getInstallInfo, packageUpdate, quitRisk } from "@/lib/tauri";
 import { fakeUpdate } from "@/test/app-fixtures";
 
 const mockCheck = vi.mocked(check);
@@ -279,6 +283,49 @@ describe("useUpdateChecker", () => {
 			await result.current.install();
 		});
 		expect(mockRelaunch).toHaveBeenCalled();
+	});
+
+	describe("while a restart would end a recording", () => {
+		const risk = "“The Final” is being recorded.";
+		const install = async () => {
+			const update = fakeUpdate();
+			mockCheck.mockResolvedValue(update as never);
+			const { result } = renderHook(() => useUpdateChecker());
+			await waitFor(() => expect(result.current.update).toBe(update));
+			await act(() => result.current.install());
+			return { update, result };
+		};
+
+		it("installs only after the user agrees", async () => {
+			vi.mocked(quitRisk).mockResolvedValueOnce(risk);
+			vi.mocked(ask).mockResolvedValueOnce(true);
+			const { update } = await install();
+			expect(ask).toHaveBeenCalledExactlyOnceWith(risk, {
+				title: "Restart Cinette to update?",
+				kind: "warning",
+				okLabel: "Update",
+				cancelLabel: "Not now",
+			});
+			expect(update.downloadAndInstall).toHaveBeenCalledOnce();
+			expect(mockRelaunch).toHaveBeenCalledOnce();
+		});
+
+		it("leaves the update for later when they don't", async () => {
+			vi.mocked(quitRisk).mockResolvedValueOnce(risk);
+			vi.mocked(ask).mockResolvedValueOnce(false);
+			const { update, result } = await install();
+			expect(update.downloadAndInstall).not.toHaveBeenCalled();
+			expect(result.current.update).toBe(update);
+			expect(result.current.installing).toBe(false);
+		});
+
+		it("doesn't ask when nothing is at risk or it can't tell", async () => {
+			await install();
+			vi.mocked(quitRisk).mockRejectedValueOnce("no database");
+			await install();
+			expect(ask).not.toHaveBeenCalled();
+			expect(mockRelaunch).toHaveBeenCalledTimes(2);
+		});
 	});
 
 	it("does nothing when install is called without an update", async () => {

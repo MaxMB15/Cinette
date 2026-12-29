@@ -106,16 +106,16 @@ fn extract_rotten_tomatoes(ratings: Option<Vec<OmdbRating>>) -> Option<String> {
         .map(|r| r.value)
 }
 
-/// Strip a trailing ` (YYYY)` year suffix from a title if present.
+/// Splits a trailing ` (YYYY)` year off a title.
 /// Matches the common IPTV pattern where titles are stored as `"Title (Year)"`.
-/// Returns the bare title without the year; `None` if the pattern does not match.
+/// Returns the bare title and the year; `None` if the pattern does not match.
 ///
 /// # Examples
 ///
-/// - `"Inception (2010)"` → `Some("Inception")`
-/// - `"Breaking Bad (2008)"` → `Some("Breaking Bad")`
+/// - `"Inception (2010)"` → `Some(("Inception", "2010"))`
+/// - `"Breaking Bad (2008)"` → `Some(("Breaking Bad", "2008"))`
 /// - `"Plain Title"` → `None`
-fn strip_trailing_year(title: &str) -> Option<&str> {
+fn split_year(title: &str) -> Option<(&str, &str)> {
     let trimmed = title.trim_end();
     if trimmed.len() >= 7 {
         // `get` gives None when the byte `rest` falls inside a letter, as it
@@ -125,7 +125,7 @@ fn strip_trailing_year(title: &str) -> Option<&str> {
         if suffix.starts_with(" (") && suffix.ends_with(')') {
             let year_part = &suffix[2..6];
             if year_part.chars().all(|c| c.is_ascii_digit()) {
-                return Some(trimmed[..rest].trim_end());
+                return Some((trimmed[..rest].trim_end(), year_part));
             }
         }
     }
@@ -170,10 +170,11 @@ async fn do_fetch(
     client: &reqwest::Client,
     url: &str,
     title: &str,
+    year: Option<&str>,
     content_type: &str,
     api_key: &str,
 ) -> Result<OmdbData, OmdbError> {
-    let response = lookup_request(client, url, title, content_type, api_key)
+    let response = lookup_request(client, url, title, year, content_type, api_key)
         .send()
         .await?
         .json::<serde_json::Value>()
@@ -186,22 +187,27 @@ fn lookup_request(
     client: &reqwest::Client,
     url: &str,
     title: &str,
+    year: Option<&str>,
     content_type: &str,
     api_key: &str,
 ) -> reqwest::RequestBuilder {
-    client.get(url).query(&[
-        ("t", title),
-        ("type", content_type),
-        ("plot", "full"),
-        ("apikey", api_key.trim()),
-    ])
+    client
+        .get(url)
+        .query(&[("t", title)])
+        .query(&year.map(|y| ("y", y)).as_slice())
+        .query(&[
+            ("type", content_type),
+            ("plot", "full"),
+            ("apikey", api_key.trim()),
+        ])
 }
 
 /// Fetch OMDB data for a title. `content_type` should be `"movie"` or `"series"`.
 ///
 /// If the title matches the pattern `Title (Year)` (e.g. `"Inception (2010)"`), the year
-/// suffix is stripped and OMDB is queried with the bare title first. If that lookup fails,
-/// the full title is tried as a fallback.
+/// suffix is split off and OMDB is queried with the bare title and the year, so a remake
+/// doesn't get another film's details. A provider's year can be off by one, so the bare
+/// title is tried next, and then the full title.
 pub async fn fetch_omdb(
     title: &str,
     content_type: &str,
@@ -226,15 +232,16 @@ async fn fetch_from(
     content_type: &str,
     api_key: &str,
 ) -> Result<OmdbData, OmdbError> {
-    if let Some(stripped) = strip_trailing_year(title) {
-        match do_fetch(client, url, stripped, content_type, api_key).await {
-            Ok(data) => return Ok(data),
-            Err(OmdbError::Api(_)) => { /* fall through to full title */ }
-            Err(e) => return Err(e),
+    if let Some((bare, year)) = split_year(title) {
+        for year in [Some(year), None] {
+            match do_fetch(client, url, bare, year, content_type, api_key).await {
+                Err(OmdbError::Api(_)) => {}
+                found_or_failed => return found_or_failed,
+            }
         }
     }
 
-    do_fetch(client, url, title, content_type, api_key).await
+    do_fetch(client, url, title, None, content_type, api_key).await
 }
 
 #[cfg(test)]
@@ -249,6 +256,7 @@ mod tests {
             crate::http::client(),
             OMDB_URL,
             "Inception",
+            None,
             "movie",
             " KEY\n",
         )
@@ -282,30 +290,30 @@ mod tests {
     }
 
     #[test]
-    fn test_strip_trailing_year() {
-        assert_eq!(strip_trailing_year("Inception (2010)"), Some("Inception"));
+    fn test_split_year() {
+        assert_eq!(split_year("Inception (2010)"), Some(("Inception", "2010")));
         assert_eq!(
-            strip_trailing_year("Breaking Bad (2008)"),
-            Some("Breaking Bad")
+            split_year("Breaking Bad (2008)"),
+            Some(("Breaking Bad", "2008"))
         );
         assert_eq!(
-            strip_trailing_year("The Dark Knight (2008)"),
-            Some("The Dark Knight")
+            split_year("The Dark Knight (2008)"),
+            Some(("The Dark Knight", "2008"))
         );
-        assert_eq!(strip_trailing_year("Plain Title"), None);
-        assert_eq!(strip_trailing_year("Avatar"), None);
-        assert_eq!(strip_trailing_year("Movie (I)"), None); // roman numeral, not year
+        assert_eq!(split_year("Plain Title"), None);
+        assert_eq!(split_year("Avatar"), None);
+        assert_eq!(split_year("Movie (I)"), None); // roman numeral, not year
     }
 
     #[test]
     fn four_letters_in_brackets_are_not_a_year() {
-        assert_eq!(strip_trailing_year("Shogun (Live)"), None);
+        assert_eq!(split_year("Shogun (Live)"), None);
     }
 
     #[test]
     fn a_year_needs_a_bracket_on_each_side() {
-        assert_eq!(strip_trailing_year("Example Film [2010)"), None);
-        assert_eq!(strip_trailing_year("Example Film (2010]"), None);
+        assert_eq!(split_year("Example Film [2010)"), None);
+        assert_eq!(split_year("Example Film (2010]"), None);
     }
 
     #[test]
@@ -313,9 +321,9 @@ mod tests {
         // These letters take two or three bytes each, so the seventh byte from
         // the end falls inside one.
         for title in ["Пример", "例の番組"] {
-            assert_eq!(strip_trailing_year(title), None, "{title}");
+            assert_eq!(split_year(title), None, "{title}");
             let with_year = format!("{title} (2010)");
-            assert_eq!(strip_trailing_year(&with_year), Some(title));
+            assert_eq!(split_year(&with_year), Some((title, "2010")));
         }
     }
 
@@ -502,7 +510,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_title_with_a_year_is_looked_up_without_it_first() {
+    async fn a_year_in_the_title_is_sent_as_the_year() {
         let (result, lines) = look_up(
             "The Dark Knight (2008)",
             &[("200 OK", &full_response().to_string())],
@@ -514,7 +522,7 @@ mod tests {
         );
         assert_eq!(
             lines,
-            ["GET /?t=The+Dark+Knight&type=movie&plot=full&apikey=KEY HTTP/1.1"]
+            ["GET /?t=The+Dark+Knight&y=2008&type=movie&plot=full&apikey=KEY HTTP/1.1"]
         );
     }
 
@@ -524,32 +532,34 @@ mod tests {
             "Heat (1995)",
             &[
                 ("200 OK", NOT_FOUND),
+                ("200 OK", NOT_FOUND),
                 ("200 OK", &full_response().to_string()),
             ],
         )
         .await;
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(lines.len(), 2);
-        assert!(lines[0].starts_with("GET /?t=Heat&"), "{}", lines[0]);
-        assert!(
-            lines[1].starts_with("GET /?t=Heat+%281995%29&"),
-            "{}",
-            lines[1]
-        );
+        assert_eq!(lines.len(), 3);
+        for (line, start) in lines.iter().zip([
+            "GET /?t=Heat&y=1995&",
+            "GET /?t=Heat&type=",
+            "GET /?t=Heat+%281995%29&type=",
+        ]) {
+            assert!(line.starts_with(start), "{line}");
+        }
     }
 
     #[tokio::test]
     async fn a_title_unknown_with_and_without_its_year_is_an_api_error() {
         let (result, lines) = look_up(
             "Heat (1995)",
-            &[("200 OK", NOT_FOUND), ("200 OK", NOT_FOUND)],
+            &[("200 OK", NOT_FOUND); 3],
         )
         .await;
         assert!(
             matches!(&result, Err(OmdbError::Api(message)) if message == "Movie not found!"),
             "{result:?}"
         );
-        assert_eq!(lines.len(), 2);
+        assert_eq!(lines.len(), 3);
     }
 
     #[tokio::test]

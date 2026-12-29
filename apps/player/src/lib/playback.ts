@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { seriesTitleOf } from "./channels";
+import { seriesTitleOf, titleKey } from "./channels";
+import { LOCAL, libraryOf, type Source } from "./library";
 import { deletePlaybackPosition, markPositionFinished, savePlaybackPosition } from "./tauri";
-import type { Channel } from "./types";
+import type { Channel, PlaybackPosition } from "./types";
 
 /** Positions earlier than this aren't worth offering a resume for. */
 export const MIN_RESUME_SECONDS = 30;
 
-const normalize = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
+/** What a resume key is made from, as a channel or another device's catalog
+ *  item has it. */
+export type Resumable = Pick<Channel, "name" | "seriesTitle" | "season" | "episode"> & {
+	contentType: string;
+};
 
 /**
  * Stable key identifying a movie or episode for resume tracking.
@@ -18,13 +23,20 @@ const normalize = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, 
  * neither is a reliable key. The title (plus season/episode for series) is.
  * Returns null for live channels, which have no resumable position.
  */
-export const playbackKey = (ch: Channel): string | null => {
+export const playbackKey = (ch: Resumable): string | null => {
 	if (ch.contentType === "live") return null;
 	if (ch.contentType === "series" && ch.season != null && ch.episode != null) {
-		const title = normalize(seriesTitleOf(ch));
-		return `series:${title}:s${ch.season}e${ch.episode}`;
+		return `series:${titleKey(seriesTitleOf(ch))}:s${ch.season}e${ch.episode}`;
 	}
-	return `${ch.contentType}:${normalize(ch.name)}`;
+	return `${ch.contentType}:${titleKey(ch.name)}`;
+};
+
+/** The episode a key from {@link playbackKey} names, with its show's `titleKey`. Null for anything else. */
+export const episodeOfKey = (
+	key: string
+): { title: string; season: number; episode: number } | null => {
+	const named = /^series:(.*):s(\d+)e(\d+)$/.exec(key);
+	return named && { title: named[1], season: Number(named[2]), episode: Number(named[3]) };
 };
 
 /**
@@ -37,6 +49,30 @@ export const isFinished = (position: number, duration: number): boolean =>
 /** Whether a saved position should trigger the "resume or start over" prompt. */
 export const shouldOfferResume = (position: number, duration: number): boolean =>
 	position >= MIN_RESUME_SECONDS && !isFinished(position, duration);
+
+/**
+ * The place to offer to resume `ch` from, saved on the device whose library
+ * `source` names, or null to start from the beginning. A device that can't
+ * say, as one with an older Cinette, has none.
+ */
+export const placeToResume = async (
+	ch: Resumable,
+	source: Source = LOCAL
+): Promise<PlaybackPosition | null> => {
+	const key = playbackKey(ch);
+	if (!key) return null;
+	const library = libraryOf(source);
+	// Stryker disable next-line ArrowFunction: undefined reads as no place too.
+	const saved = await library.getPlaybackPosition(key).catch(() => null);
+	return saved && shouldOfferResume(saved.positionSeconds, saved.durationSeconds) ? saved : null;
+};
+
+/** A saved place, as the resume prompts take it. */
+export const resumePlace = (saved: PlaybackPosition) => ({
+	position: saved.positionSeconds,
+	duration: saved.durationSeconds,
+	stoppedAt: saved.updatedAt,
+});
 
 /** How often (ms) watch progress is persisted while playing. */
 export const PROGRESS_SAVE_INTERVAL = 5000;

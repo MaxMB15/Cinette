@@ -8,6 +8,7 @@ import {
 	destinationControls,
 	destinationStatus,
 	positionNow,
+	resumePoint,
 	type PlaybackDestination,
 } from "@/lib/destination";
 import { formatTime } from "@/lib/format";
@@ -36,10 +37,20 @@ interface DestinationViewProps {
 	onNextEpisode?: () => void;
 	/** Words an error the destination reports, where it has its own words. */
 	failure?: (message: string) => string;
-	/** Opens the player's subtitles, for a destination that shows them. */
+	/** Opens the player's subtitles. The player passes it only when the
+	 *  destination has subtitles to pick from or can show downloaded ones. */
 	onSubtitles?: () => void;
-	/** Whether a subtitle is picked, which the subtitles button shows. */
+	/** Whether the player sent a subtitle, which the subtitles button shows,
+	 *  as it does for one of the destination's own tracks. */
 	hasSubtitles?: boolean;
+	/** Opens the info drawer for what plays there. */
+	onInfo?: () => void;
+	/** The sources of what plays there, to pick from. */
+	sources?: string[];
+	/** The one of `sources` that plays. */
+	currentSource?: string | null;
+	/** Plays another of `sources` there. */
+	onSelectSource?: (url: string) => void;
 }
 
 /**
@@ -63,6 +74,10 @@ export const DestinationView = ({
 	failure,
 	onSubtitles,
 	hasSubtitles,
+	onInfo,
+	sources,
+	currentSource,
+	onSelectSource,
 }: DestinationViewProps) => {
 	const state = useSyncExternalStore(destination.subscribe, destination.getState);
 	const caps = destination.capabilities;
@@ -79,13 +94,11 @@ export const DestinationView = ({
 	}, [state.volume]);
 	const controls = destinationControls(state, caps, now);
 	const line = destinationStatus(state, name, failure);
-	const resumeAt = caps.resumeAt && state.duration > 0 ? controls.player.position : 0;
+	const resumeAt = resumePoint(state, caps, now);
 	const run = (command: () => Promise<void>, seeking = false) =>
 		void command().catch((error: unknown) => onFailed(error, seeking));
 	const seekTo = (to: number) =>
 		run(() => destination.seek(Math.min(Math.max(0, to), state.duration)), true);
-	// Stryker disable next-line StringLiteral: It's only how the two pickers look.
-	const select = "max-w-full rounded bg-white/10 px-2 py-1 text-sm pointer-coarse:min-h-11";
 
 	return (
 		<div className="absolute inset-0 z-30 bg-black text-white" role="region" aria-label={label}>
@@ -115,47 +128,6 @@ export const DestinationView = ({
 					<p className="text-sm text-white/80" role="status">
 						{line}
 					</p>
-				)}
-				{!controls.over && (caps.subtitles === "select" || caps.audioTracks) && (
-					<div
-						role="group"
-						aria-label="Tracks"
-						className="flex max-w-full flex-wrap justify-center gap-2"
-					>
-						{caps.subtitles === "select" && (
-							<select
-								className={select}
-								aria-label="Subtitles"
-								// Stryker disable next-line StringLiteral: A select whose value matches no option shows its first, which is "No subtitles", the option "" picks.
-								value={state.subtitleId ?? ""}
-								onChange={(e) =>
-									run(() => destination.selectSubtitle(e.target.value || null))
-								}
-							>
-								<option value="">No subtitles</option>
-								{state.subtitles.map((t) => (
-									<option key={t.id} value={t.id}>
-										{t.label}
-									</option>
-								))}
-							</select>
-						)}
-						{caps.audioTracks && (
-							<select
-								className={select}
-								aria-label="Audio"
-								// Stryker disable next-line StringLiteral: No audio option has an empty id, so any string selects none of them.
-								value={state.audioId ?? ""}
-								onChange={(e) => run(() => destination.selectAudio(e.target.value))}
-							>
-								{state.audio.map((t) => (
-									<option key={t.id} value={t.id}>
-										{t.label}
-									</option>
-								))}
-							</select>
-						)}
-					</div>
 				)}
 				{onPlayHere && (
 					<>
@@ -202,8 +174,19 @@ export const DestinationView = ({
 						maxVolume={100}
 						onPrevEpisode={onPrevEpisode}
 						onNextEpisode={onNextEpisode}
-						onSubtitles={caps.externalSubtitles ? onSubtitles : undefined}
-						hasSubtitles={hasSubtitles}
+						onSubtitles={onSubtitles}
+						hasSubtitles={hasSubtitles || state.subtitleId !== null}
+						audioTracks={state.audio}
+						audioId={state.audioId}
+						onSelectAudio={
+							!controls.over && caps.audioTracks
+								? (id) => run(() => destination.selectAudio(id))
+								: undefined
+						}
+						onInfo={onInfo}
+						sources={sources}
+						currentSource={currentSource}
+						onSelectSource={onSelectSource}
 					/>
 				</div>
 			)}

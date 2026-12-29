@@ -592,6 +592,7 @@ mod planning {
         AudioTrack {
             codec: codec.into(),
             language: None,
+            title: None,
             default,
             layout: None,
         }
@@ -605,6 +606,7 @@ mod planning {
             hdr: false,
             audio: None,
             audio_tracks: tracks,
+            subtitles: vec![],
             duration: Some(600.0),
         }
     }

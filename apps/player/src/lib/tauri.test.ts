@@ -4,9 +4,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const invoke = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/core", async () => ({
+	invoke,
+	Channel: (await import("@/test/ipc-channel")).FakeIpcChannel,
+}));
 
 import { deferred } from "@/test/deferred";
+import { FakeIpcChannel } from "@/test/ipc-channel";
 import { mpvLoad, mpvStop } from "./tauri";
 import * as tauri from "./tauri";
 import type { Channel } from "./types";
@@ -109,6 +113,7 @@ describe("mpvLoad arguments", () => {
 			startPos: null,
 			hwdec: true,
 			keepSubtitles: false,
+			backBufferMib: null,
 		});
 	});
 
@@ -119,6 +124,7 @@ describe("mpvLoad arguments", () => {
 			startPos: 125,
 			hwdec: false,
 			keepSubtitles: false,
+			backBufferMib: null,
 		});
 	});
 
@@ -129,6 +135,18 @@ describe("mpvLoad arguments", () => {
 			startPos: null,
 			hwdec: true,
 			keepSubtitles: true,
+			backBufferMib: null,
+		});
+	});
+
+	it("asks for a back buffer when given one", async () => {
+		await mpvLoad("http://example.com/live.ts", undefined, true, false, 200);
+		expect(invoke).toHaveBeenLastCalledWith("plugin:mpv|mpv_load", {
+			url: "http://example.com/live.ts",
+			startPos: null,
+			hwdec: true,
+			keepSubtitles: false,
+			backBufferMib: 200,
 		});
 	});
 });
@@ -144,6 +162,7 @@ describe("backend commands", () => {
 
 	const episode = { id: "ep-1", name: "Pilot" } as Channel;
 	const episodes = [episode, { id: "ep-2", name: "Second" } as Channel];
+	const audio = { language: "dut", track: 1, of: 2 };
 	const samples: [string, string[]][] = [["News", ["CNN", "BBC"]]];
 
 	type Case = [name: string, call: () => Promise<unknown>, command: string, args?: object];
@@ -165,6 +184,7 @@ describe("backend commands", () => {
 			subtitles: false,
 			audioTracks: false,
 			resumeAt: false,
+			externalSubtitles: false,
 		},
 		error: null,
 	};
@@ -178,6 +198,7 @@ describe("backend commands", () => {
 		["mpvSetVolume", () => tauri.mpvSetVolume(80), "plugin:mpv|mpv_set_volume", { volume: 80 }],
 		["mpvGetState", () => tauri.mpvGetState(), "plugin:mpv|mpv_get_state"],
 		["mpvGetMediaInfo", () => tauri.mpvGetMediaInfo(), "plugin:mpv|mpv_get_media_info"],
+		["mpvSetSpeed", () => tauri.mpvSetSpeed(1.5), "plugin:mpv|mpv_set_speed", { speed: 1.5 }],
 		[
 			"mpvSetVisible",
 			() => tauri.mpvSetVisible(false),
@@ -215,10 +236,29 @@ describe("backend commands", () => {
 			{ id: 3, url: "http://example.com/movie.mkv" },
 		],
 		[
+			"mpvSelectSubtitle",
+			() => tauri.mpvSelectSubtitle(null, "http://example.com/movie.mkv"),
+			"plugin:mpv|mpv_select_subtitle",
+			{ id: null, url: "http://example.com/movie.mkv" },
+		],
+		[
+			"mpvSelectAudio",
+			() => tauri.mpvSelectAudio(2, "http://example.com/movie.mkv"),
+			"plugin:mpv|mpv_select_audio",
+			{ id: 2, url: "http://example.com/movie.mkv" },
+		],
+		[
 			"mpvSetSubDelay",
 			() => tauri.mpvSetSubDelay(-0.5),
 			"plugin:mpv|mpv_set_sub_delay",
 			{ delay: -0.5 },
+		],
+		["mpvSetSubPos", () => tauri.mpvSetSubPos(72), "plugin:mpv|mpv_set_sub_pos", { pos: 72 }],
+		[
+			"mpvSetLeveling",
+			() => tauri.mpvSetLeveling("speech"),
+			"plugin:mpv|mpv_set_leveling",
+			{ leveling: "speech" },
 		],
 		// Providers and channels
 		[
@@ -240,6 +280,12 @@ describe("backend commands", () => {
 			{ name: "Xt", url: "http://xt.example", username: "user", password: "secret" },
 		],
 		["getProviders", () => tauri.getProviders(), "get_providers"],
+		[
+			"getContentCounts",
+			() => tauri.getContentCounts("p1"),
+			"get_content_counts",
+			{ providerId: "p1" },
+		],
 		["getConverterSupport", () => tauri.getConverterSupport(), "get_converter_support"],
 		[
 			"getStreamFormats",
@@ -301,7 +347,17 @@ describe("backend commands", () => {
 		],
 		["airplayStop", () => tauri.airplayStop(), "plugin:mpv|airplay_stop"],
 		["removeProvider", () => tauri.removeProvider("p1"), "remove_provider", { id: "p1" }],
-		["getAllChannels", () => tauri.getAllChannels(), "get_all_channels"],
+		[
+			"getAllChannels",
+			() => {
+				// It waits for as many channels as the answer says.
+				invoke.mockResolvedValue(0);
+				return tauri.getAllChannels();
+			},
+			"get_all_channels",
+			{ parts: expect.any(FakeIpcChannel) },
+		],
+		["getLiveChannels", () => tauri.getLiveChannels(), "get_live_channels"],
 		[
 			"toggleFavorite",
 			() => tauri.toggleFavorite("c1"),
@@ -488,6 +544,18 @@ describe("backend commands", () => {
 			{ contentKey: "movie:c1" },
 		],
 		[
+			"getPlaybackPositions",
+			() => tauri.getPlaybackPositions(),
+			"get_playback_positions",
+			undefined,
+		],
+		[
+			"setWatched",
+			() => tauri.setWatched(["movie:heat"], true),
+			"set_watched",
+			{ contentKeys: ["movie:heat"], watched: true },
+		],
+		[
 			"markPositionFinished",
 			() => tauri.markPositionFinished("movie:heat", 6000),
 			"mark_position_finished",
@@ -560,6 +628,34 @@ describe("backend commands", () => {
 			"get_pinned_groups",
 			{ providerId: "p1", contentType: "live" },
 		],
+		[
+			"getGroupOrder",
+			() => tauri.getGroupOrder("live"),
+			"get_group_order",
+			{ contentType: "live" },
+		],
+		["getGroupChoices", () => tauri.getGroupChoices(), "get_group_choices"],
+		[
+			"chooseGroups",
+			() =>
+				tauri.chooseGroups([
+					{ providerId: "p1", contentType: "live", name: "News", hidden: true },
+				]),
+			"choose_groups",
+			{ choices: [{ providerId: "p1", contentType: "live", name: "News", hidden: true }] },
+		],
+		[
+			"setHideNewGroups",
+			() => tauri.setHideNewGroups("p1", true),
+			"set_hide_new_groups",
+			{ providerId: "p1", hide: true },
+		],
+		[
+			"getHistoryChannels",
+			() => tauri.getHistoryChannels("movie", "m1", "Sintel"),
+			"get_history_channels",
+			{ contentType: "movie", channelId: "m1", title: "Sintel" },
+		],
 		// Gemini category sorting
 		["getGeminiApiKey", () => tauri.getGeminiApiKey(), "get_gemini_api_key"],
 		["setGeminiApiKey", () => tauri.setGeminiApiKey("k4"), "set_gemini_api_key", { key: "k4" }],
@@ -602,25 +698,32 @@ describe("backend commands", () => {
 		// Install and updates
 		["getInstallInfo", () => tauri.getInstallInfo(), "get_install_info"],
 		["packageUpdate", () => tauri.packageUpdate(), "package_update"],
+		["quitRisk", () => tauri.quitRisk(), "quit_risk"],
 		["checkAndroidUpdate", () => tauri.checkAndroidUpdate(), "check_android_update"],
 		// Downloads
 		[
 			"enqueueMovieDownload",
-			() => tauri.enqueueMovieDownload("m1"),
+			() => tauri.enqueueMovieDownload("m1", audio),
 			"enqueue_movie_download",
-			{ channelId: "m1" },
+			{ channelId: "m1", audio },
+		],
+		[
+			"getDownloadAudio",
+			() => tauri.getDownloadAudio("http://x"),
+			"get_download_audio",
+			{ url: "http://x" },
 		],
 		[
 			"enqueueEpisodeDownload",
-			() => tauri.enqueueEpisodeDownload(episode, "s1", "Lost"),
+			() => tauri.enqueueEpisodeDownload(episode, "s1", "Lost", audio),
 			"enqueue_episode_download",
-			{ episode, seriesChannelId: "s1", seriesTitle: "Lost" },
+			{ episode, seriesChannelId: "s1", seriesTitle: "Lost", audio },
 		],
 		[
 			"enqueueEpisodesBatch",
-			() => tauri.enqueueEpisodesBatch(episodes, "s1", "Lost"),
+			() => tauri.enqueueEpisodesBatch(episodes, "s1", "Lost", audio),
 			"enqueue_episodes_batch",
-			{ episodes, seriesChannelId: "s1", seriesTitle: "Lost" },
+			{ episodes, seriesChannelId: "s1", seriesTitle: "Lost", audio },
 		],
 		["listDownloads", () => tauri.listDownloads(), "list_downloads"],
 		[
@@ -818,16 +921,17 @@ describe("backend commands", () => {
 		],
 		[
 			"remoteCatalog",
-			() => tauri.remoteCatalog(5, { kind: "search", query: "news", limit: 20 }),
+			() => tauri.remoteCatalog(5, { kind: "episodes", seriesId: "s1", limit: 20 }),
 			"remote_catalog",
-			{ catalogQuery: { kind: "search", query: "news", limit: 20 }, link: 5 },
+			{ catalogQuery: { kind: "episodes", seriesId: "s1", limit: 20 }, link: 5 },
 		],
 		[
 			"remoteSendProviders",
-			() => tauri.remoteSendProviders(5, ["xt-1"]),
+			() => tauri.remoteSendProviders(5, ["xt-1"], ["omdb"]),
 			"remote_send_providers",
-			{ link: 5, providerIds: ["xt-1"] },
+			{ link: 5, providerIds: ["xt-1"], keyServices: ["omdb"] },
 		],
+		["remoteKeyServices", () => tauri.remoteKeyServices(), "remote_key_services"],
 		[
 			"remoteAskHistory",
 			() =>
@@ -869,6 +973,13 @@ describe("backend commands", () => {
 			"remote_cancel_transfer",
 			{ link: 5 },
 		],
+		[
+			"remoteLibrary",
+			// The mock answers nothing, which isn't JSON.
+			() => tauri.remoteLibrary(5, { name: "toggleFavorite", id: "c1" }).catch(() => {}),
+			"remote_library",
+			{ call: { name: "toggleFavorite", id: "c1" }, link: 5 },
+		],
 	];
 
 	const rows = cases.map(([name, call, command, args]) => ({ name, call, command, args }));
@@ -881,10 +992,58 @@ describe("backend commands", () => {
 		);
 	});
 
-	it.each(rows)("$name resolves to what the backend returns", async ({ call }) => {
-		const answer = { from: "backend" };
-		invoke.mockResolvedValue(answer);
-		await expect(call()).resolves.toBe(answer);
+	// The tests below say what these make of the answer.
+	const read = new Set(["remoteLibrary", "getAllChannels"]);
+
+	it.each(rows.filter(({ name }) => !read.has(name)))(
+		"$name resolves to what the backend returns",
+		async ({ call }) => {
+			const answer = { from: "backend" };
+			invoke.mockResolvedValue(answer);
+			await expect(call()).resolves.toBe(answer);
+		}
+	);
+
+	it("remoteLibrary resolves to the JSON in the bytes the backend returns", async () => {
+		invoke.mockResolvedValue(new TextEncoder().encode('[{"id":"c1"}]').buffer);
+		await expect(tauri.remoteLibrary(5, { name: "channels" })).resolves.toEqual([{ id: "c1" }]);
+	});
+
+	describe("getAllChannels", () => {
+		const ch = (id: string) => ({ id }) as Channel;
+		const send = (...ids: string[]) =>
+			(invoke.mock.lastCall![1].parts as FakeIpcChannel<Channel[]>).onmessage(ids.map(ch));
+
+		it("puts the parts together, whether they arrive before the answer or after", async () => {
+			const answer = deferred<number>();
+			invoke.mockReturnValue(answer.promise);
+			const settled = vi.fn();
+			const loaded = tauri.getAllChannels();
+			void loaded.then(settled);
+
+			send("a", "b");
+			answer.resolve(4);
+			await flush();
+			send("c");
+			await flush();
+			expect(settled).not.toHaveBeenCalled();
+			send("d");
+			await expect(loaded).resolves.toEqual([ch("a"), ch("b"), ch("c"), ch("d")]);
+		});
+
+		it("is there with the answer when every part came first", async () => {
+			const answer = deferred<number>();
+			invoke.mockReturnValue(answer.promise);
+			const loaded = tauri.getAllChannels();
+			send("a");
+			answer.resolve(1);
+			await expect(loaded).resolves.toEqual([ch("a")]);
+		});
+
+		it("fails when the backend can't read them", async () => {
+			invoke.mockRejectedValueOnce("database is locked");
+			await expect(tauri.getAllChannels()).rejects.toBe("database is locked");
+		});
 	});
 
 	it("passes a backend error on to the caller", async () => {

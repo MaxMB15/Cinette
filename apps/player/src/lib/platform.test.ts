@@ -13,6 +13,8 @@ import {
 	playsOnTvs,
 	castsFrom,
 	airplaysFrom,
+	levelsVolume,
+	isFireTv,
 } from "./platform";
 
 vi.mock("@tauri-apps/plugin-os", () => ({ platform: vi.fn() }));
@@ -155,6 +157,24 @@ describe("playsOnTvs", () => {
 		const all = ["macos", "linux", "ios", "windows", "android", "tv"] as const;
 		expect(all.filter(castsFrom)).toEqual(["macos", "linux"]);
 		expect(all.filter(airplaysFrom)).toEqual(["macos", "ios"]);
+	});
+});
+
+describe("levelsVolume", () => {
+	it("is everywhere but the iPhone and iPad, whose mpv lacks the filters", () => {
+		const all = ["macos", "linux", "ios", "windows", "android", "tv"] as const;
+		expect(all.filter(levelsVolume)).toEqual(["macos", "linux", "windows", "android", "tv"]);
+	});
+});
+
+describe("isFireTv", () => {
+	it.each([
+		["Mozilla/5.0 (Linux; Android 11; AFTKM Build/RS8186; wv) AppleWebKit/537.36", true],
+		["Mozilla/5.0 (Linux; Android 14; Chromecast Build/UTT3; wv) AppleWebKit/537.36", false],
+		["Mozilla/5.0 (Linux; Android 14; AFT; wv) AppleWebKit/537.36", false],
+	])("reads the model in %s", (agent, expected) => {
+		vi.spyOn(navigator, "userAgent", "get").mockReturnValue(agent);
+		expect(isFireTv()).toBe(expected);
 	});
 });
 

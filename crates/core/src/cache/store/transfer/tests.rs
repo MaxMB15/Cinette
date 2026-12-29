@@ -231,7 +231,7 @@ fn a_database_from_before_gets_the_finished_column() {
          INSERT INTO playback_positions VALUES ('movie:heat', 600.0, 2700.0, 5);",
     )
     .unwrap();
-    let store = CacheStore { conn };
+    let store = CacheStore::new(conn).unwrap();
     store.init_tables().unwrap();
     assert!(!saved_position(&store, "movie:heat").unwrap().finished);
 }

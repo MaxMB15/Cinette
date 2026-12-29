@@ -6,13 +6,15 @@
 //! here is in `configure_audio`, which Linux needs after mpv starts, and in
 //! `loaded_libmpv`, which finds the libmpv file on Linux.
 
+use crate::leveling::Leveling;
 use crate::loadfile::{loadfile, resume_option};
 use crate::log_url::origin_for_log;
-use crate::reconnect::ended_early;
+use crate::reconnect::dropped;
 use libmpv2::Mpv;
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Once};
 
 /// What the item playing is made of, for deciding whether a Cast or AirPlay
 /// receiver can play it, without asking the provider again.
@@ -34,12 +36,53 @@ pub struct MediaInfo {
 }
 
 /// One of the item's tracks, as mpv's `track-list` lists it.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ListedTrack {
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ListedTrack {
+    /// The id `aid` and `sid` take. Each kind counts from 1.
+    pub id: i64,
     /// `video`, `audio` or `sub`.
+    #[serde(rename = "type")]
     pub kind: String,
+    pub title: Option<String>,
+    pub lang: Option<String>,
     pub codec: Option<String>,
     pub default: bool,
+    pub selected: bool,
+    /// The track came from a file of its own, as a subtitle file does.
+    pub external: bool,
+    /// How many audio channels, as the file gives them.
+    #[serde(alias = "demux-channel-count")]
+    pub channels: Option<i64>,
+}
+
+/// A text property, or `None` when mpv has none or it's empty.
+fn text(mpv: &Mpv, name: &str) -> Option<String> {
+    mpv.get_property::<String>(name)
+        .ok()
+        .filter(|v| !v.is_empty())
+}
+
+/// The seekable stretch of mpv's `demuxer-cache-state` that holds `position`,
+/// as `[start, end]`. mpv gives the state as JSON, in the same seconds as
+/// `time-pos`.
+fn buffered_range(cache_state: &str, position: f64) -> Option<[f64; 2]> {
+    #[derive(Deserialize)]
+    struct Range {
+        start: f64,
+        end: f64,
+    }
+    #[derive(Deserialize)]
+    struct CacheState {
+        #[serde(rename = "seekable-ranges", default)]
+        seekable_ranges: Vec<Range>,
+    }
+    let state: CacheState = serde_json::from_str(cache_state).ok()?;
+    state
+        .seekable_ranges
+        .into_iter()
+        .find(|r| r.start <= position && position <= r.end)
+        .map(|r| [r.start, r.end])
 }
 
 /// The codec of the audio track a receiver plays from `tracks`: the one
@@ -88,6 +131,12 @@ pub struct PlayerState {
     /// mpv plays in a window of its own, which the frontend can't draw over.
     /// `MpvState` sets it, since the engine doesn't know which window it has.
     pub fallback_active: bool,
+    /// The item's tracks of every kind. Empty until mpv has opened it.
+    pub tracks: Vec<ListedTrack>,
+    /// The stretch around `position` mpv holds and can seek in without asking
+    /// the server again, as `[start, end]` in seconds. A live stream can go
+    /// back this far. `None` while mpv holds none.
+    pub buffered: Option<[f64; 2]>,
 }
 
 /// Written out by hand so a logged state shows only the stream's origin,
@@ -109,6 +158,7 @@ impl fmt::Debug for PlayerState {
             .field("reached_end", &self.reached_end)
             .field("waiting", &self.waiting)
             .field("fallback_active", &self.fallback_active)
+            .field("buffered", &self.buffered)
             .finish()
     }
 }
@@ -122,6 +172,9 @@ pub struct MpvEngine {
     /// open. mpv reads the list early on as it opens a file, and can open
     /// the file without one that came later. `get_state` adds that one.
     sub_on_open: Option<String>,
+    /// Whether the item is a live channel. `MpvState` and its reconnect
+    /// watcher share it.
+    pub(crate) live: Arc<AtomicBool>,
 }
 
 impl MpvEngine {
@@ -132,6 +185,7 @@ impl MpvEngine {
             audio_logged_playing: false,
             playback_started: false,
             sub_on_open: None,
+            live: Arc::default(),
         }
     }
 
@@ -154,7 +208,7 @@ impl MpvEngine {
                 match init.set_option(k.as_str(), v.as_str()) {
                     Ok(()) => {}
                     Err(e) if can_skip(k, &e) => {
-                        tracing::info!("[MPV] option {k} skipped, this libmpv has no Lua");
+                        tracing::info!("[MPV] option {k} skipped, this libmpv doesn't have it: {e}");
                     }
                     Err(e) => {
                         failed = Some(k.as_str());
@@ -460,12 +514,8 @@ impl MpvEngine {
             tracing::warn!("[MPV] sub-add failed: {}", e);
             return Err(e.to_string());
         }
-        // A track that came with the stream can't be removed, and is only no
-        // longer selected.
-        if let Some(id) = in_use
-            && let Err(e) = mpv.command("sub-remove", &[&id.to_string()])
-        {
-            tracing::debug!("[MPV] sub-remove {} failed: {}", id, e);
+        if let Some(id) = in_use {
+            remove_replaced_sub(mpv, id);
         }
         if visible {
             set_visible();
@@ -496,9 +546,8 @@ impl MpvEngine {
             Ok(()) => {
                 if let Some(id) = in_use
                     && sub_in_use(mpv) != Some(id)
-                    && let Err(e) = mpv.command("sub-remove", &[&id.to_string()])
                 {
-                    tracing::debug!("[MPV] sub-remove {} failed: {}", id, e);
+                    remove_replaced_sub(mpv, id);
                 }
             }
             Err(e) => tracing::warn!("[MPV] sub-add once open failed: {}", e),
@@ -552,34 +601,82 @@ impl MpvEngine {
             .map_err(|e| e.to_string())
     }
 
+    /// Moves the subtitles mpv draws. At 100 they're at mpv's own place near
+    /// the bottom, and at 0 they're at the top.
+    pub fn set_sub_pos(&self, pos: f64) -> Result<(), String> {
+        self.mpv
+            .as_ref()
+            .ok_or_else(|| "no mpv instance".to_string())?
+            // As text, since an older mpv, such as Debian 12's, takes only a
+            // whole number here and turns down a float.
+            .set_property("sub-pos", pos.to_string().as_str())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Evens out the volume, or stops doing so. A new instance plays the
+    /// sound as it is.
+    pub fn set_leveling(&self, leveling: Leveling) -> Result<(), String> {
+        self.mpv
+            .as_ref()
+            .ok_or_else(|| "no mpv instance".to_string())?
+            .set_property("af", leveling.filters().as_str())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Shows subtitle track `id` of the item, or none. mpv draws it. A file
+    /// `sub_add` added goes, as it does when another file takes its place,
+    /// and mpv no longer adds it when it reloads the stream.
+    pub fn select_subtitle(&mut self, id: Option<i64>) -> Result<(), String> {
+        let mpv = self
+            .mpv
+            .as_ref()
+            .ok_or_else(|| "no mpv instance".to_string())?;
+        let in_use = sub_in_use(mpv);
+        self.sub_on_open = None;
+        let _ = set_sub_files(mpv, None);
+        let sid = id.map_or_else(|| "no".to_string(), |id| id.to_string());
+        mpv.set_property("sid", sid.as_str())
+            .and_then(|()| mpv.set_property("sub-visibility", true))
+            .map_err(|e| e.to_string())?;
+        if let Some(old) = in_use
+            && Some(old) != id
+        {
+            remove_replaced_sub(mpv, old);
+        }
+        Ok(())
+    }
+
+    /// Plays audio track `id` of the item.
+    pub fn select_audio(&self, id: i64) -> Result<(), String> {
+        self.mpv
+            .as_ref()
+            .ok_or_else(|| "no mpv instance".to_string())?
+            .set_property("aid", id)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Plays `speed` times as fast. A new instance starts at normal speed.
+    pub fn set_speed(&self, speed: f64) -> Result<(), String> {
+        self.mpv
+            .as_ref()
+            .ok_or_else(|| "no mpv instance".to_string())?
+            .set_property("speed", speed)
+            .map_err(|e| e.to_string())
+    }
+
     /// What the current item holds. Empty with no item or no instance.
     pub fn media_info(&self) -> MediaInfo {
         let Some(ref mpv) = self.mpv else {
             return MediaInfo::default();
         };
-        let text = |k: &str| {
-            mpv.get_property::<String>(k)
-                .ok()
-                .filter(|v| !v.is_empty())
-        };
-        let count = mpv.get_property::<i64>("track-list/count").unwrap_or(0);
-        let tracks: Vec<ListedTrack> = (0..count)
-            .map(|i| ListedTrack {
-                kind: text(&format!("track-list/{i}/type")).unwrap_or_default(),
-                codec: text(&format!("track-list/{i}/codec")),
-                default: mpv
-                    .get_property::<bool>(&format!("track-list/{i}/default"))
-                    .unwrap_or(false),
-            })
-            .collect();
         MediaInfo {
-            file_format: text("file-format"),
-            video_codec: text("current-tracks/video/codec"),
-            audio_codec: receiver_audio(&tracks),
+            file_format: text(mpv, "file-format"),
+            video_codec: text(mpv, "current-tracks/video/codec"),
+            audio_codec: receiver_audio(&track_list(mpv)),
             interlaced: mpv
                 .get_property::<bool>("video-frame-info/interlaced")
                 .unwrap_or(false),
-            hdr: text("video-params/gamma").is_some_and(|g| hdr_gamma(&g)),
+            hdr: text(mpv, "video-params/gamma").is_some_and(|g| hdr_gamma(&g)),
         }
     }
 
@@ -597,6 +694,8 @@ impl MpvEngine {
             state.is_playing = !state.is_paused && state.current_url.is_some();
             state.waiting =
                 state.is_playing && mpv.get_property::<bool>("core-idle").unwrap_or(false);
+            state.buffered = text(mpv, "demuxer-cache-state")
+                .and_then(|cache| buffered_range(&cache, state.position));
             if state.current_url.is_some() {
                 // Once playback has started the properties aren't read again.
                 let started = self.playback_started;
@@ -610,9 +709,10 @@ impl MpvEngine {
                 (self.playback_started, state.open_failed) =
                     open_status(started, read("seeking"), read("idle-active"));
                 state.reached_end = mpv.get_property::<bool>("eof-reached").unwrap_or(false)
-                    && !ended_early(Some(state.position), Some(state.duration));
+                    && !dropped(mpv, self.live.load(Ordering::Acquire));
             }
             state.playback_started = self.playback_started;
+            state.tracks = track_list(mpv);
         }
         // After the open check, so the poll that first reports playback has
         // started has the subtitle too.
@@ -633,9 +733,13 @@ const LUA_OPTIONS: [&str; 2] = ["osc", "ytdl"];
 /// of the Lua options on a libmpv built without Lua, which doesn't know them.
 /// The fallback window then has no on-screen controls, and with no Lua there
 /// is no `ytdl_hook` to turn off.
+///
+/// It can also go on without `deinterlace`. The .deb and .rpm use the system's
+/// libmpv, and one from before 0.38 doesn't take `auto`.
 fn can_skip(key: &str, error: &libmpv2::Error) -> bool {
-    LUA_OPTIONS.contains(&key)
-        && matches!(error, libmpv2::Error::Raw(code) if *code == libmpv2::mpv_error::OptionNotFound)
+    key == "deinterlace"
+        || LUA_OPTIONS.contains(&key)
+            && matches!(error, libmpv2::Error::Raw(code) if *code == libmpv2::mpv_error::OptionNotFound)
 }
 
 /// A local path as a `file://` URI, so mpv can't read it as anything else.
@@ -653,6 +757,23 @@ fn sub_in_use(mpv: &Mpv) -> Option<i64> {
     mpv.get_property::<String>("sid")
         .ok()
         .and_then(|id| id.parse::<i64>().ok())
+}
+
+/// The tracks of the file mpv has open. mpv gives `track-list` as JSON.
+fn track_list(mpv: &Mpv) -> Vec<ListedTrack> {
+    mpv.get_property::<String>("track-list")
+        .ok()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
+}
+
+/// Removes subtitle track `id`, which another took the place of. A track
+/// that came with the stream can't be removed, and is only no longer
+/// selected.
+fn remove_replaced_sub(mpv: &Mpv, id: i64) {
+    if let Err(e) = mpv.command("sub-remove", &[&id.to_string()]) {
+        tracing::debug!("[MPV] sub-remove {} failed: {}", id, e);
+    }
 }
 
 /// Whether mpv has a file open. `playback-abort` is true from a `loadfile`
@@ -748,8 +869,8 @@ mod playback_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        can_skip, libmpv_in_maps, open_status, receiver_audio, subtitle_uri, ListedTrack,
-        PlayerState,
+        buffered_range, can_skip, libmpv_in_maps, open_status, receiver_audio, subtitle_uri,
+        ListedTrack, PlayerState,
     };
     use libmpv2::mpv_error;
 
@@ -764,11 +885,30 @@ mod tests {
         assert!(!logged.contains("USER") && !logged.contains("SECRET"), "{logged}");
     }
 
+    #[test]
+    fn the_buffered_range_is_the_one_that_holds_the_position() {
+        // Trimmed from what mpv gives for a live stream with a seek earlier on.
+        let cache = r#"{"cache-end":130.5,"eof":false,"seekable-ranges":[{"start":0,"end":5},{"start":10.5,"end":130.5}],"raw-input-rate":512000}"#;
+        assert_eq!(buffered_range(cache, 10.5), Some([10.5, 130.5]));
+        assert_eq!(buffered_range(cache, 130.5), Some([10.5, 130.5]));
+        assert_eq!(buffered_range(cache, 0.0), Some([0.0, 5.0]));
+        assert_eq!(buffered_range(cache, 7.0), None);
+        assert_eq!(buffered_range(cache, 131.0), None);
+    }
+
+    #[test]
+    fn no_buffered_range_without_seekable_ranges() {
+        assert_eq!(buffered_range(r#"{"cache-end":3,"eof":false}"#, 1.0), None);
+        assert_eq!(buffered_range(r#"{"seekable-ranges":[]}"#, 1.0), None);
+        assert_eq!(buffered_range("not json", 1.0), None);
+    }
+
     fn track(kind: &str, codec: &str, default: bool) -> ListedTrack {
         ListedTrack {
             kind: kind.into(),
             codec: Some(codec.into()),
             default,
+            ..Default::default()
         }
     }
 
@@ -791,8 +931,7 @@ mod tests {
         assert_eq!(receiver_audio(&[track("video", "h264", true)]), None);
         let unknown = ListedTrack {
             kind: "audio".into(),
-            codec: None,
-            default: false,
+            ..Default::default()
         };
         assert_eq!(
             receiver_audio(&[unknown, track("audio", "aac", false)]),
@@ -801,7 +940,7 @@ mod tests {
     }
 
     #[test]
-    fn can_skip_only_a_lua_option_mpv_does_not_know() {
+    fn can_skip_only_what_an_mpv_may_lack() {
         let unknown = libmpv2::Error::Raw(mpv_error::OptionNotFound);
         assert!(can_skip("osc", &unknown));
         assert!(can_skip("ytdl", &unknown));
@@ -809,6 +948,8 @@ mod tests {
         let bad_value = libmpv2::Error::Raw(mpv_error::OptionFormat);
         assert!(!can_skip("osc", &bad_value));
         assert!(!can_skip("osc", &libmpv2::Error::Null));
+        // An mpv from before 0.38 knows the option but not its `auto`.
+        assert!(can_skip("deinterlace", &bad_value));
     }
 
     #[test]
@@ -860,6 +1001,31 @@ mod tests {
         assert_eq!(json["reachedEnd"], true);
         assert_eq!(json["waiting"], true);
         assert_eq!(json["fallbackActive"], false);
+    }
+
+    #[test]
+    fn a_track_keeps_the_field_names_mpv_gives_it() {
+        let track = ListedTrack {
+            id: 2,
+            kind: "sub".into(),
+            external: true,
+            ..Default::default()
+        };
+        let json = serde_json::json!({ "id": 2, "type": "sub", "external": true, "src-id": 3 });
+        assert_eq!(serde_json::from_value::<ListedTrack>(json).unwrap(), track);
+        let sent = serde_json::to_value(&track).unwrap();
+        assert_eq!(sent["type"], "sub");
+        assert_eq!(sent["title"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn a_track_reads_its_channel_count_from_mpv_and_sends_it_as_channels() {
+        let json = serde_json::json!({ "id": 1, "type": "audio", "demux-channel-count": 6 });
+        let track = serde_json::from_value::<ListedTrack>(json).unwrap();
+        assert_eq!(track.channels, Some(6));
+        let sent = serde_json::to_value(&track).unwrap();
+        assert_eq!(sent["channels"], 6);
+        assert_eq!(serde_json::from_value::<ListedTrack>(sent).unwrap(), track);
     }
 
     #[test]

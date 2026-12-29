@@ -1060,6 +1060,7 @@ mod tests {
             series_title: None,
             season: None,
             episode: None,
+            group_hidden: false,
         }
     }
 

@@ -5,6 +5,7 @@
 // It answers like the Rust side would for one Xtream provider of about the
 // size a real one has, and never reaches a network.
 
+import { answerInParts } from "@/test/ipc-channel";
 import type {
 	Channel,
 	DownloadRecord,
@@ -142,6 +143,8 @@ const idleMpv: MpvPlayerState = {
 	reachedEnd: false,
 	waiting: false,
 	fallbackActive: false,
+	tracks: [],
+	buffered: null,
 };
 
 /**
@@ -160,9 +163,12 @@ export const createPerfBackend = () => {
 			case "get_providers":
 				return [PERF_PROVIDER];
 			case "get_all_channels":
-				return channels;
+				return answerInParts(args, channels);
 			case "get_group_hierarchy":
 			case "get_pinned_groups":
+			case "get_group_order":
+			case "get_playback_positions":
+			case "get_history_channels":
 			case "get_cached_series_episodes":
 			case "search_epg_programmes":
 				return [];

@@ -4,19 +4,31 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import {
 	EMPTY_PROGRESS,
+	episodeOfKey,
 	playbackKey,
 	isFinished,
+	placeToResume,
 	progressFor,
+	resumePlace,
 	saveProgress,
 	shouldOfferResume,
 } from "./playback";
-import { deletePlaybackPosition, markPositionFinished, savePlaybackPosition } from "./tauri";
-import type { Channel } from "./types";
+import { remoteSource } from "./library";
+import {
+	deletePlaybackPosition,
+	getPlaybackPosition,
+	markPositionFinished,
+	remoteLibrary,
+	savePlaybackPosition,
+} from "./tauri";
+import type { Channel, PlaybackPosition } from "./types";
 
 vi.mock("./tauri", () => ({
 	savePlaybackPosition: vi.fn(() => Promise.resolve()),
 	deletePlaybackPosition: vi.fn(() => Promise.resolve()),
 	markPositionFinished: vi.fn(() => Promise.resolve()),
+	getPlaybackPosition: vi.fn(),
+	remoteLibrary: vi.fn(),
 }));
 
 const ch = (overrides: Partial<Channel>): Channel => ({
@@ -28,6 +40,57 @@ const ch = (overrides: Partial<Channel>): Channel => ({
 	contentType: "movie",
 	sources: [],
 	...overrides,
+});
+
+describe("placeToResume", () => {
+	const place = (positionSeconds: number): PlaybackPosition => ({
+		contentKey: "movie:name",
+		positionSeconds,
+		durationSeconds: 3600,
+		updatedAt: 0,
+	});
+
+	it("is the place saved here, or on the device whose library it names", async () => {
+		vi.mocked(getPlaybackPosition).mockResolvedValue(place(67));
+		vi.mocked(remoteLibrary).mockResolvedValue(place(76));
+		await expect(placeToResume(ch({}))).resolves.toEqual(place(67));
+		expect(getPlaybackPosition).toHaveBeenCalledExactlyOnceWith("movie:name");
+		expect(remoteLibrary).not.toHaveBeenCalled();
+		await expect(placeToResume(ch({}), remoteSource(4))).resolves.toEqual(place(76));
+		expect(remoteLibrary).toHaveBeenCalledExactlyOnceWith(4, {
+			name: "playbackPosition",
+			key: "movie:name",
+		});
+	});
+
+	it("is none for too short a place, and where the device can't say", async () => {
+		vi.mocked(remoteLibrary).mockResolvedValueOnce(place(29)).mockRejectedValueOnce("invalid");
+		await expect(placeToResume(ch({}), remoteSource(4))).resolves.toBeNull();
+		await expect(placeToResume(ch({}), remoteSource(4))).resolves.toBeNull();
+	});
+
+	it("asks nothing about a live channel", async () => {
+		vi.mocked(remoteLibrary).mockClear();
+		await expect(
+			placeToResume(ch({ contentType: "live" }), remoteSource(4))
+		).resolves.toBeNull();
+		expect(remoteLibrary).not.toHaveBeenCalled();
+	});
+});
+
+describe("episodeOfKey", () => {
+	it("reads the episode out of its key", () => {
+		const key = playbackKey(
+			ch({ contentType: "series", name: "24: Live S12E34", season: 12, episode: 34 })
+		)!;
+		expect(episodeOfKey(key)).toEqual({ title: "24: live", season: 12, episode: 34 });
+	});
+	it("reads nothing out of any other key", () => {
+		expect(episodeOfKey("movie:heat")).toBeNull();
+		expect(episodeOfKey("series:show special")).toBeNull();
+		expect(episodeOfKey("movie:series:show:s1e1")).toBeNull();
+		expect(episodeOfKey("series:show:s1e1 extra")).toBeNull();
+	});
 });
 
 describe("playbackKey", () => {
@@ -183,5 +246,18 @@ describe("saveProgress", () => {
 		await expect(saveProgress(at(600))).resolves.toBeUndefined();
 		await expect(saveProgress(at(5390))).resolves.toBeUndefined();
 		await expect(saveProgress(at(10))).resolves.toBeUndefined();
+	});
+});
+
+describe("resumePlace", () => {
+	it("gives a saved place as the prompts take it", () => {
+		expect(
+			resumePlace({
+				contentKey: "movie:dune",
+				positionSeconds: 90,
+				durationSeconds: 7200,
+				updatedAt: 5,
+			})
+		).toEqual({ position: 90, duration: 7200, stoppedAt: 5 });
 	});
 });

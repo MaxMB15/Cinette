@@ -8,3 +8,4 @@ pub mod recording;
 pub mod redact;
 pub mod retention;
 pub mod size;
+pub mod tracks;

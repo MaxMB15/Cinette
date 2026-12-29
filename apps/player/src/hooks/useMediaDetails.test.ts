@@ -19,7 +19,7 @@ import {
 	useSheetDetails,
 	type MediaDetailsRequest,
 } from "./useMediaDetails";
-import { omdbQuery } from "@/lib/queries";
+import { omdbKey, omdbQuery } from "@/lib/queries";
 import { createTestQueryClient, wrapperFor } from "@/test/query";
 
 const mockOmdb = vi.mocked(fetchOmdbData);
@@ -284,6 +284,31 @@ describe("useSheetDetails", () => {
 			whatsonData: null,
 			omdbLoading: false,
 		});
+	});
+
+	it("asks OMDb again, and no longer for a key, once another device sent one", async () => {
+		rememberHasOmdbKey(false);
+		vi.mocked(getOmdbApiKey).mockResolvedValue(null);
+		mockOmdb.mockResolvedValue(null);
+		const client = createTestQueryClient();
+		const { result } = renderHook(() => useSheetDetails(sintel, undefined, undefined), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(result.current.infoLoading).toBe(false));
+		expect(result.current.hasOmdbKey).toBe(false);
+
+		vi.mocked(getOmdbApiKey).mockResolvedValue("sent");
+		const answers = async (omdbData: OmdbData | null) => {
+			const asked = deferred<OmdbData | null>();
+			mockOmdb.mockReturnValue(asked.promise);
+			void client.invalidateQueries({ queryKey: omdbKey() });
+			await waitFor(() => expect(result.current.infoLoading).toBe(true));
+			await act(async () => asked.resolve(omdbData));
+		};
+		await answers(null);
+		expect(result.current).toMatchObject({ omdbData: null, hasOmdbKey: true });
+		await answers(sintelOmdb);
+		expect(result.current.omdbData).toBe(sintelOmdb);
 	});
 
 	it("loads nothing without an item to look up", () => {

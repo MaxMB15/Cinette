@@ -53,6 +53,7 @@ export const PinnedGroupsRow = ({
 										: "border-border bg-secondary hover:bg-accent"
 								}`}
 								aria-label={`Unpin ${pin.groupName}`}
+								title="Unpin from top"
 							>
 								<X className="h-3 w-3" />
 							</button>

@@ -3,30 +3,51 @@
 
 import { useEffect, useCallback, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { pinGroup as pinGroupApi, unpinGroup as unpinGroupApi } from "@/lib/tauri";
+import { libraryOf } from "@/lib/library";
 import { groupHierarchyQuery, pinnedGroupsQuery } from "@/lib/queries";
-import { superCategoryNames } from "@/lib/group-hierarchy";
+import { useLibrarySource } from "@/hooks/useLibrary";
+import { superCategoryNames, withUnsavedGroups } from "@/lib/group-hierarchy";
 import type { GroupHierarchyEntry, PinnedGroup } from "@/lib/types";
 
 // The lists before they load, or when they fail to, kept the same between renders.
 const NO_ENTRIES: GroupHierarchyEntry[] = [];
 const NO_PINNED: PinnedGroup[] = [];
+const NO_TITLES: string[] = [];
 
-export const useGroupHierarchy = (providerId: string | null, contentType: string) => {
+/**
+ * The categories and pinned groups for one content type. `titles` are the
+ * groups that have channels, so the ones that aren't saved with a category
+ * still show. Keep the list the same between renders.
+ */
+export const useGroupHierarchy = (
+	providerId: string | null,
+	contentType: string,
+	titles: string[] = NO_TITLES
+) => {
 	const queryClient = useQueryClient();
+	const source = useLibrarySource();
 	// No provider is chosen yet, so nothing loads. The key is never fetched.
 	// Stryker disable next-line StringLiteral: no query loads without a provider, so its placeholder id is never seen.
 	const id = providerId ?? "";
 	const hierarchyResult = useQuery({
-		...groupHierarchyQuery(id, contentType),
+		...groupHierarchyQuery(id, contentType, source),
 		enabled: providerId !== null,
 	});
 	const pinnedResult = useQuery({
-		...pinnedGroupsQuery(id, contentType),
+		...pinnedGroupsQuery(id, contentType, source),
 		enabled: providerId !== null,
 	});
-	const entries = hierarchyResult.data ?? NO_ENTRIES;
-	const pinnedGroups = pinnedResult.data ?? NO_PINNED;
+	const savedEntries = hierarchyResult.data ?? NO_ENTRIES;
+	// A saved group whose channels are all hidden or gone has nothing to show.
+	const shown = useMemo(() => new Set(titles), [titles]);
+	const entries = useMemo(
+		() => withUnsavedGroups(savedEntries, titles).filter((e) => shown.has(e.groupName)),
+		[savedEntries, titles, shown]
+	);
+	const pinnedGroups = useMemo(
+		() => (pinnedResult.data ?? NO_PINNED).filter((p) => shown.has(p.groupName)),
+		[pinnedResult.data, shown]
+	);
 	// A list that failed to load counts as loaded, with no groups. Without a
 	// provider neither loads, so nothing counts as loaded. isFetched stays true
 	// once a load has answered, where isPending comes back while a list that
@@ -57,9 +78,9 @@ export const useGroupHierarchy = (providerId: string | null, contentType: string
 	const reloadPinned = useCallback(
 		(id: string) =>
 			queryClient.invalidateQueries({
-				queryKey: pinnedGroupsQuery(id, contentType).queryKey,
+				queryKey: pinnedGroupsQuery(id, contentType, source).queryKey,
 			}),
-		[queryClient, contentType]
+		[queryClient, contentType, source]
 	);
 
 	const pinGroup = useCallback(
@@ -67,19 +88,19 @@ export const useGroupHierarchy = (providerId: string | null, contentType: string
 			if (!providerId) return;
 			const nextOrder =
 				pinnedGroups.length > 0 ? pinnedGroups[pinnedGroups.length - 1].sortOrder + 100 : 0;
-			await pinGroupApi(providerId, contentType, groupName, nextOrder);
+			await libraryOf(source).pinGroup(providerId, contentType, groupName, nextOrder);
 			await reloadPinned(providerId);
 		},
-		[providerId, contentType, pinnedGroups, reloadPinned]
+		[providerId, contentType, pinnedGroups, reloadPinned, source]
 	);
 
 	const unpinGroup = useCallback(
 		async (groupName: string) => {
 			if (!providerId) return;
-			await unpinGroupApi(providerId, contentType, groupName);
+			await libraryOf(source).unpinGroup(providerId, contentType, groupName);
 			await reloadPinned(providerId);
 		},
-		[providerId, contentType, reloadPinned]
+		[providerId, contentType, reloadPinned, source]
 	);
 
 	const isPinned = useCallback(

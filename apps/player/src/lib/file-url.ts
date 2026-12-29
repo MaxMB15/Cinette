@@ -29,6 +29,20 @@ export const isPlaylistFile = (path: string): boolean => PLAYLIST_EXTENSION.test
 export const nameFromFilename = (filename: string): string =>
 	filename.replace(PLAYLIST_EXTENSION, "");
 
-/** A full local path is long and says little on a provider card, so files show their name. */
-export const displayUrl = (url: string): string =>
-	isFileUrl(url) ? filenameFromPath(pathFromFileUrl(url)) : url;
+/**
+ * An address as any screen may show it: a file's name, or the server's name.
+ * Providers put the login before the host, in the path or in the query, under
+ * any name, so nothing but the server is ever part of it.
+ */
+export const displayUrl = (url: string): string => {
+	if (isFileUrl(url)) return filenameFromPath(pathFromFileUrl(url));
+	// Read as a web address, since an address may come without its scheme, and
+	// an older WebView finds no server in schemes such as rtsp.
+	// Stryker disable next-line Regex: the scheme is optional, so the first match is at the start either way.
+	const web = url.trim().replace(/^([a-z][a-z\d+.-]*:\/\/)?/i, "http://");
+	try {
+		return new URL(web).hostname;
+	} catch {
+		return "Hidden address";
+	}
+};

@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { useStartDownload } from "@/components/downloads/StartDownload";
 import { memo } from "react";
 import { Play, TvMinimal, Heart, Film } from "lucide-react";
 import type { Channel, EpgProgram } from "@/lib/types";
 import { EpgTimelineBar } from "./EpgTimelineBar";
 import { useDownloads, aggregateForSeries } from "@/hooks/useDownloads";
 import { useNow } from "@/hooks/useNow";
+import { PRESSABLE, usePressMenu } from "@/hooks/usePressMenu";
 import { DownloadButton } from "@/components/downloads/DownloadButton";
 import { DownloadProgressBar } from "@/components/downloads/DownloadProgressBar";
-import { enqueueMovieDownload, stopDownload, removeDownload } from "@/lib/tauri";
+import { enqueueMovieDownload, stopDownload, stopDownloads, removeDownload } from "@/lib/tauri";
 import { cn, isFromInnerButton } from "@/lib/utils";
+import type { PopoverAnchor } from "@/lib/popover";
+import type { WatchMark } from "@/lib/watched";
+import { PosterMark, WatchedButton } from "@/components/ui/watch-mark";
 import { aggregateIconState, downloadIconState, isActiveDownload } from "@/lib/download-status";
 import { ChannelLogo, useImageFailed } from "./ChannelLogo";
 
@@ -21,10 +26,11 @@ export const ROW_CARD_LEFT_WIDTH = 180;
 export const COMPACT_ROW_HEIGHT = 64;
 
 /**
- * The heart toggle each card variant shows. It always sits beside the play
- * control, never inside it, and a clickable row leaves its click alone.
+ * The heart toggle each card variant and info drawer shows. It always sits
+ * beside the play control, never inside it, and a clickable row leaves its
+ * click alone.
  */
-const FavoriteButton = ({
+export const FavoriteButton = ({
 	isFavorite,
 	onToggle,
 	className,
@@ -62,6 +68,12 @@ interface ChannelCardProps {
 	/** "compact" is the phone's row, which shows what's on now instead of the timeline. */
 	variant?: "row" | "compact" | "poster";
 	onToggleFavorite?: (channel: Channel) => void;
+	/** How far a poster's movie or show is watched. */
+	mark?: WatchMark | null;
+	/** Marks a poster's movie or show as watched, or as not watched. */
+	onSetWatched?: (channel: Channel, watched: boolean) => void;
+	/** Opens a poster's menu, on a right click or a held finger. Keep it the same between renders. */
+	onMenu?: (channel: Channel, at: PopoverAnchor) => void;
 	/** Programs in the EPG display window for this channel. */
 	epgPrograms?: EpgProgram[];
 	/**
@@ -248,19 +260,25 @@ const PosterCard = ({
 	channel,
 	onPlay,
 	onToggleFavorite,
-}: {
-	channel: Channel;
-	onPlay: (ch: Channel) => void;
-	onToggleFavorite?: (ch: Channel) => void;
-}) => {
+	mark = null,
+	onSetWatched,
+	onMenu,
+}: Pick<
+	ChannelCardProps,
+	"channel" | "onPlay" | "onToggleFavorite" | "mark" | "onSetWatched" | "onMenu"
+>) => {
+	const press = usePressMenu(onMenu && ((at) => onMenu(channel, at)));
+	const watched = mark?.done ?? false;
 	const hasSources = channel.sources.length > 0;
 	const [imgError, markImgFailed] = useImageFailed(channel.logoUrl);
 	const showFallback = !channel.logoUrl || imgError;
 
 	const { byChannel, bySeries } = useDownloads();
+	const startDownload = useStartDownload();
 	const isSeries = channel.contentType === "series";
 	const dl = byChannel.get(channel.id);
 	const seriesEps = isSeries ? (bySeries.get(channel.id) ?? []) : [];
+	const activeIds = seriesEps.filter(isActiveDownload).map((d) => d.id);
 
 	const iconState = isSeries
 		? // totalEpisodes is unknown at the card level (resolved in the drawer),
@@ -269,7 +287,7 @@ const PosterCard = ({
 		: downloadIconState(dl);
 
 	return (
-		<div className="group flex flex-col text-left relative">
+		<div className={cn("group flex flex-col text-left relative", PRESSABLE)} {...press}>
 			<button
 				onClick={() => onPlay(channel)}
 				className="focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring rounded-lg w-full"
@@ -279,12 +297,20 @@ const PosterCard = ({
 						<img
 							src={channel.logoUrl}
 							alt=""
-							className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+							className={cn(
+								"h-full w-full object-cover transition-[scale,opacity] duration-200 group-hover:scale-105",
+								watched && "opacity-50 group-hover:opacity-100"
+							)}
 							loading="lazy"
 							onError={markImgFailed}
 						/>
 					) : (
-						<div className="h-full w-full bg-linear-to-br from-secondary via-secondary/80 to-secondary/50 flex flex-col items-center justify-center gap-1">
+						<div
+							className={cn(
+								"h-full w-full bg-linear-to-br from-secondary via-secondary/80 to-secondary/50 flex flex-col items-center justify-center gap-1",
+								watched && "opacity-50"
+							)}
+						>
 							<Film className="h-5 w-5 text-muted-foreground/25" />
 							<span className="text-[9px] font-medium text-muted-foreground/30 uppercase tracking-wider">
 								No poster
@@ -296,13 +322,27 @@ const PosterCard = ({
 							<Play className="h-4 w-4 text-white ml-0.5" />
 						</div>
 					</div>
+					{mark && <PosterMark mark={mark} badge={!onSetWatched} />}
 					{hasSources && (
-						<div className="absolute top-1.5 right-1.5 bg-black/70 text-white text-[9px] font-semibold px-1.5 py-0.5 rounded-full">
+						<div
+							className={cn(
+								"absolute top-1.5 bg-black/70 text-white text-[9px] font-semibold px-1.5 py-0.5 rounded-full",
+								// It makes room for the check, which a pointer brings up.
+								watched ? "right-9" : "right-1.5",
+								onSetWatched &&
+									"group-hover:right-9 group-has-focus-visible:right-9"
+							)}
+						>
 							{channel.sources.length + 1}
 						</div>
 					)}
 				</div>
-				<p className="text-xs leading-snug line-clamp-2 text-foreground/85 group-hover:text-foreground transition-colors px-0.5">
+				<p
+					className={cn(
+						"text-xs leading-snug line-clamp-2 text-foreground/85 group-hover:text-foreground transition-colors px-0.5",
+						watched && "text-foreground/55"
+					)}
+				>
 					{channel.name}
 				</p>
 			</button>
@@ -325,16 +365,29 @@ const PosterCard = ({
 					idleIconClassName="text-white"
 				/>
 			)}
+			{onSetWatched && (
+				<WatchedButton
+					watched={watched}
+					onToggle={() => onSetWatched(channel, !watched)}
+					className="absolute top-[5px] right-[5px] z-10"
+				/>
+			)}
 			<DownloadButton
 				state={iconState}
+				error={dl?.error}
 				onStart={() => {
-					if (!isSeries) enqueueMovieDownload(channel.id);
-					// Whole-series enqueue is driven from the series detail drawer
-					// (it needs the resolved episode list); no-op from the card.
+					// The show's page lists its episodes, to download one or all.
+					if (isSeries) return onPlay(channel);
+					return startDownload({
+						url: channel.url,
+						start: (audio) => enqueueMovieDownload(channel.id, audio),
+					});
 				}}
 				onStop={() => {
-					if (!isSeries && dl) stopDownload(dl.id);
+					if (isSeries) void stopDownloads(activeIds);
+					else void stopDownload(dl!.id);
 				}}
+				stopCount={activeIds.length}
 				onRemove={() => (!isSeries && dl ? removeDownload(dl.id) : undefined)}
 				className="absolute top-1 left-9 z-10 h-7 w-7 justify-center rounded-full bg-black/50 hover:bg-black/70"
 			/>
@@ -347,6 +400,9 @@ const ChannelCardView = ({
 	onPlay,
 	variant = "row",
 	onToggleFavorite,
+	mark,
+	onSetWatched,
+	onMenu,
 	epgPrograms,
 	guidePending,
 	windowStart,
@@ -363,7 +419,14 @@ const ChannelCardView = ({
 		);
 	}
 	return variant === "poster" ? (
-		<PosterCard channel={channel} onPlay={onPlay} onToggleFavorite={onToggleFavorite} />
+		<PosterCard
+			channel={channel}
+			onPlay={onPlay}
+			onToggleFavorite={onToggleFavorite}
+			mark={mark}
+			onSetWatched={onSetWatched}
+			onMenu={onMenu}
+		/>
 	) : (
 		<RowCard
 			channel={channel}

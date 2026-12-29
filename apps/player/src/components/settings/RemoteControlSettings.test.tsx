@@ -28,6 +28,12 @@ vi.mock("@/hooks/useRemoteTarget", () => ({
 	useRemoteBlocked: () => sessions.blocked,
 }));
 
+const platform = vi.hoisted(() => ({ controller: true }));
+vi.mock("@/lib/platform", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/platform")>()),
+	controlsOthers: () => platform.controller,
+}));
+
 import {
 	remoteDisconnect,
 	remoteGetSettings,
@@ -38,6 +44,7 @@ import {
 	remoteUnblock,
 } from "@/lib/tauri";
 import { LOCAL_NETWORK_DENIED } from "@/lib/remote-devices";
+import { readHandOff } from "@/lib/player-prefs";
 import {
 	ALWAYS_WARNING,
 	NOT_STARTED,
@@ -84,6 +91,8 @@ beforeEach(() => {
 	sessions.list = [];
 	sessions.blocked = [];
 	limit.text = null;
+	platform.controller = true;
+	localStorage.clear();
 	vi.mocked(remoteSetSettings).mockImplementation(async (s) => ({
 		...defaults,
 		...s,
@@ -128,6 +137,35 @@ describe("RemoteControlSettings", () => {
 		await waitFor(() => expect(screen.getByLabelText("Device name")).toHaveValue("Den"));
 		await act(async () => late({ ...defaults, deviceName: "Old" }));
 		expect(screen.getByLabelText("Device name")).toHaveValue("Den");
+	});
+
+	it("keeps what plays going on the device it starts to control, until turned off", async () => {
+		await shown();
+		const handOff = screen.getByRole("button", {
+			name: "Keep playing on the device you control",
+		});
+		expect(handOff).toHaveTextContent("On");
+		expect(handOff).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByText(/goes on there from the same point/)).toBeInTheDocument();
+
+		fireEvent.click(handOff);
+		expect(handOff).toHaveTextContent("Off");
+		expect(handOff).toHaveAttribute("aria-pressed", "false");
+		expect(readHandOff()).toBe(false);
+		expect(remoteSetSettings).not.toHaveBeenCalled();
+
+		fireEvent.click(handOff);
+		expect(handOff).toHaveAttribute("aria-pressed", "true");
+		expect(readHandOff()).toBe(true);
+	});
+
+	it("leaves out keeping what plays going on a TV, which controls nothing", async () => {
+		platform.controller = false;
+		await shown();
+		expect(screen.getByRole("button", { name: "Discoverable on this network" })).toBeVisible();
+		expect(
+			screen.queryByRole("button", { name: "Keep playing on the device you control" })
+		).toBeNull();
 	});
 
 	it("saves nothing when the default name is left empty", async () => {

@@ -1,24 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useState } from "react";
-import { Routes, Route } from "react-router";
+import { StartDownloadProvider } from "./components/downloads/StartDownload";
+import { useEffect, useState } from "react";
+import { Navigate, Routes, Route, useLocation } from "react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { AppLayout } from "./components/AppLayout";
 import { PlayerView } from "./components/player/VideoPlayer";
 import { ChannelsPage } from "./components/remote/ChannelsPage";
 import { PlaylistManager } from "./components/playlist/PlaylistManager";
 import { Settings } from "./components/settings/Settings";
+import { TvSettings } from "./components/tv/TvSettings";
+import { TvUpdateNotice } from "./components/tv/TvUpdateNotice";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { SplashScreen } from "./components/SplashScreen";
 import { DonationPopup } from "./components/DonationPopup";
 import { ConsentDialog } from "./components/remote/ConsentDialog";
+import { PlayingOnTarget } from "./components/remote/PlayingOnTarget";
 import { ConnectStatusDialog } from "./components/remote/RemoteControls";
+import { HandOff } from "./components/remote/HandOff";
 import { ChannelsContext, useChannels, useChannelsProvider } from "./hooks/useChannels";
 import { useUpdateChecker } from "./hooks/useUpdateChecker";
 import { useSplashScreen } from "./hooks/useSplashScreen";
 import { useDonationPrompt } from "./hooks/useDonationPrompt";
 import { useLockScreenSkip } from "./hooks/useLockScreenSkip";
+import { useRemoteLibraryChanges } from "./hooks/useRemoteLibraryChanges";
 import { useRemoteTarget } from "./hooks/useRemoteTarget";
 import { FullscreenProvider } from "./lib/fullscreen-context";
 import { DownloadsProvider } from "@/hooks/useDownloads";
@@ -44,7 +50,9 @@ const AppProviders = () => {
 		<ChannelsContext.Provider value={channelsValue}>
 			<FullscreenProvider>
 				<DownloadsProvider>
-					<AppRoutes updateState={updateState} />
+					<StartDownloadProvider>
+						<AppRoutes updateState={updateState} />
+					</StartDownloadProvider>
 				</DownloadsProvider>
 			</FullscreenProvider>
 		</ChannelsContext.Provider>
@@ -57,7 +65,7 @@ interface AppRoutesProps {
 }
 
 const AppRoutes = ({ updateState }: AppRoutesProps) => {
-	const { refreshProviders, refreshChannels } = useChannels();
+	const { providers, refreshProviders, refreshChannels } = useChannels();
 	const splash = useSplashScreen({
 		updateState,
 		// After splash finishes any playlist/EPG refreshes, sync ChannelsContext so
@@ -71,12 +79,26 @@ const AppRoutes = ({ updateState }: AppRoutesProps) => {
 		},
 	});
 
+	// The start screen covers every page, so it goes when the player opens
+	// under it, as when another device plays something here. Its checks go on.
+	const { pathname } = useLocation();
+	const onPlayer = pathname === "/player";
+	const { dismiss: leaveStart } = splash;
+	useEffect(() => {
+		if (onPlayer) leaveStart();
+	}, [onPlayer, leaveStart]);
+
 	useLockScreenSkip();
 	// Other Cinette devices' commands for this one.
 	useRemoteTarget();
+	// Changes to the library of the device this one controls.
+	useRemoteLibraryChanges();
 
-	// No donation prompt on mobile, where App Store rules don't allow one.
-	const donation = useDonationPrompt({ enabled: splash.dismissed && !isMobilePlatform() });
+	// No donation prompt on mobile, where App Store rules don't allow one. It
+	// also waits for a first playlist, and stays off the player's controls.
+	const donation = useDonationPrompt({
+		enabled: splash.dismissed && !isMobilePlatform() && !onPlayer && providers.length > 0,
+	});
 
 	return (
 		<>
@@ -86,14 +108,47 @@ const AppRoutes = ({ updateState }: AppRoutesProps) => {
 				<Route element={<AppLayout />}>
 					<Route path="/" element={<ChannelsPage />} />
 					<Route path="/player" element={<PlayerView />} />
-					<Route path="/playlists" element={<PlaylistManager />} />
-					<Route path="/settings" element={<Settings updateState={updateState} />} />
+					<Route
+						path="/playlists"
+						element={
+							controlsOthers() ? (
+								<PlaylistManager />
+							) : (
+								<Navigate to="/settings" replace />
+							)
+						}
+					/>
+					<Route
+						path="/settings"
+						element={
+							controlsOthers() ? (
+								<Settings updateState={updateState} />
+							) : (
+								<TvSettings updateState={updateState} />
+							)
+						}
+					/>
 				</Route>
 			</Routes>
 
-			<UpdateBanner state={updateState} hidden={!splash.dismissed} />
+			{controlsOthers() ? (
+				<UpdateBanner state={updateState} hidden={!splash.dismissed} />
+			) : (
+				// It takes the focus, so it waits until the player has closed.
+				// Settings has a row for the update.
+				<TvUpdateNotice
+					state={updateState}
+					hidden={!splash.dismissed || pathname !== "/"}
+				/>
+			)}
 			<ConsentDialog />
-			{controlsOthers() && <ConnectStatusDialog />}
+			<PlayingOnTarget />
+			{controlsOthers() && (
+				<>
+					<ConnectStatusDialog />
+					<HandOff />
+				</>
+			)}
 			{donation.shouldShow && !updateState.update && (
 				<DonationPopup onDismiss={donation.dismiss} />
 			)}

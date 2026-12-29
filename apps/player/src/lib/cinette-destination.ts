@@ -9,6 +9,7 @@
  */
 
 import type {
+	ExternalSubtitle,
 	PlaybackCapabilities,
 	PlaybackDestination,
 	PlaybackError,
@@ -19,7 +20,7 @@ import type {
 } from "@/lib/destination";
 import { UnsupportedError } from "@/lib/destination";
 import type { RemoteCommand } from "@/lib/remote-target";
-import type { Channel } from "@/lib/types";
+import type { Channel, SubtitleCue } from "@/lib/types";
 
 /** Catalog items asked for in one page. */
 export const CATALOG_PAGE = 100;
@@ -38,6 +39,9 @@ export interface CatalogItem {
 	/** For an episode, its series' id, as `catalog.episodes` takes it. Older
 	 *  targets leave it out. */
 	seriesId?: string;
+	/** In a state, which of its sources plays, counted from 0. Older
+	 *  targets leave it out. */
+	source?: number;
 }
 
 /** `item`, to play on the device whose catalog it's from. */
@@ -66,6 +70,8 @@ export interface RemoteSnapshot {
 		subtitles: boolean;
 		audioTracks: boolean;
 		resumeAt: boolean;
+		/** Shows the subtitles this device sends; false from older ones. */
+		externalSubtitles: boolean;
 	};
 	/** A playback error's code; one from a newer Cinette reads as "unknown". */
 	error: string | null;
@@ -119,6 +125,7 @@ export const remotePlaybackState = (
 					contentType: contentTypeOf(snapshot.item.contentType),
 					ref: snapshot.item.id,
 					...(snapshot.item.seriesId ? { seriesId: snapshot.item.seriesId } : {}),
+					...(snapshot.item.source ? { source: snapshot.item.source } : {}),
 				}
 			: null,
 		position: snapshot.position,
@@ -152,8 +159,7 @@ export const remoteCapabilities = (snapshot: RemoteSnapshot): PlaybackCapabiliti
 	pause: snapshot.capabilities.pause,
 	volume: snapshot.capabilities.volume ? "absolute" : "none",
 	subtitles: snapshot.capabilities.subtitles ? "select" : "none",
-	// Subtitle files are this device's; the other one has its own.
-	externalSubtitles: false,
+	externalSubtitles: snapshot.capabilities.externalSubtitles,
 	audioTracks: snapshot.capabilities.audioTracks,
 	resumeAt: snapshot.capabilities.resumeAt,
 	catalog: true,
@@ -176,6 +182,7 @@ const nothingPlaying: RemoteSnapshot = {
 		subtitles: false,
 		audioTracks: false,
 		resumeAt: false,
+		externalSubtitles: false,
 	},
 	error: null,
 };
@@ -196,21 +203,92 @@ export interface VersionedSnapshot {
  *  `link_`: `link_not_connected`, `link_timed_out` or `link_busy`. */
 export class RemoteCommandError extends Error {
 	readonly code: string;
-	constructor(code: string) {
+	/** The command's action, or undefined for a call on the library. */
+	readonly action?: RemoteCommand["action"];
+	constructor(code: string, action?: RemoteCommand["action"]) {
 		super(`The other device didn't carry it out: ${code}`);
 		this.name = "RemoteCommandError";
 		this.code = code;
+		this.action = action;
 	}
 }
 
+/** What to say when a command to `name`, or a call on its library, failed.
+ *  Only a link that isn't up means the device couldn't be reached; it
+ *  answered every other code. */
+export const remoteControlMessage = (name: string, error: unknown): string => {
+	if (error instanceof UnsupportedError) return `${name} can't do that right now.`;
+	const refused = error instanceof RemoteCommandError ? error : null;
+	switch (refused?.code) {
+		case "link_not_connected":
+			return `Couldn't reach ${name}.`;
+		case "link_timed_out":
+			return `${name} didn't respond.`;
+		case "link_busy":
+		case "rate_limited":
+			return `Too many commands went to ${name} at once. Try again in a moment.`;
+		case "not_found":
+			// Only a load names an item. The rest name a track of what plays.
+			return refused.action === "load"
+				? `That isn't in the library on ${name}.`
+				: `${name} doesn't have that track anymore.`;
+		case "stale_item":
+			return `${name} isn't playing that anymore.`;
+		case "failed":
+			return refused.action
+				? `The player on ${name} had a problem.`
+				: `Something went wrong on ${name}.`;
+		default:
+			return `${name} couldn't do that.`;
+	}
+};
+
 /** What a rejected command becomes: the destination's own error for what
- *  isn't supported there, and a {@link RemoteCommandError} for the rest. */
-export const commandError = (e: unknown): Error => {
-	const code = typeof e === "string" ? e : "failed";
+ *  isn't supported there, and a {@link RemoteCommandError} for the rest.
+ *  `action` is the command's, left out for a call on the library. */
+export const commandError = (e: unknown, action?: RemoteCommand["action"]): Error => {
+	const code = typeof e === "string" ? e : "unknown";
 	return code === "unsupported"
 		? new UnsupportedError("That on the other device")
-		: new RemoteCommandError(code);
+		: new RemoteCommandError(code, action);
 };
+
+/** The least time between two volumes sent to the other device. A slider
+ *  sets one for every step it moves, faster than the other device takes
+ *  commands. */
+export const VOLUME_GAP_MS = 100;
+
+/** The most bytes of cues one `externalSubtitle` command carries. A
+ *  message holds at most 65,519, which leaves room for the rest. */
+export const SUBTITLE_PART_BYTES = 48_000;
+
+const encoder = new TextEncoder();
+
+/** `cues` in parts of at most {@link SUBTITLE_PART_BYTES} bytes of JSON
+ *  each, in order. A bigger cue goes in a part alone, and no cues make one
+ *  empty part. */
+export const subtitleParts = (cues: SubtitleCue[]): SubtitleCue[][] => {
+	const parts: SubtitleCue[][] = [[]];
+	let size = 0;
+	for (const cue of cues) {
+		// With the comma before it.
+		const bytes = encoder.encode(JSON.stringify(cue)).length + 1;
+		const part = parts[parts.length - 1];
+		if (part.length > 0 && size + bytes > SUBTITLE_PART_BYTES) {
+			parts.push([cue]);
+			size = bytes;
+		} else {
+			part.push(cue);
+			size += bytes;
+		}
+	}
+	return parts;
+};
+
+/** The least time, for each part, between two sets of subtitles sent to
+ *  the other device. Moving the delay sends them all again, and this leaves
+ *  room in its rate limit for other commands. */
+export const SUBTITLE_GAP_MS = 100;
 
 /** A destination for another Cinette device, and the way to feed it. */
 export interface CinetteDestination extends PlaybackDestination {
@@ -247,7 +325,7 @@ export const createCinetteDestination = (
 		try {
 			return await send(command);
 		} catch (e) {
-			throw commandError(e);
+			throw commandError(e, command.action);
 		}
 	};
 	const current = (): string => {
@@ -257,6 +335,49 @@ export const createCinetteDestination = (
 	};
 	const run = async (command: () => RemoteCommand): Promise<void> => {
 		await sent(command());
+	};
+	// One volume goes out at a time, at most one every VOLUME_GAP_MS. Only the
+	// newest one set meanwhile goes next, and the ones it replaced resolve
+	// without being sent.
+	let volumeTurn: Promise<unknown> = Promise.resolve();
+	let newestVolume = {};
+	const setVolume = async (volume: number): Promise<void> => {
+		const mine = {};
+		newestVolume = mine;
+		await volumeTurn;
+		if (newestVolume !== mine) return;
+		const done = run(() => ({ action: "volume", value: Math.round(volume) }));
+		const gap = new Promise((resolve) => setTimeout(resolve, VOLUME_GAP_MS));
+		volumeTurn = Promise.allSettled([done, gap]);
+		await done;
+	};
+	// One set of subtitles goes out at a time, then waits SUBTITLE_GAP_MS for
+	// each of its parts. Only the newest one set meanwhile goes next, and a
+	// newer one stops the one going out at its next part.
+	let subtitleTurn: Promise<unknown> = Promise.resolve();
+	let newestSubtitle: ExternalSubtitle | null = null;
+	const sendSubtitle = async (subtitle: ExternalSubtitle | null, parts: SubtitleCue[][]) => {
+		const itemId = current();
+		const delay = subtitle?.delay ?? 0;
+		for (const [part, cues] of parts.entries()) {
+			if (newestSubtitle !== subtitle) return;
+			const last = part === parts.length - 1;
+			await sent({ action: "externalSubtitle", itemId, part, last, cues, delay });
+		}
+	};
+	const setExternalSubtitle = (subtitle: ExternalSubtitle | null): void => {
+		if (subtitle === newestSubtitle) return;
+		newestSubtitle = subtitle;
+		subtitleTurn = subtitleTurn.then(async () => {
+			if (newestSubtitle !== subtitle) return;
+			const parts = subtitleParts(subtitle?.cues ?? []);
+			const gap = new Promise((resolve) =>
+				setTimeout(resolve, parts.length * SUBTITLE_GAP_MS)
+			);
+			// As on a Cast receiver, they just don't show there.
+			await sendSubtitle(subtitle, parts).catch(() => {});
+			await gap;
+		});
 	};
 	return {
 		id: `cinette:${deviceId}`,
@@ -274,11 +395,12 @@ export const createCinetteDestination = (
 			if (item.kind !== "remote")
 				throw new UnsupportedError("Playing this device's channel on another device");
 			const startAt = opts?.startAt;
-			const version = await sent(
-				startAt === undefined
-					? { action: "load", itemId: item.itemId }
-					: { action: "load", itemId: item.itemId, startAt }
-			);
+			const version = await sent({
+				action: "load",
+				itemId: item.itemId,
+				...(startAt === undefined ? {} : { startAt }),
+				...(item.source === undefined ? {} : { source: item.source }),
+			});
 			// The other device's state can come before its answer does. Once
 			// one as new as the answer is here, it says more than this would.
 			// An answer without a version is NaN here, which is never older.
@@ -297,6 +419,7 @@ export const createCinetteDestination = (
 					// Stryker disable next-line StringLiteral: the group shows nowhere.
 					group: "",
 					seriesId: item.seriesId,
+					source: item.source,
 				},
 				position: startAt ?? 0,
 				duration: 0,
@@ -312,10 +435,11 @@ export const createCinetteDestination = (
 		play: () => run(() => ({ action: "play", itemId: current() })),
 		pause: () => run(() => ({ action: "pause", itemId: current() })),
 		seek: (seconds) => run(() => ({ action: "seek", itemId: current(), to: seconds })),
-		setVolume: (volume) => run(() => ({ action: "volume", value: Math.round(volume) })),
+		setVolume,
 		selectSubtitle: (trackId) =>
 			run(() => ({ action: "subtitle", itemId: current(), trackId })),
 		selectAudio: (trackId) => run(() => ({ action: "audio", itemId: current(), trackId })),
+		setExternalSubtitle,
 		stop: () => run(() => ({ action: "stop" })),
 		getState: () => state,
 		subscribe: (listener) => {

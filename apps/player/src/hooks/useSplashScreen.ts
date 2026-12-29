@@ -2,13 +2,9 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useState, useEffect, useCallback } from "react";
-import { refreshProvider, refreshEpg } from "@/lib/tauri";
-import {
-	loadProviderSettings,
-	getEpgLastRefresh,
-	setEpgLastRefresh,
-	useChannels,
-} from "@/hooks/useChannels";
+import { refreshProvider } from "@/lib/tauri";
+import { refreshLookups, refreshProviderGuide, useChannels } from "@/hooks/useChannels";
+import { getPlatform } from "@/lib/platform";
 import { findDueRefreshes, refreshKeys } from "@/lib/refresh-schedule";
 import type { AvailableUpdate, UpdateState } from "@/hooks/useUpdateChecker";
 import { readStorage, SPLASH_SHOWN_KEY, writeStorage } from "@/lib/storage";
@@ -62,15 +58,18 @@ export const useSplashScreen = (options: UseSplashScreenOptions): SplashScreenSt
 	// Consume providers from ChannelsContext (already loaded on mount — no extra Tauri calls)
 	const { providers, initialized, autoRefresh } = useChannels();
 
+	// An app store updates the apps that don't update themselves. A TV offers an
+	// update in a notice, so its start screen doesn't wait for the check.
+	const checksUpdates = updateState.supported && getPlatform() !== "tv";
+
 	// Initialize all steps immediately so they're visible from the first render.
-	// The app store updates the mobile apps, so they skip the update check.
 	const [steps, setSteps] = useState<SplashStep[]>(() => {
 		if (alreadyShown) return [];
 		return [
 			{ id: "providers", label: "Loading providers & channels", status: "active" },
 			{ id: "playlists", label: "Checking playlists…", status: "pending" },
 			{ id: "epg", label: "Checking EPG…", status: "pending" },
-			...(updateState.supported
+			...(checksUpdates
 				? [{ id: "updates", label: "Checking for updates", status: "pending" as const }]
 				: []),
 		];
@@ -86,13 +85,17 @@ export const useSplashScreen = (options: UseSplashScreenOptions): SplashScreenSt
 
 	// The effect below reads these through a ref, so a refresh that updates
 	// the provider list doesn't start the steps again.
-	const startup = useLatestRef({ providers, updateState });
+	const startup = useLatestRef({ providers, updateState, checksUpdates });
 
 	// Run once ChannelsContext has finished its initial provider fetch
 	useEffect(() => {
 		if (alreadyShown || !initialized) return;
 		// The providers and the update check as they were when loading finished.
-		const { providers: loaded, updateState: updates } = startup.current;
+		const {
+			providers: loaded,
+			updateState: updates,
+			checksUpdates: hasCheck,
+		} = startup.current;
 
 		let cancelled = false;
 
@@ -111,7 +114,7 @@ export const useSplashScreen = (options: UseSplashScreenOptions): SplashScreenSt
 
 			const { playlistIds: providerRefreshIds, epgIds: epgRefreshIds } = findDueRefreshes(
 				loaded,
-				{ settingsFor: loadProviderSettings, epgLastRefreshFor: getEpgLastRefresh }
+				refreshLookups
 			);
 
 			const didRefreshProviders = providerRefreshIds.length > 0;
@@ -173,10 +176,7 @@ export const useSplashScreen = (options: UseSplashScreenOptions): SplashScreenSt
 			const epgFinished = await runRefreshStep({
 				id: "epg",
 				ids: epgRefreshIds,
-				refresh: (id) =>
-					tracked(refreshKeys.epg(id), () =>
-						refreshEpg(id).then(() => setEpgLastRefresh(id))
-					),
+				refresh: (id) => tracked(refreshKeys.epg(id), () => refreshProviderGuide(id)),
 				labels: {
 					active: "Checking EPG…",
 					failed: "Failed to refresh EPG",
@@ -188,7 +188,7 @@ export const useSplashScreen = (options: UseSplashScreenOptions): SplashScreenSt
 			});
 			if (!epgFinished) return;
 
-			if (!updates.supported) {
+			if (!hasCheck) {
 				setAllDone(true);
 				onCompleteRef.current?.(didRefreshProviders);
 				return;
@@ -257,7 +257,7 @@ export const useSplashScreen = (options: UseSplashScreenOptions): SplashScreenSt
 		steps,
 		allDone,
 		progress,
-		update: updateState.update,
+		update: checksUpdates ? updateState.update : null,
 		dismissed,
 		hasProviders,
 		dismiss,
