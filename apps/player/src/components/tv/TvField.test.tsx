@@ -66,6 +66,25 @@ describe("TvField", () => {
 		expect(field()).toHaveFocus();
 	});
 
+	it("keeps the rest of the press from what takes the focus", () => {
+		render(<Field />);
+		act(() => field().focus());
+		expect(fireEvent.keyDown(field(), { key: "Enter" })).toBe(false);
+		expect(fireEvent.keyDown(field(), { key: "Enter" })).toBe(false);
+		expect(fireEvent.keyDown(field(), { key: "a" })).toBe(true);
+	});
+
+	it("asks the Android app for the keyboard, once the field has the focus", () => {
+		const show = vi.fn(() => expect(field()).toHaveFocus());
+		window.__cinetteKeyboard = { show };
+		render(<Field />);
+		act(() => field().focus());
+		expect(show).not.toHaveBeenCalled();
+		fireEvent.keyDown(field(), { key: "Enter" });
+		expect(show).toHaveBeenCalledOnce();
+		delete window.__cinetteKeyboard;
+	});
+
 	it("needs nothing to be done with", () => {
 		render(<Field />);
 		act(() => openSystemKeyboard(field()));
@@ -89,6 +108,21 @@ describe("TvField", () => {
 		expect(field().inputMode).toBe("none");
 		fireEvent.keyDown(field(), { key: "Enter" });
 		expect(field().inputMode).toBe("text");
+	});
+
+	it("opens the keyboard with the next OK once the app says Back closed it", () => {
+		const onDone = vi.fn();
+		const { unmount } = render(<Field onDone={onDone} />);
+		act(() => openSystemKeyboard(field()));
+		window.dispatchEvent(new Event("cinette-keyboard-closed"));
+		expect(field().inputMode).toBe("none");
+		fireEvent.keyDown(field(), { key: "Enter" });
+		expect(field().inputMode).toBe("text");
+		expect(onDone).not.toHaveBeenCalled();
+
+		const removed = vi.spyOn(window, "removeEventListener");
+		unmount();
+		expect(removed).toHaveBeenCalledWith("cinette-keyboard-closed", expect.any(Function));
 	});
 
 	it("starts with the caret at the end of the text", () => {

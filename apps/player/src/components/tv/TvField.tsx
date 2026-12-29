@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import {
+	useEffect,
 	useLayoutEffect,
 	useRef,
 	useState,
@@ -13,15 +14,27 @@ import { directionForKey } from "@/lib/spatial-nav";
 import { TV_LIST_ATTRIBUTE, caretCanMove } from "@/lib/tv-focus";
 import { cn } from "@/lib/utils";
 
+declare global {
+	interface Window {
+		/** Set by MainActivity.kt on Android. */
+		__cinetteKeyboard?: { show: () => void };
+	}
+}
+
 /**
  * Opens the system's keyboard on a field, with its caret where it was. The
- * WebView only looks at inputMode as the field takes the focus.
+ * WebView only looks at inputMode as the field takes the focus. A Fire TV's
+ * then still leaves the keyboard closed, so the app opens it.
  */
 export const openSystemKeyboard = (field: HTMLInputElement): void => {
 	field.blur();
 	field.inputMode = "text";
 	field.focus();
+	window.__cinetteKeyboard?.show();
 };
+
+/** Window event the Android app fires when Back closes a Fire TV's keyboard. */
+const KEYBOARD_CLOSED = "cinette-keyboard-closed";
 
 /**
  * Changes a field's text at its caret, as typing in it does, and leaves the
@@ -77,6 +90,15 @@ export const TvField = ({ ref, value, onDone, className, lead, ...props }: TvFie
 		[fieldRef]
 	);
 
+	// The next OK then opens the keyboard again, and isn't its Done key.
+	useEffect(() => {
+		const onClosed = () => {
+			fieldRef.current!.inputMode = "none";
+		};
+		window.addEventListener(KEYBOARD_CLOSED, onClosed);
+		return () => window.removeEventListener(KEYBOARD_CLOSED, onClosed);
+	}, [fieldRef]);
+
 	useLayoutEffect(() => {
 		setCaret(fieldRef.current!.selectionEnd!);
 	}, [fieldRef, value]);
@@ -109,6 +131,9 @@ export const TvField = ({ ref, value, onDone, className, lead, ...props }: TvFie
 					onKeyDown={(e) => {
 						const field = e.currentTarget;
 						if (e.key === "Enter") {
+							// The rest of the press would go to whatever takes the focus
+							// here, such as the first result, and open it.
+							e.preventDefault();
 							if (field.inputMode === "none") {
 								openSystemKeyboard(field);
 								return;
