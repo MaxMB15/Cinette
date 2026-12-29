@@ -44,6 +44,8 @@ describe("DialogCard", () => {
 		expect(dialog.querySelectorAll("p")).toHaveLength(0);
 		expect(dialog.querySelector(".tv\\:col-start-2")).toBeNull();
 		expect(dialog.firstElementChild).not.toHaveClass("tv:grid");
+		// Under it, only the buttons.
+		expect(dialog.lastElementChild!.childElementCount).toBe(1);
 	});
 
 	it("puts what goes beside the title before the rest", () => {

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
 import { useChanged } from "@/hooks/useChanged";
-import { shownOf, shownState, useGroupPicker, type PickableGroup } from "@/hooks/useGroupPicker";
+import { anyShown, shownOf, useGroupPicker, type PickableGroup } from "@/hooks/useGroupPicker";
 import { moveFocus, focusTvStart } from "@/lib/tv-focus";
 import type { ContentKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -73,13 +73,12 @@ export const TvGroupPicker = ({ kind, onClose }: { kind: ContentKind; onClose: (
 	}
 	// The render that changes provider still has the old one's place.
 	const part = parts[partAt] ?? parts[0];
-	const hides = shownState(part.groups) !== "none";
-	// The groups take the focus once they're in.
+	const hides = anyShown(part.groups);
+	// The groups take the focus once they're in. Before that, nothing can.
 	const columnsRef = useRef<HTMLDivElement>(null);
-	const loaded = !picker.loading;
 	useEffect(() => {
-		if (loaded) focusTvStart(columnsRef.current!);
-	}, [loaded]);
+		focusTvStart(columnsRef.current!);
+	}, [picker.loading]);
 	return (
 		// The rail stays in view, as beside any other page.
 		<Dialog

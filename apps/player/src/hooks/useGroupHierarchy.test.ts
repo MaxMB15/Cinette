@@ -188,6 +188,15 @@ describe("useGroupHierarchy", () => {
 		]);
 	});
 
+	it("shows no group while it isn't told which ones have channels", async () => {
+		const { result } = renderHook(() => useGroupHierarchy("p1", "live"), {
+			wrapper: wrapperFor(),
+		});
+		await waitFor(() => expect(result.current.loaded).toBe(true));
+		expect(result.current.superCategories).toEqual([]);
+		expect(result.current.topLevelGroups).toEqual([]);
+	});
+
 	it("does nothing until a provider is chosen", async () => {
 		const { result } = renderHook(() => useGroupHierarchy(null, "live"), {
 			wrapper: wrapperFor(),

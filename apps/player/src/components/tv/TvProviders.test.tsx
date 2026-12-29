@@ -1093,6 +1093,18 @@ describe("useTvProviderSections", () => {
 			expect(field("Name")).toHaveValue("");
 		});
 
+		it("offers the common parts of an address, and none for a name", () => {
+			showAdd();
+			const parts = ["https://", ".com", ".net", ":8080", "/get.php"];
+
+			pressOk(ADD, "Playlist URL");
+			for (const name of parts) expect(screen.getByRole("button", { name })).toBeVisible();
+			fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+
+			pressOk(ADD, "Name");
+			for (const name of parts) expect(screen.queryByRole("button", { name })).toBeNull();
+		});
+
 		it("starts a server URL from http://, and a login from nothing", () => {
 			showAdd();
 			answer(ADD, "Type", "Xtream Codes");

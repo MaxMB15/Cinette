@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { channelsQuery } from "@/lib/queries";
 import { groupSortPicks } from "@/lib/group-sort";
 import { readGroupSort } from "@/lib/player-prefs";
-import type { Category } from "@/lib/types";
+import type { Category, ContentKind } from "@/lib/types";
 import { makeChannel } from "@/test/channel-fixtures";
 import { deferred } from "@/test/deferred";
 import { choicesFor, makeGroup } from "@/test/group-fixtures";
@@ -35,11 +35,21 @@ const category = (name: string): Category => ({ id: name, name, channelCount: 10
 const sortPicks = groupSortPicks("size", true);
 
 /** A page whose groups are the channels', with the cursor on the group it says. */
-const Page = ({ names, start, all = ALL }: { names: string[]; start: string; all?: Category }) => {
+const Page = ({
+	names,
+	start,
+	all = ALL,
+	kind = "live",
+}: {
+	names: string[];
+	start: string;
+	all?: Category;
+	kind?: ContentKind;
+}) => {
 	const [at, setAt] = useState(start);
 	const groups = [all, ...names.map(category)];
 	const tools = useTvGroupTools({
-		contentType: "live",
+		contentType: kind,
 		groups,
 		group: groups.find((g) => g.id === at) ?? all,
 		sortPicks,
@@ -111,6 +121,14 @@ describe("useTvGroupTools", () => {
 		]);
 		expect(screen.getByRole("dialog", { name: "US| News" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Hide this group" })).toHaveFocus();
+	});
+
+	it("counts the shows a group holds", async () => {
+		render(<Page names={["Drama"]} start="Drama" kind="series" />, {
+			wrapper: wrapperFor(client()),
+		});
+		await menu();
+		expect(screen.getByRole("dialog", { name: "Drama" })).toHaveTextContent("10 shows");
 	});
 
 	it("has no prefix to hide for a group that's alone with its own", async () => {

@@ -22,12 +22,9 @@ export const KIND_NOUNS: Readonly<Record<ContentKind, string>> = {
 /** A group to pick, called as the channel lists call it. */
 export type PickableGroup = Category & { group: ProviderGroup };
 
-/** Whether all, some or none of `groups` show. */
-export const shownState = (groups: readonly PickableGroup[]): "all" | "some" | "none" => {
-	const shown = groups.filter(({ group }) => !group.hidden).length;
-	if (shown === 0) return "none";
-	return shown === groups.length ? "all" : "some";
-};
+/** Whether any of `groups` shows. */
+export const anyShown = (groups: readonly PickableGroup[]): boolean =>
+	groups.some(({ group }) => !group.hidden);
 
 /** How many of `groups` show, such as "2 of 41". */
 export const shownOf = (groups: readonly PickableGroup[]): string =>

@@ -9,8 +9,8 @@ import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select } from "@/components/ui/select";
 import {
+	anyShown,
 	shownOf,
-	shownState,
 	useGroupPicker,
 	type PickableGroup,
 	type PickerPart,
@@ -123,7 +123,7 @@ export const GroupPicker = ({ kind, onClose }: { kind: ContentKind; onClose: () 
 	// The render that changes provider still has the old one's place.
 	const part = parts[partAt] ?? parts[0];
 	const listed = query ? searchByName(part.groups, query) : part.groups;
-	const hides = shownState(listed) !== "none";
+	const hides = anyShown(listed);
 	const BulkIcon = hides ? EyeOff : Eye;
 	const newGroups = provider && `New groups from ${provider.name}`;
 	return (
