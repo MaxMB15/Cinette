@@ -33,6 +33,8 @@ describe.each([
 			expect(dialog).toHaveTextContent(text);
 		}
 		expect(screen.getAllByRole("listitem")).toHaveLength(TALLY_SENDS.length);
+		// The TV's own card has no line under it.
+		expect(!!screen.queryByText("You can change this in Settings.")).toBe(!on);
 	});
 
 	it("starts on the no, and makes neither answer stand out", () => {

@@ -17,8 +17,8 @@ export const TALLY_SENDS = [
 ];
 
 export const TALLY_NEVER =
-	"There's no name or ID in it, nothing you watch and none of your playlists. We don't keep the IP address it came from.";
+	"There's no name or ID in it, nothing you watch and none of your playlists, and we don't keep the IP address it came from. That means we can never identify you from it.";
 
 export const TALLY_SETTING = "Count this device";
 
-export const TALLY_ABOUT = `Off unless you say yes. It tells us at most once a day that someone used Cinette, on what kind of device and in which version. ${TALLY_NEVER}`;
+export const TALLY_ABOUT = `Off unless you say yes. It tells us at most once a day that someone used Cinette, on what kind of device, in which version, and if it's their first time that week, that month, ever or since 30 days after that. ${TALLY_NEVER}`;

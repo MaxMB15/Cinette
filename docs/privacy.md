@@ -49,7 +49,7 @@ After a yes, the app sends one short message on a day you use it, and never more
 - **The version:** such as `1.0.0`
 - **Four yeses or noes:** whether it's the first time this week, the first time this month, the first time ever, and the first time since 30 days have passed after that
 
-There's no name, account or ID in it, no location, and nothing about what you watch, search for or have saved. Since nothing in a message says who sent it, we can't tell which messages came from the same device.
+There's no name, account or ID in it, no location, and nothing about what you watch, search for or have saved. That means we can never identify you from it, or find out anything about you. We can't even tell which messages came from the same device.
 
 Our counter adds one to that day's totals and doesn't keep the message. The totals are all it has, such as how many people used version 1.0.0 on a Mac that day. We keep those to see how Cinette grows.
 

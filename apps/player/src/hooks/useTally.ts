@@ -14,19 +14,23 @@ const count = () => void countToday().catch(() => {});
 
 /** Counts the days Cinette is used, while its page is on the screen. */
 export const useCountDays = () => {
-	useEffect(() => {
-		const countIfSeen = () => {
-			if (!document.hidden) count();
-		};
-		countIfSeen();
-		// For an app that stays open past midnight.
-		const timer = setInterval(countIfSeen, HOUR);
-		document.addEventListener("visibilitychange", countIfSeen);
-		return () => {
-			clearInterval(timer);
-			document.removeEventListener("visibilitychange", countIfSeen);
-		};
-	}, []);
+	useEffect(
+		() => {
+			const countIfSeen = () => {
+				if (!document.hidden) count();
+			};
+			countIfSeen();
+			// For an app that stays open past midnight.
+			const timer = setInterval(countIfSeen, HOUR);
+			document.addEventListener("visibilitychange", countIfSeen);
+			return () => {
+				clearInterval(timer);
+				document.removeEventListener("visibilitychange", countIfSeen);
+			};
+		},
+		// Stryker disable next-line ArrayDeclaration: any constant list runs the effect once, as an empty one does.
+		[]
+	);
 };
 
 /** Whether this device may be counted, and the answer to that. */

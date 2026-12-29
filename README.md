@@ -158,7 +158,7 @@ Cinette doesn't come with any channels or content. You need a playlist from a pr
 
 <br>
 
-Not about you. There are no accounts, and we never see what you watch. The app asks once if it may count you as someone who used Cinette today. If you say yes, it sends that at most once a day, with the kind of device and the version, and no ID. If you say no, it sends nothing. The [privacy policy](docs/privacy.md#counting-how-many-people-use-cinette) lists everything in it. The app connects to the providers you add, to GitHub to check for updates, and to OMDb, OpenSubtitles or Google Gemini only if you add a key for them. When OMDb finds a title, the app also fetches extra ratings for it from [whatson-api](https://whatson-api.onrender.com), and times to skip from SkipDB and IntroDB. Your playlists, favorites and history stay in a database on your computer.
+Not about you. There are no accounts, and we never see what you watch. The app asks once if it may count you as someone who used Cinette today. If you say yes, it sends that at most once a day, with the kind of device and the version, and no ID, so we can never identify you from it. If you say no, it sends nothing. The [privacy policy](docs/privacy.md#counting-how-many-people-use-cinette) lists everything in it. The app connects to the providers you add, to GitHub to check for updates, and to OMDb, OpenSubtitles or Google Gemini only if you add a key for them. When OMDb finds a title, the app also fetches extra ratings for it from [whatson-api](https://whatson-api.onrender.com), and times to skip from SkipDB and IntroDB. Your playlists, favorites and history stay in a database on your computer.
 
 </details>
 
