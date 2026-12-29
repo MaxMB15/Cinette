@@ -19,4 +19,4 @@ enabled = false
 [[d1_databases]]
 binding = "DB"
 database_name = "app-counter"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "0cd84105-cc3b-4eef-adea-dde71ce50a71"

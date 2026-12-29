@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated December 18, 2026. This policy covers Cinette, formerly called Max Video Player, on macOS, Linux, iPhone and iPad, and on Android, including Android TV and Fire TV.
+Last updated December 29, 2026. This policy covers Cinette, formerly called Max Video Player, on macOS, Linux, iPhone and iPad, and on Android, including Android TV and Fire TV.
 
 **Cinette never collects data about you.** It has no accounts, no ads and no analytics company built in. Your playlists, logins, favorites and history stay on your device, unless you copy them to another of your devices yourself. We, the developer, never see what you watch.
 

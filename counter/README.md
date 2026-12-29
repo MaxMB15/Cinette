@@ -57,7 +57,8 @@ It runs on Cloudflare Workers with a D1 database. The free plan takes 100,000 me
 day.
 
 ```bash
-pnpm dlx wrangler@4 d1 create app-counter        # put its id in wrangler.toml
+# Put the id it gives in wrangler.toml. The totals are stored in the EU.
+pnpm dlx wrangler@4 d1 create app-counter --jurisdiction eu
 pnpm dlx wrangler@4 d1 execute app-counter --remote --file schema.sql
 pnpm --filter ./counter run deploy
 ```

@@ -18,7 +18,7 @@ const TALLY_KEY: &str = "tally";
 const COUNTER_URL: Option<&str> = if cfg!(debug_assertions) {
     None
 } else {
-    Some("https://app-counter.cinette.workers.dev/count")
+    Some("https://app-counter.max-boksem.workers.dev/count")
 };
 
 fn read<R: Runtime>(app: &AppHandle<R>) -> Result<Tally, String> {
