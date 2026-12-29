@@ -163,8 +163,10 @@ html.tv {
 	--tv-cursor: hsl(210 20% 96%);
 	--tv-ink: hsl(220 14% 7%);
 }
-/* Outside any layer, so a Tailwind class can only override it with `!`. */
-html.tv :focus-visible {
+/* Outside any layer, so a Tailwind class can only override it with `!`. A
+   dialog has the focus itself while there's nothing in it to take it, such as
+   while its list loads, and needs no line around it. */
+html.tv :focus-visible:not([role="dialog"]) {
 	outline: 0.2rem solid var(--tv-cursor);
 	outline-offset: 0.1rem;
 }
