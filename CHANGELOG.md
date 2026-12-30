@@ -41,6 +41,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 - Dialogs have a new look: a clear title, bigger buttons, and on a phone a sheet at the bottom of the screen, within reach. Resuming a movie or episode shows its poster, when you stopped and how much is left.
 - On phones and tablets, the player's buttons are bigger and stay on one line. The source, the audio track, autoplay and sound are in a More (⋯) menu at the end.
 - Search on a TV stays on Live TV, Movies or Series when you picked one, while you go on typing. Auto-correct is off in every search field.
+- The website has a new look. The top of the page shows a TV guide, and the download button there matches the system you visit from. It links the iPhone and iPad app on the App Store, and covers Android and Fire TV, AirPlay, Google Cast and remote control. Search engines get a description of the app, and a shared link shows a picture of it.
 
 ### Fixed
 
