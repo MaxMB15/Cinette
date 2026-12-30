@@ -165,7 +165,7 @@ mod tests {
         assert!(under_way(&Progress::Receiving { received: 2 }));
         assert!(under_way(&Progress::Saving));
         assert!(!under_way(&Progress::Done(Box::default())));
-        assert!(!under_way(&Progress::ProvidersDone(Vec::new())));
+        assert!(!under_way(&Progress::ProvidersDone(Default::default())));
         assert!(!under_way(&Progress::Failed(ErrorCode::Failed)));
     }
 }

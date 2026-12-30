@@ -13,15 +13,18 @@ import { OMDB_KEY_FOCUS } from "@/hooks/useScrollToOmdbKey";
 import type { UpdateState } from "@/hooks/useUpdateChecker";
 import { openUrl } from "@/lib/openUrl";
 import { DONATION_LAST_SHOWN_KEY } from "@/lib/storage";
+import { TALLY_NEVER } from "@/lib/tally-text";
 import {
 	clearAllCaches,
 	clearWatchHistory,
 	countDownloadsDue,
+	countToday,
 	getDownloadConcurrency,
 	getDownloadFolder,
 	getGeminiApiKey,
 	getOmdbApiKey,
 	getOpenSubtitlesApiKey,
+	getTally,
 	setDownloadConcurrency,
 	setDownloadFolder,
 	setGeminiApiKey,
@@ -30,11 +33,13 @@ import {
 	testGeminiApiKey,
 	testOmdbApiKey,
 	testOpenSubtitlesApiKey,
+	setTallyAllowed,
 } from "@/lib/tauri";
 import type { LayoutMode, Platform } from "@/lib/types";
 import { fakeUpdate, makeUpdateState } from "@/test/app-fixtures";
 import { deferred } from "@/test/deferred";
 import { createTestQueryClient, wrapperFor } from "@/test/query";
+import { emitTauriEvent } from "@/test/tauri-events";
 import { makeHistoryEntry } from "@/test/channel-fixtures";
 import { historyKey, omdbQuery, watchHistoryQuery } from "@/lib/queries";
 import { REPO_URL } from "./LegalNotices";
@@ -72,9 +77,16 @@ vi.mock("@/lib/tauri", () => ({
 	getDownloadConcurrency: vi.fn(),
 	setDownloadConcurrency: vi.fn(),
 	countDownloadsDue: vi.fn(),
+	getTally: vi.fn(),
+	setTallyAllowed: vi.fn(),
+	countToday: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn() }));
+
+vi.mock("@tauri-apps/api/event", async () => ({
+	listen: (await import("@/test/tauri-events")).listen,
+}));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(), open: vi.fn() }));
 
@@ -174,6 +186,13 @@ beforeEach(() => {
 	downloads.setRetentionDays.mockResolvedValue(0);
 
 	vi.mocked(getVersion).mockResolvedValue("1.2.3");
+	vi.mocked(getTally).mockResolvedValue({ allowed: null, firstDay: null, lastDay: null });
+	vi.mocked(setTallyAllowed).mockImplementation(async (allowed) => ({
+		allowed,
+		firstDay: null,
+		lastDay: null,
+	}));
+	vi.mocked(countToday).mockResolvedValue(undefined);
 	vi.mocked(getOmdbApiKey).mockResolvedValue(null);
 	vi.mocked(getOpenSubtitlesApiKey).mockResolvedValue(null);
 	vi.mocked(getGeminiApiKey).mockResolvedValue(null);
@@ -282,18 +301,46 @@ describe("Settings when it opens", () => {
 // checking in useApiKey.test.ts. These check that each field talks to its
 // own service.
 const services = [
-	{ name: "Gemini", load: getGeminiApiKey, save: setGeminiApiKey, test: testGeminiApiKey },
-	{ name: "OMDb", load: getOmdbApiKey, save: setOmdbApiKey, test: testOmdbApiKey },
+	{
+		name: "Gemini",
+		sentAs: "gemini",
+		load: getGeminiApiKey,
+		save: setGeminiApiKey,
+		test: testGeminiApiKey,
+	},
+	{
+		name: "OMDb",
+		sentAs: "omdb",
+		load: getOmdbApiKey,
+		save: setOmdbApiKey,
+		test: testOmdbApiKey,
+	},
 	{
 		name: "OpenSubtitles",
+		sentAs: "openSubtitles",
 		load: getOpenSubtitlesApiKey,
 		save: setOpenSubtitlesApiKey,
 		test: testOpenSubtitlesApiKey,
 	},
 ] as const;
 
-describe.each(services)("Settings $name key", ({ name, load, save, test }) => {
+describe.each(services)("Settings $name key", ({ name, sentAs, load, save, test }) => {
 	const others = services.filter((s) => s.name !== name);
+
+	it("shows a key another device sent while Settings is open", async () => {
+		vi.mocked(load).mockResolvedValue("old-key");
+		await renderSettings();
+		vi.mocked(load).mockResolvedValue("sent-key");
+
+		await emitTauriEvent("remote://providers-added", {
+			from: "Mac",
+			names: [],
+			keys: [sentAs],
+		});
+
+		expect(keyInput(name)).toHaveValue("sent-key");
+		for (const other of others) expect(other.load).toHaveBeenCalledOnce();
+	});
 
 	it("loads, checks and saves the key with its own service", async () => {
 		vi.mocked(load).mockResolvedValue("saved-key");
@@ -540,6 +587,22 @@ describe("Settings playback", () => {
 		expect(screen.getByRole("button", { name: "Skip back" })).toHaveTextContent("30 seconds");
 	});
 
+	it("saves how the volume is evened out, off unless changed", async () => {
+		await renderSettings();
+		const leveling = () => screen.getByRole("button", { name: "Volume leveling" });
+		expect(leveling()).toHaveTextContent("Off");
+		await choose("Volume leveling", "Clear speech");
+		expect(localStorage.getItem("mvp_leveling")).toBe("speech");
+		expect(leveling()).toHaveTextContent("Clear speech");
+	});
+
+	it("offers no volume leveling on an iPhone, whose player can't do it", async () => {
+		device.platform = "ios";
+		await renderSettings();
+		expect(screen.getByText("Default volume")).toBeInTheDocument();
+		expect(screen.queryByText("Volume leveling")).not.toBeInTheDocument();
+	});
+
 	it("saves how intros and credits are skipped", async () => {
 		await renderSettings();
 		expect(screen.getByRole("button", { name: "Intros and recaps" })).toHaveTextContent(
@@ -651,6 +714,16 @@ describe("Settings download folder", () => {
 		expect(save("Failed")).toBeInTheDocument();
 		advance(1);
 		expect(save()).toBeEnabled();
+		// Why it failed stays until the folder is edited.
+		expect(screen.getByRole("alert")).toHaveTextContent("not writable");
+		typeInto(folderInput(), "/Volumes/Medi");
+		expect(screen.queryByRole("alert")).toBeNull();
+
+		// A try that works takes the last reason away too.
+		await click(save());
+		vi.mocked(setDownloadFolder).mockResolvedValue(undefined);
+		await click(save("Failed"));
+		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
 	it("goes back to Save as soon as the folder is edited after a failure", async () => {
@@ -934,8 +1007,11 @@ describe.each([
 	it(`clears ${what} after a yes and says so for two seconds`, async () => {
 		vi.useFakeTimers();
 		vi.mocked(ask).mockResolvedValue(true);
+		localStorage.setItem("epg-last-refresh-p1", "1");
 		await renderSettings();
 		await click(screen.getByRole("button", { name: button }));
+		// The guide is gone with the caches, so it's due again.
+		expect(localStorage.getItem("epg-last-refresh-p1")).toBe(what === "caches" ? null : "1");
 
 		expect(ask).toHaveBeenCalledExactlyOnceWith(
 			expect.stringContaining("This cannot be undone."),
@@ -1198,6 +1274,31 @@ describe("Settings updates", () => {
 		});
 		expect(screen.getByText("Signature check failed")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Install Update" })).toBeEnabled();
+	});
+});
+
+describe("Settings' privacy", () => {
+	const count = () => screen.getByRole("button", { name: "Count this device" });
+
+	it("counts the device only once that's turned on, and stops when it's off", async () => {
+		await renderSettings();
+		expect(count()).toHaveAttribute("aria-pressed", "false");
+		expect(countToday).not.toHaveBeenCalled();
+
+		await click(count());
+		expect(setTallyAllowed).toHaveBeenLastCalledWith(true);
+		expect(count()).toHaveAttribute("aria-pressed", "true");
+		expect(countToday).toHaveBeenCalledOnce();
+
+		await click(count());
+		expect(setTallyAllowed).toHaveBeenLastCalledWith(false);
+		expect(count()).toHaveAttribute("aria-pressed", "false");
+		expect(countToday).toHaveBeenCalledOnce();
+	});
+
+	it("says what counting sends", async () => {
+		await renderSettings();
+		expect(screen.getByText(/^Off unless you say yes\./)).toHaveTextContent(TALLY_NEVER);
 	});
 });
 

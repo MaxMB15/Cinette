@@ -12,6 +12,7 @@
 #![cfg_attr(not(remote), allow(dead_code))]
 
 use mvp_core::models::channel::Channel;
+use mvp_core::remote::catalog::{CatalogItem, ProviderSites};
 use mvp_core::remote::message::{
     Capabilities, ErrorCode, PlaybackError, PlaybackSnapshot, PlaybackStatus, Track,
 };
@@ -100,6 +101,9 @@ pub struct PlayerItem {
     /// dropped.
     #[serde(default)]
     pub stream_hosts: Vec<String>,
+    /// Which of its sources plays, counted from 0.
+    #[serde(default)]
+    pub source: Option<u32>,
 }
 
 /// A number the webview sent, or 0 if it isn't one.
@@ -116,8 +120,10 @@ impl PlayerState {
     /// can go.
     pub fn into_snapshot(self, provider_hosts: &[String]) -> PlaybackSnapshot {
         let item = self.item.map(|i| {
-            let mut hosts = provider_hosts.to_vec();
-            hosts.extend(i.stream_hosts.iter().map(|h| h.to_ascii_lowercase()));
+            let mut sites = ProviderSites::default();
+            for host in provider_hosts.iter().chain(&i.stream_hosts) {
+                sites.add_host(host);
+            }
             let channel = Channel {
                 id: i.id,
                 name: i.name,
@@ -129,18 +135,12 @@ impl PlayerState {
                 episode: i.episode,
                 ..Channel::default()
             };
-            let mut item = mvp_core::remote::catalog::CatalogItem::from_channel(&channel, &hosts);
+            let mut item = CatalogItem::from_channel(&channel, &sites);
             // Of a series, the player only plays episodes, and a provider's
             // episode id names its series, so a controller can find the
             // episodes around it.
             item.series_id = mvp_core::iptv::xtream::series_card_for_episode(&channel.id);
-            if item
-                .logo
-                .as_deref()
-                .is_some_and(|logo| super::logos::on_a_provider_site(logo, &hosts))
-            {
-                item.logo = None;
-            }
+            item.source = i.source;
             item
         });
         PlaybackSnapshot {
@@ -245,6 +245,13 @@ mod imp {
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_else(|| "failed".to_owned()),
         }
+    }
+
+    /// [`link_error`] for a command, which goes in the log by its
+    /// [`Command::name`](mvp_core::remote::message::Command::name).
+    pub fn command_error(name: &str, e: crate::remote::link::LinkError) -> String {
+        tracing::info!("[remote] {name} failed on the other device: {e:?}");
+        link_error(e)
     }
 
     pub fn provider_hosts<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
@@ -394,7 +401,7 @@ pub async fn remote_pending_consent<R: Runtime>(
 ) -> Result<serde_json::Value, String> {
     #[cfg(remote)]
     {
-        serde_json::to_value(imp::service(&app)?.pending_consent()).map_err(|e| e.to_string())
+        serde_json::to_value(imp::service(&app)?.pending_consent(&app)).map_err(|e| e.to_string())
     }
     #[cfg(not(remote))]
     {
@@ -585,7 +592,10 @@ pub async fn remote_command<R: Runtime>(
         let link = imp::service(&app)?
             .link(link)
             .ok_or_else(imp::not_connected)?;
-        link.command(command).await.map_err(imp::link_error)
+        let name = command.name();
+        link.command(command)
+            .await
+            .map_err(|e| imp::command_error(name, e))
     }
     #[cfg(not(remote))]
     {
@@ -617,23 +627,74 @@ pub async fn remote_catalog<R: Runtime>(
     }
 }
 
+/// Runs `call` on the library of the device link `link` controls. The
+/// answer is the JSON that device's own command gives, as bytes, so a big
+/// library doesn't go through a JSON value on the way.
+#[command]
+pub async fn remote_library<R: Runtime>(
+    app: AppHandle<R>,
+    link: u64,
+    call: mvp_core::remote::library::LibraryCall,
+) -> Result<tauri::ipc::Response, String> {
+    #[cfg(remote)]
+    {
+        use mvp_core::remote::library::{unpack, MAX_UNPACKED};
+        let link = imp::service(&app)?
+            .link(link)
+            .ok_or_else(imp::not_connected)?;
+        let packed = link.library(call.clone()).await.map_err(imp::link_error)?;
+        // Unpacking and reading a whole library takes a while.
+        let json = tokio::task::spawn_blocking(move || {
+            unpack(&packed, MAX_UNPACKED)
+                .and_then(|json| crate::remote::library::checked(&call, json))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|code| imp::link_error(crate::remote::link::LinkError::Refused(code)))?;
+        Ok(tauri::ipc::Response::new(json))
+    }
+    #[cfg(not(remote))]
+    {
+        let _ = (app, link, call);
+        Err(UNAVAILABLE.into())
+    }
+}
+
+/// The services that have an API key saved on this device, never the keys.
+#[command]
+pub async fn remote_key_services<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<mvp_core::remote::transfer::flow::KeyService>, String> {
+    #[cfg(remote)]
+    {
+        Ok(super::keys::services(&app))
+    }
+    #[cfg(not(remote))]
+    {
+        let _ = app;
+        Err(UNAVAILABLE.into())
+    }
+}
+
 /// Asks the device link `link` controls to take the providers with these
-/// ids. Only their names go now; how it goes comes as `remote://transfer`.
+/// ids and the API keys of these services. Only their names go now; how it
+/// goes comes as `remote://transfer`.
 #[command]
 pub async fn remote_send_providers<R: Runtime>(
     app: AppHandle<R>,
     link: u64,
     provider_ids: Vec<String>,
+    key_services: Vec<mvp_core::remote::transfer::flow::KeyService>,
 ) -> Result<(), String> {
     #[cfg(remote)]
     {
         imp::service(&app)?
-            .send_providers(app.clone(), link, provider_ids)
+            .send_providers(app.clone(), link, provider_ids, key_services)
             .await
     }
     #[cfg(not(remote))]
     {
-        let _ = (app, link, provider_ids);
+        let _ = (app, link, provider_ids, key_services);
         Err(UNAVAILABLE.into())
     }
 }

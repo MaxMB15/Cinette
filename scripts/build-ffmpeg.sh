@@ -64,9 +64,8 @@ OPENSSL_SOURCES=(
 MUXERS=avi,matroska,mov,mp4,mpegts,null,webm
 # The app may be given HLS, MPEG-TS, MP4, MKV and the other files an Xtream
 # provider serves, such as AVI, FLV and WMV, and audio-only streams such as
-# radio. The app's own download tests serve WAV. RTSP, RTMP and UDP links
-# from an M3U playlist fail for now, since the app passes -reconnect, which only
-# HTTP takes, but the build can read them.
+# radio. The app's own download tests serve WAV. An M3U playlist can also have
+# RTSP, RTMP and UDP links.
 # rawvideo reads the hardware encoder check's blank frame.
 DEMUXERS=aac,ac3,asf,avi,eac3,flac,flv,h264,hevc,hls,live_flv,matroska,mov,mp3,mpegps,mpegts,mpegvideo,ogg,rawvideo,rtp,rtsp,sdp,srt,wav,webvtt
 PROTOCOLS=crypto,data,file,http,httpproxy,https,pipe,rtmp,rtmps,rtp,tcp,tls,udp

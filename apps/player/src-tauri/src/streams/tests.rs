@@ -236,6 +236,7 @@ async fn get_hls(app: &TestApp, url: &str) -> Result<StreamFormats, String> {
         hdr: false,
         audio: Some(AudioCodec::Aac),
         audio_tracks: vec![],
+        subtitles: vec![],
         duration: None,
     };
     check_hls(&streams, &[url.to_string()], format_of(&probed), 0, false).await

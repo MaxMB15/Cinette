@@ -48,6 +48,13 @@ export const updatesItself = (p: Platform = getPlatform()): boolean =>
  */
 export const controlsOthers = (p: Platform = getPlatform()): boolean => p !== "tv";
 
+/** Whether its player can even out the volume. The mpv the iPhone and iPad
+ *  app gets from MPVKit is built without the audio filters for it. */
+export const levelsVolume = (p: Platform): boolean => p !== "ios";
+
+/** Whether this is a Fire TV, whose models all start with AFT. */
+export const isFireTv = (): boolean => /; AFT\w+/.test(navigator.userAgent);
+
 /** Whether it can play on a TV over Google Cast, on macOS and Linux. */
 export const castsFrom = (p: Platform): boolean => p === "macos" || p === "linux";
 

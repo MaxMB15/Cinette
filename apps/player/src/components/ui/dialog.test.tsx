@@ -3,6 +3,7 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { TV_FLOATING_ATTRIBUTE } from "@/lib/tv-focus";
 import { Dialog } from "./dialog";
 
 const renderDialog = (onClose = vi.fn(), onOuterKeyDown = vi.fn()) => {
@@ -90,6 +91,22 @@ describe("Dialog", () => {
 		expect(onClose).toHaveBeenCalledTimes(2);
 		expect(onOuterKeyDown).not.toHaveBeenCalled();
 		expect(onWindowKeyDown).not.toHaveBeenCalled();
+	});
+
+	it("leaves Escape to a notice over it on a TV", () => {
+		const { onClose } = renderDialog();
+		const notices = document.createElement("div");
+		notices.setAttribute(TV_FLOATING_ATTRIBUTE, "");
+		const button = document.createElement("button");
+		notices.append(button);
+		document.body.append(notices);
+		const onKey = vi.fn();
+		notices.addEventListener("keydown", onKey);
+		button.focus();
+		fireEvent.keyDown(button, { key: "Escape" });
+		expect(onKey).toHaveBeenCalledOnce();
+		expect(onClose).not.toHaveBeenCalled();
+		notices.remove();
 	});
 
 	it("closes only the top dialog when one is open over another", () => {

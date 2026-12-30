@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
+
+name = "app-counter"
+main = "src/index.ts"
+compatibility_date = "2026-12-28"
+workers_dev = true
+preview_urls = false
+
+# The apps it counts. A message from any other one is turned away.
+[vars]
+APPS = "cinette"
+
+# Off, and it has to stay off: Cloudflare's logs can keep the IP address of
+# everyone who sends a message, and they're on for a new worker.
+[observability]
+enabled = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "app-counter"
+database_id = "0cd84105-cc3b-4eef-adea-dde71ce50a71"

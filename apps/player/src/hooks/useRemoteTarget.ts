@@ -3,10 +3,15 @@
 
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { useChannels } from "@/hooks/useChannels";
 import { useLatestRef } from "@/hooks/useLatestRef";
-import type { PlaybackDestination } from "@/lib/destination";
+import { useLocalPlayback } from "@/hooks/useLocalPlayback";
+import { useMpv } from "@/hooks/useMpv";
+import { UnsupportedError, type PlaybackDestination } from "@/lib/destination";
+import { playerEpisodes } from "@/lib/episodes";
+import { historyKey, LOCAL, pinnedGroupsQuery, showFavorite } from "@/lib/queries";
 import {
 	applyRemoteCommand,
 	getMountedPlayer,
@@ -22,6 +27,7 @@ import {
 	remoteBlocked,
 	type BlockedDevice,
 	type ConsentAnswer,
+	type LibraryCall,
 	remotePendingConsent,
 	remoteFinishCommand,
 	remoteSessions,
@@ -32,6 +38,14 @@ import {
 } from "@/lib/tauri";
 import type { Channel } from "@/lib/types";
 import { saveProgressNow } from "@/lib/player-progress";
+
+/** The channel the player page has open, or had when it closed. */
+let pageChannel: Channel | null = null;
+/** Gives `pageChannel` to code outside this module. */
+export const lastPageChannel = (): Channel | null => pageChannel;
+/** mpv while it plays on with the player page closed and a controller
+ *  follows it. */
+let playingOn: PlaybackDestination | null = null;
 
 /**
  * Listens to a Tauri event for as long as the component is mounted. The
@@ -60,6 +74,15 @@ export const useTauriEvent = <T>(event: string, handler: (payload: T) => void): 
 	);
 };
 
+/** What `remote://command` carries. An episode comes with the command, and
+ *  its series, since the channel list has none. */
+interface CommandEvent {
+	token: number;
+	command: RemoteCommand;
+	channel?: Channel;
+	episodes?: Channel[];
+}
+
 /**
  * Carries out the commands other Cinette devices send this one. Mounted
  * once, in `App`. A load with no player open opens the player page and
@@ -70,22 +93,24 @@ export const useRemoteTarget = (): void => {
 	const navigate = useNavigate();
 	const channelsRef = useLatestRef(channels);
 	const navigateRef = useLatestRef(navigate);
-	useTauriEvent<{ token: number; command: RemoteCommand; channel?: Channel }>(
-		"remote://command",
-		({ token, command, channel }) => {
-			void applyRemoteCommand(command, {
-				player: getMountedPlayer(),
-				// An episode comes with the command, since the channel list has none.
-				findChannel: (id) =>
-					channel?.id === id ? channel : channelsRef.current.find((c) => c.id === id),
-				openPlayer: () => navigateRef.current("/player"),
-				waitForPlayer: waitForMountedPlayer,
-				stopWithoutPlayer: mpvStop,
-			})
-				.then((outcome) => remoteFinishCommand(token, outcome))
-				.catch(() => {});
-		}
-	);
+	const queryClient = useQueryClient();
+	useTauriEvent<CommandEvent>("remote://command", ({ token, command, channel, episodes }) => {
+		void applyRemoteCommand(command, {
+			player: getMountedPlayer(),
+			playingOn,
+			findChannel: (id) =>
+				channel?.id === id ? channel : channelsRef.current.find((c) => c.id === id),
+			// The controller counts sources in the list its player shows.
+			sourcesOf: (found) =>
+				playerEpisodes(found, channelsRef.current, episodes ?? []).availableSources,
+			episodes,
+			openPlayer: () => navigateRef.current("/player"),
+			waitForPlayer: waitForMountedPlayer,
+			stopWithoutPlayer: mpvStop,
+		})
+			.then((outcome) => remoteFinishCommand(token, outcome))
+			.catch(() => {});
+	});
 	// A controller is copying this device's history: the player saves where
 	// it is first, and says what it has open.
 	useTauriEvent<null>("remote://save-progress", () => {
@@ -93,6 +118,20 @@ export const useRemoteTarget = (): void => {
 			.then((playing) => remoteProgressSaved(playing))
 			.catch(() => {});
 	});
+	// A controller changed this device's library, so its own screens show it.
+	useTauriEvent<{ call: LibraryCall; answer: unknown }>(
+		"remote://library-changed",
+		({ call, answer }) => {
+			if (call.name === "toggleFavorite") {
+				showFavorite(queryClient, LOCAL, call.id, answer === true);
+			} else if (call.name === "pinGroup" || call.name === "unpinGroup") {
+				const { queryKey } = pinnedGroupsQuery(call.providerId, call.contentType);
+				void queryClient.invalidateQueries({ queryKey });
+			} else {
+				void queryClient.invalidateQueries({ queryKey: historyKey() });
+			}
+		}
+	);
 };
 
 /** A list the backend keeps: `load` once, then each `event` in its place.
@@ -128,15 +167,47 @@ export const useRemoteBlocked = (): BlockedDevice[] =>
 	useBackendList("remote://blocked", remoteBlocked);
 
 /**
+ * While a controller is connected, sends it every state `player` reports.
+ * Says whether one is.
+ */
+const useSendRemoteState = (player: PlaybackDestination, channel: Channel | null): boolean => {
+	const connected = useRemoteSessions().some((s) => s.connected);
+	const channelRef = useLatestRef(channel);
+	useEffect(() => {
+		if (!connected) return;
+		const send = (state: ReturnType<PlaybackDestination["getState"]>) => {
+			const { capabilities } = player;
+			// Only a player that takes them shows the subtitles a controller sends.
+			const shows =
+				capabilities.externalSubtitles && player.setExternalSubtitle !== undefined;
+			const remote = remotePlayerState(
+				state,
+				channelRef.current,
+				{ ...capabilities, externalSubtitles: shows },
+				performance.now()
+			);
+			remoteSetState(remote).catch(() => {});
+		};
+		send(player.getState());
+		const unsubscribe = player.subscribe(send);
+		return unsubscribe;
+	}, [connected, player, channelRef]);
+
+	return connected;
+};
+
+/**
  * Makes the player's destination the one remote commands act on, and while
- * a controller is connected, sends it every state the player reports.
+ * a controller is connected, sends it every state the player reports. Says
+ * whether one is.
  */
 export const usePublishRemoteState = (
 	player: PlaybackDestination,
 	channel: Channel | null
-): void => {
-	const connected = useRemoteSessions().some((s) => s.connected);
-	const channelRef = useLatestRef(channel);
+): boolean => {
+	useEffect(() => {
+		pageChannel = channel;
+	}, [channel]);
 
 	useEffect(() => {
 		setMountedPlayer(player);
@@ -152,21 +223,31 @@ export const usePublishRemoteState = (
 		};
 	}, [player]);
 
+	return useSendRemoteState(player, channel);
+};
+
+/** Only the player page starts an item, so a load opens it. */
+const startsOnPage = () =>
+	Promise.reject(new UnsupportedError("Starting an item with the player closed"));
+
+/**
+ * mpv as it plays on after the player page closed, as it does on a locked
+ * iPhone. Controllers see what plays, and every command but a load acts on
+ * it. Mounted while a controller is connected and no player page is open.
+ */
+export const usePlayingOnTarget = (): void => {
+	const mpv = useMpv();
+	// The page started what mpv still plays, so it's the page's last channel.
+	const [channel] = useState(() => pageChannel);
+	const playing = mpv.state.currentUrl ? channel : null;
+	const player = useLocalPlayback(mpv, playing, startsOnPage);
 	useEffect(() => {
-		if (!connected) return;
-		const send = (state: ReturnType<PlaybackDestination["getState"]>) => {
-			const remote = remotePlayerState(
-				state,
-				channelRef.current,
-				player.capabilities,
-				performance.now()
-			);
-			remoteSetState(remote).catch(() => {});
+		playingOn = player;
+		return () => {
+			playingOn = null;
 		};
-		send(player.getState());
-		const unsubscribe = player.subscribe(send);
-		return unsubscribe;
-	}, [connected, player, channelRef]);
+	}, [player]);
+	useSendRemoteState(player, playing);
 };
 
 /** A device asking to control this one, as `remote://consent` brings it. */

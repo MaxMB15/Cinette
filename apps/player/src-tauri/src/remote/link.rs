@@ -16,10 +16,11 @@ use super::conn::{self, Read, Writer};
 use mvp_core::remote::catalog::{CatalogItem, CatalogQuery};
 use mvp_core::remote::controller::{AskError, Controller, Event, PING_INTERVAL};
 use mvp_core::remote::identity::{DeviceId, DeviceKey};
+use mvp_core::remote::library::{LibraryCall, LibraryChange};
 use mvp_core::remote::message::{CloseReason, Command, ErrorCode, Feature, Hello, VersionedState};
 use mvp_core::remote::target::IDLE_TIMEOUT;
 use mvp_core::remote::transfer::flow::{
-    ControllerEvent, Direction, ProviderName, ProviderSettings,
+    ControllerEvent, Direction, KeyService, ProviderName, ProviderSettings, ServiceKey,
 };
 use mvp_core::remote::transfer::merge::Report;
 use mvp_core::remote::transfer::{Counts, Export, What};
@@ -31,8 +32,6 @@ use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 
-/// How long one connection attempt may take.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The waits between reconnection attempts. The last one repeats.
 const BACKOFF: [Duration; 4] = [
     Duration::from_secs(1),
@@ -50,13 +49,24 @@ fn backoff(attempt: u32) -> Duration {
 /// How long a connection waits for things, and how much it takes on.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
+    /// How long one connection attempt may take.
+    pub connect: Duration,
+    /// How long the first connection keeps trying while every address
+    /// refuses it at once. macOS and iOS refuse it while they ask the user
+    /// about the local network, and take it once the user allows it.
+    pub first_try: Duration,
     /// How long the handshake may take once connected.
     pub handshake: Duration,
     /// How long the link stays quiet before it pings.
     pub ping: Duration,
-    /// How long a command or catalog query waits for its answer. The
+    /// How long a command or catalog query waits for its answer, and a
+    /// library call for each piece of its answer after the first. The
     /// target gives its player 10 s for a command.
     pub request: Duration,
+    /// How long a library call waits for the first piece of its answer.
+    /// The target builds the whole answer before it sends any of it, which
+    /// for a big library on a slow device takes much longer than a command.
+    pub library: Duration,
     /// The most commands and queries waiting for answers at once.
     pub waiting: usize,
     /// The longest the task sleeps without looking at the clock.
@@ -67,9 +77,12 @@ pub struct Limits {
 
 impl Limits {
     pub const STANDARD: Self = Self {
+        connect: Duration::from_secs(5),
+        first_try: Duration::from_secs(30),
         handshake: Duration::from_secs(10),
         ping: PING_INTERVAL,
         request: Duration::from_secs(15),
+        library: Duration::from_secs(120),
         waiting: 32,
         nap: MAX_NAP,
         backoff,
@@ -139,6 +152,22 @@ pub trait LinkHost: Send + Sync + 'static {
     fn transfer(&self, _link: u64, _device: &DeviceId, _event: &ControllerEvent) {}
     /// The other device has a new name.
     fn renamed(&self, _link: u64, _device: &DeviceId, _name: &str) {}
+    /// Cinette left the other device's screen, or is back on it. A session
+    /// starts with it open, after a resume too.
+    fn app_open(&self, _link: u64, _device: &DeviceId, _open: bool) {}
+    /// Part of the other device's library changed.
+    fn library_changed(&self, _link: u64, _change: LibraryChange) {}
+    /// A piece came of the answer to a library call still waiting, one
+    /// that comes in pieces: `received` deflated bytes of `total`, when the
+    /// other device said.
+    fn library_progress(
+        &self,
+        _link: u64,
+        _device: &DeviceId,
+        _received: u64,
+        _total: Option<u64>,
+    ) {
+    }
 }
 
 /// Where to reach the target. Asked again before each attempt, since its
@@ -168,8 +197,13 @@ pub enum LinkError {
 enum Input {
     Command(Command, oneshot::Sender<Result<u64, LinkError>>),
     Catalog(CatalogQuery, oneshot::Sender<Page>),
-    AskProviders(Vec<ProviderName>, oneshot::Sender<Result<(), AskError>>),
-    SendProviders(String, Vec<ProviderSettings>),
+    Library(LibraryCall, oneshot::Sender<Result<Vec<u8>, LinkError>>),
+    AskProviders(
+        Vec<ProviderName>,
+        Vec<KeyService>,
+        oneshot::Sender<Result<(), AskError>>,
+    ),
+    SendProviders(String, Vec<ProviderSettings>, Vec<ServiceKey>),
     CancelTransfer,
     AskHistory(
         Direction,
@@ -221,19 +255,42 @@ impl LinkHandle {
         rx.await.unwrap_or(Err(LinkError::NotConnected))
     }
 
-    /// Asks the target to take these providers. Resolves once the request
-    /// went out; the answer comes through [`LinkHost::transfer`].
-    pub async fn ask_providers(&self, names: Vec<ProviderName>) -> Result<(), AskError> {
+    /// Calls on the target's library. Resolves with the packed answer,
+    /// which [`mvp_core::remote::library::unpack`] reads.
+    pub async fn library(&self, call: LibraryCall) -> Result<Vec<u8>, LinkError> {
         let (tx, rx) = oneshot::channel();
         self.inbox
-            .send(Input::AskProviders(names, tx))
+            .send(Input::Library(call, tx))
+            .map_err(|_| LinkError::NotConnected)?;
+        rx.await.unwrap_or(Err(LinkError::NotConnected))
+    }
+
+    /// Asks the target to take these providers and the API keys of these
+    /// services. Resolves once the request went out; the answer comes
+    /// through [`LinkHost::transfer`].
+    pub async fn ask_providers(
+        &self,
+        names: Vec<ProviderName>,
+        keys: Vec<KeyService>,
+    ) -> Result<(), AskError> {
+        let (tx, rx) = oneshot::channel();
+        self.inbox
+            .send(Input::AskProviders(names, keys, tx))
             .map_err(|_| AskError::NotConnected)?;
         rx.await.unwrap_or(Err(AskError::NotConnected))
     }
 
-    /// Sends the providers' settings after the target allowed them.
-    pub fn send_providers(&self, grant: String, providers: Vec<ProviderSettings>) {
-        let _ = self.inbox.send(Input::SendProviders(grant, providers));
+    /// Sends the providers' settings and the API keys after the target
+    /// allowed them.
+    pub fn send_providers(
+        &self,
+        grant: String,
+        providers: Vec<ProviderSettings>,
+        keys: Vec<ServiceKey>,
+    ) {
+        let _ = self
+            .inbox
+            .send(Input::SendProviders(grant, providers, keys));
     }
 
     /// Stops the transfer asked for or running. Nothing is written.
@@ -339,6 +396,9 @@ enum Outcome {
     NotThere(Ended),
     /// It dropped. The session, if there is one, may resume.
     Dropped,
+    /// Before there was a session, every address refused the connection at
+    /// once rather than taking it or running out of time.
+    Refused,
 }
 
 async fn run(
@@ -353,18 +413,16 @@ async fn run(
         shown: None,
         session: None,
     };
+    let started = (config.clock)();
     let mut dropped_at: Option<Instant> = None;
     let mut attempt: u32 = 0;
+    host.phase(link, &device, &Phase::Connecting);
     loop {
-        host.phase(
-            link,
-            &device,
-            &if attempt == 0 {
-                Phase::Connecting
-            } else {
-                Phase::Reconnecting { attempt }
-            },
-        );
+        // Only a resume counts its attempts. A refused first connection that
+        // is tried again still shows as connecting.
+        if attempt > 0 {
+            host.phase(link, &device, &Phase::Reconnecting { attempt });
+        }
         let addresses: Vec<SocketAddr> = (config.addresses)()
             .into_iter()
             .take(MAX_ADDRESSES)
@@ -374,7 +432,14 @@ async fn run(
         let mut from = 0;
         let mut why_not: Option<Ended> = None;
         let outcome = loop {
-            break match connect_any(&addresses[from..], &mut carried.hello, &mut inbox).await {
+            break match connect_any(
+                &addresses[from..],
+                config.limits.connect,
+                &mut carried.hello,
+                &mut inbox,
+            )
+            .await
+            {
                 Reached::Left => Outcome::Ended(Ended::Left),
                 Reached::Stream(stream, at) => {
                     let mut session_back = false;
@@ -400,28 +465,43 @@ async fn run(
                     result
                 }
                 // During a resume, discovery may find the right address yet.
-                Reached::Nowhere if carried.session.is_some() => Outcome::Dropped,
-                Reached::Nowhere => Outcome::Ended(why_not.unwrap_or(Ended::Unreachable)),
+                Reached::Nowhere { .. } if carried.session.is_some() => Outcome::Dropped,
+                Reached::Nowhere { timed_out: false } if why_not.is_none() => Outcome::Refused,
+                Reached::Nowhere { .. } => Outcome::Ended(why_not.unwrap_or(Ended::Unreachable)),
             };
         };
         let ended = match outcome {
             Outcome::Ended(ended) => Some(ended),
             Outcome::NotThere(_) => unreachable!("the loop above tries the next address"),
+            // The system may be asking the user about the local network, so
+            // it tries again soon, until the user had time to answer.
+            Outcome::Refused => {
+                let wait = (config.limits.backoff)(0);
+                let until = started + config.limits.first_try;
+                wait_to_retry(
+                    &config,
+                    wait,
+                    until,
+                    Ended::Unreachable,
+                    &mut carried.hello,
+                    &mut inbox,
+                )
+                .await
+            }
             Outcome::Dropped if carried.session.is_none() => Some(Ended::Lost),
             Outcome::Dropped => {
                 let since = *dropped_at.get_or_insert_with(|| (config.clock)());
-                let left = (since + config.grace).saturating_duration_since((config.clock)());
-                if left.is_zero() {
-                    Some(Ended::Lost)
-                } else {
-                    // The last try comes as the grace runs out.
-                    let wait = (config.limits.backoff)(attempt).min(left);
-                    attempt += 1;
-                    match wait_or_leave(wait, &mut carried.hello, &mut inbox).await {
-                        true => Some(Ended::Left),
-                        false => None,
-                    }
-                }
+                let wait = (config.limits.backoff)(attempt);
+                attempt += 1;
+                wait_to_retry(
+                    &config,
+                    wait,
+                    since + config.grace,
+                    Ended::Lost,
+                    &mut carried.hello,
+                    &mut inbox,
+                )
+                .await
             }
         };
         if let Some(reason) = ended {
@@ -443,6 +523,27 @@ fn more_telling(old: Option<Ended>, new: Ended) -> Ended {
         Some(old) if rank(&old) >= rank(&new) => old,
         _ => new,
     }
+}
+
+/// Waits `wait` before the next attempt, but no later than `until`, when the
+/// last attempt comes. None when it's time to try again. Otherwise how the
+/// link ends: `out` once `until` has passed, or [`Ended::Left`] when this
+/// device left meanwhile.
+async fn wait_to_retry(
+    config: &LinkConfig,
+    wait: Duration,
+    until: Instant,
+    out: Ended,
+    hello: &mut Hello,
+    inbox: &mut mpsc::UnboundedReceiver<Input>,
+) -> Option<Ended> {
+    let left = until.saturating_duration_since((config.clock)());
+    if left.is_zero() {
+        return Some(out);
+    }
+    wait_or_leave(wait.min(left), hello, inbox)
+        .await
+        .then_some(Ended::Left)
 }
 
 /// Waits before the next attempt, answering what comes in meanwhile. True
@@ -474,25 +575,32 @@ async fn wait_or_leave(
 enum Reached {
     /// Connected to the address at this index.
     Stream(TcpStream, usize),
-    Nowhere,
+    /// None took it. `timed_out` when at least one ran out of time rather
+    /// than refusing it.
+    Nowhere { timed_out: bool },
     /// This device left meanwhile.
     Left,
 }
 
-/// The first of `addrs` that takes a connection. Leaving stops it at once.
+/// The first of `addrs` that takes a connection within `limit`. Leaving
+/// stops it at once.
 async fn connect_any(
     addrs: &[SocketAddr],
+    limit: Duration,
     hello: &mut Hello,
     inbox: &mut mpsc::UnboundedReceiver<Input>,
 ) -> Reached {
+    let mut timed_out = false;
     for (at, addr) in addrs.iter().enumerate() {
-        let attempt = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(addr));
+        let attempt = tokio::time::timeout(limit, TcpStream::connect(addr));
         tokio::pin!(attempt);
         loop {
             tokio::select! {
                 result = &mut attempt => {
-                    if let Ok(Ok(stream)) = result {
-                        return Reached::Stream(stream, at);
+                    match result {
+                        Ok(Ok(stream)) => return Reached::Stream(stream, at),
+                        Ok(Err(_)) => {}
+                        Err(_) => timed_out = true,
                     }
                     break;
                 }
@@ -509,12 +617,13 @@ async fn connect_any(
             }
         }
     }
-    Reached::Nowhere
+    Reached::Nowhere { timed_out }
 }
 
 enum Waiting {
     Command(oneshot::Sender<Result<u64, LinkError>>),
     Catalog(oneshot::Sender<Page>),
+    Library(oneshot::Sender<Result<Vec<u8>, LinkError>>),
 }
 
 impl Waiting {
@@ -526,6 +635,20 @@ impl Waiting {
             Waiting::Catalog(reply) => {
                 let _ = reply.send(Err(error));
             }
+            Waiting::Library(reply) => {
+                let _ = reply.send(Err(error));
+            }
+        }
+    }
+}
+
+/// The target answers library calls one at a time, so while it sends
+/// pieces of one, even of one this link stopped waiting for, every call
+/// waiting gets until `until`.
+fn wait_for_library(waiting: &mut HashMap<u64, (Waiting, Instant)>, until: Instant) {
+    for (w, deadline) in waiting.values_mut() {
+        if matches!(w, Waiting::Library(_)) {
+            *deadline = until;
         }
     }
 }
@@ -668,9 +791,33 @@ async fn connection(
                             host.state(link, device, &state);
                         }
                         Event::State(state) => host.state(link, device, &state),
-                        Event::Reply { request, result } => {
-                            if let Some((Waiting::Command(reply), _)) = waiting.remove(&request) {
+                        Event::Reply { request, result } => match waiting.remove(&request) {
+                            Some((Waiting::Command(reply), _)) => {
                                 let _ = reply.send(result.map_err(LinkError::Refused));
+                            }
+                            Some((Waiting::Library(reply), _)) => {
+                                let code = result.err().unwrap_or(ErrorCode::Invalid);
+                                let _ = reply.send(Err(LinkError::Refused(code)));
+                            }
+                            _ => {}
+                        },
+                        Event::Library { request, packed } => {
+                            if let Some((Waiting::Library(reply), _)) = waiting.remove(&request) {
+                                let _ = reply.send(Ok(packed));
+                            }
+                            wait_for_library(&mut waiting, last_heard + config.limits.library);
+                        }
+                        Event::LibraryPiece {
+                            request,
+                            received,
+                            total,
+                        } => {
+                            // The others wait for the target to finish this
+                            // answer and then build theirs.
+                            wait_for_library(&mut waiting, last_heard + config.limits.library);
+                            if let Some((_, until)) = waiting.get_mut(&request) {
+                                *until = last_heard + config.limits.request;
+                                host.library_progress(link, device, received, total);
                             }
                         }
                         Event::Page { request, items, next } => {
@@ -684,6 +831,8 @@ async fn connection(
                         }
                         Event::Transfer(event) => host.transfer(link, device, &event),
                         Event::Renamed(name) => show_name(host, link, device, shown, &name),
+                        Event::AppOpen(open) => host.app_open(link, device, open),
+                        Event::LibraryChanged(change) => host.library_changed(link, change),
                         Event::Closed(reason) if !verified => {
                             // Another device is at this address, which it
                             // may have taken over, or claims the target's id
@@ -722,6 +871,23 @@ async fn connection(
                 Some(Input::Catalog(_, reply)) if waiting.len() >= config.limits.waiting => {
                     let _ = reply.send(Err(LinkError::Busy));
                 }
+                Some(Input::Library(_, reply)) if waiting.len() >= config.limits.waiting => {
+                    let _ = reply.send(Err(LinkError::Busy));
+                }
+                Some(Input::Library(call, reply)) => match controller.library(call) {
+                    Ok((id, bytes)) => {
+                        let _ = writer.send(bytes);
+                        last_sent = (config.clock)();
+                        let until = last_sent + config.limits.library;
+                        waiting.insert(id, (Waiting::Library(reply), until));
+                    }
+                    Err(AskError::Unsupported) => {
+                        let _ = reply.send(Err(LinkError::Refused(ErrorCode::Unsupported)));
+                    }
+                    Err(_) => {
+                        let _ = reply.send(Err(LinkError::NotConnected));
+                    }
+                },
                 Some(Input::Command(command, reply)) => match controller.command(command) {
                     Ok((id, bytes)) => {
                         let _ = writer.send(bytes);
@@ -733,15 +899,15 @@ async fn connection(
                         let _ = reply.send(Err(LinkError::NotConnected));
                     }
                 },
-                Some(Input::AskProviders(names, reply)) => {
-                    let asked = controller.ask_providers(names, (config.clock)()).map(|bytes| {
+                Some(Input::AskProviders(names, keys, reply)) => {
+                    let asked = controller.ask_providers(names, keys, (config.clock)()).map(|bytes| {
                         let _ = writer.send(bytes);
                         last_sent = (config.clock)();
                     });
                     let _ = reply.send(asked);
                 }
-                Some(Input::SendProviders(grant, providers)) => {
-                    let out = controller.send_providers(&grant, providers, (config.clock)());
+                Some(Input::SendProviders(grant, providers, keys)) => {
+                    let out = controller.send_providers(&grant, providers, keys, (config.clock)());
                     pass_on(out, &writer, &mut last_sent, config, host, link, device);
                 }
                 Some(Input::AskHistory(direction, what, counts, reply)) => {
@@ -823,6 +989,7 @@ async fn connection(
             .collect();
         for id in late {
             if let Some((w, _)) = waiting.remove(&id) {
+                controller.forget_library(id);
                 w.fail(LinkError::TimedOut);
             }
         }

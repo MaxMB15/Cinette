@@ -6,8 +6,12 @@ import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { UpdateBanner } from "./UpdateBanner";
 import { fakeUpdate, makeUpdateState } from "@/test/app-fixtures";
 
+const platform = vi.hoisted(() => ({ layoutMode: "desktop" }));
+vi.mock("@/hooks/usePlatform", () => ({ usePlatform: () => platform }));
+
 describe("UpdateBanner", () => {
 	beforeEach(() => {
+		platform.layoutMode = "desktop";
 		vi.clearAllMocks();
 	});
 
@@ -161,6 +165,25 @@ describe("UpdateBanner", () => {
 		expect(
 			screen.getByText("Update failed: Download request failed with status: 404 Not Found")
 		).toBeTruthy();
+	});
+
+	it("shows the error where the description was", () => {
+		const update = fakeUpdate();
+		render(<UpdateBanner state={makeUpdateState({ update, error: "No room" })} />);
+		expect(screen.getByText("No room").previousElementSibling).toHaveTextContent("Update");
+		expect(screen.queryByText(update.body!)).toBeNull();
+	});
+
+	it("sits over the tab bar on a phone, and in the corner of a window", () => {
+		const state = makeUpdateState({ update: fakeUpdate() });
+		const { container, unmount } = render(<UpdateBanner state={state} />);
+		expect(container.firstChild).toHaveClass("bottom-4", "right-4");
+		unmount();
+		platform.layoutMode = "mobile";
+		expect(render(<UpdateBanner state={state} />).container.firstChild).toHaveClass(
+			"inset-x-3",
+			"bottom-16"
+		);
 	});
 
 	it("shows Install button alongside error so user can retry", () => {

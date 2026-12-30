@@ -7,7 +7,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { createTestQueryClient, wrapperFor } from "@/test/query";
 import { makeHistoryEntry } from "@/test/channel-fixtures";
-import { pinnedGroupsQuery, watchHistoryQuery } from "@/lib/queries";
+import { pinnedGroupsQuery, playbackPositionsQuery, watchHistoryQuery } from "@/lib/queries";
 import { deferred } from "@/test/deferred";
 import type { WatchHistoryEntry } from "@/lib/types";
 
@@ -119,6 +119,27 @@ describe("useWatchHistory", () => {
 		await waitFor(() => expect(mockHistory).toHaveBeenCalledTimes(3));
 		await act(async () => answer.resolve([film]));
 		expect(again.result.current.entries).toEqual([film]);
+	});
+
+	it("leaves the saved places alone, but loads them again the next time", async () => {
+		const client = createTestQueryClient();
+		const places = playbackPositionsQuery().queryKey;
+		const place = {
+			contentKey: "movie:heat",
+			positionSeconds: 1,
+			durationSeconds: 2,
+			updatedAt: 3,
+		};
+		client.setQueryData(places, [place]);
+		const live = renderHook(() => useWatchHistory(50, "live", "failed:"), {
+			wrapper: wrapperFor(client),
+		});
+		await waitFor(() => expect(live.result.current.loading).toBe(false));
+
+		await act(async () => live.result.current.change(() => []));
+		expect(live.result.current.entries).toEqual([]);
+		expect(client.getQueryData(places)).toEqual([place]);
+		expect(client.getQueryState(places)?.isInvalidated).toBe(true);
 	});
 
 	it("leaves the lists outside the history alone", async () => {

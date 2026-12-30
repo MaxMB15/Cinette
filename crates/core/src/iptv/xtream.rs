@@ -4,8 +4,11 @@
 //! A client for Xtream Codes panels, which serve live channels, movies and
 //! series through `player_api.php`.
 
-use crate::json::number_or_string;
+use crate::json::{
+    deserialize_if_fits, deserialize_number_or_string, deserialize_text, number_or_string,
+};
 use crate::models::channel::Channel;
+use futures_util::{stream, StreamExt, TryStreamExt};
 use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -130,7 +133,8 @@ struct AuthResponse {
 
 #[derive(Debug, Deserialize)]
 struct UserInfo {
-    auth: Option<u8>,
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
+    auth: Option<u64>,
     status: Option<String>,
     /// Such as `["m3u8", "ts", "rtmp"]`. Read loosely, since panels differ.
     #[serde(default)]
@@ -139,16 +143,22 @@ struct UserInfo {
 
 #[derive(Debug, Deserialize)]
 struct XtreamCategory {
+    #[serde(deserialize_with = "deserialize_text")]
     category_id: String,
+    #[serde(deserialize_with = "deserialize_text")]
     category_name: String,
 }
 
 #[derive(Debug, Deserialize)]
 struct XtreamStream {
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     stream_id: Option<u64>,
     stream_icon: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     epg_channel_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     category_id: Option<String>,
     #[serde(default)]
     container_extension: Option<String>,
@@ -156,9 +166,12 @@ struct XtreamStream {
 
 #[derive(Debug, Deserialize)]
 struct XtreamSeries {
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     series_id: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     name: Option<String>,
     cover: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     category_id: Option<String>,
 }
 
@@ -166,8 +179,28 @@ struct XtreamSeries {
 
 #[derive(Debug, Deserialize)]
 struct XtreamSeriesInfoResponse {
+    #[serde(default, deserialize_with = "deserialize_if_fits")]
     info: Option<XtreamSeriesInfoMeta>,
+    #[serde(default, deserialize_with = "deserialize_seasons")]
     episodes: Option<HashMap<String, Vec<XtreamEpisode>>>,
+}
+
+/// The episodes by season. PHP writes a list in place of an object when the
+/// seasons count up from 0, and for a show that has none.
+fn deserialize_seasons<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<HashMap<String, Vec<XtreamEpisode>>>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Seasons {
+        ByName(HashMap<String, Vec<XtreamEpisode>>),
+        InOrder(Vec<Vec<XtreamEpisode>>),
+    }
+    let seasons = Option::<Seasons>::deserialize(deserializer)?;
+    Ok(seasons.map(|seasons| match seasons {
+        Seasons::ByName(seasons) => seasons,
+        Seasons::InOrder(seasons) => (0..).map(|n: usize| n.to_string()).zip(seasons).collect(),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -180,9 +213,41 @@ struct XtreamSeriesInfoMeta {
 struct XtreamEpisode {
     id: Option<serde_json::Value>,
     episode_num: Option<serde_json::Value>,
+    #[serde(default, deserialize_with = "deserialize_number_or_string")]
     title: Option<String>,
     container_extension: Option<String>,
 }
+
+/// The entries of one of the panel's lists. One the app can't read is left
+/// out, rather than the whole list. A reply that isn't a list, or has none the
+/// app can read, is an error.
+fn parse_list<T: DeserializeOwned>(reply: &[u8]) -> Result<Vec<T>, XtreamError> {
+    // Nearly every reply reads in one go, which is much faster for a big list.
+    if let Ok(list) = serde_json::from_slice(reply) {
+        return Ok(list);
+    }
+    // The reason can quote the reply, so it isn't passed on.
+    let unreadable = || XtreamError::InvalidResponse("the list can't be read".into());
+    let entries: Vec<serde_json::Value> =
+        serde_json::from_slice(reply).map_err(|_| unreadable())?;
+    let all = entries.len();
+    let list: Vec<T> = entries
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect();
+    if list.is_empty() {
+        return Err(unreadable());
+    }
+    tracing::warn!(
+        "[Xtream] left out {} of {all} entries it couldn't read",
+        all - list.len()
+    );
+    Ok(list)
+}
+
+/// How many category lists to ask for at once, for a panel that only lists
+/// one category at a time.
+const CATEGORY_REQUESTS: usize = 4;
 
 /// A client for one Xtream panel's player API.
 pub struct XtreamClient {
@@ -250,24 +315,52 @@ impl XtreamClient {
     /// even when its body parses, since a panel can send an empty list with
     /// an error, and the refresh would then drop every saved channel of that
     /// list.
-    async fn get_list<T: DeserializeOwned>(&self, action: &str) -> Result<Vec<T>, XtreamError> {
-        let url = self.credentials.api_url(action, &[]);
-        Ok(self
-            .client
-            .get(&url)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?)
+    async fn get_list<T: DeserializeOwned>(
+        &self,
+        action: &str,
+        extra: &[(&str, &str)],
+    ) -> Result<Vec<T>, XtreamError> {
+        let url = self.credentials.api_url(action, extra);
+        let reply = self.client.get(&url).send().await?.error_for_status()?;
+        parse_list(&reply.bytes().await?)
     }
 
-    async fn get_categories(&self, action: &str) -> Result<HashMap<String, String>, XtreamError> {
-        let cats: Vec<XtreamCategory> = self.get_list(action).await?;
-        Ok(cats
-            .into_iter()
-            .map(|c| (c.category_id, c.category_name))
-            .collect())
+    /// `list`, unless the panel sent it empty and has `categories`. Some
+    /// panels send nothing when asked for a whole list, but answer for each
+    /// category, so this then asks for every category's list, a few at a
+    /// time, and puts them together. An entry in more than one category stays
+    /// only in the first of them the panel lists, which is where such a
+    /// panel's whole list puts it. One that fails fails the whole list, so a
+    /// refresh keeps what it saved before.
+    async fn or_by_category<T: DeserializeOwned + Listing + Send>(
+        &self,
+        list: Result<Vec<T>, XtreamError>,
+        action: &str,
+        categories: &[XtreamCategory],
+    ) -> Result<Vec<T>, XtreamError> {
+        match list {
+            Ok(items) if items.is_empty() && !categories.is_empty() => {
+                tracing::info!(
+                    "[Xtream] {action} sent nothing, so asking each of its {} categories",
+                    categories.len()
+                );
+                let requests = categories.iter().map(|category| async move {
+                    let by_category = [("category_id", category.category_id.as_str())];
+                    self.get_list::<T>(action, &by_category).await
+                });
+                // Boxed, since the compiler can't otherwise show that the
+                // stream is Send for every lifetime (rust-lang/rust#102211).
+                let mut items: Vec<T> = stream::iter(requests)
+                    .buffered(CATEGORY_REQUESTS)
+                    .boxed()
+                    .try_concat()
+                    .await?;
+                let mut listed = HashSet::new();
+                items.retain(|item| item.id().is_none_or(|id| listed.insert(id)));
+                Ok(items)
+            }
+            list => list,
+        }
     }
 
     /// Fetch all episodes for a specific series from the Xtream `get_series_info` endpoint.
@@ -349,6 +442,9 @@ pub struct XtreamChannels {
     /// panel didn't answer for its movies. The panel may still have them, so
     /// a refresh keeps the ones saved before.
     pub failed_content_types: Vec<&'static str>,
+    /// The content type and name of each of the panel's categories, in the
+    /// panel's order, which its channels don't come in.
+    pub groups: Vec<(&'static str, String)>,
 }
 
 impl XtreamChannels {
@@ -370,7 +466,8 @@ impl XtreamChannels {
 /// Authenticate then fetch all 6 Xtream endpoints simultaneously (3 stream lists + 3 category
 /// lists). Each fetch is independent. A failed one is logged and skipped, so a server that
 /// supports only some endpoints still returns what it can, and a failed stream list is named
-/// in `failed_content_types`.
+/// in `failed_content_types`. A stream list that comes back empty is asked for again one
+/// category at a time, since some panels only list it that way.
 ///
 /// Channel ids come from the panel's own stream and series ids, so favorites,
 /// history and downloads stay with the same channel when the panel reorders
@@ -390,27 +487,49 @@ async fn fetch_all_channels(client: &XtreamClient) -> Result<XtreamChannels, Xtr
     client.authenticate().await?;
 
     let (live_streams_r, live_cats_r, vod_streams_r, vod_cats_r, series_r, series_cats_r) = tokio::join!(
-        client.get_list::<XtreamStream>("get_live_streams"),
-        client.get_categories("get_live_categories"),
-        client.get_list::<XtreamStream>("get_vod_streams"),
-        client.get_categories("get_vod_categories"),
-        client.get_list::<XtreamSeries>("get_series"),
-        client.get_categories("get_series_categories"),
+        client.get_list::<XtreamStream>("get_live_streams", &[]),
+        client.get_list::<XtreamCategory>("get_live_categories", &[]),
+        client.get_list::<XtreamStream>("get_vod_streams", &[]),
+        client.get_list::<XtreamCategory>("get_vod_categories", &[]),
+        client.get_list::<XtreamSeries>("get_series", &[]),
+        client.get_list::<XtreamCategory>("get_series_categories", &[]),
     );
 
-    warn_if_failed("get_live_streams", &live_streams_r);
     warn_if_failed("get_live_categories", &live_cats_r);
-    warn_if_failed("get_vod_streams", &vod_streams_r);
     warn_if_failed("get_vod_categories", &vod_cats_r);
-    warn_if_failed("get_series", &series_r);
     warn_if_failed("get_series_categories", &series_cats_r);
 
     let live_cats = live_cats_r.unwrap_or_default();
     let vod_cats = vod_cats_r.unwrap_or_default();
     let series_cats = series_cats_r.unwrap_or_default();
 
+    let (live_streams_r, vod_streams_r, series_r) = tokio::join!(
+        client.or_by_category(live_streams_r, "get_live_streams", &live_cats),
+        client.or_by_category(vod_streams_r, "get_vod_streams", &vod_cats),
+        client.or_by_category(series_r, "get_series", &series_cats),
+    );
+
+    warn_if_failed("get_live_streams", &live_streams_r);
+    warn_if_failed("get_vod_streams", &vod_streams_r);
+    warn_if_failed("get_series", &series_r);
+
+    let groups = [
+        ("live", &live_cats),
+        ("movie", &vod_cats),
+        ("series", &series_cats),
+    ]
+    .into_iter()
+    .flat_map(|(kind, cats)| cats.iter().map(move |c| (kind, c.category_name.clone())))
+    .collect();
+    let live_cats = category_names(live_cats);
+    let vod_cats = category_names(vod_cats);
+    let series_cats = category_names(series_cats);
+
     let creds = &client.credentials;
-    let mut fetched = XtreamChannels::default();
+    let mut fetched = XtreamChannels {
+        groups,
+        ..XtreamChannels::default()
+    };
     fetched.add_list("live", live_streams_r, |s| {
         live_channel(creds, &live_cats, s)
     });
@@ -428,17 +547,27 @@ async fn fetch_all_channels(client: &XtreamClient) -> Result<XtreamChannels, Xtr
 
 /// An entry in one of the panel's lists.
 trait Listing {
+    /// The panel's id for the entry.
+    fn id(&self) -> Option<u64>;
     /// The category the entry is listed in.
     fn category_id(&self) -> Option<&str>;
 }
 
 impl Listing for XtreamStream {
+    fn id(&self) -> Option<u64> {
+        self.stream_id
+    }
+
     fn category_id(&self) -> Option<&str> {
         self.category_id.as_deref()
     }
 }
 
 impl Listing for XtreamSeries {
+    fn id(&self) -> Option<u64> {
+        self.series_id
+    }
+
     fn category_id(&self) -> Option<&str> {
         self.category_id.as_deref()
     }
@@ -609,6 +738,14 @@ fn series_channel(categories: &HashMap<String, String>, series: XtreamSeries) ->
         content_type: "series".to_string(),
         ..Default::default()
     })
+}
+
+/// The categories' names by category id.
+fn category_names(categories: Vec<XtreamCategory>) -> HashMap<String, String> {
+    categories
+        .into_iter()
+        .map(|c| (c.category_id, c.category_name))
+        .collect()
 }
 
 fn category_name(categories: &HashMap<String, String>, category_id: Option<&str>) -> String {
@@ -977,6 +1114,58 @@ mod tests {
             number_or_string::<u64>(s1[1].episode_num.as_ref().unwrap()),
             Some(2)
         );
+    }
+
+    #[test]
+    fn a_show_without_episodes_can_come_as_empty_lists() {
+        let resp: XtreamSeriesInfoResponse =
+            serde_json::from_str(r#"{ "info": [], "episodes": [] }"#).unwrap();
+        assert!(resp.info.is_none());
+        assert!(resp.episodes.unwrap().is_empty());
+    }
+
+    #[test]
+    fn seasons_in_a_list_count_from_zero() {
+        let json = r#"{ "episodes": [[{ "id": 1, "title": 1917 }], [{ "id": "2" }]] }"#;
+        let resp: XtreamSeriesInfoResponse = serde_json::from_str(json).unwrap();
+        let episodes = resp.episodes.unwrap();
+        assert_eq!(episodes["0"][0].title.as_deref(), Some("1917"));
+        assert_eq!(episodes["1"].len(), 1);
+    }
+
+    #[test]
+    fn a_list_takes_numbers_and_text_for_the_same_field() {
+        let reply = br#"[
+            { "name": "One", "stream_id": 1, "category_id": "5", "epg_channel_id": "one.nl" },
+            { "name": 24, "stream_id": "2", "category_id": 5, "epg_channel_id": null },
+            { "stream_id": 3 }
+        ]"#;
+        let list: Vec<XtreamStream> = parse_list(reply).unwrap();
+        let ids: Vec<_> = list.iter().map(|s| s.stream_id).collect();
+        assert_eq!(ids, [Some(1), Some(2), Some(3)]);
+        assert_eq!(list[1].name.as_deref(), Some("24"));
+        assert_eq!(list[1].category_id, list[0].category_id);
+        assert_eq!(list[1].epg_channel_id, None);
+
+        let categories: Vec<XtreamCategory> =
+            parse_list(br#"[{ "category_id": 5, "category_name": "News" }]"#).unwrap();
+        assert_eq!(categories[0].category_id, "5");
+    }
+
+    #[test]
+    fn an_entry_the_app_cant_read_doesnt_cost_the_rest() {
+        let reply = br#"[
+            { "name": "One", "stream_id": 1 },
+            { "name": "Odd", "stream_id": 2, "stream_icon": { "url": "x" } },
+            "not an entry"
+        ]"#;
+        let list: Vec<XtreamStream> = parse_list(reply).unwrap();
+        assert_eq!(list.len(), 1);
+        assert!(parse_list::<XtreamStream>(b"[]").unwrap().is_empty());
+        for bad in [&b"[1, 2]"[..], b"{ \"error\": \"no\" }", b"<html>"] {
+            let error = parse_list::<XtreamStream>(bad).unwrap_err().to_string();
+            assert_eq!(error, "invalid response: the list can't be read");
+        }
     }
 
     #[test]
@@ -1387,11 +1576,20 @@ mod tests {
                 r#"{"user_info":{"auth":1,"allowed_output_formats":["m3u8"," TS ",""]}}"#,
                 vec!["m3u8", "ts"],
             ),
-            (r#"{"user_info":{"auth":1,"allowed_output_formats":["ts",3]}}"#, vec!["ts"]),
-            (r#"{"user_info":{"auth":1,"allowed_output_formats":"ts"}}"#, vec![]),
+            (
+                r#"{"user_info":{"auth":1,"allowed_output_formats":["ts",3]}}"#,
+                vec!["ts"],
+            ),
+            (
+                r#"{"user_info":{"auth":1,"allowed_output_formats":"ts"}}"#,
+                vec![],
+            ),
             (r#"{"user_info":{"auth":1}}"#, vec![]),
         ] {
-            let formats = panel(&serve_once("200 OK", body)).output_formats().await.unwrap();
+            let formats = panel(&serve_once("200 OK", body))
+                .output_formats()
+                .await
+                .unwrap();
             assert_eq!(formats, expected, "{body}");
         }
         let refused = r#"{"user_info":{"auth":0,"allowed_output_formats":["ts"]}}"#;
@@ -1438,6 +1636,152 @@ mod tests {
             ]
         );
         assert!(fetched.failed_content_types.is_empty());
+    }
+
+    /// A panel that sends every list empty and lists each category on its
+    /// own. Both live categories hold CNN, and both series categories hold
+    /// Fargo. Routes in `overrides` win.
+    fn serve_panel_by_category(overrides: Vec<Route>) -> String {
+        let routes = vec![
+            route(
+                "action=get_live_streams&category_id=3 ",
+                "200 OK",
+                r#"[{"stream_id":7,"name":"CNN","category_id":"3"}]"#,
+            ),
+            route(
+                "action=get_live_streams&category_id=4 ",
+                "200 OK",
+                r#"[{"stream_id":8,"name":"ESPN","category_id":"4"},{"stream_id":7,"name":"CNN","category_id":"4"}]"#,
+            ),
+            route(
+                "action=get_live_categories ",
+                "200 OK",
+                r#"[{"category_id":"3","category_name":"News"},{"category_id":"4","category_name":"Sports"}]"#,
+            ),
+            route(
+                "action=get_vod_streams&category_id=5 ",
+                "200 OK",
+                r#"[{"stream_id":9,"name":"Heat","category_id":"5","container_extension":"mkv"}]"#,
+            ),
+            route(
+                "action=get_series&category_id=8 ",
+                "200 OK",
+                r#"[{"series_id":4,"name":"The Wire","category_id":"8"},{"series_id":5,"name":"Fargo","category_id":"8"}]"#,
+            ),
+            route(
+                "action=get_series&category_id=9 ",
+                "200 OK",
+                r#"[{"series_id":5,"name":"Fargo","category_id":"9"},{"series_id":6,"name":"Atlanta","category_id":"9"}]"#,
+            ),
+            route("action=get_live_streams ", "200 OK", "[]"),
+            route("action=get_vod_streams ", "200 OK", "[]"),
+            route("action=get_series ", "200 OK", "[]"),
+            route(
+                "action=get_series_categories ",
+                "200 OK",
+                r#"[{"category_id":"9","category_name":"Comedy"},{"category_id":"8","category_name":"Drama"}]"#,
+            ),
+        ];
+        serve_panel(overrides.into_iter().chain(routes).collect())
+    }
+
+    #[tokio::test]
+    async fn a_list_sent_empty_is_asked_for_one_category_at_a_time() {
+        let server = serve_panel_by_category(vec![]);
+        let password = test_server::password();
+        let logged = Logged::default();
+        let fetched = {
+            let _guard = logged.start();
+            fetch_all_channels(&panel(&server)).await.unwrap()
+        };
+        assert_eq!(
+            id_group_url(&fetched.channels),
+            [
+                // CNN only in News, which the panel lists first.
+                (
+                    "live-7",
+                    "News",
+                    format!("{server}/live/u/{password}/7.ts").as_str()
+                ),
+                (
+                    "live-8",
+                    "Sports",
+                    format!("{server}/live/u/{password}/8.ts").as_str()
+                ),
+                (
+                    "movie-9",
+                    "Movies",
+                    format!("{server}/movie/u/{password}/9.mkv").as_str()
+                ),
+                // In the panel's order, with Fargo only in Comedy, which the
+                // panel lists first.
+                ("series-5", "Comedy", "xtream://series/5"),
+                ("series-6", "Comedy", "xtream://series/6"),
+                ("series-4", "Drama", "xtream://series/4"),
+            ]
+        );
+        assert!(fetched.failed_content_types.is_empty());
+        let log = logged.text();
+        assert!(
+            log.contains("[Xtream] get_series sent nothing, so asking each of its 2 categories"),
+            "{log}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_groups_come_in_the_panels_order_whatever_order_the_streams_have() {
+        let server = serve_panel(vec![
+            route(
+                "action=get_live_streams ",
+                "200 OK",
+                r#"[{"stream_id":8,"name":"ESPN","category_id":"4"},{"stream_id":7,"name":"CNN","category_id":"3"}]"#,
+            ),
+            route(
+                "action=get_live_categories ",
+                "200 OK",
+                r#"[{"category_id":"3","category_name":"News"},{"category_id":"4","category_name":"Sports"}]"#,
+            ),
+        ]);
+        let fetched = fetch_all_channels(&panel(&server)).await.unwrap();
+        // The channels stay as they came, since which copy is first matters.
+        assert_eq!(
+            ids(&fetched.channels),
+            ["live-8", "live-7", "movie-9", "series-4"]
+        );
+        let groups: Vec<_> = fetched
+            .groups
+            .iter()
+            .map(|(k, n)| (*k, n.as_str()))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ("live", "News"),
+                ("live", "Sports"),
+                ("movie", "Movies"),
+                ("series", "Drama")
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn one_category_that_fails_fails_its_whole_list() {
+        let server = serve_panel_by_category(vec![route(
+            "action=get_series&category_id=9 ",
+            "500 Internal Server Error",
+            "[]",
+        )]);
+        let logged = Logged::default();
+        let fetched = {
+            let _guard = logged.start();
+            fetch_all_channels(&panel(&server)).await.unwrap()
+        };
+        // Drama loaded, but the saved series stay, since Comedy didn't.
+        assert_eq!(ids(&fetched.channels), ["live-7", "live-8", "movie-9"]);
+        assert_eq!(fetched.failed_content_types, ["series"]);
+        let log = logged.text();
+        assert!(log.contains("[Xtream] get_series failed: "), "{log}");
+        assert!(!log.contains(&test_server::password()), "{log}");
     }
 
     #[tokio::test]
@@ -1528,7 +1872,7 @@ mod tests {
     async fn an_error_status_does_not_show_the_login() {
         let server = serve_once("500 Internal Server Error", "[]");
         let err = panel(&server)
-            .get_list::<XtreamStream>("get_vod_streams")
+            .get_list::<XtreamStream>("get_vod_streams", &[])
             .await
             .unwrap_err();
         assert!(matches!(err, XtreamError::Network(_)), "{err:?}");
@@ -1538,6 +1882,8 @@ mod tests {
     #[tokio::test]
     async fn a_panel_with_nothing_to_list_is_an_invalid_response() {
         let server = serve_panel(vec![
+            // Each category is empty too.
+            route("&category_id=", "200 OK", "[]"),
             route("action=get_live_streams ", "200 OK", "[]"),
             route("action=get_vod_streams ", "200 OK", "[]"),
             route("action=get_series ", "404 Not Found", ""),

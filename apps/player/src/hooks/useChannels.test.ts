@@ -3,11 +3,14 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
+import { platform } from "@tauri-apps/plugin-os";
 import { createTestQueryClient, wrapperFor } from "@/test/query";
 import {
 	loadProviderSettings,
 	saveProviderSettings,
+	forgetGuideRefreshes,
 	getEpgLastRefresh,
+	getEpgRunsOut,
 	setEpgLastRefresh,
 	subscribeToGuide,
 } from "./useChannels";
@@ -129,7 +132,24 @@ describe("saveProviderSettings", () => {
 	});
 });
 
-describe("getEpgLastRefresh / setEpgLastRefresh", () => {
+describe("forgetGuideRefreshes", () => {
+	it("makes every guide due again, and leaves other settings alone", () => {
+		setEpgLastRefresh("a", Date.now() + 5000);
+		setEpgLastRefresh("b", null);
+		localStorage.setItem("epg-last-refresh-old", "5");
+		localStorage.setItem("provider-settings-a", "{}");
+
+		forgetGuideRefreshes();
+
+		for (const id of ["a", "b", "old"]) {
+			expect(getEpgLastRefresh(id)).toBe(0);
+			expect(getEpgRunsOut(id)).toBeNull();
+		}
+		expect(localStorage.getItem("provider-settings-a")).toBe("{}");
+	});
+});
+
+describe("getEpgLastRefresh / getEpgRunsOut / setEpgLastRefresh", () => {
 	beforeEach(() => localStorage.clear());
 
 	it("returns 0 when no timestamp is stored", () => {
@@ -140,7 +160,7 @@ describe("getEpgLastRefresh / setEpgLastRefresh", () => {
 
 	it("stores and retrieves a timestamp", () => {
 		const before = Date.now();
-		setEpgLastRefresh("p1");
+		setEpgLastRefresh("p1", null);
 		const after = Date.now();
 		const stored = getEpgLastRefresh("p1");
 		expect(stored).toBeGreaterThanOrEqual(before);
@@ -148,9 +168,30 @@ describe("getEpgLastRefresh / setEpgLastRefresh", () => {
 	});
 
 	it("uses separate keys per provider", () => {
-		setEpgLastRefresh("a");
+		setEpgLastRefresh("a", 5000);
 		expect(getEpgLastRefresh("a")).toBeGreaterThan(0);
 		expect(getEpgLastRefresh("b")).toBe(0);
+		expect(getEpgRunsOut("a")).toBe(5000);
+		expect(getEpgRunsOut("b")).toBeNull();
+	});
+
+	it("is null when nothing says when the guide runs out", () => {
+		expect(getEpgRunsOut("never-refreshed")).toBeNull();
+		localStorage.setItem("epg-runs-out-said-nothing", "");
+		expect(getEpgRunsOut("said-nothing")).toBeNull();
+	});
+
+	it("reads when the guide runs out from an earlier session", () => {
+		localStorage.setItem("epg-runs-out-earlier", "7000");
+		expect(getEpgRunsOut("earlier")).toBe(7000);
+	});
+
+	it("stores when the guide runs out, and that nothing says", () => {
+		setEpgLastRefresh("runs-out", 5000);
+		expect(localStorage.getItem("epg-runs-out-runs-out")).toBe("5000");
+		setEpgLastRefresh("runs-out", null);
+		expect(localStorage.getItem("epg-runs-out-runs-out")).toBe("");
+		expect(getEpgRunsOut("runs-out")).toBeNull();
 	});
 
 	it("keeps the time for the session when storage is blocked", () => {
@@ -162,9 +203,11 @@ describe("getEpgLastRefresh / setEpgLastRefresh", () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		try {
 			expect(getEpgLastRefresh("blocked")).toBe(0);
+			expect(getEpgRunsOut("blocked")).toBeNull();
 			const before = Date.now();
-			setEpgLastRefresh("blocked");
+			setEpgLastRefresh("blocked", 9000);
 			expect(getEpgLastRefresh("blocked")).toBeGreaterThanOrEqual(before);
+			expect(getEpgRunsOut("blocked")).toBe(9000);
 		} finally {
 			getItem.mockRestore();
 			setItem.mockRestore();
@@ -175,6 +218,8 @@ describe("getEpgLastRefresh / setEpgLastRefresh", () => {
 
 // ── useChannelsProvider hook tests ────────────────────────────────────
 
+vi.mock("@tauri-apps/plugin-os", () => ({ platform: vi.fn() }));
+
 // Mock all Tauri API calls. Defaults are the mocks' own implementations, so
 // `vi.resetAllMocks()` before each test puts them back after a test overrides one.
 vi.mock("@/lib/tauri", () => ({
@@ -184,8 +229,9 @@ vi.mock("@/lib/tauri", () => ({
 	getProviders: vi.fn(async () => []),
 	removeProvider: vi.fn(async () => {}),
 	getAllChannels: vi.fn(async () => []),
+	getLiveChannels: vi.fn(async () => []),
 	refreshProvider: vi.fn(async () => {}),
-	refreshEpg: vi.fn(async () => 120),
+	refreshEpg: vi.fn(async () => ({ saved: 120, runsOut: null })),
 	updateProvider: vi.fn(async () => {}),
 	toggleFavorite: vi.fn(async () => true),
 }));
@@ -193,15 +239,18 @@ vi.mock("@/lib/tauri", () => ({
 import {
 	getProviders,
 	getAllChannels,
+	getLiveChannels,
 	toggleFavorite as toggleFavoriteApi,
 	loadM3uPlaylist,
 	refreshProvider as refreshProviderApi,
 	refreshEpg as refreshEpgApi,
+	type EpgRefresh,
 } from "@/lib/tauri";
-import { useChannelsProvider } from "./useChannels";
+import { refreshProviderGuide, useChannelsProvider } from "./useChannels";
 
 const mockGetProviders = vi.mocked(getProviders);
 const mockGetAllChannels = vi.mocked(getAllChannels);
+const mockGetLiveChannels = vi.mocked(getLiveChannels);
 const mockToggleFavorite = vi.mocked(toggleFavoriteApi);
 const mockLoadM3u = vi.mocked(loadM3uPlaylist);
 const mockRefreshProvider = vi.mocked(refreshProviderApi);
@@ -232,23 +281,6 @@ describe("useChannelsProvider", () => {
 		expect(result.current.channels).toEqual(channels);
 	});
 
-	it("derives categories from channels", async () => {
-		mockGetAllChannels.mockResolvedValue([
-			{ id: "c1", name: "CNN", groupTitle: "News", isFavorite: false },
-			{ id: "c2", name: "BBC", groupTitle: "News", isFavorite: false },
-			{ id: "c3", name: "ESPN", groupTitle: "Sports", isFavorite: false },
-		] as never[]);
-
-		const { result } = renderHook(() => useChannelsProvider(), { wrapper: wrapperFor() });
-		await waitFor(() => expect(result.current.initialized).toBe(true));
-
-		expect(result.current.categories).toHaveLength(2);
-		const news = result.current.categories.find((c) => c.name === "News");
-		const sports = result.current.categories.find((c) => c.name === "Sports");
-		expect(news?.channelCount).toBe(2);
-		expect(sports?.channelCount).toBe(1);
-	});
-
 	it("toggleFavorite updates the channel in place", async () => {
 		mockGetAllChannels.mockResolvedValue([
 			{ id: "c1", name: "CNN", groupTitle: "News", isFavorite: false },
@@ -274,6 +306,7 @@ describe("useChannelsProvider", () => {
 		await waitFor(() => expect(result.current.initialized).toBe(true));
 
 		expect(result.current.error).toContain("network");
+		expect(result.current.loadFailed).toBe(true);
 	});
 
 	it("loadM3u sets loading state and refreshes after", async () => {
@@ -310,6 +343,8 @@ describe("useChannelsProvider", () => {
 
 		expect((caught as Error | null)?.message).toBe("bad playlist");
 		expect(result.current.error).toContain("bad playlist");
+		// The lists are fine. Only the add failed.
+		expect(result.current.loadFailed).toBe(false);
 		expect(result.current.loading).toBe(false);
 	});
 
@@ -374,7 +409,7 @@ describe("useChannelsProvider", () => {
 			await act(() => vi.advanceTimersByTimeAsync(60_000));
 			expect(mockRefreshEpg).toHaveBeenCalledTimes(2);
 		} finally {
-			mockRefreshEpg.mockResolvedValue(120);
+			mockRefreshEpg.mockResolvedValue({ saved: 120, runsOut: null });
 			vi.useRealTimers();
 		}
 	});
@@ -426,6 +461,64 @@ describe("useChannelsProvider provider changes", () => {
 		localStorage.clear();
 	});
 
+	it("asks for the live channels on a TV only", async () => {
+		const { result } = renderHook(() => useChannelsProvider(), { wrapper: wrapperFor() });
+		await waitFor(() => expect(result.current.initialized).toBe(true));
+		expect(mockGetLiveChannels).not.toHaveBeenCalled();
+		expect(result.current.loadingRest).toBe(false);
+	});
+
+	describe("on a TV", () => {
+		beforeEach(() => {
+			vi.stubGlobal("__CINETTE_TV__", true);
+			vi.mocked(platform).mockReturnValue("android");
+			mockGetProviders.mockResolvedValue([makeProvider()]);
+		});
+		afterEach(() => vi.unstubAllGlobals());
+
+		it("shows the live channels first, and everything once it's there", async () => {
+			const live = deferred<never[]>();
+			const all = deferred<never[]>();
+			mockGetLiveChannels.mockReturnValue(live.promise);
+			mockGetAllChannels.mockReturnValue(all.promise);
+			const { result } = renderHook(() => useChannelsProvider(), { wrapper: wrapperFor() });
+			await waitFor(() => expect(result.current.providers).toHaveLength(1));
+			// Reading everything would hold the live channels up.
+			expect(mockGetAllChannels).not.toHaveBeenCalled();
+			expect(result.current.initialized).toBe(false);
+			expect(result.current.loadingRest).toBe(false);
+
+			await act(async () => live.resolve([channel("news")]));
+			expect(result.current.channels).toEqual([channel("news")]);
+			expect(result.current.initialized).toBe(true);
+			expect(result.current.loadingRest).toBe(true);
+			expect(mockGetAllChannels).toHaveBeenCalledOnce();
+
+			await act(async () => all.resolve([channel("film"), channel("news")]));
+			expect(result.current.channels).toEqual([channel("film"), channel("news")]);
+			expect(result.current.loadingRest).toBe(false);
+		});
+
+		it("loads everything at once when the live channels don't load", async () => {
+			mockGetLiveChannels.mockRejectedValue("database is locked");
+			mockGetAllChannels.mockResolvedValue([channel("news")]);
+			const { result } = renderHook(() => useChannelsProvider(), { wrapper: wrapperFor() });
+			await waitFor(() => expect(result.current.channels).toEqual([channel("news")]));
+			expect(result.current.initialized).toBe(true);
+			expect(result.current.loadingRest).toBe(false);
+			expect(result.current.loadFailed).toBe(false);
+		});
+
+		it("keeps the live channels when the rest doesn't load", async () => {
+			mockGetLiveChannels.mockResolvedValue([channel("news")]);
+			mockGetAllChannels.mockRejectedValue("database is locked");
+			const { result } = renderHook(() => useChannelsProvider(), { wrapper: wrapperFor() });
+			await waitFor(() => expect(result.current.loadFailed).toBe(true));
+			expect(result.current.channels).toEqual([channel("news")]);
+			expect(result.current.loadingRest).toBe(true);
+		});
+	});
+
 	it("waits for both lists before it counts as loaded, and starts with none", async () => {
 		const channels = deferred<never[]>();
 		mockGetProviders.mockResolvedValue([makeProvider()]);
@@ -436,7 +529,6 @@ describe("useChannelsProvider provider changes", () => {
 
 		expect(result.current.initialized).toBe(false);
 		expect(result.current.channels).toEqual([]);
-		expect(result.current.categories).toEqual([]);
 		await act(async () => channels.resolve([channel("c1")]));
 		expect(result.current.initialized).toBe(true);
 	});
@@ -454,6 +546,7 @@ describe("useChannelsProvider provider changes", () => {
 		);
 		await waitFor(() => expect(result.current.initialized).toBe(true));
 		expect(result.current.error).toBe("Error: database locked");
+		expect(result.current.loadFailed).toBe(true);
 
 		const again = deferred<never[]>();
 		mockGetAllChannels.mockReturnValueOnce(again.promise);
@@ -683,10 +776,23 @@ describe("useChannelsProvider provider changes", () => {
 		expect(mockGetProviders).not.toHaveBeenCalled();
 	});
 
-	it("leaves the channel list alone when the favorite isn't in it", async () => {
+	it("loads the channel list again for a new favorite it doesn't have", async () => {
+		mockGetAllChannels.mockResolvedValueOnce([channel("c1")]);
+		const { result } = await mountProvider();
+		mockGetAllChannels.mockResolvedValueOnce([channel("c1"), channel("hidden")]);
+
+		await act(() => result.current.toggleFavorite("hidden"));
+
+		await waitFor(() =>
+			expect(result.current.channels.map((c) => c.id)).toEqual(["c1", "hidden"])
+		);
+	});
+
+	it("leaves the channel list alone when what's no longer a favorite isn't in it", async () => {
 		mockGetAllChannels.mockResolvedValueOnce([channel("c1")]);
 		const { result } = await mountProvider();
 		const before = result.current.channels;
+		mockToggleFavorite.mockResolvedValueOnce(false);
 
 		await act(() => result.current.toggleFavorite("gone"));
 
@@ -762,7 +868,7 @@ describe("useChannelsProvider guide refreshes", () => {
 	});
 
 	it("fetches a new playlist's guide as soon as it's added, and only once", async () => {
-		const guide = deferred<number>();
+		const guide = deferred<EpgRefresh>();
 		mockRefreshEpg.mockReturnValue(guide.promise);
 		const { result } = await mountWithFakeTimers();
 		mockGetProviders.mockResolvedValue([withGuide("added-guide")]);
@@ -776,7 +882,7 @@ describe("useChannelsProvider guide refreshes", () => {
 
 		const version = result.current.guideVersion;
 		await act(() => {
-			guide.resolve(120);
+			guide.resolve({ saved: 120, runsOut: null });
 			return vi.advanceTimersByTimeAsync(0);
 		});
 		expect(result.current.guideVersion).toBe(version + 1);
@@ -787,7 +893,7 @@ describe("useChannelsProvider guide refreshes", () => {
 	});
 
 	it("leaves the guides of the providers it already had to the poll", async () => {
-		mockRefreshEpg.mockResolvedValue(120);
+		mockRefreshEpg.mockResolvedValue({ saved: 120, runsOut: null });
 		mockGetProviders.mockResolvedValue([withGuide("had-guide")]);
 		const { result } = await mountWithFakeTimers();
 		mockGetProviders.mockResolvedValue([withGuide("had-guide"), withGuide("xtream-guide")]);
@@ -840,9 +946,9 @@ describe("useChannelsProvider guide refreshes", () => {
 		const listener = vi.fn();
 		const unsubscribe = subscribeToGuide(listener);
 
-		setEpgLastRefresh("listened-guide");
+		setEpgLastRefresh("listened-guide", null);
 		unsubscribe();
-		setEpgLastRefresh("listened-guide");
+		setEpgLastRefresh("listened-guide", null);
 
 		expect(listener).toHaveBeenCalledOnce();
 	});
@@ -851,10 +957,47 @@ describe("useChannelsProvider guide refreshes", () => {
 		const { result } = await mountProvider();
 		const version = result.current.guideVersion;
 
-		// The splash screen and the settings dialog record their refreshes this way.
-		act(() => setEpgLastRefresh("splash-guide"));
+		// The splash screen and the settings dialog refresh guides this way.
+		await act(() => refreshProviderGuide("splash-guide"));
 
 		expect(result.current.guideVersion).toBe(version + 1);
+	});
+
+	it("records when a refreshed guide runs out, in milliseconds", async () => {
+		mockRefreshEpg.mockResolvedValue({ saved: 120, runsOut: 1_800_000_000 });
+
+		await expect(refreshProviderGuide("timed-guide")).resolves.toBe(120);
+
+		expect(mockRefreshEpg).toHaveBeenCalledExactlyOnceWith("timed-guide");
+		expect(getEpgLastRefresh("timed-guide")).toBeGreaterThan(0);
+		expect(getEpgRunsOut("timed-guide")).toBe(1_800_000_000_000);
+	});
+
+	it("records that nothing says when a guide without programs runs out", async () => {
+		setEpgLastRefresh("emptied-guide", 5000);
+		mockRefreshEpg.mockResolvedValue({ saved: 0, runsOut: null });
+
+		await expect(refreshProviderGuide("emptied-guide")).resolves.toBe(0);
+
+		expect(getEpgRunsOut("emptied-guide")).toBeNull();
+	});
+
+	it("downloads a guide again on the poll an hour before it runs out", async () => {
+		const hour = 60 * 60_000;
+		for (const [id, runsOut] of [
+			["running-out", Date.now() + hour / 2],
+			["lasting", Date.now() + 5 * hour],
+		] as const) {
+			localStorage.setItem(`epg-last-refresh-${id}`, String(Date.now() - 4 * hour));
+			localStorage.setItem(`epg-runs-out-${id}`, String(runsOut));
+		}
+		mockRefreshEpg.mockResolvedValue({ saved: 120, runsOut: null });
+		mockGetProviders.mockResolvedValue([withGuide("running-out"), withGuide("lasting")]);
+		await mountWithFakeTimers();
+
+		await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+		expect(mockRefreshEpg).toHaveBeenCalledExactlyOnceWith("running-out");
 	});
 });
 

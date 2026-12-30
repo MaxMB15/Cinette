@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
+
+[env]
+# wry writes the Android app's web view class, and this goes in it. See
+# gen/android's FireTvInputConnection.kt.
+WRY_RUSTWEBVIEW_CLASS_EXTENSION = "override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo) = FireTvInputConnection.wrap(this, super.onCreateInputConnection(outAttrs))"

@@ -20,12 +20,13 @@ use crate::discovery::{Registration, Txt};
 use mvp_core::remote::catalog::{CatalogItem, CatalogQuery};
 use mvp_core::remote::consent::{Answer, RequestId};
 use mvp_core::remote::identity::{DeviceId, DeviceKey};
+use mvp_core::remote::library::{LibraryCall, LibraryChange, Packed};
 use mvp_core::remote::message::{Command, DeviceType, ErrorCode, PlaybackSnapshot, RequestKind};
 use mvp_core::remote::settings::RemoteSettings;
 use mvp_core::remote::target::{
     Action, BlockedDevice, ConsentPrompt, DiscoveryRecord, SessionInfo, Target, SERVICE_TYPE,
 };
-use mvp_core::remote::transfer::flow::{Progress, ProviderResult, ProviderSettings};
+use mvp_core::remote::transfer::flow::{Progress, ProviderSettings, Saved, ServiceKey};
 use mvp_core::remote::transfer::merge::Report;
 use mvp_core::remote::transfer::refs::Salt;
 use mvp_core::remote::transfer::{Export, What};
@@ -83,16 +84,27 @@ pub trait TargetHost: Send + Sync + 'static {
     fn apply(&self, token: u64, command: &Command);
     /// Answer a catalog query. Runs on a blocking thread.
     fn catalog(&self, query: CatalogQuery) -> CatalogPage;
+    /// Answer a library call with the JSON this device's own screens get,
+    /// packed. Runs on a blocking thread. A host without a library answers
+    /// `unsupported`.
+    fn library(&self, _call: LibraryCall) -> Result<Packed, ErrorCode> {
+        Err(ErrorCode::Unsupported)
+    }
     /// Advertise this, in place of anything advertised before, or stop.
     fn advertise(&self, registration: Option<Registration>);
-    /// Save providers the device named `from` sent, as this device's own,
-    /// then call `done` with what became of each. It mustn't block: the
-    /// host does the work on a task of its own. A host that can't save
-    /// providers answers that none were.
-    fn save_providers(&self, from: String, providers: Vec<ProviderSettings>, done: SavedProviders) {
-        drop(providers);
-        let _ = from;
-        done(Vec::new());
+    /// Save providers and API keys the device named `from` sent, as this
+    /// device's own, then call `done` with what became of each. It mustn't
+    /// block: the host does the work on a task of its own. A host that can't
+    /// save them answers that none were.
+    fn save_providers(
+        &self,
+        from: String,
+        providers: Vec<ProviderSettings>,
+        keys: Vec<ServiceKey>,
+        done: SavedProviders,
+    ) {
+        drop((from, providers, keys));
+        done(Saved::default());
     }
     /// A transfer with a controller moved along.
     fn transfer(&self, _event: &TransferEvent) {}
@@ -116,7 +128,7 @@ pub type Exported = Box<dyn FnOnce(Result<Export, ErrorCode>) + Send>;
 pub type Imported = Box<dyn FnOnce(Result<Report, ErrorCode>) + Send>;
 
 /// Hands the results of [`TargetHost::save_providers`] back to the target.
-pub type SavedProviders = Box<dyn FnOnce(Vec<ProviderResult>) + Send>;
+pub type SavedProviders = Box<dyn FnOnce(Saved) + Send>;
 
 /// How a transfer with a controller is going, as `remote://transfer-target`
 /// carries it.
@@ -138,9 +150,11 @@ enum Input {
     Settings(RemoteSettings),
     ResetIdentity(DeviceKey),
     State(Box<PlaybackSnapshot>),
+    LibraryChanged(LibraryChange),
     Finished(u64, Result<(), ErrorCode>),
     CatalogDone(Epoch, ConnId, u64, CatalogPage),
-    ProvidersSaved(Epoch, ConnId, String, Vec<ProviderResult>),
+    LibraryDone(Epoch, ConnId, u64, Result<Packed, ErrorCode>),
+    ProvidersSaved(Epoch, ConnId, String, Saved),
     Exported(Epoch, ConnId, String, Box<Result<Export, ErrorCode>>),
     Imported(Epoch, ConnId, String, Box<Result<Report, ErrorCode>>),
     Sessions(oneshot::Sender<Vec<SessionInfo>>),
@@ -149,6 +163,7 @@ enum Input {
     #[cfg_attr(not(mobile), allow(dead_code))]
     Background(oneshot::Sender<()>),
     Foreground(TcpListener),
+    AppOpen(bool),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -197,6 +212,11 @@ impl TargetHandle {
         self.send(Input::State(Box::new(state)));
     }
 
+    /// Tells the controllers in a session that this device's library changed.
+    pub fn library_changed(&self, change: LibraryChange) {
+        self.send(Input::LibraryChanged(change));
+    }
+
     pub fn finish_command(&self, token: u64, result: Result<(), ErrorCode>) {
         self.send(Input::Finished(token, result));
     }
@@ -235,6 +255,12 @@ impl TargetHandle {
         self.port.store(listener.local_addr()?.port(), Ordering::Relaxed);
         self.send(Input::Foreground(listener));
         Ok(())
+    }
+
+    /// Tells the controllers in a session whether Cinette is on this
+    /// device's screen.
+    pub fn set_open(&self, open: bool) {
+        self.send(Input::AppOpen(open));
     }
 
     /// Closes every connection with `shutdown`, stops advertising, and
@@ -278,7 +304,7 @@ fn bind_dual_stack(port: u16) -> std::io::Result<std::net::TcpListener> {
 }
 
 /// A target that offers what this device carries out, history transfers
-/// and receiving providers, under this device's default name, with
+/// and receiving providers and API keys, under this device's default name, with
 /// `blocked` refused.
 fn new_target(
     key: DeviceKey,
@@ -363,6 +389,8 @@ fn spawn_accept(
 struct Pending {
     conn: ConnId,
     request: u64,
+    /// The command's [`Command::name`].
+    name: &'static str,
     deadline: Instant,
 }
 
@@ -521,6 +549,9 @@ impl Task {
 
     fn finish(&mut self, token: u64, result: Result<(), ErrorCode>) {
         if let Some(p) = self.pending.remove(&token) {
+            if let Err(code) = result {
+                tracing::info!("[remote] {} failed: {code:?}", p.name);
+            }
             let actions = self.target.finish_command(p.conn, p.request, result);
             self.carry_out(actions);
         }
@@ -559,6 +590,7 @@ impl Task {
                 ]
             }
             Input::State(state) => self.target.set_state(*state, now),
+            Input::LibraryChanged(change) => self.target.library_changed(change),
             Input::Finished(token, result) => {
                 self.finish(token, result);
                 Vec::new()
@@ -571,9 +603,16 @@ impl Task {
                     Vec::new()
                 }
             }
-            Input::ProvidersSaved(epoch, conn, grant, results) => {
+            Input::LibraryDone(epoch, conn, request, answer) => {
                 if epoch == self.epoch {
-                    self.target.providers_saved(conn, &grant, results)
+                    self.target.finish_library(conn, request, answer)
+                } else {
+                    Vec::new()
+                }
+            }
+            Input::ProvidersSaved(epoch, conn, grant, saved) => {
+                if epoch == self.epoch {
+                    self.target.providers_saved(conn, &grant, saved)
                 } else {
                     Vec::new()
                 }
@@ -623,6 +662,7 @@ impl Task {
                 self.accept = Some(spawn_accept(listener, self.inbox.clone()));
                 vec![Action::Advertise(self.target.discovery_record())]
             }
+            Input::AppOpen(open) => self.target.set_open(open),
             Input::Shutdown(_) => unreachable!("run handles Shutdown"),
         };
         self.carry_out(actions);
@@ -667,6 +707,7 @@ impl Task {
                             // mutants: skip BinaryOperator: < and <= differ only at one instant of a clock that never stops
                             .is_some_and(|at| now.saturating_duration_since(at) < self.limits.load_gap)
                         {
+                            tracing::info!("[remote] refused load: too soon after the last one");
                             let actions = self.target.finish_command(
                                 conn,
                                 request,
@@ -684,6 +725,7 @@ impl Task {
                         Pending {
                             conn,
                             request,
+                            name: command.name(),
                             deadline: clock::now() + self.limits.command_timeout,
                         },
                     );
@@ -713,19 +755,35 @@ impl Task {
                         let _ = inbox.send(Input::CatalogDone(epoch, conn, request, page));
                     });
                 }
+                Action::Library {
+                    conn,
+                    request,
+                    call,
+                } => {
+                    // The core runs one read and one edit per connection at a time.
+                    let host = self.host.clone();
+                    let inbox = self.inbox.clone();
+                    let epoch = self.epoch;
+                    tokio::task::spawn_blocking(move || {
+                        let answer = host.library(call);
+                        let _ = inbox.send(Input::LibraryDone(epoch, conn, request, answer));
+                    });
+                }
                 Action::SaveProviders {
                     conn,
                     grant,
                     from,
                     providers,
+                    keys,
                 } => {
                     let inbox = self.inbox.clone();
                     let epoch = self.epoch;
                     self.host.save_providers(
                         from,
                         providers,
-                        Box::new(move |results| {
-                            let _ = inbox.send(Input::ProvidersSaved(epoch, conn, grant, results));
+                        keys,
+                        Box::new(move |saved| {
+                            let _ = inbox.send(Input::ProvidersSaved(epoch, conn, grant, saved));
                         }),
                     );
                 }

@@ -14,8 +14,10 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::timeout;
 
-/// How long a test waits for anything.
-pub const WAIT: Duration = Duration::from_secs(5);
+/// How long a test waits for something that has to happen. Every wait ends
+/// as soon as it does, so a passing test never waits this long. Linux CI
+/// under coverage once took over 5 s to deliver an event.
+pub const WAIT: Duration = Duration::from_secs(15);
 
 /// Connects to the target with id `target` on this machine's `port`, as a
 /// phone with key `key`, and sends the first handshake frame.

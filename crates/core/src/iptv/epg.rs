@@ -4,10 +4,14 @@
 //! Downloading and reading XMLTV program guides.
 
 use chrono::NaiveDateTime;
+use encoding_rs::Encoding;
+use flate2::read::MultiGzDecoder;
 use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::io::Read;
 use thiserror::Error;
 
 use crate::cache::store::StoredEpgProgram;
@@ -25,6 +29,9 @@ pub enum EpgError {
     /// an "account expired" page.
     #[error("the guide has no programs")]
     Empty,
+    /// The guide is a gzip file that's damaged or cut off.
+    #[error("the guide can't be unpacked: {0}")]
+    Unpack(#[source] std::io::Error),
     /// Reading the guide stopped before it finished.
     #[error("reading the guide failed: {0}")]
     Interrupted(#[from] tokio::task::JoinError),
@@ -270,18 +277,51 @@ pub async fn fetch_and_parse_epg(url: &str) -> Result<EpgData, EpgError> {
 async fn fetch_epg(client: &reqwest::Client, url: &str) -> Result<EpgData, EpgError> {
     // An error page or an empty reply parses as a guide with no programs, and
     // saving that would wipe the guide the user already has.
-    let body = client
-        .get(url)
-        .send()
-        .await?
-        .error_for_status()?
-        .text()
-        .await?;
-    let data = tokio::task::spawn_blocking(move || parse_epg(&body)).await??;
+    let reply = client.get(url).send().await?.error_for_status()?;
+    let encoding = encoding_of(reply.headers());
+    let body = reply.bytes().await?;
+    let data = tokio::task::spawn_blocking(move || read_guide(&body, encoding)).await??;
     if data.programs.is_empty() {
         return Err(EpgError::Empty);
     }
     Ok(data)
+}
+
+/// Parses a guide as a server sent it. Many are gzip files, and reqwest only
+/// unpacks a reply that the server says it packed itself.
+fn read_guide(body: &[u8], encoding: &'static Encoding) -> Result<EpgData, EpgError> {
+    let xml = if body.starts_with(&[0x1f, 0x8b]) {
+        Cow::Owned(unpack(body)?)
+    } else {
+        Cow::Borrowed(body)
+    };
+    parse_epg(&encoding.decode(&xml).0)
+}
+
+/// The text encoding a reply names, or else UTF-8.
+fn encoding_of(headers: &reqwest::header::HeaderMap) -> &'static Encoding {
+    headers
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| {
+            let (_, charset) = value.split_once("charset=")?;
+            let label = charset.split(';').next()?.trim().trim_matches('"');
+            Encoding::for_label(label.as_bytes())
+        })
+        .unwrap_or(encoding_rs::UTF_8)
+}
+
+/// The most a packed guide may unpack to, so a broken or hostile one can't
+/// fill the memory. The largest guides are a few hundred megabytes.
+const MAX_UNPACKED: u64 = 1 << 30;
+
+fn unpack(packed: &[u8]) -> Result<Vec<u8>, EpgError> {
+    let mut xml = Vec::new();
+    MultiGzDecoder::new(packed)
+        .take(MAX_UNPACKED)
+        .read_to_end(&mut xml)
+        .map_err(EpgError::Unpack)?;
+    Ok(xml)
 }
 
 /// Convert parsed EpgData into StoredEpgPrograms ready for DB insertion.
@@ -310,6 +350,46 @@ pub fn epg_data_to_stored(data: &EpgData, provider_id: &str) -> Vec<StoredEpgPro
 mod tests {
     use super::*;
     use crate::http::test_server;
+
+    const ONE_PROGRAM: &str = r#"<tv><programme channel="a" start="20260101000000 +0000" stop="20260101010000 +0000"><title>Café</title></programme></tv>"#;
+
+    fn gzip(text: &str) -> Vec<u8> {
+        use std::io::Write;
+        let mut packer = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+        packer.write_all(text.as_bytes()).unwrap();
+        packer.finish().unwrap()
+    }
+
+    #[test]
+    fn a_gzip_file_is_a_guide_too() {
+        let packed = gzip(ONE_PROGRAM);
+        let guide = read_guide(&packed, encoding_rs::UTF_8).unwrap();
+        assert_eq!(guide.programs[0].title, "Café");
+        // Some are several gzip files in a row.
+        let (first, second) = ONE_PROGRAM.split_at(60);
+        let parts = [gzip(first), gzip(second)].concat();
+        let guide = read_guide(&parts, encoding_rs::UTF_8).unwrap();
+        assert_eq!(guide.programs.len(), 1);
+
+        let cut_off = read_guide(&packed[..packed.len() / 2], encoding_rs::UTF_8);
+        assert!(matches!(cut_off, Err(EpgError::Unpack(_))), "{cut_off:?}");
+    }
+
+    #[test]
+    fn a_guide_is_read_in_the_encoding_its_server_names() {
+        let encoding = |content_type: &str| {
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert("content-type", content_type.parse().unwrap());
+            encoding_of(&headers)
+        };
+        let latin = encoding("application/xml; charset=\"ISO-8859-1\"; x=y");
+        let (body, _, _) = latin.encode(ONE_PROGRAM);
+        assert_eq!(read_guide(&body, latin).unwrap().programs[0].title, "Café");
+        for other in ["application/xml", "text/xml; charset=nonsense"] {
+            assert_eq!(encoding(other), encoding_rs::UTF_8, "{other}");
+        }
+        assert_eq!(encoding_of(&Default::default()), encoding_rs::UTF_8);
+    }
 
     #[tokio::test]
     async fn an_error_page_is_not_saved_as_an_empty_guide() {

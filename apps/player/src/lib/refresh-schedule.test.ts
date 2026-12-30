@@ -8,6 +8,7 @@ import {
 	RETRY_MAX_DELAY_MS,
 	createRefreshTracker,
 	findDueRefreshes,
+	isGuideDue,
 	isRefreshDue,
 	retryDelayMs,
 	type RefreshSettings,
@@ -47,6 +48,27 @@ describe("isRefreshDue", () => {
 	});
 });
 
+describe("isGuideDue", () => {
+	it("is due once its interval has passed, whenever it runs out", () => {
+		expect(isGuideDue(NOW - 24 * HOUR, null, 24, NOW)).toBe(true);
+		expect(isGuideDue(NOW - 24 * HOUR, NOW + 10 * HOUR, 24, NOW)).toBe(true);
+	});
+
+	it("is due an hour before it runs out", () => {
+		expect(isGuideDue(NOW - 4 * HOUR, NOW + HOUR, 24, NOW)).toBe(true);
+		expect(isGuideDue(NOW - 4 * HOUR, NOW + HOUR + 1, 24, NOW)).toBe(false);
+	});
+
+	it("waits 3 hours after the last refresh, even when it has run out", () => {
+		expect(isGuideDue(NOW - 3 * HOUR + 1, NOW - HOUR, 24, NOW)).toBe(false);
+		expect(isGuideDue(NOW - 3 * HOUR, NOW - HOUR, 24, NOW)).toBe(true);
+	});
+
+	it("only waits for the interval when nothing says when it runs out", () => {
+		expect(isGuideDue(NOW - 23 * HOUR, null, 24, NOW)).toBe(false);
+	});
+});
+
 describe("findDueRefreshes", () => {
 	it("lists stale playlists and EPG sources", () => {
 		const providers = [
@@ -62,10 +84,32 @@ describe("findDueRefreshes", () => {
 		const lastEpg: Record<string, number> = { stale: NOW - 13 * HOUR, fresh: NOW - HOUR };
 		const due = findDueRefreshes(
 			providers,
-			{ settingsFor: () => settings(), epgLastRefreshFor: (id) => lastEpg[id] },
+			{
+				settingsFor: () => settings(),
+				epgLastRefreshFor: (id) => lastEpg[id],
+				epgRunsOutFor: () => null,
+			},
 			NOW
 		);
 		expect(due).toEqual({ playlistIds: ["stale"], epgIds: ["stale"] });
+	});
+
+	it("lists a guide that runs out within the hour", () => {
+		const epgUrl = "http://example.test/epg.xml";
+		const runsOut: Record<string, number> = {
+			soon: NOW + HOUR / 2,
+			later: NOW + 5 * HOUR,
+		};
+		const due = findDueRefreshes(
+			[provider("soon", { epgUrl }), provider("later", { epgUrl })],
+			{
+				settingsFor: () => settings({ autoRefresh: false }),
+				epgLastRefreshFor: () => NOW - 8 * HOUR,
+				epgRunsOutFor: (id) => runsOut[id],
+			},
+			NOW
+		);
+		expect(due.epgIds).toEqual(["soon"]);
 	});
 
 	it("skips providers with auto refresh turned off", () => {
@@ -74,6 +118,7 @@ describe("findDueRefreshes", () => {
 			{
 				settingsFor: () => settings({ autoRefresh: false, epgAutoRefresh: false }),
 				epgLastRefreshFor: () => 0,
+				epgRunsOutFor: () => null,
 			},
 			NOW
 		);
@@ -82,19 +127,29 @@ describe("findDueRefreshes", () => {
 
 	it("only checks the EPG for providers that have an EPG URL", () => {
 		const epgLastRefreshFor = vi.fn(() => 0);
+		const epgRunsOutFor = vi.fn(() => null);
 		const due = findDueRefreshes(
 			[provider("no-epg")],
-			{ settingsFor: () => settings({ autoRefresh: false }), epgLastRefreshFor },
+			{
+				settingsFor: () => settings({ autoRefresh: false }),
+				epgLastRefreshFor,
+				epgRunsOutFor,
+			},
 			NOW
 		);
 		expect(due.epgIds).toEqual([]);
 		expect(epgLastRefreshFor).not.toHaveBeenCalled();
+		expect(epgRunsOutFor).not.toHaveBeenCalled();
 	});
 
 	it("treats a missing or unreadable last update as never refreshed", () => {
 		const due = findDueRefreshes(
 			[provider("missing"), provider("garbled", { lastUpdated: "not a date" })],
-			{ settingsFor: () => settings(), epgLastRefreshFor: () => 0 },
+			{
+				settingsFor: () => settings(),
+				epgLastRefreshFor: () => 0,
+				epgRunsOutFor: () => null,
+			},
 			NOW
 		);
 		expect(due.playlistIds).toEqual(["missing", "garbled"]);

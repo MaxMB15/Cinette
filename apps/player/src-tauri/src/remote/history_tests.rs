@@ -78,6 +78,22 @@ fn a_movie_watched_here_resumes_there() {
 }
 
 #[test]
+fn an_import_names_the_favorites_it_added() {
+    let mac = device("xt-mac");
+    let tv = device("xt-tv");
+    mac.lock()
+        .unwrap()
+        .toggle_favorite("xt-mac-movie-8")
+        .unwrap();
+    let salt = Salt::generate();
+    let sent = export(&mac, &salt, What::ALL, None).unwrap();
+    let added = import(&tv, &salt, &sent).unwrap();
+    assert_eq!(added.favorites, ["xt-tv-movie-8"]);
+    // It's a favorite already.
+    assert!(import(&tv, &salt, &sent).unwrap().favorites.is_empty());
+}
+
+#[test]
 fn nothing_to_continue_leaves_out_the_channel() {
     let mac = device("xt-mac");
     let tv = device("xt-tv");

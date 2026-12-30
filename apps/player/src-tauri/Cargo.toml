@@ -21,6 +21,7 @@ tauri-plugin-store = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-shell = "2"
 mvp-core = { path = "../../../crates/core" }
+tally = { path = "../../../crates/tally" }
 tauri-plugin-mpv = { path = "../../../crates/tauri-plugin-mpv" }
 chrono = { version = "0.4", features = ["serde"] }
 reqwest = { workspace = true, features = ["json", "stream"] }

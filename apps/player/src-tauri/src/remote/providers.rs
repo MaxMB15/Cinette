@@ -54,9 +54,6 @@ fn chosen(cache: &Mutex<CacheStore>, ids: &[String]) -> Result<Vec<Provider>, St
 /// The names and kinds to ask for, which is all the other device sees
 /// before it allows them.
 pub fn names_for(cache: &Mutex<CacheStore>, ids: &[String]) -> Result<Vec<ProviderName>, String> {
-    if ids.is_empty() {
-        return Err("Pick a provider to send.".into());
-    }
     if ids.len() > MAX_PROVIDERS {
         return Err(format!("Pick at most {MAX_PROVIDERS} providers at a time."));
     }

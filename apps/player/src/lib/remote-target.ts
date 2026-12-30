@@ -16,17 +16,28 @@ import type {
 	PlaybackError,
 	PlaybackState,
 } from "@/lib/destination";
-import type { Channel } from "@/lib/types";
+import { channelSources } from "@/lib/sources";
+import type { Channel, SubtitleCue } from "@/lib/types";
 
 /** A command from a controller, as `remote://command` carries it. */
 export type RemoteCommand =
-	| { action: "load"; itemId: string; startAt?: number }
+	| { action: "load"; itemId: string; startAt?: number; source?: number }
 	| { action: "play"; itemId: string }
 	| { action: "pause"; itemId: string }
 	| { action: "seek"; itemId: string; to?: number; by?: number }
 	| { action: "volume"; value: number }
 	| { action: "subtitle"; itemId: string; trackId: string | null }
 	| { action: "audio"; itemId: string; trackId: string }
+	| {
+			action: "externalSubtitle";
+			itemId: string;
+			/** Part 0 starts them again, and the `last` part shows them. */
+			part: number;
+			last: boolean;
+			cues: SubtitleCue[];
+			/** In seconds. A positive delay shows each cue later. */
+			delay: number;
+	  }
 	| { action: "stop" };
 
 /** What the player answers, for `remote_finish_command`. */
@@ -47,6 +58,8 @@ export interface RemotePlayerState {
 		/** The hosts it streams from. Rust only uses them to drop a logo on
 		 *  the same site; they never go to a controller. */
 		streamHosts: string[];
+		/** Which of its sources plays, counted from 0. */
+		source: number;
 	} | null;
 	position: number;
 	duration: number;
@@ -62,6 +75,8 @@ export interface RemotePlayerState {
 		subtitles: boolean;
 		audioTracks: boolean;
 		resumeAt: boolean;
+		/** Shows the subtitles a controller sends. */
+		externalSubtitles: boolean;
 	};
 	error: PlaybackError["code"] | null;
 }
@@ -94,6 +109,7 @@ export const remotePlayerState = (
 						season: channel.season ?? null,
 						episode: channel.episode ?? null,
 						streamHosts: hostsOf([channel.url, ...channel.sources]),
+						source: Math.max(0, channelSources(channel).indexOf(channel.url)),
 					}
 				: null,
 		position,
@@ -110,6 +126,7 @@ export const remotePlayerState = (
 			subtitles: capabilities.subtitles === "select",
 			audioTracks: capabilities.audioTracks,
 			resumeAt: capabilities.resumeAt,
+			externalSubtitles: capabilities.externalSubtitles,
 		},
 		// Only the code: the player's message can hold a stream's address.
 		error: state.error?.code ?? null,
@@ -134,6 +151,7 @@ export const IDLE_REMOTE_STATE: RemotePlayerState = {
 		subtitles: false,
 		audioTracks: false,
 		resumeAt: false,
+		externalSubtitles: false,
 	},
 	error: null,
 };
@@ -153,8 +171,16 @@ const hostsOf = (urls: string[]): string[] =>
 export interface CommandTarget {
 	/** The mounted player's destination, or null when no player is open. */
 	player: PlaybackDestination | null;
+	/** With no player open, mpv as it plays on, where a controller follows
+	 *  it. Every command but a load acts on it then. */
+	playingOn?: PlaybackDestination | null;
 	/** This device's channel with this id, if it has one. */
 	findChannel: (id: string) => Channel | undefined;
+	/** Every source of `channel`, as the player lists them, which a load
+	 *  counts its source in. Only the channel's own where it's not given. */
+	sourcesOf?: (channel: Channel) => string[];
+	/** The series of the episode a load brought, for the player's list. */
+	episodes?: Channel[];
 	/** Opens the player page when none is open. */
 	openPlayer: () => void;
 	/** The player's destination once the page has opened, or one whose
@@ -174,25 +200,52 @@ const outcomeOf = async (run: () => Promise<void>): Promise<CommandOutcome> => {
 	}
 };
 
+/** The parts of the subtitles a controller sends, up to the last one. */
+let incoming: { next: number; cues: SubtitleCue[] } | null = null;
+
+/** Takes one part of the subtitles a controller sends, and shows them on
+ *  `player` with the last one. */
+const takeSubtitlePart = (
+	player: PlaybackDestination,
+	command: Extract<RemoteCommand, { action: "externalSubtitle" }>
+): CommandOutcome => {
+	if (!player.setExternalSubtitle) return "unsupported";
+	// A part that doesn't follow the last one means one went missing.
+	const before = command.part === 0 ? [] : incoming?.next === command.part ? incoming.cues : null;
+	if (before === null) return "failed";
+	const cues = before.concat(command.cues);
+	incoming = command.last ? null : { next: command.part + 1, cues };
+	if (command.last)
+		player.setExternalSubtitle(
+			cues.length > 0 ? { cues, delay: command.delay, name: "", language: null } : null
+		);
+	return "ok";
+};
+
 /** Carries out one command on this device's player. */
 export const applyRemoteCommand = async (
 	command: RemoteCommand,
 	target: CommandTarget
 ): Promise<CommandOutcome> => {
-	const { player } = target;
+	// With no player open, mpv may still play what the last one had.
+	const player = target.player ?? target.playingOn;
 	if (command.action === "load") {
-		const channel = target.findChannel(command.itemId);
-		if (!channel) return "notFound";
+		const found = target.findChannel(command.itemId);
+		const sources = found && (target.sourcesOf ?? channelSources)(found);
+		const url = sources?.[command.source ?? 0];
+		if (!found || !url) return "notFound";
+		const channel = url === found.url ? found : { ...found, url, sourceList: sources };
 		// The open page plays it, so it goes in this device's history and
 		// starts where the controller asked.
-		let destination: Pick<PlaybackDestination, "load"> | null = player;
+		let destination: Pick<PlaybackDestination, "load"> | null = target.player;
 		if (!destination) {
 			target.openPlayer();
 			destination = await target.waitForPlayer();
 		}
 		const opened = destination;
 		const startAt = command.startAt;
-		return outcomeOf(() => opened.load({ kind: "local", channel }, { startAt }));
+		const episodes = target.episodes;
+		return outcomeOf(() => opened.load({ kind: "local", channel, episodes }, { startAt }));
 	}
 	if (command.action === "stop") {
 		// mpv can play on after its page closed, so stop it either way.
@@ -223,6 +276,8 @@ export const applyRemoteCommand = async (
 			return outcomeOf(() => player.selectSubtitle(command.trackId));
 		case "audio":
 			return outcomeOf(() => player.selectAudio(command.trackId));
+		case "externalSubtitle":
+			return takeSubtitlePart(player, command);
 	}
 };
 

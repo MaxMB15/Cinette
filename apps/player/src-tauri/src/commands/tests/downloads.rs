@@ -80,7 +80,7 @@ async fn a_movie_download_starts_in_the_movies_folder() {
     let app = TestApp::new();
     add_channel(&app, &movie("c1", "Dune (2021)", stalls()));
 
-    let id = enqueue_movie_download(app.handle(), app.state(), "c1".into())
+    let id = enqueue_movie_download(app.handle(), app.state(), "c1".into(), None)
         .await
         .unwrap();
     let rec = download(&app, &id).unwrap();
@@ -102,7 +102,7 @@ async fn a_movie_download_starts_in_the_movies_folder() {
 #[tokio::test]
 async fn a_movie_that_isnt_in_the_playlist_isnt_downloaded() {
     let app = TestApp::new();
-    let err = enqueue_movie_download(app.handle(), app.state(), "gone".into())
+    let err = enqueue_movie_download(app.handle(), app.state(), "gone".into(), None)
         .await
         .unwrap_err();
     assert_eq!(err, "channel not found");
@@ -114,13 +114,13 @@ async fn retrying_a_failed_download_replaces_it() {
     let app = TestApp::new();
     let events = Events::watch(&app);
     add_channel(&app, &movie("c1", "Dune (2021)", &missing_url("dune")));
-    let failed = enqueue_movie_download(app.handle(), app.state(), "c1".into())
+    let failed = enqueue_movie_download(app.handle(), app.state(), "c1".into(), None)
         .await
         .unwrap();
     events.wait_for(&failed, DownloadStatus::Failed);
 
     add_channel(&app, &movie("c1", "Dune (2021)", stalls()));
-    let retry = enqueue_movie_download(app.handle(), app.state(), "c1".into())
+    let retry = enqueue_movie_download(app.handle(), app.state(), "c1".into(), None)
         .await
         .unwrap();
     let ids: Vec<String> = list_downloads(app.state())
@@ -144,6 +144,7 @@ async fn an_episode_downloads_into_its_shows_folder() {
         ep.clone(),
         "s1".into(),
         "Severance".into(),
+        None,
     )
     .await
     .unwrap();
@@ -177,6 +178,7 @@ async fn a_batch_of_episodes_queues_in_order_and_stops_together() {
         eps.clone(),
         "s1".into(),
         "Severance".into(),
+        None,
     )
     .await
     .unwrap();
@@ -214,6 +216,7 @@ async fn an_empty_batch_queues_nothing() {
         Vec::new(),
         "s1".into(),
         "Severance".into(),
+        None,
     )
     .await
     .unwrap();
@@ -353,7 +356,7 @@ async fn more_downloads_at_once_starts_the_queued_ones() {
     add_channel(&app, &movie("c2", "Arrival (2016)", stalls()));
     let mut ids = Vec::new();
     for channel in ["c1", "c2"] {
-        let id = enqueue_movie_download(app.handle(), app.state(), channel.into())
+        let id = enqueue_movie_download(app.handle(), app.state(), channel.into(), None)
             .await
             .unwrap();
         ids.push(id);
@@ -391,13 +394,28 @@ async fn a_new_download_folder_is_saved_and_used() {
         .unwrap();
     assert_eq!(get_download_folder(app.downloads()).await, Ok(path.clone()));
     assert_eq!(saved_settings(&app)["download_folder"], path);
+    // The check leaves nothing behind.
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
 
     add_channel(&app, &movie("c1", "Dune (2021)", stalls()));
-    let id = enqueue_movie_download(app.handle(), app.state(), "c1".into())
+    let id = enqueue_movie_download(app.handle(), app.state(), "c1".into(), None)
         .await
         .unwrap();
     let rec = download(&app, &id).unwrap();
     assert!(Path::new(&rec.dest_path).starts_with(&folder));
+}
+
+#[tokio::test]
+async fn a_folder_that_cant_hold_downloads_isnt_used() {
+    let app = TestApp::new();
+    let file = finished_file(&app, "a", "Dune (2021).mkv");
+    let before = get_download_folder(app.downloads()).await;
+    for folder in ["Movies", "~/Movies", &file.to_string_lossy()] {
+        set_download_folder(app.downloads(), app.handle(), folder.into())
+            .await
+            .unwrap_err();
+    }
+    assert_eq!(get_download_folder(app.downloads()).await, before);
 }
 
 #[tokio::test]
@@ -410,9 +428,13 @@ async fn a_setting_that_cant_be_saved_isnt_used() {
         .await
         .is_err());
     assert!(
-        set_download_folder(app.downloads(), app.handle(), "/Videos".into())
-            .await
-            .is_err()
+        set_download_folder(
+            app.downloads(),
+            app.handle(),
+            std::env::temp_dir().to_string_lossy().into_owned()
+        )
+        .await
+        .is_err()
     );
     assert!(
         set_download_retention(app.downloads(), app.handle(), Some(1))
@@ -668,12 +690,12 @@ async fn a_poisoned_cache_fails_the_commands_that_need_it() {
     let start = manager::now_secs() + 3_600;
 
     assert!(
-        enqueue_movie_download(app.handle(), app.state(), "c1".into())
+        enqueue_movie_download(app.handle(), app.state(), "c1".into(), None)
             .await
             .is_err()
     );
     assert!(
-        enqueue_episode_download(app.handle(), app.state(), ep(), "s1".into(), "S".into())
+        enqueue_episode_download(app.handle(), app.state(), ep(), "s1".into(), "S".into(), None)
             .await
             .is_err()
     );
@@ -682,7 +704,8 @@ async fn a_poisoned_cache_fails_the_commands_that_need_it() {
         app.state(),
         vec![ep()],
         "s1".into(),
-        "S".into()
+        "S".into(),
+        None
     )
     .await
     .is_err());

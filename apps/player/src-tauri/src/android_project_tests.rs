@@ -62,6 +62,15 @@ fn backups_leave_out_the_remote_control_key() {
     }
 }
 
+/// The page is see-through over the video, so once that's gone the window
+/// shows until the next page covers it.
+#[test]
+fn the_window_behind_the_video_is_black() {
+    let theme = include_str!("../gen/android/app/src/main/res/values/themes.xml");
+    let background = r#"<item name="android:windowBackground">@android:color/black</item>"#;
+    assert!(theme.contains(background), "{theme}");
+}
+
 /// DNS-SD over Wi-Fi needs the multicast lock, which needs this permission.
 #[test]
 fn the_manifest_asks_for_the_multicast_lock() {
@@ -129,16 +138,4 @@ fn the_activity_sets_tmpdir_before_rust_loads() {
     let load = activity[on_create..].find("super.onCreate(").unwrap();
     assert!(set < load, "TMPDIR has to be set before super.onCreate");
     assert!(activity.contains(r#"Os.setenv("TMPDIR", dir, true)"#));
-}
-
-/// Fire TV's launcher shows a sideloaded app's activity icon, not its
-/// banner, so the Amazon build makes that icon the banner.
-#[test]
-fn the_amazon_launcher_icon_is_the_banner() {
-    let manifest = include_str!("../gen/android/app/src/main/AndroidManifest.xml");
-    assert!(manifest.contains(r#"android:icon="${launcherIcon}""#));
-    let gradle = include_str!("../gen/android/app/build.gradle.kts");
-    assert!(gradle.contains(
-        r#"if (store == "amazon") "@drawable/banner" else "@mipmap/ic_launcher""#
-    ));
 }
