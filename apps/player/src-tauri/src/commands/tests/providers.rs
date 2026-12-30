@@ -1553,7 +1553,6 @@ async fn an_xtream_provider_without_an_order_gets_the_panels() {
         let state = app.state();
         let cache = state.cache.lock().unwrap();
         cache.upsert_provider(&xtream_provider("x1", &url)).unwrap();
-        cache.upsert_provider(&xtream_provider("gone", &test_server::refused_url())).unwrap();
         cache.upsert_provider(&provider("m1", ProviderType::M3u, "http://list.test")).unwrap();
     }
 
@@ -1563,7 +1562,15 @@ async fn an_xtream_provider_without_an_order_gets_the_panels() {
     // Three small lists, of which the one for series fails, and no channels.
     assert_eq!(requests.try_iter().count(), 3);
 
-    // It knows this one now. The one that's gone still doesn't answer.
+    // It knows this one now. One doesn't answer, and one has no groups.
+    let nothing = route("_categories", "200 OK", "[]");
+    let (empty, _) = test_server::serve_routes(vec![nothing]);
+    {
+        let state = app.state();
+        let cache = state.cache.lock().unwrap();
+        cache.upsert_provider(&xtream_provider("gone", &test_server::refused_url())).unwrap();
+        cache.upsert_provider(&xtream_provider("empty", &empty)).unwrap();
+    }
     assert_eq!(learn_group_order(app.state()).await, Ok(false));
     assert_eq!(requests.try_iter().count(), 0);
 }

@@ -1794,6 +1794,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_groups_come_without_the_channels() {
+        let groups = |failing: &[&str]| {
+            let failing = failing.iter().map(|kind| {
+                let action = format!("action=get_{kind}_categories ");
+                route(&action, "500 Internal Server Error", "[]")
+            });
+            let server = serve_panel(failing.collect());
+            async move { fetch_xtream_groups(&server, "u", &test_server::password()).await }
+        };
+        let named = |all: &[(&'static str, &str)]| -> Vec<(&'static str, String)> {
+            all.iter().map(|(k, n)| (*k, n.to_string())).collect()
+        };
+        let (live, movie, series) = (("live", "News"), ("movie", "Movies"), ("series", "Drama"));
+        assert_eq!(groups(&[]).await.unwrap(), named(&[live, movie, series]));
+        // A list that fails only loses its own groups.
+        assert_eq!(groups(&["series"]).await.unwrap(), named(&[live, movie]));
+        assert_eq!(groups(&["live", "vod"]).await.unwrap(), named(&[series]));
+        assert_eq!(groups(&["vod", "series"]).await.unwrap(), named(&[live]));
+        assert!(groups(&["live", "vod", "series"]).await.is_err());
+    }
+
+    #[tokio::test]
     async fn one_category_that_fails_fails_its_whole_list() {
         let server = serve_panel_by_category(vec![route(
             "action=get_series&category_id=9 ",
