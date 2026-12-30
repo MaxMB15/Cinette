@@ -174,7 +174,7 @@ describe("TvPosters", () => {
 		expect(names(groups())).toEqual(["All4", "Action3", "Comedy1"]);
 
 		fireEvent.keyDown(active(groups()), { key: "ContextMenu" });
-		fireEvent.click(screen.getByRole("button", { name: "SizeLargest first" }));
+		fireEvent.click(screen.getByRole("button", { name: "ProviderAs listed" }));
 		expect(names(groups())).toEqual(["All4", "Comedy1", "Action3"]);
 		expect(active(groups())).toHaveTextContent("Action");
 		expect(names(grid())).toEqual(["Aa1", "Aa2", "Aa3"]);

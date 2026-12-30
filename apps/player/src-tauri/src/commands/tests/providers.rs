@@ -1532,3 +1532,38 @@ async fn a_big_library_arrives_in_parts_and_a_tv_gets_its_live_channels_first() 
     assert_eq!(channel_parts(&app).await, [full, last]);
     assert_eq!(get_live_channels(app.state()).await.unwrap(), last);
 }
+
+#[tokio::test]
+async fn an_xtream_provider_without_an_order_gets_the_panels() {
+    let app = TestApp::new();
+    let panel = vec![
+        route(
+            "action=get_live_categories",
+            "200 OK",
+            r#"[{"category_id":"3","category_name":"Sports"},{"category_id":"1","category_name":"News"}]"#,
+        ),
+        route(
+            "action=get_vod_categories",
+            "200 OK",
+            r#"[{"category_id":"2","category_name":"Action"}]"#,
+        ),
+    ];
+    let (url, requests) = test_server::serve_routes(panel);
+    {
+        let state = app.state();
+        let cache = state.cache.lock().unwrap();
+        cache.upsert_provider(&xtream_provider("x1", &url)).unwrap();
+        cache.upsert_provider(&xtream_provider("gone", &test_server::refused_url())).unwrap();
+        cache.upsert_provider(&provider("m1", ProviderType::M3u, "http://list.test")).unwrap();
+    }
+
+    assert_eq!(learn_group_order(app.state()).await, Ok(true));
+    assert_eq!(group_order(&app, "live").await, ["Sports", "News"]);
+    assert_eq!(group_order(&app, "movie").await, ["Action"]);
+    // Three small lists, of which the one for series fails, and no channels.
+    assert_eq!(requests.try_iter().count(), 3);
+
+    // It knows this one now. The one that's gone still doesn't answer.
+    assert_eq!(learn_group_order(app.state()).await, Ok(false));
+    assert_eq!(requests.try_iter().count(), 0);
+}

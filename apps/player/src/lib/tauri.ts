@@ -558,6 +558,12 @@ export const getPinnedGroups = (providerId: string, contentType: string): Promis
 export const getGroupOrder = (contentType: string): Promise<string[]> =>
 	invoke<string[]>("get_group_order", { contentType });
 
+/**
+ * Fetches the order of the groups of the Xtream providers that have none yet.
+ * Says whether it got any.
+ */
+export const learnGroupOrder = (): Promise<boolean> => invoke("learn_group_order");
+
 export const getGroupChoices = (): Promise<GroupChoices> =>
 	invoke<GroupChoices>("get_group_choices");
 

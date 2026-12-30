@@ -258,7 +258,7 @@ export const readLeveling = (): Leveling => leveling.read().mode;
 export const writeLeveling = (mode: Leveling): void => leveling.write("mode", mode);
 
 /** What the channel screens sort a provider's groups by. */
-export const GROUP_SORT_KEYS = ["size", "name", "provider"] as const;
+export const GROUP_SORT_KEYS = ["provider", "size", "name"] as const;
 export type GroupSortKey = (typeof GROUP_SORT_KEYS)[number];
 /** What the groups are sorted by, the usual way around or the other. */
 export type GroupSort = GroupSortKey | `${GroupSortKey}-reversed`;
@@ -267,14 +267,14 @@ export type GroupSort = GroupSortKey | `${GroupSortKey}-reversed`;
 export const GROUP_SORT_EVENT = "mvp-group-sort";
 
 const groupSort = choiceGroup<"sort", GroupSort>(
-	{ sort: "mvp_group_sort" },
+	{ sort: "mvp_group_order" },
 	GROUP_SORT_KEYS.flatMap((key): GroupSort[] => [key, `${key}-reversed`]),
-	"size",
+	"provider",
 	GROUP_SORT_EVENT,
 	(raw) => raw
 );
 
-/** How groups are sorted, on every channel screen. The largest first unless changed there. */
+/** How groups are sorted, on every channel screen. As the provider lists them unless changed there. */
 export const readGroupSort = (): GroupSort => groupSort.read().sort;
 
 /** Save how groups are sorted. Unknown ways are ignored. */

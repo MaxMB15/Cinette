@@ -250,6 +250,7 @@ register_commands![
     commands::unpin_group,
     commands::get_pinned_groups,
     commands::get_group_order,
+    commands::learn_group_order,
     commands::get_group_choices,
     commands::choose_groups,
     commands::set_hide_new_groups,

@@ -246,16 +246,16 @@ describe("player-prefs", () => {
 
 	describe("sorting groups", () => {
 		const WAYS = [
+			"provider-reversed",
+			"size",
 			"size-reversed",
 			"name",
 			"name-reversed",
 			"provider",
-			"provider-reversed",
-			"size",
 		] as const;
 
-		it("starts with the largest first", () => {
-			expect(readGroupSort()).toBe("size");
+		it("starts with the provider's order", () => {
+			expect(readGroupSort()).toBe("provider");
 		});
 
 		it("keeps the ways there are and nothing else, and says when it changed", () => {
@@ -265,10 +265,10 @@ describe("player-prefs", () => {
 				writeGroupSort(sort);
 				expect(readGroupSort()).toBe(sort);
 			}
-			expect(localStorage.getItem("mvp_group_sort")).toBe("size");
+			expect(localStorage.getItem("mvp_group_order")).toBe("provider");
 			writeGroupSort("random" as GroupSort);
 			window.removeEventListener(GROUP_SORT_EVENT, listener);
-			expect(readGroupSort()).toBe("size");
+			expect(readGroupSort()).toBe("provider");
 			expect(listener).toHaveBeenCalledTimes(6);
 			expect(GROUP_SORT_EVENT).toBe("mvp-group-sort");
 		});

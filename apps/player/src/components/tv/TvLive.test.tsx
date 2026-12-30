@@ -178,7 +178,7 @@ describe("TvLive", () => {
 		render(live(new Map()));
 		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
 		fireEvent.keyDown(active(groups()), { key: "ContextMenu" });
-		fireEvent.click(screen.getByRole("button", { name: "SizeLargest first" }));
+		fireEvent.click(screen.getByRole("button", { name: "ProviderAs listed" }));
 		expect(names(groups())).toEqual(["All channels3", "Sport1", "News2"]);
 		expect(active(groups())).toHaveTextContent("News");
 		expect(names(channelList("News"))).toHaveLength(2);

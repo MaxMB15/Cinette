@@ -634,6 +634,7 @@ describe("backend commands", () => {
 			"get_group_order",
 			{ contentType: "live" },
 		],
+		["learnGroupOrder", () => tauri.learnGroupOrder(), "learn_group_order"],
 		["getGroupChoices", () => tauri.getGroupChoices(), "get_group_choices"],
 		[
 			"chooseGroups",
