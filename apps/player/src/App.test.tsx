@@ -141,6 +141,12 @@ describe("App", () => {
 		expect(sessionStorage.getItem("splash-shown")).toBe("true");
 	});
 
+	it("asks for the order of the groups that have none, once as it starts", async () => {
+		renderApp();
+		await waitForStartupChecks();
+		expect(callsTo("learn_group_order")).toHaveLength(1);
+	});
+
 	it("asks for no donation before there's a playlist, or over the player", async () => {
 		const first = renderApp();
 		await waitForStartupChecks();
