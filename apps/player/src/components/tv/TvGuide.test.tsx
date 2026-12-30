@@ -342,7 +342,9 @@ describe("TvGuidePage", () => {
 	it("opens the menu of the group the cursor is on, which hides and sorts it", () => {
 		renderPage(page(new Map([["guide", { group: "Music", channel: 0, inGroups: true }]])));
 		fireEvent.keyDown(active(groups()), { key: "ContextMenu" });
-		const menu = within(screen.getByRole("dialog", { name: "Music" }));
+		const dialog = screen.getByRole("dialog", { name: "Music" });
+		expect(dialog).toHaveTextContent("2 channels");
+		const menu = within(dialog);
 		expect(menu.getByRole("button", { name: "Hide this group" })).toBeInTheDocument();
 		fireEvent.click(menu.getByRole("button", { name: /^Name/ }));
 		fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });

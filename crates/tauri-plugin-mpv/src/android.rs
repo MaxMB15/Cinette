@@ -296,7 +296,7 @@ pub extern "system" fn Java_app_cinette_mpv_MpvNative_play<'local>(
     _env: jni::EnvUnowned<'local>,
     _class: jni::objects::JClass<'local>,
 ) -> jni::sys::jboolean {
-    set_paused(false).into()
+    set_paused(false)
 }
 
 /// Pauses whatever plays, or goes on with it, if there's anything, through
