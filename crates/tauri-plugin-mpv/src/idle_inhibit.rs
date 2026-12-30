@@ -206,13 +206,13 @@ impl IdleInhibitor {
     /// Kotlin side. It also keeps a TV's screensaver away.
     #[cfg(target_os = "android")]
     fn platform_inhibit(&self, _state: &mut InhibitState) -> bool {
-        crate::android::set_keep_screen_on(true);
+        crate::android::set_playing(true);
         true
     }
 
     #[cfg(target_os = "android")]
     fn platform_uninhibit(&self, _state: &mut InhibitState) {
-        crate::android::set_keep_screen_on(false);
+        crate::android::set_playing(false);
     }
 
     #[cfg(not(any(

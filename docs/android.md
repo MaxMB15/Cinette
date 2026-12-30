@@ -200,7 +200,10 @@ Rust half is `src/android.rs`.
   media notification to control it from, and Fire TV's test criteria ask for that.
 - It also pauses when the HDMI output goes (`ACTION_HDMI_AUDIO_PLUG`), as when the TV
   turns off, and stays paused when it comes back. Fire TV's test criteria ask for that
-  too.
+  too. Pulling out headphones does the same (`ACTION_AUDIO_BECOMING_NOISY`).
+- While a stream plays, it holds Android's audio focus (`SoundTurns.kt`). A call, an
+  alarm or a voice assistant pauses it, and it goes on afterwards, unless the app left
+  the screen meanwhile. Another app that starts to play pauses it for good.
 
 The libraries come from `scripts/lib/libmpv-android.sh`. It follows
 [mpv-android's build scripts](https://github.com/mpv-android/mpv-android/tree/master/buildscripts)

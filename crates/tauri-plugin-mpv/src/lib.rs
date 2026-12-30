@@ -21,6 +21,8 @@ mod gl_render;
 mod options;
 
 #[cfg(test)]
+mod android_bridge_tests;
+#[cfg(test)]
 mod test_support;
 
 #[cfg(target_os = "android")]
