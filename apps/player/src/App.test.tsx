@@ -266,6 +266,16 @@ describe("App", () => {
 		);
 	});
 
+	it("opens the player when the viewer comes back from picture in picture", async () => {
+		renderApp();
+		await waitForStartupChecks();
+		const change = vi.mocked(listen).mock.calls.find(([event]) => event === "mpv://pip")![1];
+		await act(async () =>
+			change({ event: "mpv://pip", id: 1, payload: { active: false, show: true } })
+		);
+		expect(screen.getByText("Player page")).toBeInTheDocument();
+	});
+
 	it("follows changes to the library of the device it controls", async () => {
 		renderApp();
 		await waitFor(() =>

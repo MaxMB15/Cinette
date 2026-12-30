@@ -1500,7 +1500,7 @@ export const PlayerView = () => {
 		if (!pip.active && isFullscreen) setFullscreen(false);
 		(pip.active ? pipStop() : pipStart()).catch((e) => {
 			console.warn("[PlayerView] picture in picture failed:", e);
-			setNotice({ text: "Couldn't start picture in picture.", cast: false });
+			deviceNotice("Couldn't start picture in picture.");
 		});
 	};
 

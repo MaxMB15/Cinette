@@ -3089,14 +3089,15 @@ describe("picture in picture", () => {
 
 	it("says so when it can't start", async () => {
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		tauri.pipStart.mockRejectedValueOnce(new Error("no window"));
+		const error = new Error("no window");
+		tauri.pipStart.mockRejectedValueOnce(error);
 		await openItem(lanternKeeper());
 		await setMpv({ firstFrameReady: true });
 		await setPip(false);
 		fireEvent.click(button("Picture in picture"));
 		await flush();
 		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't start picture in picture.");
-		expect(warn).toHaveBeenCalled();
+		expect(warn).toHaveBeenCalledWith("[PlayerView] picture in picture failed:", error);
 	});
 
 	it("leaves the subtitles to mpv", async () => {

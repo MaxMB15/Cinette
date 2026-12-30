@@ -779,6 +779,10 @@ fn the_video_moves_into_picture_in_picture_and_back() {
     state.set_bounds(10.0, 20.0, 300.0, 200.0);
     let log = load_into(&state, &app, &path);
     wait_for_playback(&state);
+    // The test's video is square, which says little about the window's shape.
+    let client = state.inner.lock().unwrap().create_event_client().unwrap();
+    client.set_property("video-aspect-override", "2.0").unwrap();
+    wait_until("the wide video", || number(&state, "video-params/aspect") == 2.0);
     state.pause().unwrap();
 
     let mut opened = None;
@@ -788,8 +792,7 @@ fn the_video_moves_into_picture_in_picture_and_back() {
             Ok(())
         })
         .unwrap();
-    let aspect = number(&state, "video-params/aspect");
-    assert_eq!(opened, Some((aspect, true)));
+    assert_eq!(opened, Some((2.0, true)));
     assert!(state.pip_active());
     // Once it's there, a second start has nothing to do.
     state.start_pip_with(|_, _| panic!("opened it twice")).unwrap();
