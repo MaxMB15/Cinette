@@ -144,7 +144,10 @@ type Migration = fn(&CacheStore) -> Result<(), CacheError>;
 
 /// Every [`Migration`], in the order they were added. A new step goes at the
 /// end, since the database stores how many have run.
-const MIGRATIONS: &[Migration] = &[CacheStore::move_xtream_position_ids];
+const MIGRATIONS: &[Migration] = &[
+    CacheStore::move_xtream_position_ids,
+    CacheStore::order_playlist_groups,
+];
 
 /// The columns that hold a channel id with nothing saved beside it to check
 /// the id against, as table and column. When a channel moves to a new id,
@@ -1124,9 +1127,52 @@ impl CacheStore {
         Ok(())
     }
 
+    /// Works out the order of each playlist's groups from its saved channels,
+    /// for playlists last refreshed before Cinette saved it. Their ids are the
+    /// provider's, `-ch-` and the channel's place in the playlist.
+    fn order_playlist_groups(&self) -> Result<(), CacheError> {
+        self.conn.execute(
+            "INSERT INTO group_order (provider_id, content_type, group_name, place)
+             SELECT c.provider_id, c.content_type, c.group_title,
+                    MIN(CAST(substr(c.id, length(p.id) + 5) AS INTEGER))
+             FROM channels c JOIN providers p ON p.id = c.provider_id
+             WHERE p.provider_type = 'm3u'
+               AND p.id NOT IN (SELECT provider_id FROM group_order)
+             GROUP BY c.provider_id, c.content_type, c.group_title",
+            [],
+        )?;
+        Ok(())
+    }
+
+    /// The Xtream providers whose groups have no order yet, which only the
+    /// panel knows. They last refreshed before Cinette saved it.
+    pub fn panels_without_group_order(&self) -> Result<Vec<Provider>, CacheError> {
+        let ordered: HashSet<String> = self
+            .conn
+            .prepare("SELECT DISTINCT provider_id FROM group_order")?
+            .query_map([], |row| row.get(0))?
+            .collect::<SqlResult<_>>()?;
+        let mut providers = self.get_providers()?;
+        providers.retain(|p| p.provider_type == ProviderType::Xtream && !ordered.contains(&p.id));
+        Ok(providers)
+    }
+
+    /// Saves the order of a provider's groups, as the content type and name
+    /// of each, without its channels.
+    pub fn set_group_order(
+        &self,
+        provider_id: &str,
+        groups: &[(&str, String)],
+    ) -> Result<(), CacheError> {
+        let tx = self.conn.unchecked_transaction()?;
+        self.save_group_order(provider_id, &[], &[], groups)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// The names of the groups of one content type, as the providers order
     /// them, one provider after the other. A name two providers share is in it
-    /// twice. A provider that hasn't refreshed since its order was first saved
+    /// twice. A provider in [`panels_without_group_order`](Self::panels_without_group_order)
     /// has none.
     pub fn get_group_order(&self, content_type: &str) -> Result<Vec<String>, CacheError> {
         let mut stmt = self.conn.prepare(
@@ -5069,6 +5115,60 @@ mod tests {
         let mut ch = make_channel(id, id, group);
         ch.content_type = content_type.into();
         ch
+    }
+
+    #[test]
+    fn a_playlist_saved_before_the_order_was_gets_it_from_its_ids() {
+        let store = store_before_migrations();
+        store.upsert_provider(&make_provider("p1", "One")).unwrap();
+        store.upsert_provider(&xtream_provider("x1")).unwrap();
+        let saved = |provider: &str, place: usize, kind: &str, group: &str| {
+            in_group(&format!("{provider}-ch-{place}"), kind, group)
+        };
+        store
+            .save_channels(
+                "p1",
+                &[
+                    saved("p1", 10, "live", "News"),
+                    saved("p1", 9, "live", "Sports"),
+                    saved("p1", 11, "live", "Sports"),
+                    saved("p1", 2, "movie", "Drama"),
+                ],
+            )
+            .unwrap();
+        store.save_channels("x1", &[in_group("x1-live-5", "live", "Panel")]).unwrap();
+        store.conn.execute("DELETE FROM group_order", []).unwrap();
+
+        store.migrate().unwrap();
+        // Place 9 comes before 10, as numbers.
+        assert_eq!(store.get_group_order("live").unwrap(), ["Sports", "News"]);
+        assert_eq!(store.get_group_order("movie").unwrap(), ["Drama"]);
+        let ids = |store: &CacheStore| -> Vec<String> {
+            let panels = store.panels_without_group_order().unwrap();
+            panels.into_iter().map(|p| p.id).collect()
+        };
+        assert_eq!(ids(&store), ["x1"]);
+
+        store.set_group_order("x1", &[("live", "Panel".into())]).unwrap();
+        assert!(ids(&store).is_empty());
+        assert_eq!(store.get_group_order("live").unwrap(), ["Sports", "News", "Panel"]);
+    }
+
+    #[test]
+    fn a_saved_order_stays_when_the_database_opens() {
+        let store = store_before_migrations();
+        store.upsert_provider(&make_provider("p1", "One")).unwrap();
+        store
+            .save_channels(
+                "p1",
+                &[
+                    in_group("p1-ch-1", "live", "Later"),
+                    in_group("p1-ch-0", "live", "First"),
+                ],
+            )
+            .unwrap();
+        store.migrate().unwrap();
+        assert_eq!(store.get_group_order("live").unwrap(), ["Later", "First"]);
     }
 
     #[test]

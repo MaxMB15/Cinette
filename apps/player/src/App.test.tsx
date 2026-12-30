@@ -141,6 +141,12 @@ describe("App", () => {
 		expect(sessionStorage.getItem("splash-shown")).toBe("true");
 	});
 
+	it("asks for the order of the groups that have none, once as it starts", async () => {
+		renderApp();
+		await waitForStartupChecks();
+		expect(callsTo("learn_group_order")).toHaveLength(1);
+	});
+
 	it("asks for no donation before there's a playlist, or over the player", async () => {
 		const first = renderApp();
 		await waitForStartupChecks();
@@ -182,7 +188,7 @@ describe("App", () => {
 		// It asks to count today as it opens. Nothing leaves before a yes.
 		expect(callsTo("count_today")).toHaveLength(1);
 
-		fireEvent.click(screen.getByRole("button", { name: "Yes, count me" }));
+		fireEvent.click(screen.getByRole("button", { name: "Yes, that's fine" }));
 		await waitFor(() =>
 			expect(screen.queryByText("Can we count you?")).not.toBeInTheDocument()
 		);

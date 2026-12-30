@@ -26,16 +26,11 @@ export interface GroupSortPick {
 	next: GroupSort;
 }
 
-/**
- * What the groups can be sorted by. `known` is whether any provider's order is
- * saved. One added before Cinette kept the order has none until it refreshes,
- * so that one is left out until then.
- */
-export const groupSortPicks = (sort: GroupSort, known: boolean): GroupSortPick[] =>
-	GROUP_SORT_KEYS.flatMap((key) => {
+/** What the groups can be sorted by. */
+export const groupSortPicks = (sort: GroupSort): GroupSortPick[] =>
+	GROUP_SORT_KEYS.map((key) => {
 		const reversed = sort === `${key}-reversed`;
 		const current = reversed || sort === key;
-		if (key === "provider" && !known && !current) return [];
 		const { label, ...orders } = NAMES[key];
 		return {
 			key,
@@ -62,7 +57,8 @@ export const groupPlaces = (names: readonly string[]): ReadonlyMap<string, numbe
 
 /**
  * `groups` in the order the viewer chose. Groups that tie go by name, as do
- * the ones no provider's order has, which count as the last ones there.
+ * the ones no provider's order has, which count as the last ones there. While
+ * no provider's order is known, the largest come first.
  */
 export const sortGroups = <T extends Category>(
 	groups: readonly T[],
@@ -71,8 +67,9 @@ export const sortGroups = <T extends Category>(
 ): T[] => {
 	const turn = sort.endsWith("-reversed") ? -1 : 1;
 	const byName = sort.startsWith("name");
+	const bySize = sort.startsWith("size") || places.size === 0;
 	const rank = ({ id, channelCount }: T): number =>
-		sort.startsWith("size") ? -channelCount : (places.get(id) ?? places.size);
+		bySize ? -channelCount : (places.get(id) ?? places.size);
 	return groups
 		.map((group) => ({ group, rank: byName ? 0 : rank(group), name: plainName(group.name) }))
 		.sort((a, b) => turn * (a.rank - b.rank) || (byName ? turn : 1) * compare(a.name, b.name))

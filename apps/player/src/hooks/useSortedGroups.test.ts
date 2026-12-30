@@ -24,8 +24,6 @@ const setUp = () =>
 		wrapper: wrapperFor(createTestQueryClient()),
 	});
 
-const keys = (result: ReturnType<typeof setUp>["result"]) =>
-	result.current.sortPicks.map((pick) => pick.key);
 const current = (result: ReturnType<typeof setUp>["result"]) =>
 	result.current.sortPicks.find((pick) => pick.current)!.order;
 
@@ -36,39 +34,28 @@ describe("useSortedGroups", () => {
 		vi.mocked(getGroupOrder).mockResolvedValue(["News", "Sports", "Kids"]);
 	});
 
-	it("puts the largest group first until another way is picked", async () => {
-		const { result } = setUp();
-		expect(result.current.sorted).toEqual(SPORTS_FIRST);
-		expect(current(result)).toBe("Largest first");
-		act(() => writeGroupSort("size-reversed"));
-		expect(result.current.sorted).toEqual(GROUPS);
-		expect(current(result)).toBe("Smallest first");
-	});
-
-	it("follows the order the backend has for the content type", async () => {
-		writeGroupSort("provider");
+	it("follows the provider's order until another way is picked", async () => {
 		const { result } = setUp();
 		await waitFor(() =>
 			expect(result.current.sorted.map((g) => g.name)).toEqual(["News", "Sports", "Kids"])
 		);
 		expect(getGroupOrder).toHaveBeenCalledExactlyOnceWith("live");
+		expect(current(result)).toBe("As listed");
+		act(() => writeGroupSort("size"));
+		expect(result.current.sorted).toEqual(SPORTS_FIRST);
+		expect(current(result)).toBe("Largest first");
+		act(() => writeGroupSort("size-reversed"));
+		expect(result.current.sorted).toEqual(GROUPS);
 	});
 
-	it("only leaves the provider's order out once the answer has none", async () => {
+	it("puts the largest first while the order loads, and with a device that can't say", async () => {
 		const answer = deferred<string[]>();
 		vi.mocked(getGroupOrder).mockReturnValue(answer.promise);
 		const { result } = setUp();
-		expect(keys(result)).toContain("provider");
-		await act(async () => answer.resolve([]));
-		await waitFor(() => expect(keys(result)).toEqual(["size", "name"]));
-	});
-
-	it("goes by name with a device that can't say", async () => {
-		vi.mocked(getGroupOrder).mockRejectedValue(new Error("Invalid"));
-		const { result } = setUp();
-		await waitFor(() => expect(keys(result)).toEqual(["size", "name"]));
-		act(() => writeGroupSort("provider"));
-		expect(result.current.sorted).toEqual(GROUPS);
+		expect(result.current.sorted).toEqual(SPORTS_FIRST);
+		await act(async () => answer.reject(new Error("Invalid")));
+		expect(result.current.sorted).toEqual(SPORTS_FIRST);
+		expect(current(result)).toBe("As listed");
 	});
 
 	it("gives the same answer until something changes", async () => {

@@ -1261,10 +1261,10 @@ describe("ChannelList categories without a hierarchy", () => {
 			screen
 				.getAllByRole("button", { name: /^(News|Sports)\d$/ })
 				.map((chip) => chip.textContent);
-		expect(chips()).toEqual(["News2", "Sports1"]);
-		fireEvent.click(screen.getByRole("button", { name: "View options" }));
-		fireEvent.click(screen.getByRole("button", { name: "ProviderAs listed" }));
 		expect(chips()).toEqual(["Sports1", "News2"]);
+		fireEvent.click(screen.getByRole("button", { name: "View options" }));
+		fireEvent.click(screen.getByRole("button", { name: "SizeLargest first" }));
+		expect(chips()).toEqual(["News2", "Sports1"]);
 		expect(tauri.getGroupOrder).toHaveBeenCalledExactlyOnceWith("live");
 	});
 
@@ -1536,7 +1536,11 @@ describe("ChannelList categories without a hierarchy", () => {
 			// The chips can still be sorted, and the open one lets go of its group.
 			openMenu("View options");
 			const all = within(screen.getByRole("dialog")).getAllByRole("button");
-			expect(all.map((b) => b.textContent)).toEqual(["SizeLargest first", "NameA to Z"]);
+			expect(all.map((b) => b.textContent)).toEqual([
+				"ProviderAs listed",
+				"SizeLargest first",
+				"NameA to Z",
+			]);
 			fireEvent.keyDown(all[0], { key: "Escape" });
 			openMenu(/^News2$/);
 			openMenu(/^News2$/);

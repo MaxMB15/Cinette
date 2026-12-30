@@ -97,8 +97,10 @@ describe("sortGroups", () => {
 		]);
 	});
 
-	it("goes by name when no order is known", () => {
-		expect(sorted("provider")).toEqual(sorted("name"));
+	it("puts the largest first while no order is known", () => {
+		expect(sorted("provider")).toEqual(sorted("size"));
+		expect(sorted("provider-reversed")).toEqual(sorted("size-reversed"));
+		expect(sorted("provider")).not.toEqual(sorted("name"));
 	});
 
 	it("goes by the group's own name, whatever the screen calls it", () => {
@@ -134,33 +136,25 @@ describe("groupSortPicks", () => {
 		);
 
 	it("starts each one the usual way, and turns the current one around", () => {
-		expect(lines("size", true)).toEqual([
-			"Size, Largest first, now > size-reversed",
+		expect(lines("provider")).toEqual([
+			"Provider, As listed, now > provider-reversed",
+			"Size, Largest first > size",
 			"Name, A to Z > name",
-			"Provider, As listed > provider",
 		]);
-		expect(lines("size-reversed", true)[0]).toBe("Size, Smallest first, now > size");
-		expect(lines("name-reversed", true)).toEqual([
+		expect(lines("provider-reversed")[0]).toBe("Provider, Reversed, now > provider");
+		expect(lines("size-reversed")[1]).toBe("Size, Smallest first, now > size");
+		expect(lines("name-reversed")).toEqual([
+			"Provider, As listed > provider",
 			"Size, Largest first > size",
 			"Name, Z to A, now > name",
-			"Provider, As listed > provider",
 		]);
-		expect(lines("provider-reversed", true)[2]).toBe("Provider, Reversed, now > provider");
 	});
 
 	it("tells them apart by key, and says which way the current one is", () => {
-		expect(
-			groupSortPicks("name-reversed", true).map((pick) => [pick.key, pick.reversed])
-		).toEqual([
+		expect(groupSortPicks("name-reversed").map((pick) => [pick.key, pick.reversed])).toEqual([
+			["provider", false],
 			["size", false],
 			["name", true],
-			["provider", false],
 		]);
-	});
-
-	it("leaves the provider's order out until it's known, unless it's the current one", () => {
-		expect(groupSortPicks("size", false).map((pick) => pick.key)).toEqual(["size", "name"]);
-		expect(groupSortPicks("provider", false)).toHaveLength(3);
-		expect(groupSortPicks("provider-reversed", false)).toHaveLength(3);
 	});
 });

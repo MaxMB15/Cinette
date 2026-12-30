@@ -8,7 +8,7 @@
 		"build": "tsc --noEmit",
 		"test": "vitest run",
 		"deploy": "pnpm dlx wrangler@4 deploy",
-		"stats": "pnpm dlx wrangler@4 d1 execute app-counter --remote --file stats.sql"
+		"stats": "node stats.mjs"
 	},
 	"devDependencies": {
 		"@types/node": "catalog:",

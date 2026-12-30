@@ -8,8 +8,8 @@ import { controlsOthers } from "@/lib/platform";
 import { TALLY_NEVER, TALLY_PROMISE, TALLY_SENDS, TALLY_TITLE } from "@/lib/tally-text";
 import { cn } from "@/lib/utils";
 
-const NO = "No thanks";
-const YES = "Yes, count me";
+const NO = "No, not now";
+const YES = "Yes, that's fine";
 
 /** What a yes sends, in full. */
 const Sends = ({ className }: { className?: string }) => (
@@ -25,9 +25,8 @@ const Sends = ({ className }: { className?: string }) => (
 );
 
 /**
- * Asks once whether Cinette may count this device. Closing it is a no. Both
- * answers look the same, and it opens on the no, so a stray press agrees to
- * nothing.
+ * Asks once whether Cinette may count this device. Closing it is a no, and it
+ * opens on the no, so a stray press agrees to nothing.
  */
 export const TallyQuestion = ({ onAnswer }: { onAnswer: (allowed: boolean) => void }) => {
 	const no = () => onAnswer(false);
@@ -45,7 +44,9 @@ export const TallyQuestion = ({ onAnswer }: { onAnswer: (allowed: boolean) => vo
 				onClose={no}
 			>
 				<TvButton onClick={no}>{NO}</TvButton>
-				<TvButton onClick={yes}>{YES}</TvButton>
+				<TvButton onClick={yes} className="bg-primary text-background">
+					{YES}
+				</TvButton>
 			</TvPrompt>
 		);
 	}
@@ -58,7 +59,9 @@ export const TallyQuestion = ({ onAnswer }: { onAnswer: (allowed: boolean) => vo
 			buttons={
 				<>
 					<DialogButton onClick={no}>{NO}</DialogButton>
-					<DialogButton onClick={yes}>{YES}</DialogButton>
+					<DialogButton kind="main" onClick={yes}>
+						{YES}
+					</DialogButton>
 				</>
 			}
 		>

@@ -176,6 +176,12 @@ export const groupOrderQuery = (contentType: string, source: Source = LOCAL) =>
 		queryFn: () => libraryOf(source).getGroupOrder(contentType),
 	});
 
+/** Every loaded order of this device's groups, to load again. */
+export const GROUP_ORDERS = {
+	queryKey: channelsQuery().queryKey,
+	predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => queryKey.includes("groupOrder"),
+};
+
 /**
  * Every provider's groups on this device, the hidden ones too. The key starts
  * with the channels', so it loads again whenever they do.

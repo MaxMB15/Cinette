@@ -73,6 +73,7 @@
 	"unpin_group": { "required": ["providerId", "contentType", "groupName"] },
 	"get_pinned_groups": { "required": ["providerId", "contentType"] },
 	"get_group_order": { "required": ["contentType"] },
+	"learn_group_order": {},
 	"get_group_choices": {},
 	"choose_groups": { "required": ["choices"] },
 	"set_hide_new_groups": { "required": ["providerId", "hide"] },

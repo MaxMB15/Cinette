@@ -25,6 +25,7 @@ import { useUpdateChecker } from "./hooks/useUpdateChecker";
 import { useSplashScreen } from "./hooks/useSplashScreen";
 import { useDonationPrompt } from "./hooks/useDonationPrompt";
 import { useCountDays, useTally } from "./hooks/useTally";
+import { useLearnGroupOrder } from "./hooks/useLearnGroupOrder";
 import { useLockScreenSkip } from "./hooks/useLockScreenSkip";
 import { useRemoteLibraryChanges } from "./hooks/useRemoteLibraryChanges";
 import { useRemoteTarget } from "./hooks/useRemoteTarget";
@@ -97,6 +98,7 @@ const AppRoutes = ({ updateState }: AppRoutesProps) => {
 	useRemoteLibraryChanges();
 
 	useCountDays();
+	useLearnGroupOrder();
 	// Questions wait for a first playlist, and stay off the player's controls
 	// and out of an update's way.
 	const mayAsk = splash.dismissed && !onPlayer && providers.length > 0 && !updateState.update;

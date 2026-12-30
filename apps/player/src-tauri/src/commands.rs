@@ -20,7 +20,7 @@ use mvp_core::iptv::skip_segments::{
     fetch_source, resolve, SegmentSource, SkipQuery, SkipSegment, SourceTimes,
 };
 use mvp_core::iptv::whatson::WhatsonData;
-use mvp_core::iptv::xtream::{fetch_xtream_channels, fetch_xtream_series_episodes, get_xtream_epg_url};
+use mvp_core::iptv::xtream::{fetch_xtream_channels, fetch_xtream_groups, fetch_xtream_series_episodes, get_xtream_epg_url};
 use mvp_core::models::channel::Channel;
 use mvp_core::models::playlist::{ContentCounts, Provider, ProviderType};
 use mvp_core::remote::library::LibraryChange;
@@ -399,6 +399,38 @@ pub async fn refresh_provider<R: Runtime>(
     crate::remote::providers_changed(&app);
 
     Ok(())
+}
+
+/// Fetches the order of the groups of each Xtream provider that has none yet,
+/// without its channels. Says whether it got any. One that doesn't answer is
+/// asked again the next time the app starts.
+#[command]
+pub async fn learn_group_order(state: State<'_, AppState>) -> Result<bool, String> {
+    let panels = {
+        let cache = state.cache.lock().map_err(|e| e.to_string())?;
+        cache.panels_without_group_order().map_err(|e| e.to_string())?
+    };
+    let mut learned = false;
+    for panel in panels {
+        let username = panel.username.as_deref().unwrap_or_default();
+        let password = panel.password.as_deref().unwrap_or_default();
+        let groups = match fetch_xtream_groups(&panel.url, username, password).await {
+            Ok(groups) if !groups.is_empty() => groups,
+            Ok(_) => continue,
+            Err(e) => {
+                tracing::warn!("[IPTV] provider={} didn't give its groups: {e}", panel.id);
+                continue;
+            }
+        };
+        let cache = state.cache.lock().map_err(|e| e.to_string())?;
+        // A refresh meanwhile saved a fuller order.
+        let missing = cache.panels_without_group_order().map_err(|e| e.to_string())?;
+        if missing.iter().any(|p| p.id == panel.id) {
+            cache.set_group_order(&panel.id, &groups).map_err(|e| e.to_string())?;
+            learned = true;
+        }
+    }
+    Ok(learned)
 }
 
 #[command]

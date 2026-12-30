@@ -481,6 +481,31 @@ pub async fn fetch_xtream_channels(
     fetch_all_channels(&XtreamClient::new(creds)).await
 }
 
+/// The content type and name of each of the panel's categories, in the panel's
+/// order. It's small next to the channels, and doesn't load them. A list that
+/// fails is left out, as when the panel has no movies.
+pub async fn fetch_xtream_groups(
+    server: &str,
+    username: &str,
+    password: &str,
+) -> Result<Vec<(&'static str, String)>, XtreamError> {
+    let client = XtreamClient::new(XtreamCredentials::new(server, username, password));
+    let (live, vod, series) = tokio::join!(
+        client.get_list("get_live_categories", &[]),
+        client.get_list("get_vod_categories", &[]),
+        client.get_list("get_series_categories", &[]),
+    );
+    if vod.is_err() && series.is_err() {
+        // Without any list, this is the error to report.
+        return Ok(groups_of(&live?, &[], &[]));
+    }
+    Ok(groups_of(
+        &live.unwrap_or_default(),
+        &vod.unwrap_or_default(),
+        &series.unwrap_or_default(),
+    ))
+}
+
 /// The work of [`fetch_xtream_channels`], taking the client so tests can point
 /// it at a local server.
 async fn fetch_all_channels(client: &XtreamClient) -> Result<XtreamChannels, XtreamError> {
@@ -513,14 +538,7 @@ async fn fetch_all_channels(client: &XtreamClient) -> Result<XtreamChannels, Xtr
     warn_if_failed("get_vod_streams", &vod_streams_r);
     warn_if_failed("get_series", &series_r);
 
-    let groups = [
-        ("live", &live_cats),
-        ("movie", &vod_cats),
-        ("series", &series_cats),
-    ]
-    .into_iter()
-    .flat_map(|(kind, cats)| cats.iter().map(move |c| (kind, c.category_name.clone())))
-    .collect();
+    let groups = groups_of(&live_cats, &vod_cats, &series_cats);
     let live_cats = category_names(live_cats);
     let vod_cats = category_names(vod_cats);
     let series_cats = category_names(series_cats);
@@ -543,6 +561,17 @@ async fn fetch_all_channels(client: &XtreamClient) -> Result<XtreamChannels, Xtr
     }
 
     Ok(fetched)
+}
+
+fn groups_of(
+    live: &[XtreamCategory],
+    vod: &[XtreamCategory],
+    series: &[XtreamCategory],
+) -> Vec<(&'static str, String)> {
+    [("live", live), ("movie", vod), ("series", series)]
+        .into_iter()
+        .flat_map(|(kind, cats)| cats.iter().map(move |c| (kind, c.category_name.clone())))
+        .collect()
 }
 
 /// An entry in one of the panel's lists.
@@ -1762,6 +1791,28 @@ mod tests {
                 ("series", "Drama")
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn the_groups_come_without_the_channels() {
+        let groups = |failing: &[&str]| {
+            let failing = failing.iter().map(|kind| {
+                let action = format!("action=get_{kind}_categories ");
+                route(&action, "500 Internal Server Error", "[]")
+            });
+            let server = serve_panel(failing.collect());
+            async move { fetch_xtream_groups(&server, "u", &test_server::password()).await }
+        };
+        let named = |all: &[(&'static str, &str)]| -> Vec<(&'static str, String)> {
+            all.iter().map(|(k, n)| (*k, n.to_string())).collect()
+        };
+        let (live, movie, series) = (("live", "News"), ("movie", "Movies"), ("series", "Drama"));
+        assert_eq!(groups(&[]).await.unwrap(), named(&[live, movie, series]));
+        // A list that fails only loses its own groups.
+        assert_eq!(groups(&["series"]).await.unwrap(), named(&[live, movie]));
+        assert_eq!(groups(&["live", "vod"]).await.unwrap(), named(&[series]));
+        assert_eq!(groups(&["vod", "series"]).await.unwrap(), named(&[live]));
+        assert!(groups(&["live", "vod", "series"]).await.is_err());
     }
 
     #[tokio::test]

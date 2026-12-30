@@ -24,7 +24,6 @@ export const useSortedGroups = <T extends Category>(groups: readonly T[], conten
 	const names = order.data ?? NO_NAMES;
 	const places = useMemo(() => groupPlaces(names), [names]);
 	const sorted = useMemo(() => sortGroups(groups, sort, places), [groups, sort, places]);
-	const known = order.isPending || places.size > 0;
-	const sortPicks = useMemo(() => groupSortPicks(sort, known), [sort, known]);
+	const sortPicks = useMemo(() => groupSortPicks(sort), [sort]);
 	return { sorted, sortPicks };
 };

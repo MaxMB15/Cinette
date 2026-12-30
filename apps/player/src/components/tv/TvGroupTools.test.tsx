@@ -32,7 +32,7 @@ const NAMES = ["US| News", "US| Kids", "Christmas"];
 const SAVED = NAMES.map((name) => makeGroup(name));
 const ALL: Category = { id: ALL_GROUPS, name: "All channels", channelCount: 30 };
 const category = (name: string): Category => ({ id: name, name, channelCount: 10 });
-const sortPicks = groupSortPicks("size", true);
+const sortPicks = groupSortPicks("size");
 
 /** A page whose groups are the channels', with the cursor on the group it says. */
 const Page = ({
@@ -98,7 +98,7 @@ const menu = async () => {
 const rows = async () => (await menu()).getAllByRole("button").map((row) => row.textContent);
 const pick = async (name: string | RegExp) => press((await menu()).getByRole("button", { name }));
 const hiddenRow = () => screen.queryByRole("note")?.firstChild?.textContent;
-const SORTS = ["SizeLargest first", "NameA to Z", "ProviderAs listed"];
+const SORTS = ["ProviderAs listed", "SizeLargest first", "NameA to Z"];
 const lastSaved = () => vi.mocked(chooseGroups).mock.lastCall?.[0];
 
 describe("useTvGroupTools", () => {
@@ -284,11 +284,11 @@ describe("useTvGroupTools", () => {
 	});
 
 	it("points the current one's arrow the way it goes", async () => {
-		sortPicks.splice(0, 3, ...groupSortPicks("size-reversed", true));
+		sortPicks.splice(0, 3, ...groupSortPicks("size-reversed"));
 		setUp();
 		await menu();
 		const arrow = button("SizeSmallest first").querySelector("svg");
-		sortPicks.splice(0, 3, ...groupSortPicks("size", true));
+		sortPicks.splice(0, 3, ...groupSortPicks("size"));
 		expect(arrow).toHaveClass("rotate-180");
 	});
 
