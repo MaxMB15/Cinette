@@ -156,8 +156,10 @@ The arrow keys on a TV remote come through as D-pad events. You can send them wi
 - `app/src/main/res/xml/network_security_config.xml`: allows plain HTTP and trusts
   the user's CAs.
 - `app/proguard-rules.pro`: keeps the verifier's classes, which only JNI calls.
-- `app/src/main/res/mipmap-*`: the app icon from `src-tauri/icons/android`, which
-  `pnpm tauri icon` writes. Copy it over after changing the icon.
+- `app/src/main/res/mipmap-*` and `values/ic_launcher_background.xml`: the app icon
+  from `src-tauri/icons/android`, which `pnpm tauri icon src-tauri/icons/icons.json`
+  writes. Android cuts the icon to a circle, so it has a drawing of its own with more
+  room, `android-foreground.svg`. Copy the files over after changing either.
 - `app/src/main/res/drawable-xhdpi/banner.png`, `drawable-xxxhdpi/banner.png`, and
   the manifest's `android:banner` and `uses-feature` lines: the TV launcher banner.
 - `app/src/main/java/app/cinette/MainActivity.kt`: hands Back to the page.

@@ -1,13 +1,18 @@
 package app.cinette
 
+import android.graphics.Color
 import android.os.Bundle
 import android.system.Os
 import android.view.KeyEvent
+import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat.Type
 
 class MainActivity : TauriActivity() {
   // Back goes to the page first. See onWebViewCreate.
@@ -17,8 +22,25 @@ class MainActivity : TauriActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     useCacheForTemporaryFiles()
-    enableEdgeToEdge()
+    // Light icons in the system's bars, since the app is dark either way.
+    val bars = SystemBarStyle.dark(Color.TRANSPARENT)
+    enableEdgeToEdge(bars, bars)
     super.onCreate(savedInstanceState)
+    keepClearOfSystemBars()
+  }
+
+  /**
+   * Keeps the page and the video between the system's bars and off a camera
+   * cutout. Not every WebView tells the page how much room they take. A TV has
+   * none of them.
+   */
+  private fun keepClearOfSystemBars() {
+    val content = findViewById<View>(android.R.id.content)
+    ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+      val bars = insets.getInsets(Type.systemBars() or Type.displayCutout())
+      view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+      insets.inset(bars)
+    }
   }
 
   /**

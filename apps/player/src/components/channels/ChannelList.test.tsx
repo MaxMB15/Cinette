@@ -1357,6 +1357,18 @@ describe("ChannelList categories without a hierarchy", () => {
 			await pick("Hide this group");
 			await openTab("Favorites");
 			expect(screen.getByRole("status")).toHaveTextContent("News hidden");
+
+			openMenu("Undo");
+			await flush();
+			expect(tauri.chooseGroups).toHaveBeenLastCalledWith(choicesFor([NEWS], false));
+			expect(screen.queryByRole("status")).toBeNull();
+		});
+
+		it("counts the movies a group holds", async () => {
+			await renderList();
+			await openTab("Movies");
+			fireEvent.contextMenu(chip(/^Drama\d+$/), { clientX: 1, clientY: 1 });
+			expect(screen.getByRole("dialog", { name: "Drama" })).toHaveTextContent("1 movie");
 		});
 
 		it("hides a group that was opened from the pinned ones", async () => {

@@ -4,6 +4,7 @@ members = [
     "crates/core",
     "crates/tauri-plugin-mpv",
     "crates/hls-remux",
+    "crates/tally",
     "apps/player/src-tauri",
 ]
 

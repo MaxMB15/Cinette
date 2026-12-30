@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7. -->
+<!-- icon.svg's logo with more room around it. Android cuts an icon to a circle
+     or another shape, and only the middle 61% is sure to stay. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-81 -81 674 674" width="1024" height="1024">
+	<g fill="none" stroke="#4792F6" stroke-width="40" stroke-linejoin="round">
+		<path d="M316 126H156A30 30 0 0 0 126 156V356A30 30 0 0 0 156 386H356A30 30 0 0 0 386 356V242" />
+		<path d="M308.8 226.9A58 58 0 1 0 308.8 313.1" />
+		<path d="M362 134L362 194L412 164Z" fill="#4792F6" stroke-width="12" />
+	</g>
+</svg>

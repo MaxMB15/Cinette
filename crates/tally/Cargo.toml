@@ -1,0 +1,13 @@
+[package]
+name = "tally"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Counts how many people use an app each day, without knowing who"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["serde"] }
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

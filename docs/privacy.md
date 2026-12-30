@@ -2,7 +2,13 @@
 
 Last updated December 29, 2026. This policy covers Cinette, formerly called Max Video Player, on macOS, Linux, iPhone and iPad, and on Android, including Android TV and Fire TV.
 
-The developer of Cinette receives no data from the app. The app has no accounts, ads or analytics, and no server of its own. Your data stays on your device, unless you copy it to another of your devices yourself. The app sends data only to the services and devices listed under "Who the app talks to", and only when you use a feature that needs one. The one exception is remote control, which announces the device on your local network so your other devices running Cinette can find it, as "Remote control and transfers" explains.
+**Cinette never collects data about you.** It has no accounts, no ads and no analytics company built in. Your playlists, logins, favorites and history stay on your device, unless you copy them to another of your devices yourself. We, the developer, never see what you watch.
+
+There's one thing the app can tell us, and only if you say yes when it asks: that someone used Cinette today. That shows how popular the app is, so we can decide to put more time and effort into making it better. "Counting how many people use Cinette" lists everything in that message.
+
+Many apps start measuring you as soon as you open them, and give you an ID to follow what you do. Cinette asks first, has no ID to follow, and works exactly the same if you say no.
+
+The app sends data only to the services and devices listed under "Who the app talks to", and only when you use a feature that needs one. The one exception is remote control, which announces the device on your local network so your other devices running Cinette can find it, as "Remote control and transfers" explains.
 
 ## What stays on your device
 
@@ -14,6 +20,7 @@ The app keeps these in its own storage on your device:
 - For remote control, the name you give the device and a key that proves to your other devices that it's the same one. On iPhone and iPad, the key is in the Keychain and never moves to another device.
 - Movie and series details, skip times, episode lists and program guide data it downloaded, so it doesn't fetch them again
 - Subtitle files you download
+- Whether you said yes or no to being counted, and the first and last day the app was counted
 - On iPhone and iPad, a log of what the app did, for troubleshooting. Before it logs a line, the app takes out logins, passwords, API keys and tokens, and shortens stream and other web addresses so they keep only the server and, at most, a stream ID or file type. The log stays on the device unless you copy it off yourself. The same lines go to the device's system log, which iOS keeps for a limited time and clears on its own.
 - On macOS and Linux, videos you download, in the folder you pick
 
@@ -31,6 +38,27 @@ On Android, Android TV and Fire TV, uninstalling the app deletes all of its data
 
 On macOS, the app's data is in `~/Library/Application Support/app.cinette`, `~/Library/WebKit/app.cinette` and `~/Library/Caches/app.cinette`. On Linux, it's in `~/.local/share/app.cinette`, with cached files under `~/.cache`. Before 0.8.0, these folders were named `com.maxvideoplayer.app`, and the first launch of 0.8.0 renames them. Deleting these folders deletes the data. Downloads stay where you saved them until you delete them.
 
+## Counting how many people use Cinette
+
+The app asks this once, after you've added a playlist. It sends nothing before you say yes. If you say no or close the question, it won't ask again. You can change your answer at any time with Count this device, under Settings > Privacy.
+
+After a yes, the app sends one short message on a day you use it, and never more than one a day. This is all of it:
+
+- **The app:** `cinette`
+- **The kind of device:** such as `mac`, `iphone` or `fire-tv`
+- **The version:** such as `1.0.0`
+- **Four yeses or noes:** whether it's the first time this week, the first time this month, the first time ever, and the first time since 30 days have passed after that
+
+There's no name, account or ID in it, no location, and nothing about what you watch, search for or have saved. That means we can never identify you from it, or find out anything about you. We can't even tell which messages came from the same device.
+
+Our counter adds one to that day's totals and doesn't keep the message. The totals are all it has, such as how many people used version 1.0.0 on a Mac that day. We keep those to see how Cinette grows.
+
+Everything sent over the internet comes from an IP address. Our counter doesn't look at it, and its logs are turned off so that it isn't kept there either. The counter runs on Cloudflare, which carries the message to it and handles the IP address for that under its own privacy policy.
+
+To work out the yeses and noes, your device remembers the first and last day it was counted. Those dates are never sent. Because nothing in the totals leads back to you, there's nothing in them we could look up or delete for you. Turning Count this device off stops it from that moment.
+
+You don't have to take our word for it. The code is public: [what the app sends](../crates/tally/src/lib.rs), and [what the counter does with it](../counter/src/index.ts).
+
 ## Who the app talks to
 
 The app connects to these, and only when it needs them:
@@ -43,6 +71,7 @@ The app connects to these, and only when it needs them:
 - An AirPlay TV you pick, on iPhone, iPad and Mac. The app gives the TV the stream's address, login included, so the TV plays it straight from your provider. When the TV can't play a stream as it is, the iPhone or Mac converts it and serves it to the TV over your local network instead. Then the TV gets only an address on your device, with a random part that changes each time, and only devices on that network can reach it.
 - A Google Cast device you pick, such as a Chromecast or a TV with Chromecast built in, on macOS and Linux. From the first time you open the player until the app quits, the app looks for Cast devices on your local network. When you cast, the app gives the device the stream's address, login included, so the device plays it straight from your provider. It also sends the name of what's playing, and the address of its logo when that address has no login in it. The device plays the stream in Google's Default Media Receiver, which it loads from Google. When the device can't play a stream as it is, or when you turn on Stream through this computer in Settings, the computer converts it and serves it to the device over your local network instead. Then the device gets only an address on the computer, with a random part that changes each time, and only that device can reach it.
 - Your other devices running Cinette on the same local network, for remote control and to copy your history, providers or API keys from one to another. "Remote control and transfers" says what they exchange.
+- Our counter, on Cloudflare, at most once a day and only if you said yes to being counted. "Counting how many people use Cinette" says what it gets.
 - GitHub, on macOS and Linux, and on Android in the app installed from GitHub's releases page, to check for a new version when the app starts and every two hours after that, and to download it. The app from Google Play or the Amazon Appstore leaves updates to that store.
 
 Each of these sees your IP address and what the app sends it, and handles that under its own terms and privacy policy:
@@ -50,6 +79,7 @@ Each of these sees your IP address and what the app sends it, and handles that u
 - OMDb, in its terms at https://www.omdbapi.com/legal.htm
 - OpenSubtitles, at https://www.opensubtitles.com/en/privacy
 - Google, at https://policies.google.com/privacy
+- Cloudflare, at https://www.cloudflare.com/privacypolicy/
 - GitHub, at https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement
 
 whatson-api is a free hobby service hosted on onrender.com, and it has no privacy policy. SkipDB and IntroDB are free databases that people fill in, and neither has a privacy policy.
@@ -83,7 +113,7 @@ The app has no crash reporting of its own. If you turned on Share With App Devel
 
 ## Children
 
-The app isn't aimed at children and doesn't collect data from anyone.
+The app isn't aimed at children and doesn't collect data about anyone.
 
 ## Changes
 

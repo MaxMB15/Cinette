@@ -2708,6 +2708,7 @@ dependencies = [
  "serde",
  "serde_json",
  "socket2",
+ "tally",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -4877,6 +4878,15 @@ dependencies = [
  "pkg-config",
  "toml 0.8.2",
  "version-compare",
+]
+
+[[package]]
+name = "tally"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

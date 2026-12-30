@@ -1,0 +1,18 @@
+{
+	"name": "app-counter",
+	"private": true,
+	"license": "GPL-3.0-only",
+	"description": "Counts how many people use an app each day, without knowing who",
+	"type": "module",
+	"scripts": {
+		"build": "tsc --noEmit",
+		"test": "vitest run",
+		"deploy": "pnpm dlx wrangler@4 deploy",
+		"stats": "pnpm dlx wrangler@4 d1 execute app-counter --remote --file stats.sql"
+	},
+	"devDependencies": {
+		"@types/node": "catalog:",
+		"typescript": "catalog:",
+		"vitest": "^5.0.4"
+	}
+}

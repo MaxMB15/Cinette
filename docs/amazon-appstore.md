@@ -115,9 +115,10 @@ All plain text, in English, with no prices, emoji or capitals for emphasis.
 > episode, keeps your favorites and history, and lets you pin, rename and reorder
 > categories.
 >
-> It collects nothing. There are no accounts, ads, analytics or tracking, and the
-> developer gets no data from the app. Your playlists, logins and history stay on the
-> Fire TV.
+> It never collects data about you. There are no accounts, ads or tracking, and your
+> playlists, logins and history stay on the Fire TV. Cinette asks once if it may count
+> you as someone who used it today, so we know how popular it is. It sends nothing
+> unless you say yes, and never an ID.
 >
 > With Cinette on a computer or phone on the same network, you can pick the Fire TV in
 > Devices and control what it plays. The Fire TV shows a code and asks before another
@@ -179,10 +180,14 @@ doesn't have.
   doesn't supply.
 - **Target audience:** not children. Leave the COPPA questions at "no".
 - **User data privacy:**
-  - Does the app collect or transfer user data? **No.** The developer receives nothing.
-    The app talks to services the user sets up, from the device: their IPTV server,
-    and OMDb, OpenSubtitles and Gemini only with keys the user enters. These are the
-    same answers as Apple's Data Not Collected.
+  - Does the app collect or transfer user data? **Yes**, from 1.0.0 on: app activity,
+    for analytics. It's only that the app was used, once a day at most, and only after
+    the user says yes. It's optional, sent over HTTPS, not linked to the user and
+    shared with no one. Google Play's Data safety form gets the same answer, under App
+    interactions.
+  - The developer receives nothing else. The app talks to services the user sets up,
+    from the device: their IPTV server, and OMDb, OpenSubtitles and Gemini only with
+    keys the user enters.
   - Since 2025 the privacy questionnaire is required for every new app and update.
     Answer it the same way.
   - Privacy policy URL: https://github.com/MaxMB15/Cinette/blob/main/docs/privacy.md

@@ -657,6 +657,25 @@ export interface AndroidUpdate {
 export const checkAndroidUpdate = (): Promise<AndroidUpdate | null> =>
 	invoke<AndroidUpdate | null>("check_android_update");
 
+// --- Counting how many people use Cinette ---
+
+/** What this device keeps about being counted. */
+export interface Tally {
+	/** The answer, or null until the question is asked. */
+	allowed: boolean | null;
+	/** The first and the last day it was counted, such as "2027-01-04". */
+	firstDay: string | null;
+	lastDay: string | null;
+}
+
+export const getTally = (): Promise<Tally> => invoke("get_tally");
+
+export const setTallyAllowed = (allowed: boolean): Promise<Tally> =>
+	invoke("set_tally_allowed", { allowed });
+
+/** Counts today when that's allowed, unless it already did. */
+export const countToday = (): Promise<void> => invoke("count_today");
+
 // --- Downloads ---
 
 /** The audio tracks a download of this stream can keep, or none when ffmpeg picks. */

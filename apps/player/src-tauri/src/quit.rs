@@ -129,6 +129,7 @@ pub(crate) mod menu {
 
     const QUIT: &str = "quit";
 
+    // mutants: skip FnValue: It only builds for macOS, and mutation runs build on Linux.
     /// Tauri's usual menu, with a Quit item that asks first.
     pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         let menu = Menu::default(app)?;

@@ -15,6 +15,7 @@ import { TvUpdateNotice } from "./components/tv/TvUpdateNotice";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { SplashScreen } from "./components/SplashScreen";
 import { DonationPopup } from "./components/DonationPopup";
+import { TallyQuestion } from "./components/TallyQuestion";
 import { ConsentDialog } from "./components/remote/ConsentDialog";
 import { PlayingOnTarget } from "./components/remote/PlayingOnTarget";
 import { ConnectStatusDialog } from "./components/remote/RemoteControls";
@@ -23,6 +24,7 @@ import { ChannelsContext, useChannels, useChannelsProvider } from "./hooks/useCh
 import { useUpdateChecker } from "./hooks/useUpdateChecker";
 import { useSplashScreen } from "./hooks/useSplashScreen";
 import { useDonationPrompt } from "./hooks/useDonationPrompt";
+import { useCountDays, useTally } from "./hooks/useTally";
 import { useLockScreenSkip } from "./hooks/useLockScreenSkip";
 import { useRemoteLibraryChanges } from "./hooks/useRemoteLibraryChanges";
 import { useRemoteTarget } from "./hooks/useRemoteTarget";
@@ -94,10 +96,16 @@ const AppRoutes = ({ updateState }: AppRoutesProps) => {
 	// Changes to the library of the device this one controls.
 	useRemoteLibraryChanges();
 
-	// No donation prompt on mobile, where App Store rules don't allow one. It
-	// also waits for a first playlist, and stays off the player's controls.
+	useCountDays();
+	// Questions wait for a first playlist, and stay off the player's controls
+	// and out of an update's way.
+	const mayAsk = splash.dismissed && !onPlayer && providers.length > 0 && !updateState.update;
+	const tally = useTally();
+	const asksToCount = mayAsk && tally.allowed === null;
+	// No donation prompt on mobile, where App Store rules don't allow one, nor
+	// in the session that asked the other question.
 	const donation = useDonationPrompt({
-		enabled: splash.dismissed && !isMobilePlatform() && !onPlayer && providers.length > 0,
+		enabled: mayAsk && !isMobilePlatform() && tally.allowed != null && !tally.answeredNow,
 	});
 
 	return (
@@ -149,9 +157,8 @@ const AppRoutes = ({ updateState }: AppRoutesProps) => {
 					<HandOff />
 				</>
 			)}
-			{donation.shouldShow && !updateState.update && (
-				<DonationPopup onDismiss={donation.dismiss} />
-			)}
+			{asksToCount && <TallyQuestion onAnswer={(allowed) => void tally.answer(allowed)} />}
+			{donation.shouldShow && <DonationPopup onDismiss={donation.dismiss} />}
 		</>
 	);
 };

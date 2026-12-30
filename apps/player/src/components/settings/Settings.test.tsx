@@ -13,15 +13,18 @@ import { OMDB_KEY_FOCUS } from "@/hooks/useScrollToOmdbKey";
 import type { UpdateState } from "@/hooks/useUpdateChecker";
 import { openUrl } from "@/lib/openUrl";
 import { DONATION_LAST_SHOWN_KEY } from "@/lib/storage";
+import { TALLY_NEVER } from "@/lib/tally-text";
 import {
 	clearAllCaches,
 	clearWatchHistory,
 	countDownloadsDue,
+	countToday,
 	getDownloadConcurrency,
 	getDownloadFolder,
 	getGeminiApiKey,
 	getOmdbApiKey,
 	getOpenSubtitlesApiKey,
+	getTally,
 	setDownloadConcurrency,
 	setDownloadFolder,
 	setGeminiApiKey,
@@ -30,6 +33,7 @@ import {
 	testGeminiApiKey,
 	testOmdbApiKey,
 	testOpenSubtitlesApiKey,
+	setTallyAllowed,
 } from "@/lib/tauri";
 import type { LayoutMode, Platform } from "@/lib/types";
 import { fakeUpdate, makeUpdateState } from "@/test/app-fixtures";
@@ -73,6 +77,9 @@ vi.mock("@/lib/tauri", () => ({
 	getDownloadConcurrency: vi.fn(),
 	setDownloadConcurrency: vi.fn(),
 	countDownloadsDue: vi.fn(),
+	getTally: vi.fn(),
+	setTallyAllowed: vi.fn(),
+	countToday: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn() }));
@@ -179,6 +186,13 @@ beforeEach(() => {
 	downloads.setRetentionDays.mockResolvedValue(0);
 
 	vi.mocked(getVersion).mockResolvedValue("1.2.3");
+	vi.mocked(getTally).mockResolvedValue({ allowed: null, firstDay: null, lastDay: null });
+	vi.mocked(setTallyAllowed).mockImplementation(async (allowed) => ({
+		allowed,
+		firstDay: null,
+		lastDay: null,
+	}));
+	vi.mocked(countToday).mockResolvedValue(undefined);
 	vi.mocked(getOmdbApiKey).mockResolvedValue(null);
 	vi.mocked(getOpenSubtitlesApiKey).mockResolvedValue(null);
 	vi.mocked(getGeminiApiKey).mockResolvedValue(null);
@@ -1260,6 +1274,31 @@ describe("Settings updates", () => {
 		});
 		expect(screen.getByText("Signature check failed")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Install Update" })).toBeEnabled();
+	});
+});
+
+describe("Settings' privacy", () => {
+	const count = () => screen.getByRole("button", { name: "Count this device" });
+
+	it("counts the device only once that's turned on, and stops when it's off", async () => {
+		await renderSettings();
+		expect(count()).toHaveAttribute("aria-pressed", "false");
+		expect(countToday).not.toHaveBeenCalled();
+
+		await click(count());
+		expect(setTallyAllowed).toHaveBeenLastCalledWith(true);
+		expect(count()).toHaveAttribute("aria-pressed", "true");
+		expect(countToday).toHaveBeenCalledOnce();
+
+		await click(count());
+		expect(setTallyAllowed).toHaveBeenLastCalledWith(false);
+		expect(count()).toHaveAttribute("aria-pressed", "false");
+		expect(countToday).toHaveBeenCalledOnce();
+	});
+
+	it("says what counting sends", async () => {
+		await renderSettings();
+		expect(screen.getByText(/^Off unless you say yes\./)).toHaveTextContent(TALLY_NEVER);
 	});
 });
 

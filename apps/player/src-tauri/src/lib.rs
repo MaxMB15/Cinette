@@ -26,6 +26,7 @@ mod progress;
 mod quit;
 mod remote;
 mod streams;
+mod usage;
 #[cfg(any(target_os = "ios", target_os = "macos", test))]
 mod wifi;
 #[cfg(test)]
@@ -266,6 +267,9 @@ register_commands![
     commands::check_android_update,
     commands::package_update,
     commands::quit_risk,
+    usage::get_tally,
+    usage::set_tally_allowed,
+    usage::count_today,
     commands::enqueue_movie_download,
     commands::get_download_audio,
     commands::enqueue_episode_download,
