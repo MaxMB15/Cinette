@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
 	retentionDays: null as number | null,
 }));
 
+const markOf = vi.hoisted(() => vi.fn<(item: unknown) => unknown>(() => null));
+vi.mock("@/hooks/useWatchMarks", () => ({ useCardMarks: () => markOf }));
 vi.mock("@/hooks/useChannels", () => ({
 	useChannels: () => ({ channels: state.channels }),
 }));
@@ -77,11 +79,24 @@ describe("DownloadsTab", () => {
 		expect(screen.getByText("No downloads yet.")).toBeInTheDocument();
 	});
 
-	it("leaves out downloads whose title is no longer in any playlist", () => {
+	it("keeps downloads whose title is no longer in any playlist", () => {
 		state.channels = [arrival];
-		state.downloads = [movieDownload("m1")];
-		renderTab();
-		expect(screen.getByText("No downloads yet.")).toBeInTheDocument();
+		state.downloads = [
+			movieDownload("m1", { title: "Dune", destPath: "/dl/Dune.mkv" }),
+			episodeDownload("e1", { title: "Harbor Lights S01E01" }),
+			movieDownload("m2"),
+		];
+		const { onPlay } = renderTab();
+
+		fireEvent.click(screen.getByText("Dune"));
+		expect(onPlay).toHaveBeenLastCalledWith(
+			expect.objectContaining({ id: "m1", url: "/dl/Dune.mkv" })
+		);
+		fireEvent.click(screen.getByText("Harbor Lights"));
+		expect(onPlay).toHaveBeenLastCalledWith(expect.objectContaining({ id: "s1" }));
+		// Only the one still in a playlist can be a favorite.
+		expect(screen.getByText("Arrival")).toBeInTheDocument();
+		expect(screen.getAllByRole("button", { name: "Add to favorites" })).toHaveLength(1);
 	});
 
 	it("shows a downloaded movie and the show of a downloaded episode, not the episode", () => {
@@ -131,5 +146,15 @@ describe("DownloadsTab", () => {
 		state.downloads = [episodeDownload("e1"), episodeDownload("e2")];
 		renderTab();
 		expect(screen.getAllByText("Harbor Lights")).toHaveLength(1);
+	});
+
+	it("marks what's watched, with nothing to change it", () => {
+		state.channels = [dune];
+		state.downloads = [movieDownload("m1")];
+		markOf.mockReturnValueOnce({ done: true, at: 1, share: 1, left: 0 });
+		render(<DownloadsTab onPlay={vi.fn()} />);
+		expect(markOf).toHaveBeenCalledWith(dune);
+		expect(screen.getByLabelText("Watched")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /watched/ })).toBeNull();
 	});
 });

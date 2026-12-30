@@ -13,6 +13,7 @@ use crate::renderer::PlatformRenderer;
 use libmpv2::events::{mpv_event_id, Event};
 use libmpv2::Mpv;
 use std::collections::VecDeque;
+use std::f64::consts::TAU;
 use std::ffi::CStr;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -177,6 +178,28 @@ pub(crate) fn wav(seconds: usize) -> Vec<u8> {
     out
 }
 
+/// `wav` with a steady tone in it, `under` dB under full scale.
+pub(crate) fn tone(seconds: usize, under: f64) -> Vec<u8> {
+    let mut out = wav(seconds);
+    let peak = f64::from(i16::MAX) * 10f64.powf(-under / 20.0);
+    let samples = out[WAV_HEADER_LEN..].as_chunks_mut().0;
+    for (n, sample) in samples.iter_mut().enumerate() {
+        let turns = 440.0 * n as f64 / 8_000.0;
+        *sample = (((turns * TAU).sin() * peak) as i16).to_le_bytes();
+    }
+    out
+}
+
+/// `wav` with a header that gives no length, as a live stream has none. mpv
+/// then takes the end of what it has read for the duration.
+pub(crate) fn live_wav(seconds: usize) -> Vec<u8> {
+    let mut out = wav(seconds);
+    for size_at in [4, 40] {
+        out[size_at..size_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    }
+    out
+}
+
 /// Where a WAV body is cut after `seconds` of audio. Six seconds is more than
 /// FFmpeg reads to work out the format, so the stream starts playing.
 pub(crate) fn after_seconds(seconds: usize) -> usize {
@@ -225,6 +248,9 @@ pub(crate) enum Reply {
     /// The whole body, or the requested part of it when the request has a
     /// `Range`.
     Whole,
+    /// Like `Whole`, but the reply doesn't say that the connection closes
+    /// after it.
+    WholeUnannounced,
     /// A 200 that promises the whole body but closes after the first `n`
     /// bytes. It leaves out `Accept-Ranges`, so FFmpeg can't resume the read
     /// on its own and mpv sees the stream end early.
@@ -232,6 +258,10 @@ pub(crate) enum Reply {
     /// Like `CutAfter`, but the connection stays open and the rest of the
     /// body follows once the receiver gets a message or its sender drops.
     HoldAfter(usize, Receiver<()>),
+    /// The first `n` bytes and then a close, with no size, as when a live
+    /// stream's server goes away. `ranges` offers byte ranges, which some
+    /// servers do even for live streams.
+    Live { n: usize, ranges: bool },
     /// An empty reply with this status code.
     Status(u16),
 }
@@ -313,11 +343,16 @@ fn serve(
     let line = head.lines().next().unwrap_or_default().to_string();
     requests.lock().unwrap().push(line);
     let total = body.len();
+    let close = match reply {
+        Reply::WholeUnannounced => "",
+        _ => "Connection: close\r\n",
+    };
+    let start = range_start(&head).filter(|start| *start < total);
     match reply {
-        Reply::Whole => match range_start(&head).filter(|start| *start < total) {
+        Reply::Whole | Reply::WholeUnannounced => match start {
             Some(start) => {
                 let head = format!(
-                    "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{}/{total}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{}/{total}\r\nContent-Length: {}\r\n{close}\r\n",
                     total - 1,
                     total - start
                 );
@@ -326,7 +361,7 @@ fn serve(
             }
             None => {
                 let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n"
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Length: {total}\r\n{close}\r\n"
                 );
                 stream.write_all(head.as_bytes())?;
                 stream.write_all(body)
@@ -342,6 +377,18 @@ fn serve(
             // A test that fails drops its sender, which ends the wait too.
             let _ = release.recv();
             stream.write_all(&body[n..])
+        }
+        Reply::Live { n, ranges } => {
+            let ranges = if ranges {
+                "Accept-Ranges: bytes\r\n"
+            } else {
+                ""
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n{ranges}Connection: close\r\n\r\n"
+            );
+            stream.write_all(head.as_bytes())?;
+            stream.write_all(&body[..n])
         }
         Reply::Status(code) => {
             let head = format!(

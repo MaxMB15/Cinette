@@ -60,28 +60,28 @@ pub fn dest_path(root: &Path, channel_name: &str, start: NaiveDateTime) -> PathB
 /// ffmpeg finish the file, so these must never include `-nostdin`. The length
 /// limit is a backstop for when the app can't, as after a crash.
 pub fn ffmpeg_args(url: &str, dest: &str, max_secs: i64) -> Vec<String> {
-    let input = [
-        // A stream that sends nothing for 15 seconds counts as dropped, so
-        // ffmpeg stops instead of waiting on it for good, and the recording
-        // tries again. In microseconds.
-        "-rw_timeout",
-        "15000000",
-        // Connect again when connecting fails with a network error. A stream
-        // that drops later ends ffmpeg, and the recording goes on in a new
-        // file. With `-reconnect` on, `-reconnect_streamed` would pick the
-        // stream up in place, but ffmpeg's wait between tries starts over
-        // whenever any bytes arrive. A server that answers with a few bytes
-        // and closes the connection would get new connections without a
-        // pause until the end.
-        "-reconnect_on_network_error",
-        "1",
-        // Report the size of the file every 5 seconds, not twice a second.
-        "-stats_period",
-        "5",
-    ]
-    .map(String::from);
-    let output = ["-t".to_string(), max_secs.to_string()];
-    stream_copy_args(url, dest, CONTAINER, &input, &output)
+    // A stream that drops, or sends nothing for a while, ends ffmpeg, and the
+    // recording goes on in a new file. With `-reconnect` on,
+    // `-reconnect_streamed` would pick the stream up in place, but ffmpeg's
+    // wait between tries starts over whenever any bytes arrive. A server that
+    // answers with a few bytes and closes the connection would get new
+    // connections without a pause until the end.
+    //
+    // Report the size of the file every 5 seconds, not twice a second.
+    let input = ["-stats_period", "5"].map(String::from);
+    let mut output = vec!["-t".to_string(), max_secs.to_string()];
+    // A broadcast can't be recorded again, so every audio track stays. An HLS
+    // stream can list the same audio once for each quality, and keeping them
+    // all would download each quality too, so ffmpeg picks there.
+    if !is_hls(url) {
+        output.extend(["-map", "0:V:0?", "-map", "0:a?"].map(String::from));
+    }
+    stream_copy_args(url, dest, CONTAINER, "error", &input, &output)
+}
+
+fn is_hls(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    path.to_ascii_lowercase().ends_with(".m3u8")
 }
 
 /// How long the ffmpeg for `rec` may run when it starts at `now`, in seconds.
@@ -171,6 +171,8 @@ pub fn new_scheduled(
         program_title: program.map(|p| p.title),
         program_start: bounds.map(|(start, _)| start),
         program_end: bounds.map(|(_, end)| end),
+        audio: None,
+        missing_audio: None,
     }
 }
 
@@ -598,6 +600,7 @@ mod tests {
             series_title: None,
             season: None,
             episode: None,
+            group_hidden: false,
         }
     }
 
@@ -661,6 +664,19 @@ mod tests {
             odd,
             Path::new("/dl/recordings/News_ 24_7 2026-10-12 09.05.ts")
         );
+    }
+
+    #[test]
+    fn a_recording_keeps_every_audio_track_but_not_of_an_hls_stream() {
+        let maps = |url| {
+            ffmpeg_args(url, "/dl/a.ts", 60)
+                .join(" ")
+                .contains("-map 0:V:0? -map 0:a?")
+        };
+        assert!(maps("http://h/live/u/p/1.ts"));
+        assert!(maps("udp://@239.0.0.1:1234"));
+        assert!(!maps("http://h/live/u/p/1.m3u8"));
+        assert!(!maps("http://h/live/u/p/1.M3U8?token=a"));
     }
 
     #[test]

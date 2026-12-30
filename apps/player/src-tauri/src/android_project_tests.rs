@@ -62,6 +62,15 @@ fn backups_leave_out_the_remote_control_key() {
     }
 }
 
+/// The page is see-through over the video, so once that's gone the window
+/// shows until the next page covers it.
+#[test]
+fn the_window_behind_the_video_is_black() {
+    let theme = include_str!("../gen/android/app/src/main/res/values/themes.xml");
+    let background = r#"<item name="android:windowBackground">@android:color/black</item>"#;
+    assert!(theme.contains(background), "{theme}");
+}
+
 /// DNS-SD over Wi-Fi needs the multicast lock, which needs this permission.
 #[test]
 fn the_manifest_asks_for_the_multicast_lock() {
@@ -81,7 +90,32 @@ fn the_manifest_names_the_store_from_gradle() {
     ));
     let gradle = include_str!("../gen/android/app/build.gradle.kts");
     assert!(gradle.contains(r#"manifestPlaceholders["store"] = store"#));
-    assert!(gradle.contains(r#"val stores = listOf("google", "amazon")"#));
+    assert!(gradle.contains(r#"val stores = listOf("google", "amazon", "github")"#));
+}
+
+/// Only the GitHub build may install its updates, since Google Play and the
+/// Amazon Appstore don't allow an app to. `android_device::install_apk`
+/// hands the APK to Android's installer through the app's FileProvider, from
+/// the temporary folder, which is the cache folder.
+#[test]
+fn only_the_github_build_installs_its_updates() {
+    let main = include_str!("../gen/android/app/src/main/AndroidManifest.xml");
+    assert!(!main.contains("REQUEST_INSTALL_PACKAGES"));
+    let github = include_str!("../gen/android/app/src/github/AndroidManifest.xml");
+    assert!(github.contains(
+        r#"<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />"#
+    ));
+    let gradle = include_str!("../gen/android/app/build.gradle.kts");
+    let only_github = gradle.find(r#"if (store == "github") {"#).unwrap();
+    assert!(gradle[only_github..].contains(r#"addStaticManifestFile("src/github/AndroidManifest.xml")"#));
+
+    assert!(main.contains(r#"android:authorities="${applicationId}.fileprovider""#));
+    let paths = include_str!("../gen/android/app/src/main/res/xml/file_paths.xml");
+    assert!(paths.contains(r#"<cache-path name="my_cache_images" path="." />"#));
+    let proguard = include_str!("../gen/android/app/proguard-rules.pro");
+    assert!(proguard.contains(
+        "getUriForFile(android.content.Context, java.lang.String, java.io.File);"
+    ));
 }
 
 /// The multicast permission implies Wi-Fi, so without this the stores would
@@ -104,16 +138,4 @@ fn the_activity_sets_tmpdir_before_rust_loads() {
     let load = activity[on_create..].find("super.onCreate(").unwrap();
     assert!(set < load, "TMPDIR has to be set before super.onCreate");
     assert!(activity.contains(r#"Os.setenv("TMPDIR", dir, true)"#));
-}
-
-/// Fire TV's launcher shows a sideloaded app's activity icon, not its
-/// banner, so the Amazon build makes that icon the banner.
-#[test]
-fn the_amazon_launcher_icon_is_the_banner() {
-    let manifest = include_str!("../gen/android/app/src/main/AndroidManifest.xml");
-    assert!(manifest.contains(r#"android:icon="${launcherIcon}""#));
-    let gradle = include_str!("../gen/android/app/build.gradle.kts");
-    assert!(gradle.contains(
-        r#"if (store == "amazon") "@drawable/banner" else "@mipmap/ic_launcher""#
-    ));
 }

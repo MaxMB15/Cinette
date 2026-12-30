@@ -3,6 +3,7 @@
 
 import {
 	AudioLines,
+	AudioWaveform,
 	CalendarClock,
 	Captions,
 	CircleDot,
@@ -151,6 +152,9 @@ export interface TvTileOptions {
 	/** The audio track that plays, when the stream says. */
 	audio?: string;
 	onAudio: () => void;
+	/** How the volume is evened out. */
+	leveling: string;
+	onLeveling: () => void;
 	/** How fast it plays, unset on live TV. */
 	speed?: string;
 	onSpeed: () => void;
@@ -189,6 +193,13 @@ export const tvTiles = (o: TvTileOptions): TvTile[] => {
 			onPress: o.onAudio,
 		});
 	}
+	tiles.push({
+		id: "leveling",
+		label: "Volume leveling",
+		value: o.leveling,
+		icon: AudioWaveform,
+		onPress: o.onLeveling,
+	});
 	if (o.speed !== undefined) {
 		tiles.push({
 			id: "speed",

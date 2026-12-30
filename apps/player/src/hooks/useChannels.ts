@@ -11,17 +11,25 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
-import type { Channel, Category, Provider } from "@/lib/types";
+import { getPlatform } from "@/lib/platform";
+import type { Channel, Provider } from "@/lib/types";
 import {
 	createRefreshTracker,
 	findDueRefreshes,
 	refreshKeys,
+	type RefreshLookups,
 	type RefreshTracker,
 } from "@/lib/refresh-schedule";
-import { deriveCategories } from "@/lib/channels";
 import { readStorage, writeStorage } from "@/lib/storage";
 import { useLatestRef } from "@/hooks/useLatestRef";
-import { channelsQuery, historyKey, providersQuery } from "@/lib/queries";
+import {
+	LOCAL,
+	channelsQuery,
+	historyKey,
+	liveChannelsQuery,
+	providersQuery,
+	toggleFavoriteIn,
+} from "@/lib/queries";
 import {
 	loadM3uPlaylist,
 	loadM3uFile as loadM3uFileApi,
@@ -30,7 +38,6 @@ import {
 	refreshProvider as refreshProviderApi,
 	refreshEpg as refreshEpgApi,
 	updateProvider as updateProviderApi,
-	toggleFavorite as toggleFavoriteApi,
 } from "@/lib/tauri";
 
 // --- Provider settings (stored in localStorage) ---
@@ -84,9 +91,22 @@ export const getEpgLastRefresh = (id: string): number => {
 	return Math.max(stored, epgLastRefreshThisSession.get(id) ?? 0);
 };
 
+// When each provider's guide runs out, kept the same way. What this session
+// recorded, null included, is newer than anything stored.
+const epgRunsOutKey = (id: string) => `epg-runs-out-${id}`;
+const epgRunsOutThisSession = new Map<string, number | null>();
+/** When this provider's saved guide runs out, in epoch milliseconds, or null when nothing says. */
+export const getEpgRunsOut = (id: string): number | null => {
+	const recorded = epgRunsOutThisSession.get(id);
+	if (recorded !== undefined) return recorded;
+	const stored = readStorage(epgRunsOutKey(id));
+	return stored ? Number(stored) : null;
+};
+
 // Counts the guide refreshes that have finished, so the channel list knows to
 // load the guide again. Every refresh, from the splash screen, the poll, an add
-// or the settings dialog, records itself through setEpgLastRefresh.
+// or the settings dialog, goes through refreshProviderGuide, which records it
+// with setEpgLastRefresh.
 let guideVersion = 0;
 const guideListeners = new Set<() => void>();
 /** Calls the listener after each guide refresh finishes, and returns a function that stops it. */
@@ -98,31 +118,62 @@ export const subscribeToGuide = (listener: () => void) => {
 };
 const getGuideVersion = () => guideVersion;
 
-/** Records that this provider's guide just refreshed, and tells the channel list it changed. */
-export const setEpgLastRefresh = (id: string) => {
+/**
+ * Records that this provider's guide just refreshed and when it runs out, in
+ * epoch milliseconds or null when nothing says, and tells the channel list
+ * it changed.
+ */
+export const setEpgLastRefresh = (id: string, runsOut: number | null) => {
 	const now = Date.now();
 	epgLastRefreshThisSession.set(id, now);
 	writeStorage(epgLastRefreshKey(id), String(now));
+	epgRunsOutThisSession.set(id, runsOut);
+	writeStorage(epgRunsOutKey(id), String(runsOut ?? ""));
 	guideVersion += 1;
 	for (const listener of guideListeners) listener();
 };
 
-// Where the poll reads each provider's settings and last guide refresh.
-const refreshLookups = {
+/**
+ * Forgets when every guide was refreshed, once their programs are gone. The
+ * poll then fetches the ones that refresh by themselves within a minute.
+ */
+export const forgetGuideRefreshes = () => {
+	const stored = Object.keys(localStorage).filter(
+		(key) => key.startsWith(epgLastRefreshKey("")) || key.startsWith(epgRunsOutKey(""))
+	);
+	for (const key of stored) localStorage.removeItem(key);
+	epgLastRefreshThisSession.clear();
+	epgRunsOutThisSession.clear();
+};
+
+/**
+ * Downloads a provider's guide, records the refresh and when the guide runs
+ * out, and resolves to how many programs it saved.
+ */
+export const refreshProviderGuide = async (id: string): Promise<number> => {
+	const { saved, runsOut } = await refreshEpgApi(id);
+	setEpgLastRefresh(id, runsOut === null ? null : runsOut * 1000);
+	return saved;
+};
+
+/** Where the poll and the splash screen read each provider's settings and guide refreshes. */
+export const refreshLookups: RefreshLookups = {
 	settingsFor: loadProviderSettings,
 	epgLastRefreshFor: getEpgLastRefresh,
+	epgRunsOutFor: getEpgRunsOut,
 };
 
 // Refreshes a provider's guide through the tracker, so the poll and an add
 // never fetch the same guide at once.
 const refreshGuide = (tracker: RefreshTracker, id: string) =>
-	tracker.run(refreshKeys.epg(id), () => refreshEpgApi(id).then(() => setEpgLastRefresh(id)));
+	tracker.run(refreshKeys.epg(id), () => refreshProviderGuide(id));
 
 // --- Context ---
 
 interface ChannelsContextValue {
 	channels: Channel[];
-	categories: Category[];
+	/** Only the live channels are in `channels` yet, which a TV shows first. */
+	loadingRest: boolean;
 	providers: Provider[];
 	initialized: boolean;
 	loading: boolean;
@@ -162,17 +213,25 @@ const NO_PROVIDERS: Provider[] = [];
 
 export const useChannelsProvider = (): ChannelsContextValue => {
 	const queryClient = useQueryClient();
-	const channelsResult = useQuery(channelsQuery());
+	// A big library takes a TV stick many seconds, so it shows its live
+	// channels first. Anywhere else it's there too fast for that.
+	const liveFirst = getPlatform() === "tv";
+	const live = useQuery({ ...liveChannelsQuery(), enabled: liveFirst });
+	const channelsResult = useQuery({
+		...channelsQuery(),
+		enabled: !liveFirst || live.isFetched,
+	});
 	const providersResult = useQuery(providersQuery());
-	const channels = channelsResult.data ?? NO_CHANNELS;
+	const channels = channelsResult.data ?? live.data ?? NO_CHANNELS;
+	const loadingRest = channelsResult.data === undefined && live.data !== undefined;
 	const providers = providersResult.data ?? NO_PROVIDERS;
-	const categories = useMemo<Category[]>(() => deriveCategories(channels), [channels]);
 	// Both lists must load, or fail to, before the splash screen can go, so it
 	// doesn't dismiss before the UI has data to display. isFetched stays true
 	// once a load has answered. isPending comes back while a list that failed
 	// its first load loads again, which would run the splash screen's steps
 	// again.
-	const initialized = channelsResult.isFetched && providersResult.isFetched;
+	const initialized =
+		(channelsResult.isFetched || live.data !== undefined) && providersResult.isFetched;
 	const [loading, setLoading] = useState(false);
 	// An action's error. A list that failed to load shows its own error below.
 	const [actionError, setActionError] = useState<string | null>(null);
@@ -312,13 +371,7 @@ export const useChannelsProvider = (): ChannelsContextValue => {
 	const toggleFavorite = useCallback(
 		async (channelId: string) => {
 			try {
-				const newFavorite = await toggleFavoriteApi(channelId);
-				// Only this channel changes, so the list isn't loaded again.
-				queryClient.setQueryData(channelsQuery().queryKey, (prev) =>
-					prev?.map((ch) =>
-						ch.id === channelId ? { ...ch, isFavorite: newFavorite } : ch
-					)
-				);
+				await toggleFavoriteIn(queryClient, LOCAL, channelId);
 			} catch (e) {
 				setActionError(String(e));
 			}
@@ -346,7 +399,7 @@ export const useChannelsProvider = (): ChannelsContextValue => {
 
 	return {
 		channels,
-		categories,
+		loadingRest,
 		providers,
 		initialized,
 		loading,

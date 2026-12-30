@@ -1,242 +1,465 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { TV_START_ATTRIBUTE } from "@/lib/tv-focus";
-import type { Channel } from "@/lib/types";
-import { makeChannel } from "@/test/channel-fixtures";
-import { KINDS_START, type TvKind, type TvKindsPlace } from "./TvKinds";
-import { TvSearch, searchItems } from "./TvSearch";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useWatchHistory } from "@/hooks/useWatchHistory";
+import { isFireTv } from "@/lib/platform";
+import { addRecentSearch, readRecentSearches } from "@/lib/recent-searches";
+import { TV_START_ATTRIBUTE, moveFocus } from "@/lib/tv-focus";
+import type { Channel, WatchHistoryEntry } from "@/lib/types";
+import { makeChannel, makeHistoryEntry } from "@/test/channel-fixtures";
+import { MISSING_TEXT } from "./TvHistory";
+import type { TvKind } from "./TvKinds";
+import { TvSearch } from "./TvSearch";
 import { TvNavContext } from "./tv-nav";
 
 vi.mock("@/hooks/useNow", () => ({ useNow: () => 1_800_000_000 }));
+vi.mock("@/hooks/useWatchHistory", () => ({ useWatchHistory: vi.fn() }));
+vi.mock("@/lib/platform", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/platform")>()),
+	isFireTv: vi.fn(() => false),
+}));
+vi.mock("@/lib/tv-focus", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/tv-focus")>()),
+	moveFocus: vi.fn(() => true),
+}));
+const markOf = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/useWatchMarks", () => ({ useCardMarks: () => markOf }));
 
 const named = (name: string, overrides: Partial<Channel> = {}): Channel =>
 	makeChannel({ id: name, name, ...overrides });
 
-describe("searchItems", () => {
-	const ITEMS = [named("Sky News"), named("News 24"), named("Weather"), named("Newsround")];
+const NEWS = named("News");
+const NEWSREEL = named("Newsreel", { contentType: "movie" });
+const NEWSDESK = named("Newsdesk", { contentType: "movie" });
+const NEWSROOM = named("Newsroom", { contentType: "series" });
+const KINDS: readonly TvKind[] = [
+	{ name: "Live TV", items: [NEWS] },
+	{ name: "Movies", items: [NEWSREEL, NEWSDESK] },
+	{ name: "Series", items: [NEWSROOM] },
+];
 
-	it("finds nothing for no text, or only spaces", () => {
-		expect(searchItems(ITEMS, "")).toEqual([]);
-		expect(searchItems(ITEMS, "   ")).toEqual([]);
-	});
+const historyIs = (entries: WatchHistoryEntry[]) =>
+	vi
+		.mocked(useWatchHistory)
+		.mockReturnValue({ entries } as unknown as ReturnType<typeof useWatchHistory>);
 
-	it("puts the names that start with the text first, each kind in its own order", () => {
-		expect(searchItems(ITEMS, "news").map((item) => item.name)).toEqual([
-			"News 24",
-			"Newsround",
-			"Sky News",
-		]);
-	});
+interface Place {
+	text: string;
+	kind: string | null;
+	item: number;
+	inResults: boolean;
+}
 
-	it("ignores case and the spaces around the text", () => {
-		expect(searchItems(ITEMS, "  WEATH ").map((item) => item.name)).toEqual(["Weather"]);
-		expect(searchItems([named("WEATHER")], "weath")).toHaveLength(1);
-	});
+const startingAt = (place: Partial<Place>) =>
+	new Map<string, unknown>([
+		["search", { text: "", kind: null, item: 0, inResults: false, ...place }],
+	]);
 
-	it("leaves out names without the text", () => {
-		expect(searchItems(ITEMS, "sport")).toEqual([]);
-	});
+const search = ({
+	memory = new Map<string, unknown>(),
+	onOpen = () => {},
+	onMenu = () => {},
+	onOpenEntry = () => {},
+	kinds = KINDS,
+	loadingRest = false,
+	missingId,
+}: {
+	memory?: Map<string, unknown>;
+	onOpen?: (item: Channel) => void;
+	onMenu?: (item: Channel) => void;
+	onOpenEntry?: (entry: WatchHistoryEntry) => void;
+	kinds?: readonly TvKind[];
+	loadingRest?: boolean;
+	missingId?: string;
+} = {}) => (
+	<TvNavContext.Provider value={{ section: "search", openSection: () => {}, memory }}>
+		<TvSearch
+			kinds={kinds}
+			loadingRest={loadingRest}
+			onOpen={onOpen}
+			onMenu={onMenu}
+			onOpenEntry={onOpenEntry}
+			missingId={missingId}
+		/>
+	</TvNavContext.Provider>
+);
 
-	it("stops at 200 results", () => {
-		const many = Array.from({ length: 201 }, (_, i) => named(`Item ${i}`));
-		const results = searchItems(many, "item");
-		expect(results).toHaveLength(200);
-		expect(results[199].name).toBe("Item 199");
+const field = () =>
+	screen.getByRole<HTMLInputElement>("searchbox", {
+		name: "Search for a channel, movie or show",
 	});
+const list = (name: string) => screen.getByRole("listbox", { name });
+const kinds = () => list("Kinds");
+const active = (box: HTMLElement) => within(box).getByRole("option", { selected: true });
+const names = (box: HTMLElement) =>
+	within(box)
+		.getAllByRole("option")
+		.map((row) => row.textContent);
+const type = (text: string) => fireEvent.change(field(), { target: { value: text } });
+
+beforeEach(() => {
+	localStorage.clear();
+	historyIs([]);
+	markOf.mockReset().mockReturnValue(null);
+	vi.mocked(isFireTv).mockReturnValue(false);
 });
+afterEach(cleanup);
 
 describe("TvSearch", () => {
-	const NEWS = named("News", { contentType: "live" });
-	const NEWSREEL = named("Newsreel", { contentType: "movie" });
-	const NEWSDESK = named("Newsdesk", { contentType: "movie" });
-	const NEWSROOM = named("Newsroom", { contentType: "series" });
-	const KINDS: readonly TvKind[] = [
-		{ name: "Live TV", items: [NEWS] },
-		{ name: "Movies", items: [NEWSREEL, NEWSDESK] },
-		{ name: "Series", items: [NEWSROOM] },
-	];
-
-	const search = (
-		memory = new Map<string, unknown>(),
-		onOpen: (item: Channel) => void = () => {},
-		kinds: readonly TvKind[] = KINDS
-	) => (
-		<TvNavContext.Provider value={{ section: "search", openSection: () => {}, memory }}>
-			<TvSearch kinds={kinds} onOpen={onOpen} />
-		</TvNavContext.Provider>
-	);
-
-	const startingAt = (place: { key?: number; text?: string; results?: TvKindsPlace }) =>
-		new Map<string, unknown>([
-			["search", { key: 0, text: "", results: KINDS_START, ...place }],
-		]);
-
-	const field = () =>
-		screen.getByRole<HTMLInputElement>("searchbox", {
-			name: "Search for a channel, movie or show",
-		});
-	const letters = () => screen.getByRole("listbox", { name: "Letters" });
-	const kinds = () => screen.getByRole("listbox", { name: "Kinds" });
-	const results = (kind: string) => screen.getByRole("listbox", { name: kind });
-	const active = (list: HTMLElement) => within(list).getByRole("option", { selected: true });
-	const names = (list: HTMLElement) =>
-		within(list)
-			.getAllByRole("option")
-			.map((row) => row.textContent);
-	const type = (text: string) => fireEvent.change(field(), { target: { value: text } });
-
-	afterEach(cleanup);
-
-	it("opens on the letters with an empty field and no results", () => {
+	it("starts on an empty field in the title's place, with nothing under it to choose", () => {
 		render(search());
-		expect(screen.getByRole("heading", { name: "Search" })).toBeInTheDocument();
+		expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+		expect(field().closest("header")).not.toBeNull();
 		expect(field()).toHaveValue("");
 		expect(field().placeholder).toBe("Channel, movie or show");
-		expect(field().style.height).toBe("2.75rem");
-		expect(document.activeElement).toBe(active(letters()));
-		expect(active(letters())).toHaveAttribute(TV_START_ATTRIBUTE);
-		expect(active(letters())).toHaveTextContent("A");
-		expect(screen.queryByRole("listbox", { name: "Kinds" })).not.toBeInTheDocument();
+		expect(field()).toHaveAttribute(TV_START_ATTRIBUTE, "");
+		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		expect(screen.queryByText("Searched before")).not.toBeInTheDocument();
+		expect(screen.queryByText("Watched lately")).not.toBeInTheDocument();
 	});
 
-	it("offers capital letters, digits, space, backspace and clear, six to a row", () => {
+	it("keeps the system's keyboard from changing the text", () => {
 		render(search());
-		const keys = within(letters()).getAllByRole("option");
-		expect(keys.map((key) => key.textContent).join("")).toBe(
-			"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-		);
-		expect(keys).toHaveLength(39);
-		expect(screen.getByLabelText("space")).toBeInTheDocument();
-		expect(screen.getByLabelText("backspace")).toBeInTheDocument();
-		expect(screen.getByLabelText("clear")).toBeInTheDocument();
-		expect(keys[6].style.top).toBe("2.75rem");
-		expect(keys[6].style.left).toBe("0rem");
+		expect(field()).toHaveAttribute("autocorrect", "off");
+		expect(field()).toHaveAttribute("spellcheck", "false");
 	});
 
-	it("types a letter on OK and shows what has it, by kind", () => {
-		const memory = startingAt({ key: 13 });
-		render(search(memory));
-		fireEvent.keyDown(active(letters()), { key: "Enter" });
-		expect(field()).toHaveValue("n");
-		expect(names(kinds())).toEqual(["Live TV1", "Movies2", "Series1"]);
-		expect(names(results("Live TV"))).toEqual(["NNews"]);
-		expect(document.activeElement).toBe(active(letters()));
+	describe("before anything is typed", () => {
+		it("shows a microphone in the field on a Fire TV, whose keyboard has one", () => {
+			const icon = () => field().closest(".tv-field")!.lastElementChild;
+			const { unmount } = render(search());
+			expect(icon()?.tagName).toBe("DIV");
+			unmount();
+			vi.mocked(isFireTv).mockReturnValue(true);
+			render(search());
+			expect(icon()).toHaveClass("lucide-mic");
+		});
+
+		it("lists what was searched for before, and searches for it again", () => {
+			addRecentSearch("newsr");
+			addRecentSearch("dune");
+			render(search());
+			expect(screen.getByText("Searched before")).toBeInTheDocument();
+			const recent = list("Searched before");
+			expect(names(recent)).toEqual(["dune", "newsr"]);
+			expect(recent.style.height).toBe("30.2rem");
+			expect(active(recent).style.height).toBe("2.75rem");
+			fireEvent.keyDown(active(recent), { key: "ArrowDown" });
+			fireEvent.keyDown(active(recent), { key: "Enter" });
+			expect(field()).toHaveValue("newsr");
+			expect(names(kinds())).toEqual(["Movies1", "Series1"]);
+		});
+
+		it("fits what was watched beside what was searched for", () => {
+			historyIs(
+				Array.from({ length: 8 }, (_, i) =>
+					makeHistoryEntry({
+						channelId: `m${i}`,
+						channelName: `Movie ${i}`,
+						contentType: "movie",
+					})
+				)
+			);
+			const left = (name: RegExp) => screen.getByRole("option", { name }).style.left;
+			const { unmount } = render(search());
+			expect(left(/Movie 7$/)).toBe("49.4375rem");
+			unmount();
+			addRecentSearch("dune");
+			render(search());
+			expect(left(/Movie 5$/)).toBe("35.3125rem");
+			expect(left(/Movie 6$/)).toBe("0rem");
+		});
+
+		it("shows the movies and shows watched lately, each show once, and opens them", () => {
+			const entries = [
+				makeHistoryEntry({ channelId: "live", channelName: "News" }),
+				makeHistoryEntry({
+					channelId: "e2",
+					channelName: "Show S01E02",
+					contentType: "series",
+					seriesTitle: "Show",
+				}),
+				makeHistoryEntry({ channelId: "m", channelName: "Show", contentType: "movie" }),
+				makeHistoryEntry({
+					channelId: "e1",
+					channelName: "show S01E01",
+					contentType: "series",
+					seriesTitle: "show",
+				}),
+			];
+			historyIs(entries);
+			const onOpenEntry = vi.fn();
+			render(search({ onOpenEntry }));
+			expect(screen.getByText("Watched lately")).toBeInTheDocument();
+			expect(useWatchHistory).toHaveBeenCalledWith(
+				40,
+				undefined,
+				"[TvSearch] failed to fetch history:"
+			);
+			expect(markOf).toHaveBeenCalledWith({ name: "Show", contentType: "series" });
+			expect(markOf).toHaveBeenCalledWith({ name: "Show", contentType: "movie" });
+			const lately = list("Watched lately");
+			expect(names(lately)).toEqual(["SShow", "SShow"]);
+			fireEvent.keyDown(active(lately), { key: "ArrowRight" });
+			fireEvent.keyDown(active(lately), { key: "Enter" });
+			expect(onOpenEntry).toHaveBeenCalledExactlyOnceWith(entries[2]);
+		});
+
+		it("shows two rows of what was watched", () => {
+			historyIs(
+				Array.from({ length: 17 }, (_, i) =>
+					makeHistoryEntry({
+						channelId: `m${i}`,
+						channelName: `Movie ${i}`,
+						contentType: "movie",
+					})
+				)
+			);
+			render(search());
+			expect(names(list("Watched lately"))).toHaveLength(16);
+			expect(list("Watched lately").style.height).toBe("25.5rem");
+		});
+
+		it("follows the history as it loads and changes, and keeps what's still there", () => {
+			const movie = (id: string) =>
+				makeHistoryEntry({ channelId: id, channelName: id, contentType: "movie" });
+			const { rerender } = render(search());
+			historyIs([movie("a"), movie("b")]);
+			rerender(search({ missingId: "x" }));
+			const row = screen.getByRole("option", { name: /b$/ });
+			fireEvent.keyDown(active(list("Watched lately")), { key: "ArrowRight" });
+			historyIs([movie("b")]);
+			rerender(search({ missingId: "y" }));
+			expect(screen.getByRole("option", { name: /b$/ })).toBe(row);
+			expect(screen.getByRole("status")).toBeEmptyDOMElement();
+		});
+
+		it("shows a poster where there is one", () => {
+			const logo = "http://logo.example.test/a.png";
+			historyIs([
+				makeHistoryEntry({ channelId: "m", contentType: "movie", channelLogo: logo }),
+			]);
+			const { container } = render(search());
+			expect(container.querySelector("img")).toHaveAttribute("src", logo);
+		});
+
+		it("says when what was picked has gone, while the cursor is on it", () => {
+			historyIs([
+				makeHistoryEntry({ channelId: "a", channelName: "A", contentType: "movie" }),
+				makeHistoryEntry({ channelId: "b", channelName: "B", contentType: "movie" }),
+			]);
+			render(search({ missingId: "a" }));
+			expect(screen.getByRole("status")).toHaveTextContent(MISSING_TEXT);
+			fireEvent.keyDown(active(list("Watched lately")), { key: "ArrowRight" });
+			expect(screen.getByRole("status")).toBeEmptyDOMElement();
+		});
 	});
 
-	it.each([
-		["space", 36, "ab", "ab "],
-		["backspace", 37, "ab", "a"],
-		["clear", 38, "ab", ""],
-	])("applies the %s key to the text", (_name, key, text, after) => {
-		render(search(startingAt({ key, text })));
-		fireEvent.keyDown(active(letters()), { key: "Enter" });
-		expect(field()).toHaveValue(after);
+	describe("results", () => {
+		it("shows what has the text, by kind", () => {
+			render(search());
+			type("news");
+			expect(names(kinds())).toEqual(["Live TV1", "Movies2", "Series1"]);
+			expect(names(list("Live TV"))).toEqual(["NNews"]);
+			expect(screen.queryByText("Searched before")).not.toBeInTheDocument();
+		});
+
+		it("leaves out the kinds with nothing", () => {
+			render(search());
+			type("newsr");
+			expect(names(kinds())).toEqual(["Movies1", "Series1"]);
+			expect(names(list("Movies"))).toEqual(["NNewsreel"]);
+		});
+
+		it("stops at two hundred of a kind", () => {
+			const items = Array.from({ length: 201 }, (_, i) =>
+				makeChannel({ id: `n${i}`, name: `News ${i}` })
+			);
+			const memory = startingAt({ text: "news" });
+			render(search({ memory, kinds: [{ name: "Live TV", items }] }));
+			expect(names(kinds())).toEqual(["Live TV200"]);
+		});
+
+		it("lists channels in rows, and lays posters out six to a row", () => {
+			render(search({ memory: startingAt({ text: "news" }) }));
+			expect(list("Live TV").style.height).toBe("32rem");
+			expect(active(list("Live TV")).style.width).toBe("100%");
+			expect(active(list("Live TV")).style.height).toBe("3.4rem");
+			fireEvent.keyDown(active(kinds()), { key: "ArrowDown" });
+			expect(active(list("Movies")).style.width).toBe("7.0625rem");
+			expect(active(list("Movies")).style.height).toBe("12.75rem");
+			expect(list("Movies").style.height).toBe("32rem");
+		});
+
+		it("shows the kind the cursor reaches", () => {
+			render(search({ memory: startingAt({ text: "news" }) }));
+			fireEvent.keyDown(active(kinds()), { key: "ArrowDown" });
+			expect(names(list("Movies"))).toEqual(["NNewsreel", "NNewsdesk"]);
+			fireEvent.keyDown(active(kinds()), { key: "ArrowDown" });
+			expect(names(list("Series"))).toEqual(["NNewsroom"]);
+		});
+
+		it("goes from a kind to its results with OK", () => {
+			render(search({ memory: startingAt({ text: "news", kind: "Movies" }) }));
+			expect(active(kinds())).not.toHaveAttribute(TV_START_ATTRIBUTE);
+			fireEvent.keyDown(active(kinds()), { key: "Enter" });
+			expect(moveFocus).toHaveBeenCalledExactlyOnceWith("right");
+		});
+
+		it("goes to the first result when the keyboard is done", () => {
+			render(search({ memory: startingAt({ text: "news", kind: "Movies" }) }));
+			act(() => field().focus());
+			fireEvent.keyDown(field(), { key: "Enter" });
+			expect(field()).toHaveFocus();
+			fireEvent.keyDown(field(), { key: "Enter" });
+			expect(active(list("Movies"))).toHaveFocus();
+		});
+
+		it("stays on the field when the keyboard is done and nothing was found", () => {
+			render(search({ memory: startingAt({ text: "sport" }) }));
+			act(() => field().focus());
+			fireEvent.keyDown(field(), { key: "Enter" });
+			fireEvent.keyDown(field(), { key: "Enter" });
+			expect(field()).toHaveFocus();
+		});
+
+		it("opens the result under the cursor, and remembers the search", () => {
+			const onOpen = vi.fn();
+			render(search({ memory: startingAt({ text: "news", kind: "Movies" }), onOpen }));
+			expect(readRecentSearches()).toEqual([]);
+			fireEvent.keyDown(active(list("Movies")), { key: "ArrowRight" });
+			fireEvent.keyDown(active(list("Movies")), { key: "Enter" });
+			fireEvent.keyUp(active(list("Movies")), { key: "Enter" });
+			expect(onOpen).toHaveBeenCalledExactlyOnceWith(NEWSDESK);
+			expect(readRecentSearches()).toEqual(["news"]);
+		});
+
+		it("opens a movie's menu with the Menu key, and a channel has none", () => {
+			const onMenu = vi.fn();
+			render(search({ memory: startingAt({ text: "news" }), onMenu }));
+			fireEvent.keyDown(active(list("Live TV")), { key: "ContextMenu" });
+			expect(onMenu).not.toHaveBeenCalled();
+			fireEvent.keyDown(active(kinds()), { key: "ArrowDown" });
+			fireEvent.keyDown(active(list("Movies")), { key: "ContextMenu" });
+			expect(onMenu.mock.lastCall?.[0]).toBe(NEWSREEL);
+		});
+
+		it("shows how far a result is watched", () => {
+			markOf.mockImplementation((item: Channel) =>
+				item === NEWSREEL ? { done: false, at: 0, share: 0.5, left: 2520 } : null
+			);
+			render(search({ memory: startingAt({ text: "news", kind: "Movies" }) }));
+			expect(screen.getByText("42 min left")).toBeInTheDocument();
+		});
+
+		it("puts a typo right only when no kind has the text", () => {
+			render(search());
+			type("newsrel");
+			expect(names(kinds())).toEqual(["Movies1"]);
+			// "Newsroom" is close to "newsreel", but a movie has that name.
+			type("newsreel");
+			expect(names(kinds())).toEqual(["Movies1"]);
+		});
+
+		it("says nothing matched, with the text trimmed", () => {
+			render(search({ memory: startingAt({ text: " sport " }) }));
+			expect(screen.getByText('Nothing called "sport"')).toBeInTheDocument();
+			expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		});
+
+		it("shows neither results nor a message for spaces alone", () => {
+			render(search({ memory: startingAt({ text: "   " }) }));
+			expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+			expect(screen.queryByText(/Nothing called/)).not.toBeInTheDocument();
+		});
+
+		it("finds channels while the movies and shows load, and says so when it found none yet", () => {
+			const live: TvKind[] = [{ name: "Live TV", items: [NEWS] }];
+			const found = { memory: startingAt({ text: "news" }), kinds: live, loadingRest: true };
+			const view = render(search(found));
+			expect(names(list("Live TV"))).toEqual(["NNews"]);
+			view.unmount();
+
+			const memory = startingAt({ text: "newsreel" });
+			const waiting = render(search({ memory, kinds: live, loadingRest: true }));
+			expect(screen.getByText("Loading movies and series")).toBeInTheDocument();
+			expect(screen.queryByText(/^Nothing called/)).not.toBeInTheDocument();
+			waiting.rerender(search({ memory }));
+			expect(screen.queryByText("Loading movies and series")).not.toBeInTheDocument();
+			expect(names(list("Movies"))).toEqual(["NNewsreel"]);
+		});
+
+		it("keeps a result's row when the ones above it drop out", () => {
+			render(search({ memory: startingAt({ text: "news" }), kinds: [KINDS[1]] }));
+			const row = screen.getByRole("option", { name: /Newsdesk/ });
+			type("newsd");
+			expect(screen.getByRole("option", { name: /Newsdesk/ })).toBe(row);
+		});
 	});
 
-	it("takes text typed into the field, and leaves out the kinds with nothing", () => {
-		render(search());
+	it("keeps a kind's tab when the one before it drops out", () => {
+		render(search({ memory: startingAt({ text: "news" }) }));
+		const tab = within(kinds()).getByRole("option", { name: /Movies/ });
 		type("newsr");
-		expect(field()).toHaveValue("newsr");
-		expect(names(kinds())).toEqual(["Movies1", "Series1"]);
-		expect(names(results("Movies"))).toEqual(["NNewsreel"]);
+		expect(within(kinds()).getByRole("option", { name: /Movies/ })).toBe(tab);
 	});
 
-	it("shows the results of the kind the cursor reaches", () => {
-		render(search(startingAt({ text: "news" })));
-		fireEvent.keyDown(active(kinds()), { key: "ArrowDown" });
-		expect(names(results("Movies"))).toEqual(["NNewsreel", "NNewsdesk"]);
-	});
-
-	it("sizes the results for the screen", () => {
-		render(search(startingAt({ text: "news" })));
-		expect(results("Live TV").style.height).toBe("32rem");
-		expect(active(results("Live TV")).style.height).toBe("3.4rem");
-	});
-
-	it("leaves the screen's start on the letters", () => {
-		render(search(startingAt({ text: "news" })));
-		expect(active(kinds())).not.toHaveAttribute(TV_START_ATTRIBUTE);
-		expect(active(results("Live TV"))).not.toHaveAttribute(TV_START_ATTRIBUTE);
-	});
-
-	it("opens the result under the cursor on OK", () => {
-		const onOpen = vi.fn();
-		const at = { kind: 1, item: 0, inKinds: false };
-		render(search(startingAt({ text: "news", results: at }), onOpen));
-		fireEvent.keyDown(active(results("Movies")), { key: "ArrowDown" });
-		fireEvent.keyDown(active(results("Movies")), { key: "Enter" });
-		expect(onOpen).toHaveBeenCalledExactlyOnceWith(NEWSDESK, KINDS[1].items);
-	});
-
-	it("says nothing matched, with the text trimmed", () => {
-		render(search(startingAt({ text: " sport " })));
-		expect(screen.getByText('Nothing called "sport"')).toBeInTheDocument();
-		expect(screen.queryByRole("listbox", { name: "Kinds" })).not.toBeInTheDocument();
-	});
-
-	it("shows neither results nor a message for spaces alone", () => {
-		render(search(startingAt({ text: "   " })));
-		expect(screen.queryByRole("listbox", { name: "Kinds" })).not.toBeInTheDocument();
-		expect(screen.queryByText(/Nothing called/)).not.toBeInTheDocument();
-	});
-
-	it("remembers its place as the cursor moves", () => {
-		const memory = startingAt({ text: "news" });
-		render(search(memory));
-		fireEvent.keyDown(active(kinds()), { key: "ArrowDown" });
-		expect(memory.get("search")).toEqual({
-			key: 0,
-			text: "news",
-			results: { kind: 1, item: 0, inKinds: true },
+	describe("its place", () => {
+		it("is remembered as the cursor moves", () => {
+			const memory = startingAt({ text: "news" });
+			render(search({ memory }));
+			fireEvent.keyDown(active(kinds()), { key: "ArrowDown" });
+			const place = { text: "news", kind: "Movies", item: 0, inResults: false };
+			expect(memory.get("search")).toEqual(place);
+			fireEvent.keyDown(active(list("Movies")), { key: "ArrowRight" });
+			expect(memory.get("search")).toEqual({ ...place, item: 1, inResults: true });
 		});
-		fireEvent.keyDown(active(results("Movies")), { key: "ArrowDown" });
-		fireEvent.keyDown(active(letters()), { key: "ArrowRight" });
-		expect(memory.get("search")).toEqual({
-			key: 1,
-			text: "news",
-			results: { kind: 1, item: 1, inKinds: false },
+
+		it("comes back on the result it left from", () => {
+			const memory = startingAt({ text: "news", kind: "Movies", item: 1, inResults: true });
+			render(search({ memory }));
+			expect(field()).toHaveValue("news");
+			expect(field()).not.toHaveAttribute(TV_START_ATTRIBUTE);
+			expect(active(kinds())).toHaveTextContent("Movies");
+			expect(active(list("Movies"))).toHaveTextContent("Newsdesk");
+			expect(active(list("Movies"))).toHaveAttribute(TV_START_ATTRIBUTE);
 		});
-	});
 
-	it("comes back as it was", () => {
-		const at = { kind: 1, item: 1, inKinds: false };
-		render(search(startingAt({ key: 2, text: "news", results: at })));
-		expect(field()).toHaveValue("news");
-		expect(active(letters())).toHaveTextContent("C");
-		expect(active(kinds())).toHaveTextContent("Movies");
-		expect(active(results("Movies"))).toHaveTextContent("Newsdesk");
-	});
+		it("is the field again when what it left from is gone", () => {
+			const memory = startingAt({ text: "sport", item: 1, inResults: true });
+			render(search({ memory }));
+			expect(field()).toHaveAttribute(TV_START_ATTRIBUTE);
+		});
 
-	it("goes back to the first result when the text changes from the letters", () => {
-		const at = { kind: 1, item: 1, inKinds: false };
-		const memory = startingAt({ key: 13, text: "news", results: at });
-		render(search(memory));
-		fireEvent.keyDown(active(letters()), { key: "Enter" });
-		expect(memory.get("search")).toEqual({ key: 13, text: "newsn", results: KINDS_START });
-	});
+		it("goes back to the first result when the text changes, on the same kind", () => {
+			const memory = startingAt({ text: "news", kind: "Movies", item: 1, inResults: true });
+			render(search({ memory }));
+			type("new");
+			expect(memory.get("search")).toEqual({
+				text: "new",
+				kind: "Movies",
+				item: 0,
+				inResults: false,
+			});
+			expect(active(list("Movies"))).toHaveTextContent("Newsreel");
+		});
 
-	it("goes back to the first result when the text changes in the field", () => {
-		const at = { kind: 1, item: 1, inKinds: false };
-		const memory = startingAt({ key: 2, text: "news", results: at });
-		render(search(memory));
-		type("new");
-		expect(memory.get("search")).toEqual({ key: 2, text: "new", results: KINDS_START });
-	});
+		it("comes back to the kind the viewer picked once it has results again", () => {
+			render(search({ memory: startingAt({ text: "news", kind: "Series" }) }));
+			expect(active(kinds())).toHaveTextContent("Series");
+			type("newsre");
+			expect(active(kinds())).toHaveTextContent("Movies");
+			type("newsro");
+			expect(active(kinds())).toHaveTextContent("Series");
+		});
 
-	it("follows a new list of items", () => {
-		const memory = startingAt({ text: "news" });
-		const { rerender } = render(search(memory));
-		rerender(search(memory, () => {}, [KINDS[0]]));
-		expect(names(kinds())).toEqual(["Live TV1"]);
-	});
-
-	it("keeps a result's row when the ones above it drop out", () => {
-		render(search(startingAt({ text: "news" }), () => {}, [KINDS[1]]));
-		const row = screen.getByRole("option", { name: /Newsdesk/ });
-		type("newsd");
-		expect(screen.getByRole("option", { name: /Newsdesk/ })).toBe(row);
+		it("follows a new list of items", () => {
+			const memory = startingAt({ text: "news" });
+			const { rerender } = render(search({ memory }));
+			rerender(search({ memory, kinds: [KINDS[0]] }));
+			expect(names(kinds())).toEqual(["Live TV1"]);
+		});
 	});
 });

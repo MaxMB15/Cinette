@@ -37,6 +37,10 @@ object MpvNative {
     /** Pauses the stream that plays, if one does. */
     @JvmStatic
     external fun pause()
+
+    /** Says the app left the screen. Pauses the stream that plays, too. */
+    @JvmStatic
+    external fun stopped()
 }
 
 @InvokeArg
@@ -117,9 +121,10 @@ class MpvPlugin(private val activity: Activity) : Plugin(activity) {
      * taken the surface, and nothing plays in the background: there's no
      * media notification or MediaSession to control it from, and Fire TV
      * expects playback to stop. The player page shows it paused on return.
+     * A device controlling this one hears that Cinette left the screen.
      */
     override fun onStop(activity: AppCompatActivity) {
-        MpvNative.pause()
+        MpvNative.stopped()
     }
 
     override fun onDestroy(activity: AppCompatActivity) {

@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { Heart } from "lucide-react";
 import { useChannels } from "@/hooks/useChannels";
 import { programProgress, useNowNext } from "@/hooks/useNowNext";
 import { formatHHMM } from "@/lib/epg-window";
 import type { Channel, EpgProgram } from "@/lib/types";
-import { TvGroupList, useGroupedChannels } from "./TvGroups";
+import { TvFavoriteButton } from "./TvFavoriteButton";
+import { TvGroupList } from "./TvGroups";
 import { TvList } from "./TvList";
-import { COLUMN_HEIGHT, TvButton, TvChannelRow, TvHeader } from "./ui";
+import { COLUMN_HEIGHT, TvChannelRow, TvHeader } from "./ui";
+import { useGroupedChannels } from "./useGroupedChannels";
 
 const CHANNEL_ROW = 3.4;
 /** How many programs after the current one fit under it. */
@@ -28,44 +29,50 @@ export const TvLive = ({
 }) => {
 	const { toggleFavorite } = useChannels();
 	const { now, nowNextOf, scheduleOf } = useNowNext();
-	const { place, groups, group, channels, toGroup, toChannel } = useGroupedChannels("live", live);
+	const { place, groups, groupAt, group, channels, tools, toGroup, toChannel } =
+		useGroupedChannels("live", live);
 	const channel: Channel | undefined = channels[Math.min(place.channel, channels.length - 1)];
 
 	return (
 		<div className="flex h-full flex-col">
 			<TvHeader title="Live TV" />
-			<div className="flex gap-[1rem] px-[1.5rem]">
-				<TvGroupList
-					groups={groups}
-					active={place.group}
-					onActiveChange={toGroup}
-					start={place.inGroups}
-				/>
-				<TvList
-					className="w-[24rem] shrink-0"
-					items={channels}
-					label={`Channels in ${group.name}`}
-					itemKey={(ch) => ch.id}
-					active={place.channel}
-					onActiveChange={toChannel}
-					onSelect={(ch) => onPlay(ch, channels)}
-					rowHeight={CHANNEL_ROW}
-					height={COLUMN_HEIGHT}
-					start={!place.inGroups}
-					itemClassName="rounded-[0.5rem]"
-					renderItem={(ch) => (
-						<TvChannelRow channel={ch} line={nowNextOf(ch).now?.title} />
-					)}
-				/>
-				{channel && (
-					<ChannelInfo
-						channel={channel}
-						schedule={scheduleOf(channel)}
-						now={now}
-						onToggleFavorite={() => void toggleFavorite(channel.id)}
+			{tools.panels}
+			{tools.empty ?? (
+				<div className="flex gap-[1rem] px-[1.5rem]">
+					<TvGroupList
+						groups={groups}
+						active={groupAt}
+						onActiveChange={toGroup}
+						start={place.inGroups}
+						onMenu={tools.openMenu}
+						hidden={tools.hidden}
 					/>
-				)}
-			</div>
+					<TvList
+						className="w-[24rem] shrink-0"
+						items={channels}
+						label={`Channels in ${group.name}`}
+						itemKey={(ch) => ch.id}
+						active={place.channel}
+						onActiveChange={toChannel}
+						onSelect={(ch) => onPlay(ch, channels)}
+						rowHeight={CHANNEL_ROW}
+						height={COLUMN_HEIGHT}
+						start={!place.inGroups}
+						itemClassName="rounded-[0.5rem]"
+						renderItem={(ch) => (
+							<TvChannelRow channel={ch} line={nowNextOf(ch).now?.title} />
+						)}
+					/>
+					{channel && (
+						<ChannelInfo
+							channel={channel}
+							schedule={scheduleOf(channel)}
+							now={now}
+							onToggleFavorite={() => void toggleFavorite(channel.id)}
+						/>
+					)}
+				</div>
+			)}
 		</div>
 	);
 };
@@ -91,15 +98,11 @@ export const ChannelInfo = ({
 	const upcoming = schedule.slice(current ? 1 : 0, (current ? 1 : 0) + UPCOMING);
 	return (
 		<aside className="flex min-w-0 flex-1 flex-col" style={{ height: `${height}rem` }}>
-			<TvButton className="w-full shrink-0" onClick={onToggleFavorite}>
-				<Heart
-					aria-hidden
-					className={
-						channel.isFavorite ? "size-[1.25rem] fill-current" : "size-[1.25rem]"
-					}
-				/>
-				{channel.isFavorite ? "Remove from favorites" : "Add to favorites"}
-			</TvButton>
+			<TvFavoriteButton
+				isFavorite={channel.isFavorite}
+				onToggle={onToggleFavorite}
+				className="w-full shrink-0"
+			/>
 			{current ? (
 				<div className="mt-[1rem]">
 					<p className="text-[0.8rem] leading-[1.1rem] tabular-nums opacity-70">

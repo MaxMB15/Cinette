@@ -20,10 +20,12 @@ import {
 	readLiveRewind,
 	readSkipIntervals,
 	readSkipSegmentModes,
+	readLeveling,
 } from "@/lib/player-prefs";
 import {
 	clearAllCaches,
 	clearWatchHistory,
+	countToday,
 	getOmdbApiKey,
 	getOpenSubtitlesApiKey,
 	remoteDisconnect,
@@ -34,13 +36,17 @@ import {
 	remoteUnblock,
 	setOmdbApiKey,
 	setOpenSubtitlesApiKey,
+	setTallyAllowed,
 	testOmdbApiKey,
 	testOpenSubtitlesApiKey,
 	type RemoteSettings,
 } from "@/lib/tauri";
-import { makeProvider } from "@/test/app-fixtures";
+import { TALLY_ABOUT } from "@/lib/tally-text";
+import type { UpdateState } from "@/hooks/useUpdateChecker";
+import { fakeUpdate, makeProvider, makeUpdateState } from "@/test/app-fixtures";
 import { deferred } from "@/test/deferred";
 import { wrapperFor } from "@/test/query";
+import { emitTauriEvent } from "@/test/tauri-events";
 import { activeRow, column, cursorTo, enterText, pressOk } from "@/test/tv-columns";
 import { TvSettings } from "./TvSettings";
 import { TvSettingsColumns } from "./TvSettingsColumns";
@@ -65,12 +71,23 @@ vi.mock("@/lib/tauri", async (importOriginal) => ({
 	setOpenSubtitlesApiKey: vi.fn(),
 	testOmdbApiKey: vi.fn(),
 	testOpenSubtitlesApiKey: vi.fn(),
+	getTally: vi.fn(async () => ({ allowed: null, firstDay: null, lastDay: null })),
+	setTallyAllowed: vi.fn(async (allowed: boolean) => ({
+		allowed,
+		firstDay: null,
+		lastDay: null,
+	})),
+	countToday: vi.fn(async () => {}),
 }));
 
 const devices = vi.hoisted(() => ({ sessions: [] as unknown[], blocked: [] as unknown[] }));
-vi.mock("@/hooks/useRemoteTarget", () => ({
+vi.mock("@/hooks/useRemoteTarget", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/hooks/useRemoteTarget")>()),
 	useRemoteSessions: () => devices.sessions,
 	useRemoteBlocked: () => devices.blocked,
+}));
+vi.mock("@tauri-apps/api/event", async () => ({
+	listen: (await import("@/test/tauri-events")).listen,
 }));
 
 const limit = vi.hoisted(() => ({ text: null as string | null }));
@@ -107,12 +124,12 @@ const settle = () =>
 		await new Promise((resolve) => setTimeout(resolve, 0));
 	});
 
-const show = async () => {
+const show = async (updateState: UpdateState = makeUpdateState({ supported: false })) => {
 	render(
 		<TvNavContext.Provider
 			value={{ section: "live", openSection: () => {}, memory: new Map() }}
 		>
-			<TvSettings />
+			<TvSettings updateState={updateState} />
 		</TvNavContext.Provider>,
 		{ wrapper: wrapperFor() }
 	);
@@ -120,8 +137,8 @@ const show = async () => {
 };
 
 /** Shows the screen with the cursor on a section. */
-const showSection = async (name: string) => {
-	await show();
+const showSection = async (name: string, updateState?: UpdateState) => {
+	await show(updateState);
 	cursorTo("App", name);
 };
 
@@ -179,8 +196,21 @@ describe("TvSettings", () => {
 			"Services",
 			"Remote control",
 			"History and cache",
+			"Privacy",
 			"About",
 		]);
+	});
+
+	it("counts the device once that's turned on", async () => {
+		await showSection("Privacy");
+		expect(cursorTo("Privacy", "Count this device")).toHaveTextContent("Off");
+		expect(screen.getByText(TALLY_ABOUT)).toBeInTheDocument();
+
+		pressOk("Privacy", "Count this device");
+		await act(async () => {});
+		expect(setTallyAllowed).toHaveBeenCalledExactlyOnceWith(true);
+		expect(cursorTo("Privacy", "Count this device")).toHaveTextContent("On");
+		expect(countToday).toHaveBeenCalledOnce();
 	});
 
 	it("lists the providers first, with their channels, and the app's sections in a group under them", async () => {
@@ -225,6 +255,7 @@ describe("TvSettings", () => {
 				[
 					"hwdec",
 					"volume",
+					"leveling",
 					"skip-back",
 					"skip-forward",
 					"live-rewind",
@@ -235,6 +266,7 @@ describe("TvSettings", () => {
 			["services", ["omdb", "opensubtitles"]],
 			["remote", ["discoverable", "mode", "name", "session/s1", "blocked/d2", "reset"]],
 			["data", ["history", "caches"]],
+			["privacy", ["tally"]],
 			[
 				"about",
 				[
@@ -323,6 +355,19 @@ describe("TvSettings", () => {
 			expect(cursorTo("Playback", label)).toHaveTextContent("30 seconds");
 		});
 
+		it("saves how the volume is evened out, off unless changed", async () => {
+			await showSection("Playback");
+
+			expect(cursorTo("Playback", "Volume leveling")).toHaveTextContent("Off");
+			expect(screen.getByText(/makes quiet speech louder/)).toBeInTheDocument();
+			expect(rowLabels("Choices")).toEqual(["Off", "Same volume", "Clear speech"]);
+
+			answer("Playback", "Volume leveling", "Same volume");
+
+			expect(readLeveling()).toBe("same");
+			expect(cursorTo("Playback", "Volume leveling")).toHaveTextContent("Same volume");
+		});
+
 		it("saves how far back a live channel can go, five minutes unless changed", async () => {
 			await showSection("Playback");
 
@@ -373,6 +418,18 @@ describe("TvSettings", () => {
 
 			expect(row()).toHaveTextContent("OMDb keySaved");
 			expect(screen.queryByText("Get a free key at omdbapi.com")).not.toBeInTheDocument();
+		});
+
+		it("shows keys another device sent while it's open", async () => {
+			await showSection("Services");
+			expect(rowLabels("Services")).toEqual(["OMDb keyNot set"]);
+
+			vi.mocked(getOmdbApiKey).mockResolvedValue("sent-key");
+			vi.mocked(getOpenSubtitlesApiKey).mockResolvedValue("sent-key");
+			const keys = ["omdb", "openSubtitles"];
+			await emitTauriEvent("remote://providers-added", { from: "Mac", names: [], keys });
+
+			expect(rowLabels("Services")).toEqual(["OMDb keySaved", "OpenSubtitles keySaved"]);
 		});
 
 		it("offers OpenSubtitles once an OMDb key is saved", async () => {
@@ -496,6 +553,7 @@ describe("TvSettings", () => {
 				"Playback",
 				"Services",
 				"History and cache",
+				"Privacy",
 				"About",
 			]);
 		});
@@ -782,12 +840,16 @@ describe("TvSettings", () => {
 			["Clear watch history", "Watch history cleared.", clearWatchHistory, clearAllCaches],
 			["Clear caches", "Caches cleared.", clearAllCaches, clearWatchHistory],
 		])("runs %s once confirmed, and says it's done", async (label, done, clear, other) => {
+			localStorage.setItem("epg-last-refresh-p1", "1");
 			await showSection(SECTION);
 
 			pressOk(SECTION, label);
 			fireEvent.click(button("Clear"));
 			await settle();
 
+			// The guide is gone with the caches, so it's due again.
+			const due = clear === clearAllCaches ? null : "1";
+			expect(localStorage.getItem("epg-last-refresh-p1")).toBe(due);
 			expect(clear).toHaveBeenCalledOnce();
 			expect(other).not.toHaveBeenCalled();
 			expect(cursorTo(SECTION, label)).toBeInTheDocument();
@@ -893,6 +955,101 @@ describe("TvSettings", () => {
 
 			expect(openUrl).not.toHaveBeenCalled();
 			expect(dialog()).not.toBeInTheDocument();
+		});
+
+		it("has no row for updates where a store updates the app", async () => {
+			await showSection("About");
+
+			expect(rowLabels("About")).toEqual([
+				"Version1.2.3",
+				"License",
+				"Additional terms",
+				"Source code",
+				"Third-party notices",
+				"Privacy policy",
+			]);
+		});
+
+		it("checks for updates from a row under the version", async () => {
+			const updates = makeUpdateState();
+			await showSection("About", updates);
+
+			expect(rowLabels("About").slice(0, 2)).toEqual([
+				"Version1.2.3",
+				"Check for updatesUp to date",
+			]);
+			const { groups } = vi.mocked(TvSettingsColumns).mock.lastCall![0];
+			expect(groups[1].sections.find((s) => s.id === "about")!.settings[1].id).toBe(
+				"updates"
+			);
+
+			pressOk("About", "Check for updates");
+
+			expect(updates.checkForUpdates).toHaveBeenCalledOnce();
+			expect(updates.install).not.toHaveBeenCalled();
+			expect(spinner("About")).not.toBeInTheDocument();
+		});
+
+		it("says when it's checking", async () => {
+			await showSection("About", makeUpdateState({ checking: true }));
+
+			expect(cursorTo("About", "Check for updates")).toHaveTextContent("Checking…");
+			expect(spinner("About")).toBeInTheDocument();
+		});
+
+		it("says why a check failed, and checks again with OK", async () => {
+			const updates = makeUpdateState({ checkError: "No network" });
+			await showSection("About", updates);
+
+			expect(cursorTo("About", "Check for updates")).toHaveTextContent("Failed");
+			expect(screen.getByText("Couldn't check for updates: No network")).toBeInTheDocument();
+
+			pressOk("About", "Check for updates");
+			expect(updates.checkForUpdates).toHaveBeenCalledOnce();
+		});
+
+		it("installs a new version with OK, and says what Android does", async () => {
+			const updates = makeUpdateState({ update: fakeUpdate() });
+			await showSection("About", updates);
+
+			expect(cursorTo("About", "Install update")).toHaveTextContent("v2.0.0");
+			expect(screen.getByText(/^Android asks before it installs/)).toBeInTheDocument();
+
+			pressOk("About", "Install update");
+
+			expect(updates.install).toHaveBeenCalledOnce();
+			expect(updates.checkForUpdates).not.toHaveBeenCalled();
+		});
+
+		it("shows how far the download is, and starts no second one", async () => {
+			const updates = makeUpdateState({
+				update: fakeUpdate(),
+				installing: true,
+				progress: 42,
+			});
+			await showSection("About", updates);
+
+			expect(cursorTo("About", "Install update")).toHaveTextContent("Downloading… 42%");
+			expect(spinner("About")).toBeInTheDocument();
+
+			pressOk("About", "Install update");
+
+			expect(updates.install).not.toHaveBeenCalled();
+		});
+
+		it("says why an install failed, and tries again with OK", async () => {
+			const updates = makeUpdateState({
+				update: fakeUpdate(),
+				error: "Update failed: No network",
+			});
+			await showSection("About", updates);
+			cursorTo("About", "Install update");
+
+			expect(screen.getByText("Update failed: No network")).toBeInTheDocument();
+			expect(screen.queryByText(/^Android asks/)).not.toBeInTheDocument();
+
+			pressOk("About", "Install update");
+			expect(updates.install).toHaveBeenCalledOnce();
 		});
 	});
 });

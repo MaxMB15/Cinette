@@ -11,7 +11,7 @@ import {
 	within,
 } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { wrapperFor } from "@/test/query";
+import { createTestQueryClient, wrapperFor } from "@/test/query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DownloadRecord, EpgProgram } from "@/lib/types";
 import { formatHHMM } from "@/lib/epg-window";
@@ -27,6 +27,7 @@ const tauri = vi.hoisted(() => ({
 	getEpgProgrammes: vi.fn<(id: string, start: number, end: number) => Promise<EpgProgram[]>>(),
 	scheduleRecording: vi.fn(() => Promise.resolve({})),
 	stopRecording: vi.fn<(id: string) => Promise<void>>(() => Promise.resolve()),
+	remoteLibrary: vi.fn<(link: number, call: unknown) => Promise<unknown>>(),
 }));
 const state = vi.hoisted(() => ({ downloads: [] as DownloadRecord[] }));
 
@@ -34,6 +35,7 @@ vi.mock("@/lib/tauri", () => ({
 	getEpgProgrammes: tauri.getEpgProgrammes,
 	scheduleRecording: tauri.scheduleRecording,
 	stopRecording: tauri.stopRecording,
+	remoteLibrary: tauri.remoteLibrary,
 }));
 vi.mock("@/hooks/useDownloads", () => ({ useDownloads: () => ({ downloads: state.downloads }) }));
 const guide = vi.hoisted(() => ({ version: 0 }));
@@ -43,6 +45,9 @@ vi.mock("@/hooks/useChannels", () => ({
 }));
 
 import { LiveInfoDrawer } from "./LiveInfoDrawer";
+import { LibraryProvider } from "@/hooks/useLibrary";
+import { remoteSource } from "@/lib/library";
+import { channelsQuery } from "@/lib/queries";
 
 /** Each drawer gets a new cache, as each app does. */
 const render = (ui: ReactElement) => renderUi(ui, { wrapper: wrapperFor() });
@@ -144,6 +149,29 @@ describe("LiveInfoDrawer", () => {
 		} finally {
 			guide.version = 0;
 		}
+	});
+
+	it("stars the channel in the library of the device this one controls", async () => {
+		const tv = remoteSource(2);
+		const client = createTestQueryClient();
+		client.setQueryData(channelsQuery(tv).queryKey, [channel]);
+		tauri.remoteLibrary.mockImplementation(async (_link, call) =>
+			(call as { name: string }).name === "toggleFavorite" ? true : schedule
+		);
+		renderUi(
+			<LibraryProvider value={{ source: tv }}>
+				<LiveInfoDrawer channel={channel} onClose={vi.fn()} />
+			</LibraryProvider>,
+			{ wrapper: wrapperFor(client) }
+		);
+		await flush();
+		fireEvent.click(screen.getByRole("button", { name: "Add to favorites" }));
+		await flush();
+		expect(screen.getByRole("button", { name: "Remove from favorites" })).toBeInTheDocument();
+		expect(tauri.remoteLibrary).toHaveBeenCalledWith(2, {
+			name: "toggleFavorite",
+			id: channel.id,
+		});
 	});
 
 	it("keeps the schedule on screen while a refreshed guide's loads, but not for another channel", async () => {
@@ -438,6 +466,8 @@ describe("LiveInfoDrawer recording", () => {
 	it("records a program from the schedule, but not one that's over", async () => {
 		await renderDrawer();
 		expect(screen.queryByLabelText("Record Morning Show")).toBeNull();
+		// A program that's over keeps its row as wide as the others.
+		expect(row("Morning Show").nextElementSibling).toHaveAttribute("aria-hidden");
 		fireEvent.click(screen.getByLabelText("Record Late Show"));
 		expect(screen.getByRole("dialog", { name: "Record this program" })).toBeDefined();
 	});
@@ -492,6 +522,29 @@ describe("LiveInfoDrawer recording", () => {
 		expect(screen.queryByText("Record")).toBeNull();
 		fireEvent.click(screen.getByText("Stop recording"));
 		expect(screen.getByRole("dialog", { name: "Stop recording?" })).toBeDefined();
+	});
+
+	it("records nothing on another device's channel, and shows that device's guide", async () => {
+		state.downloads = [rec({ status: "recording", startAt: now - MIN, endAt: now + 35 * MIN })];
+		tauri.remoteLibrary.mockResolvedValue(schedule);
+		render(
+			<LibraryProvider value={{ source: remoteSource(2) }}>
+				<LiveInfoDrawer channel={channel} onClose={vi.fn()} />
+			</LibraryProvider>
+		);
+		await screen.findAllByText("Late Show");
+		expect(tauri.getEpgProgrammes).not.toHaveBeenCalled();
+		expect(tauri.remoteLibrary).toHaveBeenCalledWith(
+			2,
+			expect.objectContaining({ name: "schedule" })
+		);
+		expect(screen.queryByText("Record")).toBeNull();
+		expect(screen.queryByText("Stop recording")).toBeNull();
+		expect(screen.queryByLabelText("Record Late Show")).toBeNull();
+		expect(screen.queryByLabelText("Cancel the recording of Late Show")).toBeNull();
+		expect(screen.queryByLabelText("Record a time range")).toBeNull();
+		expect(row("Morning Show").nextElementSibling).toBeNull();
+		expect(row("Late Show").nextElementSibling).toBeNull();
 	});
 
 	it("records a time range", async () => {

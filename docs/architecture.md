@@ -87,6 +87,12 @@ MPEG-TS instead, cuts it into HLS segments in memory and serves them to the Mac'
 with the same window and pacer as the iPhone's converter in `hls_out.rs`. While the
 pacer waits, nothing reads ffmpeg's output, which holds it back.
 
+A download keeps one audio track. `components/downloads/StartDownload.tsx` asks which,
+with the tracks `get_download_audio` finds or the ones mpv already plays. Just before a
+download starts, `downloads/checks.rs` looks at what its file has, and
+`mvp-core`'s `downloads/tracks.rs` picks the tracks, by language rather than place, since
+a season's episodes can differ.
+
 Recordings of live channels share the downloads table, with the kind `recording`.
 Besides `completed` and `failed`, they have three states of their own, `scheduled`,
 `recording` and `missed`. Each has its own `channel_id`, and `source_channel_id` names
@@ -105,6 +111,10 @@ and is marked finished, and a new recording takes the rest when at least a minut
 is still ahead. `keep_awake.rs` keeps the computer awake while ffmpeg records, or
 converts a stream for a TV, with `caffeinate` on macOS and `systemd-inhibit` on Linux. The commands are
 `schedule_recording` and `stop_recording`, and both refuse on iOS and Android.
+
+`quit.rs` asks before closing the app while that would end a recording or a download,
+or miss a recording that starts soon. Installing an update asks the same through
+`quit_risk`.
 
 `cast/` lists the Google Cast receivers on the local network. The first
 `get_cast_receivers` call starts one `_googlecast._tcp` browse through `discovery/`,
@@ -125,7 +135,9 @@ macOS code, with the device key in the Keychain, and starts it only once the use
 opened Devices or Settings, so the local network prompt comes then. `remote_open`
 starts it then, and anywhere a start at launch failed. On both, going to the
 background withdraws the record and closes the listener, and coming back listens and
-advertises again. Open sessions carry on. A TV is only controlled; a phone or tablet
+advertises again. Open sessions carry on. The controllers hear when Cinette left the
+screen and when it's back, so they can say so. An iPhone or iPad plays on meanwhile,
+and an Android device refuses to start anything. A TV is only controlled; a phone or tablet
 can also control. While a transfer is under way on iOS, `remote/running.rs` asks for a
 background task (about 30 seconds), so switching away doesn't stall it; Android keeps
 running for a while anyway.

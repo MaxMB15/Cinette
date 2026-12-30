@@ -4,8 +4,9 @@
 use super::*;
 use crate::remote::channel::FrameReader;
 use crate::remote::handshake::ControllerHandshake;
-use crate::remote::message::Capabilities;
-use crate::remote::tests::{hello, item, playing};
+use crate::remote::message::{Capabilities, Cue};
+use crate::remote::tests::{hello, item, playing, Net};
+use crate::test_log::Logged;
 
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
@@ -108,6 +109,7 @@ fn ask(target: &mut Target, conn: ConnId, channel: &mut Channel, now: Instant) -
         what: None,
         counts: None,
         providers: None,
+        keys: None,
     };
     say(target, conn, channel, &request, now)
 }
@@ -129,6 +131,24 @@ fn seek_to(id: &str, to: f64) -> Command {
     }
 }
 
+fn cue(start: f64, end: f64) -> Cue {
+    Cue {
+        start,
+        end,
+        text: "Hello".into(),
+    }
+}
+
+fn subtitle(id: &str, part: u32, cues: Vec<Cue>, delay: f64) -> Command {
+    Command::ExternalSubtitle {
+        item_id: id.into(),
+        part,
+        last: true,
+        cues,
+        delay,
+    }
+}
+
 #[test]
 fn commands_for_the_current_item_pass() {
     let state = playing("m", 10.0);
@@ -136,6 +156,13 @@ fn commands_for_the_current_item_pass() {
         Command::Load {
             item_id: "other".into(),
             start_at: Some(30.0),
+            source: None,
+        },
+        // Only the target's player knows how many sources an item has.
+        Command::Load {
+            item_id: "other".into(),
+            start_at: None,
+            source: Some(7),
         },
         Command::Play {
             item_id: "m".into(),
@@ -163,6 +190,9 @@ fn commands_for_the_current_item_pass() {
             item_id: "m".into(),
             track_id: "1".into(),
         },
+        subtitle("m", 0, vec![cue(0.0, 2.5), cue(3.0, 4.0)], 0.0),
+        subtitle("m", 63, Vec::new(), 3_600.0),
+        subtitle("m", 1, vec![cue(1.0, 2.0)], -3_600.0),
         Command::Stop,
     ] {
         assert_eq!(validate(&command, &state), Ok(()), "{command:?}");
@@ -176,22 +206,27 @@ fn bad_fields_are_invalid() {
         Command::Load {
             item_id: String::new(),
             start_at: None,
+            source: None,
         },
         Command::Load {
             item_id: "x".repeat(257),
             start_at: None,
+            source: None,
         },
         Command::Load {
             item_id: "m".into(),
             start_at: Some(-1.0),
+            source: None,
         },
         Command::Load {
             item_id: "m".into(),
             start_at: Some(f64::NAN),
+            source: None,
         },
         Command::Load {
             item_id: "m".into(),
             start_at: Some(f64::INFINITY),
+            source: None,
         },
         seek_to("m", -1.0),
         seek_to("m", f64::NAN),
@@ -219,6 +254,13 @@ fn bad_fields_are_invalid() {
         Command::Play {
             item_id: String::new(),
         },
+        subtitle("m", 64, vec![cue(1.0, 2.0)], 0.0),
+        subtitle("m", 0, vec![cue(1.0, 2.0), cue(f64::NAN, 2.0)], 0.0),
+        subtitle("m", 0, vec![cue(1.0, f64::INFINITY)], 0.0),
+        subtitle("m", 0, vec![cue(1.0, 2.0)], f64::NAN),
+        subtitle("m", 0, vec![cue(1.0, 2.0)], 3_600.5),
+        subtitle("m", 0, vec![cue(1.0, 2.0)], -3_600.5),
+        subtitle("", 0, vec![cue(1.0, 2.0)], 0.0),
     ] {
         assert_eq!(
             validate(&command, &state),
@@ -230,7 +272,8 @@ fn bad_fields_are_invalid() {
         validate(
             &Command::Load {
                 item_id: "x".repeat(256),
-                start_at: None
+                start_at: None,
+                source: None
             },
             &state
         ),
@@ -240,7 +283,8 @@ fn bad_fields_are_invalid() {
         validate(
             &Command::Load {
                 item_id: "m".into(),
-                start_at: Some(0.0)
+                start_at: Some(0.0),
+                source: None
             },
             &state
         ),
@@ -278,6 +322,7 @@ fn commands_for_another_item_are_stale() {
             item_id: "old".into(),
             track_id: "1".into(),
         },
+        subtitle("old", 0, Vec::new(), 0.0),
     ] {
         assert_eq!(
             validate(&command, &state),
@@ -306,6 +351,7 @@ fn what_the_player_cant_do_is_unsupported() {
         Command::Load {
             item_id: "m".into(),
             start_at: Some(5.0),
+            source: None,
         },
         Command::Pause {
             item_id: "m".into(),
@@ -320,6 +366,7 @@ fn what_the_player_cant_do_is_unsupported() {
             item_id: "m".into(),
             track_id: "1".into(),
         },
+        subtitle("m", 0, vec![cue(1.0, 2.0)], 0.0),
     ] {
         assert_eq!(
             validate(&command, &state),
@@ -331,12 +378,25 @@ fn what_the_player_cant_do_is_unsupported() {
         validate(
             &Command::Load {
                 item_id: "m".into(),
-                start_at: None
+                start_at: None,
+                source: None
             },
             &state
         ),
         Ok(())
     );
+}
+
+#[test]
+fn a_load_can_start_partway_while_nothing_plays() {
+    // The state of a device whose player page is closed.
+    let idle = PlaybackSnapshot::default();
+    let load = Command::Load {
+        item_id: "m".into(),
+        start_at: Some(76.0),
+        source: None,
+    };
+    assert_eq!(validate(&load, &idle), Ok(()));
 }
 
 #[test]
@@ -654,6 +714,7 @@ fn before_asking_a_controller_can_ping_and_hear_what_isnt_offered() {
         what: None,
         counts: None,
         providers: None,
+        keys: None,
     };
     let actions = say(&mut target, conn, &mut channel, &history, now);
     assert_eq!(
@@ -785,6 +846,7 @@ fn over_the_limit_a_session_hears_only_that_it_is_limited() {
         what: None,
         counts: None,
         providers: None,
+        keys: None,
     };
     assert!(say(&mut target, conn, &mut channel, &history, now).is_empty());
     let limited = |re| Message::Error {
@@ -856,4 +918,68 @@ fn a_rename_before_asking_or_during_the_handshake_is_refused() {
         "{actions:?}"
     );
     assert!(target.sessions().is_empty());
+}
+
+#[test]
+fn a_refused_command_is_logged_by_its_action_and_code_alone() {
+    let mut net = Net::with_mode(ControlMode::Always);
+    let phone = net.connect("Phone");
+    net.set_state(playing("secret-item", 0.0));
+    let logged = Logged::default();
+    let _guard = logged.start();
+    net.command(
+        phone,
+        Command::Pause {
+            item_id: "secret-old".into(),
+        },
+    );
+    net.command(phone, Command::Stop);
+    let text = logged.text();
+    assert!(text.contains("[remote] refused pause: StaleItem"), "{text}");
+    assert!(!text.contains("refused stop"), "{text}");
+    assert!(!text.contains("secret"), "{text}");
+}
+
+#[test]
+fn a_target_from_before_api_keys_is_never_asked_for_them() {
+    use crate::remote::controller::AskError;
+    use crate::remote::settings::ControlMode;
+    use crate::remote::tests::Net;
+    use crate::remote::transfer::flow::{KeyService, ProviderKind, ProviderName};
+    let mut net = Net::with_mode(ControlMode::Always);
+    net.target.offer(true, true);
+    net.target.features.retain(|f| *f != Feature::ApiKeys);
+    let phone = net.connect("Phone");
+    let home = || {
+        vec![ProviderName {
+            name: "Home".into(),
+            kind: ProviderKind::M3u,
+        }]
+    };
+    let asked = |net: &mut Net, providers, keys| {
+        net.clients[phone]
+            .controller
+            .ask_providers(providers, keys, net.now)
+            .map(|_| ())
+    };
+    let keys = || vec![KeyService::Omdb];
+    assert_eq!(asked(&mut net, vec![], keys()), Err(AskError::Unsupported));
+    assert_eq!(asked(&mut net, home(), keys()), Err(AskError::Unsupported));
+    // One that asks anyway is told so, and no dialog shows.
+    let request = Asked::Providers {
+        providers: home(),
+        keys: keys(),
+    }
+    .request(41);
+    let bytes = net.clients[phone].controller.seal_raw(&request).unwrap();
+    net.send(phone, bytes);
+    assert_eq!(net.prompt(), None);
+    assert!(net.clients[phone]
+        .events
+        .contains(&crate::remote::controller::Event::Reply {
+            request: 41,
+            result: Err(ErrorCode::Unsupported),
+        }));
+    // Providers alone still go.
+    assert_eq!(asked(&mut net, home(), vec![]), Ok(()));
 }

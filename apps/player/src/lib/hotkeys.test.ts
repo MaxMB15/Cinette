@@ -62,6 +62,14 @@ describe("resolvePlayerHotkey", () => {
 		});
 		expect(resolvePlayerHotkey(key("Enter"), undefined, true)).toEqual({ type: "skipSegment" });
 	});
+	it("leaves the digits alone on a TV", () => {
+		expect(resolvePlayerHotkey(key("5"), undefined, true)).toBeNull();
+		expect(resolvePlayerHotkey(key("5G"))).toBeNull();
+		expect(resolvePlayerHotkey(key("5"), undefined, false)).toEqual({
+			type: "seekToPercent",
+			percent: 50,
+		});
+	});
 	it("maps Enter to skipping an intro or credits", () => {
 		expect(resolvePlayerHotkey(key("Enter"))).toEqual({ type: "skipSegment" });
 		expect(resolvePlayerHotkey(key("Enter", { metaKey: true }))).toBeNull();

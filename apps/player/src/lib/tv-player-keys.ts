@@ -26,6 +26,8 @@ const LIVE_KEYS: Record<string, TvPlayerAction> = {
 	ContextMenu: GUIDE,
 	ArrowLeft: { type: "seek", step: -1 },
 	ArrowRight: { type: "seek", step: 1 },
+	MediaRewind: { type: "seek", step: -1 },
+	MediaFastForward: { type: "seek", step: 1 },
 };
 
 const VIDEO_KEYS: Record<string, TvPlayerAction> = {

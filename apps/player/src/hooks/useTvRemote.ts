@@ -21,9 +21,11 @@ declare global {
 
 /**
  * The TV remote's D-pad and Back key. An arrow that nothing else used moves
- * focus to the nearest control in its direction, and Back goes through
- * `handleBack`. The player takes its own arrows first. OK with nothing
- * focused goes to the screen's start, so no press is lost.
+ * focus to the nearest control in its direction. In an open modal it never
+ * moves focus out, and Up and Down scroll the modal where nothing is that
+ * way. Back goes through `handleBack`. The player takes its own arrows
+ * first. OK with nothing focused goes to the screen's start, so no press
+ * is lost.
  */
 export const useTvRemote = (): void => {
 	// useNavigate gives a new function on each route change, so the listeners
@@ -42,7 +44,19 @@ export const useTvRemote = (): void => {
 				}
 				const direction = directionForKey(e.key);
 				if (!direction || keepsArrow(e.target, direction)) return;
-				if (moveFocus(direction)) e.preventDefault();
+				if (moveFocus(direction)) {
+					e.preventDefault();
+					return;
+				}
+				// The TV's own D-pad navigation would move the focus out of an
+				// open modal to the screen behind. Up and Down scroll the modal
+				// instead, so a long one can still be read.
+				const modal = topFocusTrap();
+				if (!modal) return;
+				e.preventDefault();
+				const half = modal.clientHeight / 2;
+				if (direction === "up") modal.scrollBy({ top: -half });
+				else if (direction === "down") modal.scrollBy({ top: half });
 			};
 			// A held OK must stay one press. Otherwise the repeats press whatever
 			// the first one opened, such as the first row of a new list.

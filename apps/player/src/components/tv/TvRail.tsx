@@ -54,10 +54,15 @@ export const TvRail = ({ current, ref }: { current: TvRailItem; ref?: Ref<HTMLEl
 	if (useChanged(current)) setCursor(indexOf(current));
 
 	const onKeyDown = (e: KeyboardEvent) => {
-		if (e.key === "ArrowRight" && !e.defaultPrevented) {
+		if (e.defaultPrevented) return;
+		if (e.key === "ArrowRight") {
 			e.preventDefault();
 			openSection(ITEMS[cursor].id);
 		}
+		// The list left this one at its first or last section. Nothing is above
+		// or below the rail, and the nearest control that way is far across the
+		// page, where the next OK would press it.
+		if (e.key === "ArrowUp" || e.key === "ArrowDown") e.preventDefault();
 	};
 
 	return (

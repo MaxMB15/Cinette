@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+use crate::downloads::tracks::{AudioChoice, MissingAudio};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -109,6 +110,13 @@ pub struct DownloadRecord {
     pub program_start: Option<i64>,
     #[serde(default)]
     pub program_end: Option<i64>,
+    /// The audio the user chose, when the app knew the tracks or the language
+    /// chosen before. Without it, ffmpeg picks the tracks.
+    #[serde(default)]
+    pub audio: Option<AudioChoice>,
+    /// Set when the download has other audio than `audio` asks for.
+    #[serde(default)]
+    pub missing_audio: Option<MissingAudio>,
 }
 
 impl DownloadRecord {
@@ -196,6 +204,8 @@ mod tests {
             program_title: None,
             program_start: None,
             program_end: None,
+            audio: None,
+            missing_audio: None,
         }
     }
 }

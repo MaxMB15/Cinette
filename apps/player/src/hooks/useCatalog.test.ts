@@ -5,11 +5,14 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeChannel, makeHistoryEntry } from "@/test/channel-fixtures";
 import { deferred } from "@/test/deferred";
-import type { Channel } from "@/lib/types";
+import type { Channel, WatchHistoryEntry } from "@/lib/types";
 
-vi.mock("@/lib/tauri", () => ({ getXtreamSeriesEpisodes: vi.fn() }));
+vi.mock("@/lib/tauri", () => ({
+	getXtreamSeriesEpisodes: vi.fn(),
+	getHistoryChannels: vi.fn(),
+}));
 
-import { getXtreamSeriesEpisodes } from "@/lib/tauri";
+import { getHistoryChannels, getXtreamSeriesEpisodes } from "@/lib/tauri";
 import { useCatalog, type HistoryActions } from "./useCatalog";
 
 const live = makeChannel({ id: "live", name: "News" });
@@ -45,6 +48,7 @@ const makeActions = () => ({
 	playEpisode: vi.fn<HistoryActions["playEpisode"]>(),
 	pickEpisode: vi.fn<HistoryActions["pickEpisode"]>(),
 	showMovie: vi.fn<HistoryActions["showMovie"]>(),
+	playLive: vi.fn<HistoryActions["playLive"]>(),
 	playOther: vi.fn<HistoryActions["playOther"]>(),
 	setLoading: vi.fn<HistoryActions["setLoading"]>(),
 	onMissing: vi.fn<HistoryActions["onMissing"]>(),
@@ -52,9 +56,21 @@ const makeActions = () => ({
 
 beforeEach(() => {
 	vi.mocked(getXtreamSeriesEpisodes).mockReset();
+	vi.mocked(getHistoryChannels).mockReset().mockResolvedValue([]);
 });
 
 describe("useCatalog lists", () => {
+	it("keeps the lists of a library for the next time its page opens", () => {
+		const channels = [live, movie, series("show", "Show")];
+		const first = catalog(channels).current;
+		const again = catalog(channels).current;
+		expect(again.byType).toBe(first.byType);
+		expect(again.movieTitles).toBe(first.movieTitles);
+		expect(again.seriesShows).toBe(first.seriesShows);
+		// A library that changed is another list, and gets its own.
+		expect(catalog([...channels]).current.byType).not.toBe(first.byType);
+	});
+
 	it("sorts the channels by what they are, with anything else among the live ones", () => {
 		const show = series("show", "Show");
 		const { byType } = catalog([live, movie, show, recording]).current;
@@ -104,6 +120,20 @@ describe("useCatalog lists", () => {
 		const copy = { ...movie, id: "copy", url: "http://example.test/copy" };
 		const { movieTitles } = catalog([movie, copy, live]).current;
 		expect(movieTitles).toEqual([{ ...movie, sources: [copy.url] }]);
+	});
+
+	it("takes a show and a movie from a group that shows, if one has them", () => {
+		const hidden = { groupTitle: "Old", groupHidden: true, isFavorite: true };
+		const first = episode("e1", "Show", 1, 1);
+		const copy = { ...movie, id: "copy", url: "http://example.test/copy" };
+		const { seriesShows, movieTitles } = catalog([
+			{ ...first, ...hidden },
+			episode("e2", "Show", 1, 2),
+			{ ...movie, ...hidden },
+			copy,
+		]).current;
+		expect(seriesShows.map((s) => [s.id, s.groupHidden])).toEqual([["e2", undefined]]);
+		expect(movieTitles).toEqual([{ ...copy, sources: [movie.url] }]);
 	});
 
 	it("follows the channels as they change", () => {
@@ -305,7 +335,7 @@ describe("useCatalog openHistoryEntry", () => {
 		expect(getXtreamSeriesEpisodes).toHaveBeenCalledExactlyOnceWith("x1");
 	});
 
-	it("says when a show has nothing left to open", () => {
+	it("says when a show has nothing left to open", async () => {
 		const actions = makeActions();
 
 		catalog([episode("o1", "Other", 1, 1)]).current.openHistoryEntry(
@@ -313,7 +343,7 @@ describe("useCatalog openHistoryEntry", () => {
 			actions
 		);
 
-		expect(actions.onMissing).toHaveBeenCalledOnce();
+		await waitFor(() => expect(actions.onMissing).toHaveBeenCalledOnce());
 		expect(actions.playEpisode).not.toHaveBeenCalled();
 		expect(actions.pickEpisode).not.toHaveBeenCalled();
 	});
@@ -337,14 +367,63 @@ describe("useCatalog openHistoryEntry", () => {
 		expect(actions.playEpisode).not.toHaveBeenCalled();
 	});
 
-	it("does nothing for a show that's no longer listed", () => {
+	it("opens nothing for a show that's no longer listed", async () => {
 		const actions = makeActions();
 
 		catalog([live]).current.openHistoryEntry(watched("Show S01E01"), actions);
 
+		await waitFor(() => expect(actions.setLoading.mock.calls).toEqual([[true], [false]]));
 		expect(actions.playEpisode).not.toHaveBeenCalled();
 		expect(actions.pickEpisode).not.toHaveBeenCalled();
-		expect(actions.setLoading).not.toHaveBeenCalled();
+	});
+
+	describe("what a hidden group has", () => {
+		const open = (entry: WatchHistoryEntry, found: Channel[]) => {
+			vi.mocked(getHistoryChannels).mockResolvedValue(found);
+			const actions = makeActions();
+			catalog([]).current.openHistoryEntry(entry, actions);
+			expect(actions.setLoading).toHaveBeenCalledExactlyOnceWith(true);
+			return actions;
+		};
+
+		it("plays a channel by its id", async () => {
+			const actions = open(makeHistoryEntry({ channelId: "live", channelName: "Old name" }), [
+				live,
+			]);
+			await waitFor(() => expect(actions.playLive).toHaveBeenCalledExactlyOnceWith(live));
+			expect(getHistoryChannels).toHaveBeenCalledExactlyOnceWith("live", "live", "Old name");
+			expect(actions.setLoading).toHaveBeenLastCalledWith(false);
+			expect(actions.onMissing).not.toHaveBeenCalled();
+		});
+
+		it("shows a movie by its name", async () => {
+			const copy = { ...movie, id: "copy", url: "http://example.test/copy" };
+			const actions = open(
+				makeHistoryEntry({ channelName: "Sintel", contentType: "movie" }),
+				[movie, copy]
+			);
+			await waitFor(() => expect(actions.showMovie).toHaveBeenCalledOnce());
+			expect(actions.showMovie).toHaveBeenCalledWith(movie);
+		});
+
+		it("plays an episode of an Xtream show, and says it's loading until then", async () => {
+			const ep = episode("e1", "Show", 1, 1);
+			vi.mocked(getXtreamSeriesEpisodes).mockResolvedValue([ep]);
+			const actions = open(watched(ep.name), [xtream("x1", "Show")]);
+			await waitFor(() => expect(actions.playEpisode).toHaveBeenCalledOnce());
+			expect(getHistoryChannels).toHaveBeenCalledExactlyOnceWith("series", "e1", "Show");
+			await waitFor(() =>
+				expect(actions.setLoading.mock.calls).toEqual([[true], [false], [true], [false]])
+			);
+		});
+
+		it("says when the device can't tell", async () => {
+			vi.mocked(getHistoryChannels).mockRejectedValue("invalid");
+			const actions = makeActions();
+			catalog([]).current.openHistoryEntry(makeHistoryEntry(), actions);
+			await waitFor(() => expect(actions.onMissing).toHaveBeenCalledOnce());
+			expect(actions.setLoading).toHaveBeenLastCalledWith(false);
+		});
 	});
 
 	it("loads an Xtream show's episodes first, and says so while it does", async () => {
@@ -408,24 +487,50 @@ describe("useCatalog openHistoryEntry", () => {
 		expect(actions.onMissing).not.toHaveBeenCalled();
 	});
 
-	it("says when a movie has gone", () => {
+	it("shows a movie that's named like an episode", () => {
+		const film = { ...movie, name: "Area S51E01 Files" };
+		const actions = makeActions();
+		catalog([film]).current.openHistoryEntry(
+			makeHistoryEntry({ channelName: film.name, contentType: "movie" }),
+			actions
+		);
+		expect(actions.showMovie).toHaveBeenCalledExactlyOnceWith(film);
+	});
+
+	it("says when an Xtream show has no episodes", async () => {
+		vi.mocked(getXtreamSeriesEpisodes).mockResolvedValue([]);
+		const actions = makeActions();
+		catalog([xtream("x1", "Show")]).current.openHistoryEntry(watched("Show S01E01"), actions);
+		await waitFor(() => expect(actions.onMissing).toHaveBeenCalledOnce());
+		expect(actions.pickEpisode).not.toHaveBeenCalled();
+	});
+
+	it("says when a movie has gone", async () => {
 		const actions = makeActions();
 		catalog([movie]).current.openHistoryEntry(
 			makeHistoryEntry({ channelName: "Elsewhere", contentType: "movie" }),
 			actions
 		);
+		await waitFor(() => expect(actions.onMissing).toHaveBeenCalledOnce());
 		expect(actions.showMovie).not.toHaveBeenCalled();
 		expect(actions.playOther).not.toHaveBeenCalled();
-		expect(actions.onMissing).toHaveBeenCalledOnce();
 	});
 
-	it("plays anything else right away", () => {
+	it("plays a listed channel right away", () => {
 		const actions = makeActions();
-		const entry = makeHistoryEntry({ channelName: "News" });
-		catalog([live]).current.openHistoryEntry(entry, actions);
+		catalog([live]).current.openHistoryEntry(makeHistoryEntry({ channelId: "live" }), actions);
+		expect(actions.playLive).toHaveBeenCalledExactlyOnceWith(live);
+		expect(getHistoryChannels).not.toHaveBeenCalled();
+		expect(actions.setLoading).not.toHaveBeenCalled();
+	});
+
+	it("leaves a recording to the caller", () => {
+		const actions = makeActions();
+		const entry = makeHistoryEntry({ channelName: "Taped", contentType: "recording" });
+		catalog([live, recording]).current.openHistoryEntry(entry, actions);
 		expect(actions.playOther).toHaveBeenCalledExactlyOnceWith(entry);
-		expect(actions.showMovie).not.toHaveBeenCalled();
-		expect(actions.playEpisode).not.toHaveBeenCalled();
+		expect(actions.playLive).not.toHaveBeenCalled();
+		expect(getHistoryChannels).not.toHaveBeenCalled();
 	});
 
 	it("uses the new channels after they change", async () => {

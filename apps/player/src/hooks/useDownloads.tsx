@@ -17,7 +17,8 @@ export const aggregateForSeries = (
 	if (episodeDownloads.length === 0) return "none";
 	if (episodeDownloads.some(isActiveDownload)) return "downloading";
 	const completed = episodeDownloads.filter((d) => d.status === "completed").length;
-	if (completed === 0) return "none";
+	if (completed === 0)
+		return episodeDownloads.some((d) => d.status === "failed") ? "failed" : "none";
 	if (totalEpisodes > 0 && completed >= totalEpisodes) return "complete";
 	return "partial";
 };
@@ -143,6 +144,20 @@ export const DownloadsProvider = ({ children }: { children: ReactNode }) => {
 		</DownloadsContext.Provider>
 	);
 };
+
+const NONE: DownloadsContextValue = {
+	downloads: NO_DOWNLOADS,
+	byChannel: new Map(),
+	bySeries: new Map(),
+	refresh: () => Promise.resolve(),
+	retentionDays: null,
+	setRetentionDays: () => Promise.resolve(0),
+};
+
+/** No downloads, for the screens that show another device's library. */
+export const NoDownloadsProvider = ({ children }: { children: ReactNode }) => (
+	<DownloadsContext.Provider value={NONE}>{children}</DownloadsContext.Provider>
+);
 
 export const useDownloads = (): DownloadsContextValue => {
 	const ctx = useContext(DownloadsContext);

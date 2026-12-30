@@ -4,11 +4,14 @@
 import { describe, it, expect } from "vitest";
 import type { Channel, PlayerState } from "./types";
 import {
-	categoriesByCount,
+	categoriesOf,
+	channelsByGroup,
 	channelCountFor,
 	dedupeByTitle,
-	deriveCategories,
+	groupChannels,
+	isXtreamSeries,
 	seriesTitleOf,
+	titleKey,
 } from "./channels";
 
 const makeChannel = (overrides: Partial<Channel> = {}): Channel => {
@@ -51,60 +54,6 @@ const DEFAULT_PLAYER_STATE: PlayerState = {
 	duration: 0,
 };
 
-// ── Category derivation ──────────────────────────────────────────────────
-
-describe("deriveCategories", () => {
-	it("groups channels by groupTitle", () => {
-		const channels = [
-			makeChannel({ id: "ch-1", groupTitle: "News" }),
-			makeChannel({ id: "ch-2", groupTitle: "News" }),
-			makeChannel({ id: "ch-3", groupTitle: "Sports" }),
-		];
-		const cats = deriveCategories(channels);
-		const news = cats.find((c) => c.name === "News");
-		const sports = cats.find((c) => c.name === "Sports");
-		expect(news?.channelCount).toBe(2);
-		expect(sports?.channelCount).toBe(1);
-	});
-
-	it("returns empty array for empty channel list", () => {
-		expect(deriveCategories([])).toEqual([]);
-	});
-
-	it("treats empty groupTitle as its own category", () => {
-		const channels = [
-			makeChannel({ id: "ch-1", groupTitle: "" }),
-			makeChannel({ id: "ch-2", groupTitle: "" }),
-		];
-		const cats = deriveCategories(channels);
-		expect(cats).toHaveLength(1);
-		expect(cats[0].channelCount).toBe(2);
-	});
-
-	it("numbers category ids in the order groups first appear", () => {
-		const channels = [
-			makeChannel({ id: "ch-1", groupTitle: "Sports" }),
-			makeChannel({ id: "ch-2", groupTitle: "News" }),
-			makeChannel({ id: "ch-3", groupTitle: "News" }),
-		];
-		expect(deriveCategories(channels)).toEqual([
-			{ id: "cat-0", name: "Sports", channelCount: 1 },
-			{ id: "cat-1", name: "News", channelCount: 2 },
-		]);
-	});
-
-	it("handles large number of groups", () => {
-		const channels = Array.from({ length: 100 }, (_, i) =>
-			makeChannel({ id: `ch-${i}`, groupTitle: `Group ${i % 10}` })
-		);
-		const cats = deriveCategories(channels);
-		expect(cats).toHaveLength(10);
-		for (const cat of cats) {
-			expect(cat.channelCount).toBe(10);
-		}
-	});
-});
-
 // ── Channel shape ────────────────────────────────────────────────────────
 
 describe("Channel type", () => {
@@ -121,12 +70,26 @@ describe("Channel type", () => {
 	});
 });
 
+describe("groupChannels", () => {
+	it("puts the channels with the same key together, in their order", () => {
+		const [a, b, c] = ["News", "Sport", "News"].map((groupTitle, i) =>
+			makeChannel({ id: `ch-${i}`, groupTitle })
+		);
+		const groups = groupChannels([a, b, c], (ch) => ch.groupTitle);
+		expect([...groups]).toEqual([
+			["News", [a, c]],
+			["Sport", [b]],
+		]);
+	});
+});
+
 describe("dedupeByTitle", () => {
 	it("keeps single entry unchanged", () => {
 		const ch = makeChannel({ contentType: "movie", name: "The Matrix" });
 		const result = dedupeByTitle([ch]);
 		expect(result).toHaveLength(1);
-		expect(result[0].sources).toEqual([]);
+		// Copying every movie of a big library would slow a TV stick down.
+		expect(result[0]).toBe(ch);
 	});
 
 	it("merges two entries with same title into one with alternate source", () => {
@@ -146,6 +109,22 @@ describe("dedupeByTitle", () => {
 		expect(result).toHaveLength(1);
 		expect(result[0].url).toBe("http://src1/matrix");
 		expect(result[0].sources).toContain("http://src2/matrix");
+	});
+
+	it("leaves the channels it was given alone", () => {
+		const given = ["m-1", "m-2", "m-3"].map((id) =>
+			makeChannel({ id, name: "The Matrix", url: `http://src/${id}`, sources: [`${id}-b`] })
+		);
+		const before = structuredClone(given);
+		const [merged] = dedupeByTitle(given);
+		expect(merged.sources).toEqual([
+			"m-1-b",
+			"http://src/m-2",
+			"m-2-b",
+			"http://src/m-3",
+			"m-3-b",
+		]);
+		expect(given).toEqual(before);
 	});
 
 	it("keeps distinct titles as separate entries", () => {
@@ -265,16 +244,18 @@ describe("dedupeEpisodes", () => {
 
 // ── Channel list categories ──────────────────────────────────────────────
 
-describe("categoriesByCount", () => {
-	it("uses each group name as its id and puts the largest group first", () => {
+describe("categoriesOf", () => {
+	const categories = (channels: Channel[]) => categoriesOf(channelsByGroup(channels));
+
+	it("counts each group's channels, with the group's name as its id", () => {
 		const channels = [
 			makeChannel({ id: "ch-1", groupTitle: "Sports" }),
 			makeChannel({ id: "ch-2", groupTitle: "News" }),
 			makeChannel({ id: "ch-3", groupTitle: "News" }),
 		];
-		expect(categoriesByCount(channels)).toEqual([
-			{ id: "News", name: "News", channelCount: 2 },
+		expect(categories(channels)).toEqual([
 			{ id: "Sports", name: "Sports", channelCount: 1 },
+			{ id: "News", name: "News", channelCount: 2 },
 		]);
 	});
 
@@ -283,11 +264,24 @@ describe("categoriesByCount", () => {
 			makeChannel({ id: "ch-1", groupTitle: "" }),
 			makeChannel({ id: "ch-2", groupTitle: undefined as unknown as string }),
 		];
-		expect(categoriesByCount(channels)).toEqual([{ id: "", name: "", channelCount: 2 }]);
+		expect(categories(channels)).toEqual([{ id: "", name: "", channelCount: 2 }]);
 	});
 
 	it("returns an empty list for no channels", () => {
-		expect(categoriesByCount([])).toEqual([]);
+		expect(categories([])).toEqual([]);
+	});
+});
+
+describe("titleKey", () => {
+	it("ignores case and the spaces around and between words", () => {
+		expect(titleKey("  The  Wire\tShow ")).toBe("the wire show");
+	});
+});
+
+describe("isXtreamSeries", () => {
+	it("is true only for an Xtream series' own entry", () => {
+		expect(isXtreamSeries({ url: "xtream://series/42" })).toBe(true);
+		expect(isXtreamSeries({ url: "http://example.com/series/42.mp4" })).toBe(false);
 	});
 });
 

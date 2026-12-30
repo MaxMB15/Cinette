@@ -57,6 +57,8 @@ pub fn export(
 #[serde(rename_all = "camelCase")]
 pub struct Imported {
     pub report: Report,
+    /// The ids of the channels it made favorites.
+    pub favorites: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel: Option<Channel>,
 }
@@ -71,12 +73,19 @@ pub fn import(
     locked(cache, |c| {
         let index = c.transfer_index(salt)?;
         let plan = merge::plan(export, &index, now());
+        let before = c.favorites()?;
         let report = c.apply_transfer(&plan)?;
+        let mut favorites = c.favorites()?;
+        favorites.retain(|id, _| !before.contains_key(id));
         let channel = match &report.resume {
             Some(resume) => c.find_channel(&resume.channel_id)?,
             None => None,
         };
-        Ok(Imported { report, channel })
+        Ok(Imported {
+            report,
+            favorites: favorites.into_keys().collect(),
+            channel,
+        })
     })
 }
 

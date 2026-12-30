@@ -9,31 +9,34 @@ import {
 	sourcePicks,
 	speedLabel,
 	speedPicks,
+	levelingLabel,
+	levelingPicks,
 } from "./playback-options";
 import type { MpvTrack } from "./types";
 
 const track = (over: Partial<MpvTrack> = {}): MpvTrack => ({
 	id: 2,
-	kind: "audio",
+	type: "audio",
+	title: null,
+	lang: null,
 	codec: "aac",
 	default: false,
 	selected: false,
-	language: null,
-	title: null,
+	external: false,
 	channels: null,
 	...over,
 });
 
 describe("audioTrackName", () => {
 	it("names the track by its language, with its channels", () => {
-		expect(audioTrackName(track({ language: "en", channels: 6 }))).toBe("English 5.1");
-		expect(audioTrackName(track({ language: "fr", channels: 2 }))).toBe("French Stereo");
-		expect(audioTrackName(track({ language: "de", channels: 1 }))).toBe("German Mono");
-		expect(audioTrackName(track({ language: "es", channels: 8 }))).toBe("Spanish 7.1");
+		expect(audioTrackName(track({ lang: "en", channels: 6 }))).toBe("English 5.1");
+		expect(audioTrackName(track({ lang: "fr", channels: 2 }))).toBe("French Stereo");
+		expect(audioTrackName(track({ lang: "de", channels: 1 }))).toBe("German Mono");
+		expect(audioTrackName(track({ lang: "es", channels: 8 }))).toBe("Spanish 7.1");
 	});
 
 	it("takes the language over the title", () => {
-		expect(audioTrackName(track({ language: "en", title: "Commentary" }))).toBe("English");
+		expect(audioTrackName(track({ lang: "en", title: "Commentary" }))).toBe("English");
 	});
 
 	it("falls back to the title, then the number", () => {
@@ -43,7 +46,7 @@ describe("audioTrackName", () => {
 	});
 
 	it("leaves out a channel count it has no name for", () => {
-		expect(audioTrackName(track({ language: "en", channels: 3 }))).toBe("English");
+		expect(audioTrackName(track({ lang: "en", channels: 3 }))).toBe("English");
 	});
 });
 
@@ -76,8 +79,8 @@ describe("picks", () => {
 	it("keys the audio tracks by id, with the title under a language, or else the codec", () => {
 		expect(
 			audioPicks([
-				track({ id: 1, language: "en", title: "Commentary", codec: "aac" }),
-				track({ id: 2, language: "en", codec: "ac3", channels: 6 }),
+				track({ id: 1, lang: "en", title: "Commentary", codec: "aac" }),
+				track({ id: 2, lang: "en", codec: "ac3", channels: 6 }),
 				track({ id: 3, title: "Original", codec: "eac3" }),
 				track({ id: 4, codec: null }),
 			])
@@ -87,6 +90,15 @@ describe("picks", () => {
 			{ key: "3", label: "Original", detail: "EAC3" },
 			{ key: "4", label: "Track 4", detail: undefined },
 		]);
+	});
+
+	it("keys the ways to even out the volume by their mode, each with what it does", () => {
+		expect(levelingPicks()).toEqual([
+			{ key: "off", label: "Off", detail: "The sound as it comes" },
+			{ key: "same", label: "Same volume", detail: "Channels and videos about as loud" },
+			{ key: "speech", label: "Clear speech", detail: "Louder speech, softer effects" },
+		]);
+		expect(levelingLabel("same")).toBe("Same volume");
 	});
 
 	it("keys the speeds by their number", () => {

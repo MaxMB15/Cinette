@@ -22,7 +22,12 @@ export interface Channel {
 	seriesTitle?: string;
 	season?: number;
 	episode?: number;
+	/** Its group is hidden, and it's only in the list because it's a favorite. */
+	groupHidden?: boolean;
 }
+
+/** What a list of channels holds, each with groups of its own. */
+export type ContentKind = "live" | "movie" | "series";
 
 export interface Category {
 	id: string;
@@ -40,6 +45,22 @@ export interface Provider {
 	lastUpdated?: string;
 	channelCount: number;
 	epgUrl?: string;
+}
+
+/** One provider's group of one kind, hidden or not. */
+export interface ProviderGroup {
+	providerId: string;
+	contentType: ContentKind;
+	name: string;
+	channelCount: number;
+	hidden: boolean;
+}
+
+/** Every provider's groups, and which the viewer hides. */
+export interface GroupChoices {
+	groups: ProviderGroup[];
+	/** The ids of the providers whose new groups are hidden as they come. */
+	hidingNew: string[];
 }
 
 /** How many live channels, movies and shows a provider has. */
@@ -81,25 +102,27 @@ export interface MpvPlayerState extends PlayerState {
 	/** mpv plays in a window of its own, because the app couldn't draw the
 	 *  video in its own window. Nothing the app draws shows over it. */
 	fallbackActive: boolean;
+	/** The item's tracks of every kind. Empty until mpv has opened it. */
+	tracks: MpvTrack[];
 	/** The stretch around `position` mpv holds and can seek in without asking
 	 *  the server again, as `[start, end]` in seconds. A live channel can go
 	 *  back this far. */
 	buffered: [number, number] | null;
 }
 
-/** One of the tracks of what mpv plays. */
+/** One of the item's tracks, as mpv lists it. */
 export interface MpvTrack {
-	/** The id mpv picks the track by. Each kind counts from 1. */
+	/** The id `mpvSelectSubtitle` and `mpvSelectAudio` take. Each type counts from 1. */
 	id: number;
-	kind: "video" | "audio" | "sub";
+	type: "video" | "audio" | "sub";
+	title: string | null;
+	lang: string | null;
 	codec: string | null;
 	default: boolean;
-	/** mpv plays this one. */
 	selected: boolean;
-	/** The language the file gives, such as `en` or `eng`. */
-	language: string | null;
-	title: string | null;
-	/** How many audio channels. */
+	/** The track came from a file of its own, as a subtitle file does. */
+	external: boolean;
+	/** How many audio channels, as the file gives them. */
 	channels: number | null;
 }
 
@@ -303,6 +326,32 @@ export type DownloadStatus =
 	| "recording"
 	| "missed";
 
+/** An audio track a download can keep. */
+export interface DownloadTrack {
+	language: string | null;
+	title: string | null;
+	codec: string;
+	/** ffmpeg's name for the channel layout, such as "stereo" or "5.1(side)". */
+	layout: string | null;
+	default: boolean;
+}
+
+/** The audio a download keeps. The other episodes of a season follow its language. */
+export interface AudioChoice {
+	language: string | null;
+	/** Its place among the tracks, from 0. */
+	track: number;
+	/** How many tracks there were to choose from. */
+	of: number;
+}
+
+/** A download that couldn't keep the audio the user chose. */
+export interface MissingAudio {
+	wanted: string | null;
+	/** The language it has instead, or null when nobody knows. */
+	kept: string | null;
+}
+
 export interface DownloadRecord {
 	id: string;
 	channelId: string;
@@ -334,6 +383,7 @@ export interface DownloadRecord {
 	programStart?: number | null;
 	/** For a recording of a program, when the program itself ends, in Unix seconds. */
 	programEnd?: number | null;
+	missingAudio?: MissingAudio | null;
 }
 
 /** A program from the guide that a recording is for, with its times in Unix seconds. */
@@ -344,7 +394,7 @@ export interface GuideProgram {
 }
 
 /** Aggregate download state for a series card (computed in the hook). */
-export type AggregateDownloadState = "none" | "downloading" | "partial" | "complete";
+export type AggregateDownloadState = "none" | "downloading" | "partial" | "complete" | "failed";
 
 /** What the download button shows. A series or season can be partly downloaded. */
 export type DownloadIconState = "idle" | "downloading" | "partial" | "complete" | "failed";

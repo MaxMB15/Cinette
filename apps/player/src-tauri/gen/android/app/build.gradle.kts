@@ -7,12 +7,13 @@ plugins {
     id("rust")
 }
 
-// The store the build is for: google (the default) or amazon. Set it with
+// The store the build is for: google (the default), amazon, or github for
+// the APKs on the GitHub release, which update themselves. Set it with
 // -Pstore=amazon, or ORG_GRADLE_PROJECT_store=amazon around
 // `pnpm tauri android build`. A property rather than a flavor dimension,
 // because a second dimension renames the variant tasks that Tauri's
-// RustPlugin.kt and CLI expect. Both stores get the same Rust library.
-val stores = listOf("google", "amazon")
+// RustPlugin.kt and CLI expect. Every store gets the same Rust library.
+val stores = listOf("google", "amazon", "github")
 val store = (findProperty("store") as? String ?: "google").also {
     require(it in stores) { "store must be one of $stores, not \"$it\"" }
 }
@@ -54,13 +55,6 @@ android {
         manifestPlaceholders["usesCleartextTraffic"] = "true"
         // android_device.rs reads it from the manifest's app.cinette.STORE.
         manifestPlaceholders["store"] = store
-        // The launcher activity's icon. Fire TV's launcher shows a sideloaded
-        // app's square icon centered in a 16:9 tile, with grey on both sides,
-        // and ignores android:banner, so the Amazon build gives it the wide
-        // banner. Android TV and Google TV show the banner, and Google TV's
-        // apps row the square icon.
-        manifestPlaceholders["launcherIcon"] =
-            if (store == "amazon") "@drawable/banner" else "@mipmap/ic_launcher"
         applicationId = "app.cinette"
         minSdk = 28
         targetSdk = 37
@@ -104,6 +98,15 @@ android {
     sourceSets {
         getByName("main") {
             jniLibs.srcDir("../../../../../../libs/android")
+        }
+    }
+}
+
+// Only the GitHub build may install its own updates.
+if (store == "github") {
+    androidComponents {
+        onVariants { variant ->
+            variant.sources.manifests.addStaticManifestFile("src/github/AndroidManifest.xml")
         }
     }
 }

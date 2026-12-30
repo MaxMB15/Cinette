@@ -62,6 +62,8 @@ impl TestApp {
         let cache = CacheStore::open_in_memory().expect("open an in-memory cache");
         app.manage(AppState {
             cache: Mutex::new(cache),
+            #[cfg(remote)]
+            shared: Default::default(),
         });
         app.manage(DownloadManager::new(dir.path().join("downloads")));
         app.manage(Recorder::default());

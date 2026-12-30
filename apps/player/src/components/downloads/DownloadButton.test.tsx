@@ -4,8 +4,10 @@
 import { render, screen, fireEvent, cleanup, act, within } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { DownloadButton } from "./DownloadButton";
+import { LibraryProvider } from "@/hooks/useLibrary";
+import { remoteSource } from "@/lib/library";
 
-const renderComplete = (onRemove: () => Promise<unknown>, removeSummary?: string) =>
+const renderComplete = (onRemove: () => Promise<unknown> | undefined, removeSummary?: string) =>
 	render(
 		<DownloadButton
 			state="complete"
@@ -23,6 +25,173 @@ const confirmRemove = () => {
 
 describe("DownloadButton", () => {
 	afterEach(cleanup);
+
+	it("isn't there for another device's library", () => {
+		const button = (
+			<DownloadButton
+				state="complete"
+				onStart={vi.fn()}
+				onStop={vi.fn()}
+				onRemove={vi.fn()}
+			/>
+		);
+		const { rerender } = render(button);
+		expect(screen.getByRole("button", { name: "Downloaded" })).toBeInTheDocument();
+		rerender(<LibraryProvider value={{ source: remoteSource(2) }}>{button}</LibraryProvider>);
+		expect(screen.queryByRole("button")).toBeNull();
+	});
+
+	it("shows its state in words, or what it's for, only when asked", () => {
+		const props = {
+			state: "idle",
+			onStart: vi.fn(),
+			onStop: vi.fn(),
+			onRemove: vi.fn(),
+		} as const;
+		const { rerender } = render(<DownloadButton {...props} />);
+		const button = () => screen.getByRole("button");
+		expect(button()).toHaveTextContent(/^$/);
+		expect(button().querySelector("span")).toBeNull();
+		rerender(<DownloadButton {...props} showLabel />);
+		expect(button()).toHaveTextContent(/^Download$/);
+		rerender(<DownloadButton {...props} showLabel="Season 2" />);
+		expect(button()).toHaveTextContent(/^Season 2$/);
+		expect(button()).toHaveAccessibleName("Download Season 2");
+	});
+
+	it("is busy until the download is added, and starts it once", async () => {
+		let added = () => {};
+		const onStart = vi.fn(() => new Promise<void>((resolve) => (added = resolve)));
+		render(
+			<DownloadButton state="idle" onStart={onStart} onStop={vi.fn()} onRemove={vi.fn()} />
+		);
+		const button = screen.getByRole("button");
+		const idle = button.getAttribute("aria-label");
+		fireEvent.click(button);
+		expect(button).toHaveAttribute("aria-label", "Starting");
+		fireEvent.click(button);
+		expect(onStart).toHaveBeenCalledOnce();
+		expect(screen.queryByRole("dialog")).toBeNull();
+
+		await act(async () => added());
+		expect(button).toHaveAttribute("aria-label", idle);
+	});
+
+	it("can start again after a download that couldn't be added", async () => {
+		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+		const onStart = vi.fn(() => Promise.reject("no such channel"));
+		render(
+			<DownloadButton state="failed" onStart={onStart} onStop={vi.fn()} onRemove={vi.fn()} />
+		);
+		for (const times of [1, 2]) {
+			fireEvent.click(screen.getByRole("button"));
+			await act(async () => {});
+			expect(onStart).toHaveBeenCalledTimes(times);
+		}
+		expect(logged).toHaveBeenCalledWith("[Downloads] couldn't start:", "no such channel");
+		logged.mockRestore();
+	});
+
+	describe("after a failed download with a reason", () => {
+		const open = () => {
+			const onStart = vi.fn();
+			const onRemove = vi.fn(() => Promise.resolve());
+			render(
+				<DownloadButton
+					state="failed"
+					error={"The provider refused the stream.\n403 Forbidden"}
+					onStart={onStart}
+					onStop={vi.fn()}
+					onRemove={onRemove}
+				/>
+			);
+			fireEvent.click(screen.getByRole("button"));
+			const dialog = screen.getByRole("dialog", { name: "Download failed" });
+			expect(dialog).toHaveTextContent("The provider refused the stream.");
+			expect(dialog).not.toHaveTextContent("403 Forbidden");
+			expect(onStart).not.toHaveBeenCalled();
+			return { onStart, onRemove };
+		};
+		const press = (name: string) => {
+			fireEvent.click(screen.getByRole("button", { name }));
+			expect(screen.queryByRole("dialog")).toBeNull();
+		};
+
+		it("tries again", () => {
+			const { onStart, onRemove } = open();
+			// Red is for deleting.
+			expect(screen.getByRole("button", { name: "Try again" })).not.toHaveClass(
+				"text-red-300"
+			);
+			press("Try again");
+			expect(onStart).toHaveBeenCalledOnce();
+			expect(onRemove).not.toHaveBeenCalled();
+		});
+
+		it("removes it", () => {
+			const { onStart, onRemove } = open();
+			press("Remove it from Downloads");
+			expect(onRemove).toHaveBeenCalledOnce();
+			expect(onStart).not.toHaveBeenCalled();
+		});
+
+		it("only closes", () => {
+			const { onStart, onRemove } = open();
+			press("Close");
+			expect(onStart).not.toHaveBeenCalled();
+			expect(onRemove).not.toHaveBeenCalled();
+		});
+	});
+
+	it("starts again after a download that was stopped, whatever its record says", () => {
+		const onStart = vi.fn();
+		render(
+			<DownloadButton
+				state="idle"
+				error="The disk is full."
+				onStart={onStart}
+				onStop={vi.fn()}
+				onRemove={vi.fn()}
+			/>
+		);
+		fireEvent.click(screen.getByRole("button"));
+		expect(onStart).toHaveBeenCalledOnce();
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("pulses only while it's busy", async () => {
+		let added = () => {};
+		const button = (state: "idle" | "downloading") => (
+			<DownloadButton
+				state={state}
+				onStart={() => new Promise<void>((resolve) => (added = resolve))}
+				onStop={vi.fn()}
+				onRemove={vi.fn()}
+			/>
+		);
+		const { container, rerender } = render(button("idle"));
+		const icon = () => container.querySelector("svg");
+		expect(icon()).not.toHaveClass("animate-pulse");
+		fireEvent.click(screen.getByRole("button"));
+		expect(icon()).toHaveClass("animate-pulse", "text-muted-foreground");
+		await act(async () => added());
+		expect(icon()).not.toHaveClass("animate-pulse");
+		rerender(button("downloading"));
+		expect(icon()).toHaveClass("animate-pulse");
+	});
+
+	it("keeps the download when the user cancels, or there's nothing to remove", () => {
+		const onRemove = vi.fn(() => undefined);
+		renderComplete(onRemove);
+		fireEvent.click(screen.getByRole("button", { name: "Downloaded" }));
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(onRemove).not.toHaveBeenCalled();
+
+		confirmRemove();
+		expect(onRemove).toHaveBeenCalledOnce();
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
 
 	it("removes once the user confirms", async () => {
 		const onRemove = vi.fn(() => Promise.resolve());

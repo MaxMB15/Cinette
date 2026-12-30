@@ -2,14 +2,17 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { useMemo } from "react";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { X } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { clearWatchHistoryOfType, deleteHistoryEntry, deleteHistorySeries } from "@/lib/tauri";
 import { useWatchHistory } from "@/hooks/useWatchHistory";
 import type { WatchHistoryEntry } from "@/lib/types";
 
 /** How many of the newest entries of its type the row shows. */
 const ROW_LIMIT = 50;
+
+/** What Clear all empties, for its question. */
+const TYPE_NAMES = { live: "live channels", movie: "movies", series: "series" };
 
 interface RecentlyPlayedRowProps {
 	contentType: "live" | "movie" | "series";
@@ -28,7 +31,7 @@ interface DisplayEntry {
 const showOf = (entry: WatchHistoryEntry): string => entry.seriesTitle ?? entry.channelName;
 
 export const RecentlyPlayedRow = ({ contentType, onPlay }: RecentlyPlayedRowProps) => {
-	const { entries, change } = useWatchHistory(
+	const { entries, change, library } = useWatchHistory(
 		ROW_LIMIT,
 		contentType,
 		"[RecentlyPlayedRow] failed to load watch history:"
@@ -54,10 +57,10 @@ export const RecentlyPlayedRow = ({ contentType, onPlay }: RecentlyPlayedRowProp
 	const dismiss = async ({ entry, seriesTitle }: DisplayEntry) => {
 		try {
 			if (seriesTitle === undefined) {
-				await deleteHistoryEntry(entry.channelId);
+				await library.deleteHistoryEntry(entry.channelId);
 				change((prev) => prev.filter((e) => e.channelId !== entry.channelId));
 			} else {
-				await deleteHistorySeries(seriesTitle);
+				await library.deleteHistorySeries(seriesTitle);
 				// The backend only deletes series entries.
 				change((prev) =>
 					prev.filter((e) => e.contentType !== "series" || showOf(e) !== seriesTitle)
@@ -69,8 +72,13 @@ export const RecentlyPlayedRow = ({ contentType, onPlay }: RecentlyPlayedRowProp
 	};
 
 	const handleClearAll = async () => {
+		const confirmed = await ask(`Clear the watch history of ${TYPE_NAMES[contentType]}?`, {
+			title: "Clear History",
+			kind: "warning",
+		});
+		if (!confirmed) return;
 		try {
-			await clearWatchHistoryOfType(contentType);
+			await library.clearWatchHistoryOfType(contentType);
 			change((prev) => prev.filter((e) => e.contentType !== contentType));
 		} catch (err) {
 			console.error("[RecentlyPlayedRow] failed to clear history:", err);

@@ -52,8 +52,10 @@ export const resolvePlayerHotkey = (
 	if (e.ctrlKey || e.metaKey || e.altKey) return null;
 	if (remote && (e.key === "ArrowUp" || e.key === "ArrowDown")) return null;
 
-	// Digit keys: 0–9 jump to 0%–90% of the runtime (YouTube convention).
-	if (/^[0-9]$/.test(e.key)) return { type: "seekToPercent", percent: Number(e.key) * 10 };
+	// Digit keys: 0–9 jump to 0%–90% of the runtime (YouTube convention). Not on
+	// a TV remote, whose digits are for channels.
+	if (!remote && /^[0-9]$/.test(e.key))
+		return { type: "seekToPercent", percent: Number(e.key) * 10 };
 
 	switch (e.key) {
 		case " ":

@@ -58,7 +58,9 @@ describe("PinnedGroupsRow", () => {
 
 	it("unpins a group from its own button without opening it", () => {
 		const { onSelectGroup, onUnpin } = renderRow([pin("Football"), pin("Tennis", 100)]);
-		fireEvent.click(screen.getByRole("button", { name: "Unpin Tennis" }));
+		const unpin = screen.getByRole("button", { name: "Unpin Tennis" });
+		expect(unpin).toHaveAttribute("title", "Unpin from top");
+		fireEvent.click(unpin);
 		expect(onUnpin).toHaveBeenCalledExactlyOnceWith("Tennis");
 		expect(onSelectGroup).not.toHaveBeenCalled();
 	});

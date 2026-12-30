@@ -8,14 +8,15 @@ import {
 	EMPTY_GUIDE_MESSAGE,
 	EPG_INTERVAL_OPTIONS,
 	INTERVAL_OPTIONS,
+	guideFoundMessage,
 } from "@/components/playlist/ProviderSettingsModal";
 import { M3U_DEFAULT_NAME, XTREAM_DEFAULT_NAME } from "@/components/playlist/AddProvider";
 import { DISCLAIMER_TEXT } from "@/components/playlist/ContentDisclaimer";
 import {
 	getEpgLastRefresh,
 	loadProviderSettings,
+	refreshProviderGuide,
 	saveProviderSettings,
-	setEpgLastRefresh,
 	useChannels,
 	type ProviderSettings,
 } from "@/hooks/useChannels";
@@ -24,8 +25,9 @@ import { useTvTasks } from "@/hooks/useTvTasks";
 import { parseDateMs, timeAgo } from "@/lib/date";
 import { displayUrl, isFileUrl } from "@/lib/file-url";
 import { formatCount } from "@/lib/format";
+import { sourceChanged } from "@/lib/provider-source";
 import { contentCountsQuery } from "@/lib/queries";
-import { detectEpgUrl, refreshEpg, setEpgUrl } from "@/lib/tauri";
+import { detectEpgUrl, setEpgUrl } from "@/lib/tauri";
 import type { ContentCounts, Provider } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
@@ -136,6 +138,9 @@ const ProviderSummary = ({
 
 const NO_FORM = { type: "m3u" as Provider["type"], name: "", url: "", username: "", password: "" };
 
+/** What many addresses have, to put in with one press. */
+const URL_PARTS = ["https://", ".com", ".net", ":8080", "/get.php"];
+
 /** A row with a text value, which the keyboard changes. */
 const textRow = (
 	id: string,
@@ -150,10 +155,14 @@ const textRow = (
 	entry: {
 		title: label,
 		value: text,
-		prefill: id.endsWith("url") ? URL_START : undefined,
+		...(id.endsWith("url") ? { prefill: URL_START, parts: URL_PARTS } : {}),
 		onDone,
 	},
 });
+
+/** A row with an address, which only says the server's name, since a login can be in the rest. */
+const addressRow = (id: string, label: string, url: string, onDone: (url: string) => void) =>
+	textRow(id, label, url, onDone, url ? displayUrl(url) : undefined);
 
 /**
  * Settings' sections for providers: one for each, with every setting as a row
@@ -175,6 +184,8 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 	// What this screen changed, over what storage says.
 	const [changed, setChanged] = useState<Record<string, ProviderSettings>>({});
 	const [form, setForm] = useState(NO_FORM);
+	// The provider whose whole addresses show, until the page closes.
+	const [addressesOf, setAddressesOf] = useState<string | null>(null);
 
 	const section = (p: Provider, index: number): TvSettingsSection => {
 		const key = (row: string) => `${p.id}/${row}`;
@@ -187,21 +198,26 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 			setChanged((now) => ({ ...now, [p.id]: next }));
 		};
 		const edit = (change: Partial<Provider>) =>
-			tasks.run(key("details"), () => {
+			tasks.run(key("details"), async () => {
 				const next = { ...p, ...change };
-				return updateProvider(
+				await updateProvider(
 					p.id,
 					next.name,
 					next.url,
 					isXtream ? (next.username ?? "") : undefined,
 					isXtream ? (next.password ?? "") : undefined
 				);
+				// The address and the login are in every channel's own address.
+				if (sourceChanged(p, next.url, next.username, next.password))
+					tasks.run(key("refresh"), () => refreshProvider(p.id));
 			});
 		const setGuideUrl = async (url: string | null) => {
 			await setEpgUrl(p.id, url);
 			await refreshProviders();
 		};
 		const detailsHint = tasks.message(key("details"));
+		const addresses = [isFile ? "" : p.url, p.epgUrl].filter((url) => !!url);
+		const showsAddresses = addressesOf === p.id;
 		const updated =
 			p.lastUpdated &&
 			`Updated ${new Date(p.lastUpdated).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`;
@@ -227,10 +243,10 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 				hint: tasks.message(key("guide-refresh")),
 				onSelect: () =>
 					tasks.run(key("guide-refresh"), async () => {
-						const saved = await refreshEpg(p.id);
-						// The automatic refresh waits a full interval from now, and the
-						// channel list loads the guide again.
-						setEpgLastRefresh(p.id);
+						// This records the refresh and when the guide runs out, so the
+						// automatic refresh waits from now, and the channel list loads
+						// the guide again.
+						const saved = await refreshProviderGuide(p.id);
 						return saved === 0 ? EMPTY_GUIDE_MESSAGE : "The guide is up to date.";
 					}),
 			},
@@ -243,7 +259,7 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 			isFile
 				? { id: "file", label: "File", value: displayUrl(p.url) }
 				: {
-						...textRow(
+						...addressRow(
 							"url",
 							isXtream ? "Server URL" : "Playlist URL",
 							p.url,
@@ -251,7 +267,7 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 								if (text.trim()) edit({ url: text.trim() });
 							}
 						),
-						hint: detailsHint ?? <p className="break-all">{p.url}</p>,
+						hint: detailsHint,
 					},
 			...(isXtream
 				? [
@@ -292,13 +308,13 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 							: []),
 					]),
 			{
-				...textRow("guide-url", "Guide URL", p.epgUrl ?? "", (text) =>
+				...addressRow("guide-url", "Guide URL", p.epgUrl ?? "", (text) =>
 					tasks.run(key("guide-url"), () => setGuideUrl(text.trim() || null))
 				),
 				busy: tasks.busy(key("guide-url")),
 				hint:
 					tasks.message(key("guide-url")) ??
-					(p.epgUrl && <p className="break-all">{p.epgUrl}</p>),
+					(p.epgUrl && <p>Guide from {displayUrl(p.epgUrl)}</p>),
 			},
 			{
 				id: "guide-find",
@@ -310,9 +326,26 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 						const detected = await detectEpgUrl(p.id);
 						if (!detected) return "No EPG URL detected";
 						await setGuideUrl(detected);
-						return `Found ${detected}`;
+						return guideFoundMessage(detected);
 					}),
 			},
+			...(addresses.length > 0
+				? [
+						toggleRow(
+							"show-address",
+							"Show address",
+							showsAddresses,
+							(on) => setAddressesOf(on ? p.id : null),
+							showsAddresses
+								? addresses.map((url) => (
+										<p key={url} className="break-all">
+											{url}
+										</p>
+									))
+								: "The whole address can have your login in it, so it stays hidden."
+						),
+					]
+				: []),
 			toggleRow("guide-auto", "Refresh guide automatically", prefs.epgAutoRefresh, (on) =>
 				setPrefs({ epgAutoRefresh: on })
 			),
@@ -380,11 +413,11 @@ export const useTvProviderSections = (): TvSettingsSection[] => {
 			{
 				id: "send",
 				label: "From another device",
-				hint: "Open Cinette on your phone or computer, connect to this TV, and choose Send providers. Each one comes with its login, so there's nothing to type.",
+				hint: "Open Cinette on your phone or computer, connect to this TV, and choose Send providers and API keys. Each provider comes with its login, so there's nothing to type.",
 			},
 			choiceRow("type", "Type", TYPES, form.type, (type) => setForm({ ...form, type })),
 			textRow("name", "Name", form.name, (name) => setForm({ ...form, name: name.trim() })),
-			textRow("url", isXtream ? "Server URL" : "Playlist URL", form.url, (url) =>
+			addressRow("url", isXtream ? "Server URL" : "Playlist URL", form.url, (url) =>
 				setForm({ ...form, url: url.trim() })
 			),
 			...(isXtream

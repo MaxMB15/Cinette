@@ -10,9 +10,11 @@ import { useRemembered } from "./tv-nav";
 export const TvFavorites = ({
 	groups,
 	onOpen,
+	onMenu,
 }: {
 	groups: readonly TvKind[];
 	onOpen: (item: Channel, list: readonly Channel[]) => void;
+	onMenu?: (item: Channel) => void;
 }) => {
 	const [place, setPlace] = useRemembered("favorites", KINDS_START);
 	const shown = groups.filter((g) => g.items.length > 0);
@@ -27,6 +29,7 @@ export const TvFavorites = ({
 						place={place}
 						onPlaceChange={setPlace}
 						onOpen={onOpen}
+						onMenu={onMenu}
 						itemsClassName="w-[30rem] shrink-0"
 					/>
 				</div>

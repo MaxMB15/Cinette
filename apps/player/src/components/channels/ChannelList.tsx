@@ -11,6 +11,9 @@ import {
 	Clapperboard,
 	RotateCcwClock,
 	Download,
+	Eye,
+	EyeOff,
+	SlidersHorizontal,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -19,20 +22,33 @@ import { CategoryFilter } from "./CategoryFilter";
 import { ChannelCard, COMPACT_ROW_HEIGHT, ROW_CARD_LEFT_WIDTH } from "./ChannelCard";
 import { ChannelLogo } from "./ChannelLogo";
 import { useGroupHierarchy } from "@/hooks/useGroupHierarchy";
+import { KIND_NOUNS } from "@/hooks/useGroupPicker";
+import { useHiddenGroups, useHiddenLife, useHideGroups } from "@/hooks/useHideGroups";
+import { useSortedGroups } from "@/hooks/useSortedGroups";
+import { groupsNamed, searchByName } from "@/lib/search";
 import { useCatalog } from "@/hooks/useCatalog";
+import { groupTitles } from "@/lib/group-hierarchy";
 import { useHistoryStaleOnLeave } from "@/hooks/useWatchHistory";
+import { useCardMarks, useSetWatched, useWatchMarks } from "@/hooks/useWatchMarks";
+import { readHideWatched, writeHideWatched } from "@/lib/player-prefs";
 import { RecentlyPlayedRow } from "./RecentlyPlayedRow";
 import { PinnedGroupsRow } from "./PinnedGroupsRow";
 import { CategoryBrowser } from "./CategoryBrowser";
 import { GroupList } from "./GroupList";
+import { GroupMenu } from "./GroupMenu";
+import { GroupPicker } from "./GroupPicker";
+import { GroupsHiddenNotice } from "./GroupsHiddenNotice";
 import { Breadcrumb } from "./Breadcrumb";
 import { CategoryManager } from "./CategoryManager";
 import { VirtualList } from "./VirtualList";
+import { ConfirmDialog } from "@/components/downloads/ConfirmDialog";
+import { useStartDownload } from "@/components/downloads/StartDownload";
 import { SeriesDetailModal } from "./SeriesDetailModal";
 import { MovieInfoDrawer } from "./MovieInfoDrawer";
 import { HistoryTab } from "./HistoryTab";
 import { NoSearchResults } from "./NoSearchResults";
 import { DownloadsTab } from "./DownloadsTab";
+import { WatchMenu } from "./WatchMenu";
 import { isMobilePlatform } from "@/lib/platform";
 import { usePlatform } from "@/hooks/usePlatform";
 import {
@@ -49,13 +65,17 @@ import { useDelayedFlag } from "@/hooks/useDelayedFlag";
 import { useNow } from "@/hooks/useNow";
 import { useGuidePrograms, type GuideChannels } from "@/hooks/useGuidePrograms";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { getCachedSeriesEpisodes } from "@/lib/tauri";
+import { LOCAL, libraryOf } from "@/lib/library";
+import { downloadChannel } from "@/lib/download-channel";
 import { guideSearchQuery } from "@/lib/queries";
+import { useLibrarySource, usePlay } from "@/hooks/useLibrary";
 import { consumeBrowseState, saveBrowseSearch, saveBrowseTab } from "@/lib/browse-state";
 import { sortEpisodes } from "@/lib/episodes";
-import { categoriesByCount, channelCountFor, seriesTitleOf } from "@/lib/channels";
+import { categoriesOf, channelCountFor, channelsByGroup, seriesTitleOf } from "@/lib/channels";
 import { recordingChannel } from "@/lib/recordings";
 import { formatCount } from "@/lib/format";
+import { underOf, type PopoverAnchor } from "@/lib/popover";
+import { enqueueMovieDownload } from "@/lib/tauri";
 import type {
 	Channel,
 	Category,
@@ -75,11 +95,11 @@ const ALL_TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
 	{ id: "history", label: "History", icon: RotateCcwClock },
 ];
 
-// The mobile apps have no downloads.
-const TABS = ALL_TABS.filter((t) => t.id !== "downloads" || !isMobilePlatform());
+// The mobile apps have no downloads, and neither has another device's library here.
+const NO_DOWNLOADS_TABS = ALL_TABS.filter((t) => t.id !== "downloads");
 
-/** Whether `v` names a tab this platform shows, such as one saved before playback. */
-const isTab = (v: unknown): v is Tab => TABS.some((t) => t.id === v);
+/** Whether `v` names one of `tabs`, such as a tab saved before playback. */
+const isTab = (v: unknown, tabs: typeof ALL_TABS): v is Tab => tabs.some((t) => t.id === v);
 
 /** Pixels per hour for the dynamic window (higher = wider spacing between gridlines). */
 const PX_PER_HOUR = 150;
@@ -122,13 +142,22 @@ export const ChannelList = () => {
 	const rowVariant = compactRows ? "compact" : "row";
 	const { byChannel, bySeries } = useDownloads();
 	const navigate = useNavigate();
+	const play = usePlay();
+	const startDownload = useStartDownload();
+	const source = useLibrarySource();
+	// Another device's library can only be browsed and played from here.
+	const local = source === LOCAL;
+	const downloadsShown = local && !isMobilePlatform();
+	const tabs = downloadsShown ? ALL_TABS : NO_DOWNLOADS_TABS;
 
 	// Tab and search are restored when coming back from the player (see lib/browse-state).
 	const [initialBrowse] = useState(consumeBrowseState);
 	const [activeTab, setActiveTab] = useState<Tab>(
-		isTab(initialBrowse.tab) ? initialBrowse.tab : "live"
+		isTab(initialBrowse.tab, tabs) ? initialBrowse.tab : "live"
 	);
 	const [search, setSearch] = useState(initialBrowse.search);
+	/** Why something that was clicked didn't open. */
+	const [notice, setNotice] = useState<{ title: string; text: string } | null>(null);
 	// Debounced search — updated 250ms after user stops typing to avoid per-keystroke re-renders
 	const [debouncedSearch, setDebouncedSearch] = useState(initialBrowse.search);
 
@@ -147,14 +176,30 @@ export const ChannelList = () => {
 		| { level: "group"; name: string; parentCategory?: string }
 	>({ level: "home" });
 	const [showCategoryManager, setShowCategoryManager] = useState(false);
+	const [showGroupPicker, setShowGroupPicker] = useState(false);
+	/** The menu of a group, or of the whole page (`options`), and where it's open. */
+	const [groupMenu, setGroupMenu] = useState<{
+		group: Category | null;
+		at: PopoverAnchor;
+		options?: boolean;
+	} | null>(null);
+	/** The movie or show whose menu is open, and where. */
+	const [cardMenu, setCardMenu] = useState<{ channel: Channel; at: PopoverAnchor } | null>(null);
 
 	const activeProviderId = providers.length > 0 ? providers[0].id : null;
 	const contentType =
 		activeTab === "movie" ? "movie" : activeTab === "series" ? "series" : "live";
-	const hierarchy = useGroupHierarchy(activeProviderId, contentType);
+	const browsing = activeTab === "live" || activeTab === "movie" || activeTab === "series";
+	const groupHiding = useHideGroups(contentType);
+	const titles = useMemo(() => groupTitles(channels, contentType), [channels, contentType]);
+	const hierarchy = useGroupHierarchy(activeProviderId, contentType, titles);
 	useHistoryStaleOnLeave();
 	const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
 	const [showDownloadsOnly, setShowDownloadsOnly] = useState(false);
+	const [hideWatched, setHideWatched] = useState(readHideWatched);
+	const marks = useWatchMarks();
+	const markOf = useCardMarks();
+	const setWatched = useSetWatched();
 	const [seriesModalData, setSeriesModalData] = useState<{
 		showTitle: string;
 		episodes: Channel[];
@@ -234,8 +279,9 @@ export const ChannelList = () => {
 			activeTab === "downloads"
 		)
 			return [];
-		return categoriesByCount(byType[activeTab as "live" | "movie"]);
+		return categoriesOf(channelsByGroup(byType[activeTab as "live" | "movie"]));
 	}, [byType, activeTab]);
+	const { sorted: sortedCategories, sortPicks } = useSortedGroups(categories, contentType);
 
 	const handleTabChange = (tab: Tab) => {
 		setActiveTab(tab);
@@ -245,24 +291,53 @@ export const ChannelList = () => {
 		setNavState({ level: "home" });
 	};
 
-	const effectiveCategory = navState.level === "group" ? navState.name : selectedCategory;
+	const chooseGroups = () => {
+		setGroupMenu(null);
+		// Undo would no longer match what's picked there.
+		groupHiding.dismiss();
+		setShowGroupPicker(true);
+	};
+	const effectiveCategory =
+		navState.level === "group"
+			? navState.name
+			: hierarchy.hasHierarchy
+				? null
+				: selectedCategory;
+
+	/** Hides groups from the menu of `group`. When the open one goes, the next one opens. */
+	const hideFrom = (group: Category, these: readonly Category[], text: string) => {
+		setGroupMenu(null);
+		const next = groupHiding.hide(sortedCategories, group, these, text);
+		if (!these.some((g) => g.name === effectiveCategory)) return;
+		// Without categories, the chips show it. With them, this goes a step back.
+		setSelectedCategory(next?.name ?? null);
+		setNavState(
+			// Stryker disable next-line ConditionalExpression: only an open group has a parent category.
+			navState.level === "group" && navState.parentCategory
+				? { level: "category", name: navState.parentCategory }
+				: { level: "home" }
+		);
+	};
 
 	// Filtering uses the debounced search, so typing doesn't re-render the
 	// list on every key. Spaces around the search don't count.
-	const searchQuery = debouncedSearch.trim().toLowerCase();
+	const searchQuery = debouncedSearch.trim();
 	const filtered = useMemo(() => {
 		let result = activeChannels;
 		if (effectiveCategory && activeTab !== "series" && activeTab !== "favorites") {
-			result = result.filter((ch) => ch.groupTitle === effectiveCategory);
+			result = result.filter((ch) => ch.groupTitle === effectiveCategory && !ch.groupHidden);
 		}
 		if (searchQuery) {
-			result = result.filter((ch) => ch.name.toLowerCase().includes(searchQuery));
+			result = searchByName(result, searchQuery);
 		}
 		if (showFavoritesOnly && activeTab !== "favorites") {
 			result = result.filter((ch) => ch.isFavorite === true);
 		}
 		if (showDownloadsOnly && activeTab !== "downloads") {
 			result = result.filter((ch) => byChannel.has(ch.id) || bySeries.has(ch.id));
+		}
+		if (hideWatched && activeTab === "movie") {
+			result = result.filter((ch) => !marks.ofItem(ch)?.done);
 		}
 		return result;
 	}, [
@@ -274,6 +349,8 @@ export const ChannelList = () => {
 		showDownloadsOnly,
 		byChannel,
 		bySeries,
+		hideWatched,
+		marks,
 	]);
 
 	// The part of the guide to load, which covers the window. It waits for the
@@ -325,7 +402,7 @@ export const ChannelList = () => {
 		return () => clearTimeout(timer);
 	}, [epgQuery]);
 	const epgSearch = useQuery({
-		...guideSearchQuery(epgTerm),
+		...guideSearchQuery(epgTerm, source),
 		enabled: epgTerm !== "",
 		// The last search's results stay while the next one's load.
 		placeholderData: keepPreviousData,
@@ -353,7 +430,12 @@ export const ChannelList = () => {
 					return [];
 				});
 				if (cacheFallback && eps.length === 0) {
-					eps = await getCachedSeriesEpisodes(channel.id);
+					eps = await libraryOf(source).getCachedSeriesEpisodes(channel.id);
+				}
+				// A show whose playlist was removed has only its downloads left.
+				if (cacheFallback && eps.length === 0) {
+					// It shows in Downloads because it has some.
+					eps = bySeries.get(channel.id)!.map(downloadChannel);
 				}
 				setSeriesModalData({
 					showTitle: showName,
@@ -364,10 +446,16 @@ export const ChannelList = () => {
 			// Promise callbacks in place of try and finally, which the React
 			// Compiler can't compile yet.
 			return open()
-				.catch((e) => console.error("[ChannelList] failed to load series episodes:", e))
+				.catch((e) => {
+					console.error("[ChannelList] failed to load series episodes:", e);
+					setNotice({
+						title: `${showName} couldn't load`,
+						text: "The provider didn't send its episodes. Try again in a moment.",
+					});
+				})
 				.finally(() => setSeriesLoading(false));
 		},
-		[episodesOf]
+		[episodesOf, source, bySeries]
 	);
 
 	// Shows open their episode list and movies with sources open their drawer.
@@ -383,17 +471,29 @@ export const ChannelList = () => {
 			) {
 				setSelectedMovie(channel);
 			} else {
-				navigate("/player", {
-					state: { url: channel.url, channelName: channel.name, channel },
-				});
+				play({ url: channel.url, channelName: channel.name, channel });
 			}
 		},
-		[activeTab, navigate, openSeries]
+		[activeTab, play, openSeries]
 	);
 
+	const openCardMenu = useCallback(
+		(channel: Channel, at: PopoverAnchor) => setCardMenu({ channel, at }),
+		// Stryker disable next-line ArrayDeclaration: a list that never changes keeps the callback either way.
+		[]
+	);
+	const playMovie = (channel: Channel, resume: boolean) =>
+		play({ url: channel.url, channelName: channel.name, channel, resume });
+	const canDownload = ({ id, contentType }: Channel) =>
+		downloadsShown && contentType === "movie" && !byChannel.has(id);
+	const download = ({ id, url }: Channel) =>
+		void startDownload({ url, start: (audio) => enqueueMovieDownload(id, audio) });
+
 	const handleEpgResultPlay = useCallback(
-		(epgChannelId: string) => {
-			const ch = byType.live.find((c) => c.tvgId === epgChannelId);
+		({ channelId, channelName }: EpgSearchResult) => {
+			// Copies of a channel, such as in HD and 4K, share their guide.
+			const onIt = byType.live.filter((c) => c.tvgId === channelId);
+			const ch = onIt.find((c) => c.name === channelName) ?? onIt[0];
 			if (ch) handlePlay(ch);
 		},
 		[byType.live, handlePlay]
@@ -406,43 +506,56 @@ export const ChannelList = () => {
 		[toggleFavorite]
 	);
 
+	// A show's card marks every episode, which may have to load.
+	const handleSetWatched = useMemo(() => {
+		if (!setWatched) return undefined;
+		return (channel: Channel, watched: boolean) => {
+			const items =
+				channel.contentType === "series" ? episodesOf(channel) : Promise.resolve([channel]);
+			items
+				.then((list) => setWatched(list, watched))
+				.catch((e) => {
+					console.error("[ChannelList] failed to mark as watched:", e);
+					setNotice({
+						title: `Couldn't mark ${channel.name}`,
+						text: "The provider didn't send its episodes. Try again in a moment.",
+					});
+				});
+		};
+	}, [episodesOf, setWatched]);
+
 	const handleHistoryPlay = useCallback(
 		(entry: WatchHistoryEntry) => {
+			const missing = () =>
+				setNotice({
+					title: `${entry.channelName} isn't available`,
+					text: "It isn't in your playlists any more, or it couldn't load.",
+				});
 			openHistoryEntry(entry, {
 				playEpisode: (ep, eps) =>
-					navigate("/player", {
-						state: {
-							url: ep.url,
-							channelName: ep.name,
-							channel: ep,
-							seriesEpisodes: sortEpisodes(eps),
-						},
+					play({
+						url: ep.url,
+						channelName: ep.name,
+						channel: ep,
+						seriesEpisodes: sortEpisodes(eps),
 					}),
 				pickEpisode: (showTitle, episodes, seriesChannelId) =>
 					setSeriesModalData({ showTitle, episodes, seriesChannelId }),
 				showMovie: setSelectedMovie,
 				setLoading: setSeriesLoading,
-				onMissing: () => {},
+				onMissing: missing,
+				playLive: (ch) =>
+					play({ url: ch.url, channelName: entry.channelName, channel: ch }),
 				playOther: (other) => {
-					if (other.contentType === "recording") {
-						// A recording plays from its file for as long as the app keeps it.
-						const rec = byChannel.get(other.channelId);
-						if (rec?.kind !== "recording" || rec.status !== "completed") return;
-						const ch = recordingChannel(rec);
-						navigate("/player", {
-							state: { url: ch.url, channelName: ch.name, channel: ch },
-						});
-						return;
-					}
-					const ch = byType.live.find((c) => c.id === other.channelId);
-					if (!ch) return;
-					navigate("/player", {
-						state: { url: ch.url, channelName: other.channelName, channel: ch },
-					});
+					// A recording plays from its file for as long as the app keeps it.
+					const rec = byChannel.get(other.channelId);
+					if (rec?.kind !== "recording" || rec.status !== "completed") return missing();
+					const ch = recordingChannel(rec);
+					play({ url: ch.url, channelName: ch.name, channel: ch });
 				},
 			});
 		},
-		[byType.live, byChannel, navigate, openHistoryEntry]
+		[byChannel, play, openHistoryEntry]
 	);
 
 	const favoritesByType = useMemo(() => {
@@ -490,11 +603,52 @@ export const ChannelList = () => {
 	const hasSearch = searchQuery.length > 0;
 	const isLiveSearch = activeTab === "live" && hasSearch;
 	// Show channel list only when: no hierarchy (flat mode), or drilled into a group, or on favorites/history
+	// or searching or filtering at the top of the categories.
+	const narrowed = hasSearch || showFavoritesOnly || showDownloadsOnly;
+	const searchesAll = hierarchy.hasHierarchy && navState.level === "home" && narrowed;
 	const showChannelList =
 		!hierarchy.hasHierarchy ||
 		navState.level === "group" ||
+		searchesAll ||
 		activeTab === "favorites" ||
 		activeTab === "history";
+	// The groups are a row of chips, one of which can be what was just hidden.
+	const chipsShown =
+		browsing &&
+		!hierarchy.hasHierarchy &&
+		navState.level === "home" &&
+		(categories.length > 1 || groupHiding.last?.undo !== undefined);
+	useHiddenLife(chipsShown ? groupHiding.last : null, null, groupHiding.dismiss);
+
+	const toggleHideWatched = () => {
+		setGroupMenu(null);
+		setHideWatched(!hideWatched);
+		writeHideWatched(!hideWatched);
+	};
+	const optionsButton = browsing && (chipsShown || activeTab === "movie" || local) && (
+		<button
+			type="button"
+			aria-label="View options"
+			title="View options"
+			aria-haspopup="dialog"
+			onClick={(e) =>
+				setGroupMenu({
+					// A chip has its own menu.
+					group:
+						(!chipsShown && categories.find((g) => g.name === effectiveCategory)) ||
+						null,
+					at: underOf(e.currentTarget),
+					options: true,
+				})
+			}
+			className={cn(
+				"flex size-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-hidden pointer-coarse:size-9",
+				hideWatched && activeTab === "movie" ? "text-primary" : "text-muted-foreground"
+			)}
+		>
+			<SlidersHorizontal aria-hidden className="size-4" />
+		</button>
+	);
 
 	// Grid marks for sticky header and background gridlines (uses same window as ChannelCard)
 	const headerGridMarks = useMemo(
@@ -502,7 +656,13 @@ export const ChannelList = () => {
 		[windowStart, windowEnd]
 	);
 
-	if (loading) {
+	const { anyHidden, checking } = useHiddenGroups(
+		local && browsing && activeChannels.length === 0,
+		contentType
+	);
+
+	// Adding another playlist loads too, with the list still there to use.
+	if ((loading || checking) && channels.length === 0) {
 		return (
 			<div className="flex items-center justify-center h-full">
 				<LoaderCircle className="h-5 w-5 animate-spin text-primary" />
@@ -510,7 +670,7 @@ export const ChannelList = () => {
 		);
 	}
 
-	if (channels.length === 0) {
+	if (channels.length === 0 && activeTab !== "downloads" && !anyHidden) {
 		return (
 			<div className="flex flex-col items-center justify-center h-full gap-3 p-8 text-center">
 				<p className="text-base font-semibold">No channels yet</p>
@@ -518,6 +678,11 @@ export const ChannelList = () => {
 				<Button onClick={() => navigate("/playlists")} size="sm" className="mt-1">
 					Add Playlist
 				</Button>
+				{byChannel.size > 0 && (
+					<Button onClick={() => setActiveTab("downloads")} size="sm" variant="secondary">
+						Downloads
+					</Button>
+				)}
 			</div>
 		);
 	}
@@ -543,7 +708,7 @@ export const ChannelList = () => {
 	const timelineLeft = ROW_CARD_LEFT_WIDTH;
 
 	return (
-		<div ref={measureRoot} className="flex flex-col h-full">
+		<div ref={measureRoot} className="flex flex-col h-full pointer-coarse:select-none">
 			{/* Tab bar. The tabs scroll sideways when they don't fit; on phones the
 			    search and filters move to a row of their own below them. */}
 			<div
@@ -558,7 +723,7 @@ export const ChannelList = () => {
 						compactRows ? "px-1" : "flex-1"
 					)}
 				>
-					{TABS.map(({ id, label, icon: Icon }) => {
+					{tabs.map(({ id, label, icon: Icon }) => {
 						const count =
 							id === "history"
 								? null
@@ -632,7 +797,7 @@ export const ChannelList = () => {
 					{activeTab !== "favorites" &&
 						activeTab !== "history" &&
 						activeTab !== "downloads" &&
-						!isMobilePlatform() && (
+						downloadsShown && (
 							<button
 								onClick={() => setShowDownloadsOnly((v) => !v)}
 								className={`h-8 w-8 flex items-center justify-center rounded-md ml-1 transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring ${
@@ -668,7 +833,7 @@ export const ChannelList = () => {
 									onSelectGroup={(name) => setNavState({ level: "group", name })}
 									onUnpin={hierarchy.unpinGroup}
 								/>
-								{hierarchy.hasHierarchy ? (
+								{searchesAll ? null : hierarchy.hasHierarchy ? (
 									<CategoryBrowser
 										superCategories={hierarchy.superCategories.map((name) => {
 											const groups = hierarchy.getGroupsForCategory(name);
@@ -692,18 +857,29 @@ export const ChannelList = () => {
 										onSelectGroup={(name) =>
 											setNavState({ level: "group", name })
 										}
-										onManage={() => setShowCategoryManager(true)}
+										onManage={
+											local ? () => setShowCategoryManager(true) : undefined
+										}
+										action={optionsButton}
 									/>
-								) : categories.length > 1 ? (
-									<div className="px-3 pt-2.5">
+								) : chipsShown ? (
+									<div className="flex items-center gap-1.5 px-3 pt-2.5">
 										<CategoryFilter
-											categories={categories}
+											categories={sortedCategories}
 											selected={selectedCategory}
 											onSelect={setSelectedCategory}
+											onMenu={
+												local
+													? (group, at) => setGroupMenu({ group, at })
+													: undefined
+											}
+											hidden={groupHiding.last}
 										/>
+										{optionsButton}
 									</div>
 								) : null}
-								{!hierarchy.hasHierarchy &&
+								{local &&
+									!hierarchy.hasHierarchy &&
 									hierarchy.entries.length === 0 &&
 									categories.length > 1 && (
 										<div className="mx-4 mt-2 p-3 rounded-lg bg-primary/5 border border-primary/20 text-sm">
@@ -732,13 +908,10 @@ export const ChannelList = () => {
 									]}
 								/>
 								<GroupList
-									groups={hierarchy
-										.getGroupsForCategory(navState.name)
-										.filter(
-											(g) =>
-												!searchQuery ||
-												g.toLowerCase().includes(searchQuery)
-										)}
+									groups={groupsNamed(
+										hierarchy.getGroupsForCategory(navState.name),
+										searchQuery
+									)}
 									categories={categories}
 									onSelectGroup={(name) =>
 										setNavState({
@@ -792,10 +965,11 @@ export const ChannelList = () => {
 				activeTab !== "downloads" &&
 				!isLiveSearch &&
 				showChannelList && (
-					<div className="shrink-0 px-3 pt-2 pb-1">
+					<div className="flex shrink-0 items-center gap-2 px-3 pt-2 pb-1">
 						<span className="text-xs text-muted-foreground">
 							{formatCount(filtered.length, countNoun)}
 						</span>
+						{!chipsShown && <span className="ml-auto">{optionsButton}</span>}
 					</div>
 				)}
 
@@ -850,22 +1024,31 @@ export const ChannelList = () => {
 				</div>
 			)}
 
+			{notice && (
+				<ConfirmDialog
+					open
+					title={notice.title}
+					message={notice.text}
+					confirmLabel="OK"
+					onConfirm={() => setNotice(null)}
+				/>
+			)}
+
 			{seriesModalData && (
 				<SeriesDetailModal
 					showTitle={seriesModalData.showTitle}
 					episodes={seriesModalData.episodes}
 					seriesChannelId={seriesModalData.seriesChannelId}
 					onClose={() => setSeriesModalData(null)}
-					onPlay={(ch) => {
-						navigate("/player", {
-							state: {
-								url: ch.url,
-								channelName: ch.name,
-								channel: ch,
-								seriesEpisodes: sortEpisodes(seriesModalData.episodes),
-							},
-						});
-					}}
+					onPlay={(ch, resume) =>
+						play({
+							url: ch.url,
+							channelName: ch.name,
+							channel: ch,
+							seriesEpisodes: sortEpisodes(seriesModalData.episodes),
+							resume,
+						})
+					}
 				/>
 			)}
 
@@ -873,11 +1056,7 @@ export const ChannelList = () => {
 				<MovieInfoDrawer
 					movie={selectedMovie}
 					onClose={() => setSelectedMovie(null)}
-					onPlay={(ch) =>
-						navigate("/player", {
-							state: { url: ch.url, channelName: ch.name, channel: ch },
-						})
-					}
+					onPlay={playMovie}
 				/>
 			)}
 
@@ -945,6 +1124,9 @@ export const ChannelList = () => {
 												onPlay={handlePlay}
 												variant="poster"
 												onToggleFavorite={handleToggleFavorite}
+												mark={markOf(ch)}
+												onSetWatched={handleSetWatched}
+												onMenu={openCardMenu}
 											/>
 										))}
 									</div>
@@ -968,6 +1150,9 @@ export const ChannelList = () => {
 												onPlay={handlePlay}
 												variant="poster"
 												onToggleFavorite={handleToggleFavorite}
+												mark={markOf(ch)}
+												onSetWatched={handleSetWatched}
+												onMenu={openCardMenu}
 											/>
 										))}
 									</div>
@@ -1044,7 +1229,7 @@ export const ChannelList = () => {
 								{epgSearchResults.map((result, i) => (
 									<button
 										key={`${result.channelId}-${i}`}
-										onClick={() => handleEpgResultPlay(result.channelId)}
+										onClick={() => handleEpgResultPlay(result)}
 										className="group flex items-center gap-3 w-full px-2 py-2 rounded-lg hover:bg-accent transition-colors text-left focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
 									>
 										<ChannelLogo
@@ -1084,12 +1269,31 @@ export const ChannelList = () => {
 			) : !showChannelList ? null : (
 				/* Virtualised list — live/movie/series tabs */
 				<VirtualList
-					key={columnsPerRow}
+					// Each list starts at its top. Without this, an iPhone keeps showing
+					// where the last one was scrolled to, even past the end of this one.
+					key={[
+						columnsPerRow,
+						activeTab,
+						effectiveCategory,
+						searchQuery,
+						showFavoritesOnly,
+						showDownloadsOnly,
+						hideWatched,
+					].join()}
 					className="flex-1 scrollbar-hide px-3 pb-3"
 					count={rowCount}
 					rowHeight={gridRowHeight}
 					placeholder={
-						filtered.length === 0 && hasSearch ? (
+						anyHidden ? (
+							<div className="flex flex-col items-center justify-center h-full gap-3 text-center py-12">
+								<p className="text-sm text-muted-foreground">
+									Every group here is hidden
+								</p>
+								<Button size="sm" onClick={chooseGroups}>
+									Choose groups
+								</Button>
+							</div>
+						) : filtered.length === 0 && hasSearch ? (
 							<NoSearchResults
 								query={debouncedSearch}
 								scope={countLabel}
@@ -1103,6 +1307,10 @@ export const ChannelList = () => {
 									No favorites yet — tap ♡ on any channel
 								</p>
 							</div>
+						) : filtered.length === 0 && hideWatched && activeTab === "movie" ? (
+							<p className="flex items-center justify-center h-full text-sm text-muted-foreground">
+								You&apos;ve watched every movie here
+							</p>
 						) : undefined
 					}
 					background={
@@ -1154,6 +1362,9 @@ export const ChannelList = () => {
 										onPlay={handlePlay}
 										variant="poster"
 										onToggleFavorite={handleToggleFavorite}
+										mark={markOf(ch)}
+										onSetWatched={handleSetWatched}
+										onMenu={openCardMenu}
 									/>
 								))}
 							</div>
@@ -1177,6 +1388,64 @@ export const ChannelList = () => {
 					}}
 				/>
 			)}
+
+			{showGroupPicker && (
+				<GroupPicker kind={contentType} onClose={() => setShowGroupPicker(false)} />
+			)}
+			{groupMenu && (
+				<GroupMenu
+					group={groupMenu.group}
+					groups={sortedCategories}
+					noun={KIND_NOUNS[contentType]}
+					sortPicks={chipsShown ? sortPicks : undefined}
+					more={
+						groupMenu.options && activeTab === "movie"
+							? [
+									{
+										icon: hideWatched ? EyeOff : Eye,
+										label: "Hide watched movies",
+										end: hideWatched ? "On" : "Off",
+										run: toggleHideWatched,
+									},
+								]
+							: undefined
+					}
+					at={groupMenu.at}
+					onHide={local ? hideFrom : undefined}
+					onChoose={local ? chooseGroups : undefined}
+					onClose={() => setGroupMenu(null)}
+				/>
+			)}
+			{cardMenu && (
+				<WatchMenu
+					title={cardMenu.channel.name}
+					at={cardMenu.at}
+					mark={markOf(cardMenu.channel)}
+					items={async () =>
+						cardMenu.channel.contentType === "series"
+							? episodesOf(cardMenu.channel)
+							: [cardMenu.channel]
+					}
+					{...(cardMenu.channel.contentType === "series"
+						? { onOpen: () => handlePlay(cardMenu.channel) }
+						: { onPlay: (resume) => playMovie(cardMenu.channel, resume) })}
+					onDownload={
+						canDownload(cardMenu.channel) ? () => download(cardMenu.channel) : undefined
+					}
+					favorite={{
+						on: cardMenu.channel.isFavorite,
+						toggle: () => handleToggleFavorite(cardMenu.channel),
+					}}
+					onClose={() => setCardMenu(null)}
+				/>
+			)}
+			{/* With the groups as chips, one of them takes its place. */}
+			<GroupsHiddenNotice
+				last={chipsShown && groupHiding.last?.undo ? null : groupHiding.last}
+				// Stryker disable next-line OptionalChaining: Undo only shows while there's something to undo.
+				onUndo={() => groupHiding.last?.undo?.()}
+				onDismiss={groupHiding.dismiss}
+			/>
 
 			{showCategoryManager && activeProviderId && (
 				<div className="absolute inset-0 z-50 bg-background">

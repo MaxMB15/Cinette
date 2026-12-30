@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-//! Keeps the computer from going to sleep while a recording runs, or while
+//! Keeps the computer from going to sleep while a recording or a download runs, or while
 //! it converts a stream for a TV. It starts the system's own tool for this,
 //! which exits by itself when that ffmpeg does. macOS has `caffeinate`, and
 //! Linux has `systemd-inhibit`. Where the tool is missing, the work still
@@ -13,6 +13,7 @@ use std::process::{Command, Stdio};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
     Recording,
+    Downloading,
     Casting,
 }
 
@@ -20,6 +21,7 @@ impl Reason {
     fn text(self) -> &'static str {
         match self {
             Reason::Recording => "Recording a live channel",
+            Reason::Downloading => "Downloading",
             Reason::Casting => "Converting a stream for a TV",
         }
     }
@@ -99,6 +101,8 @@ mod tests {
         assert!(args.contains(&"--pid=42".to_string()));
         assert!(args.contains(&"--mode=block".to_string()));
         assert!(args.contains(&"--why=Recording a live channel".to_string()));
+        let (_, args) = command(42, Reason::Downloading).unwrap();
+        assert!(args.contains(&"--why=Downloading".to_string()));
         let (_, args) = command(42, Reason::Casting).unwrap();
         assert!(args.contains(&"--why=Converting a stream for a TV".to_string()));
     }

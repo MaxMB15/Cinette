@@ -6,6 +6,7 @@ import type { ReactElement } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { createTestQueryClient, wrapperFor } from "@/test/query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { watchHistoryQuery } from "@/lib/queries";
 import type { WatchHistoryEntry } from "@/lib/types";
 import {
@@ -15,6 +16,8 @@ import {
 	getWatchHistory,
 } from "@/lib/tauri";
 import { RecentlyPlayedRow } from "./RecentlyPlayedRow";
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn() }));
 
 vi.mock("@/lib/tauri", () => ({
 	getWatchHistory: vi.fn(),
@@ -51,6 +54,7 @@ describe("RecentlyPlayedRow", () => {
 
 	afterEach(() => {
 		cleanup();
+		vi.mocked(ask).mockReset().mockResolvedValue(true);
 		vi.mocked(getWatchHistory).mockReset();
 		vi.mocked(deleteHistoryEntry).mockReset();
 		vi.mocked(deleteHistorySeries).mockReset();
@@ -117,6 +121,27 @@ describe("RecentlyPlayedRow", () => {
 
 		await waitFor(() => expect(container).toBeEmptyDOMElement());
 		expect(client.getQueryData(all)).toEqual([entry("m", "Moonfall", "movie")]);
+	});
+
+	it.each([
+		["live", "live channels"],
+		["movie", "movies"],
+		["series", "series"],
+	] as const)("asks before it clears %s, and leaves all on a no", async (type, name) => {
+		vi.mocked(ask).mockResolvedValue(false);
+		vi.mocked(getWatchHistory).mockResolvedValue([entry("m", "Moonfall", type)]);
+		render(<RecentlyPlayedRow contentType={type} onPlay={() => {}} />);
+
+		fireEvent.click(await screen.findByText("Clear all"));
+
+		await waitFor(() =>
+			expect(ask).toHaveBeenCalledExactlyOnceWith(`Clear the watch history of ${name}?`, {
+				title: "Clear History",
+				kind: "warning",
+			})
+		);
+		expect(clearWatchHistoryOfType).not.toHaveBeenCalled();
+		expect(screen.getByText("Moonfall")).toBeInTheDocument();
 	});
 
 	it("keeps the row when clear all fails", async () => {

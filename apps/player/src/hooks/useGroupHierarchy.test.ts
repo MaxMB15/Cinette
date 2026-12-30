@@ -21,6 +21,9 @@ import type { GroupHierarchyEntry, PinnedGroup } from "@/lib/types";
 const mockGetHierarchy = vi.mocked(getGroupHierarchy);
 const mockGetPinned = vi.mocked(getPinnedGroups);
 
+/** The groups with channels. */
+const TITLES = ["US: Sports", "US: News", "Misc"];
+
 describe("useGroupHierarchy", () => {
 	afterEach(cleanup);
 
@@ -56,7 +59,7 @@ describe("useGroupHierarchy", () => {
 	});
 
 	it("loads hierarchy and derives super-categories", async () => {
-		const { result } = renderHook(() => useGroupHierarchy("p1", "live"), {
+		const { result } = renderHook(() => useGroupHierarchy("p1", "live", TITLES), {
 			wrapper: wrapperFor(),
 		});
 		await waitFor(() => expect(result.current.loaded).toBe(true));
@@ -69,6 +72,17 @@ describe("useGroupHierarchy", () => {
 		]);
 	});
 
+	it("leaves out saved and pinned groups with no channels to show", async () => {
+		mockGetPinned.mockResolvedValue([pinned("Misc", 0), pinned("US: News", 100)]);
+		const shown = ["US: News"];
+		const { result } = renderHook(() => useGroupHierarchy("p1", "live", shown), {
+			wrapper: wrapperFor(),
+		});
+		await waitFor(() => expect(result.current.loaded).toBe(true));
+		expect(result.current.entries.map((e) => e.groupName)).toEqual(["US: News"]);
+		expect(result.current.pinnedGroups.map((p) => p.groupName)).toEqual(["US: News"]);
+	});
+
 	const pinned = (groupName: string, sortOrder: number): PinnedGroup => ({
 		providerId: "p1",
 		contentType: "live",
@@ -77,7 +91,7 @@ describe("useGroupHierarchy", () => {
 	});
 
 	it("puts the first pinned group at the top of the order", async () => {
-		const { result } = renderHook(() => useGroupHierarchy("p1", "live"), {
+		const { result } = renderHook(() => useGroupHierarchy("p1", "live", TITLES), {
 			wrapper: wrapperFor(),
 		});
 		await waitFor(() => expect(result.current.loaded).toBe(true));
@@ -92,7 +106,7 @@ describe("useGroupHierarchy", () => {
 
 	it("pins a group after the last pinned one", async () => {
 		mockGetPinned.mockResolvedValue([pinned("Misc", 0), pinned("US: News", 250)]);
-		const { result } = renderHook(() => useGroupHierarchy("p1", "live"), {
+		const { result } = renderHook(() => useGroupHierarchy("p1", "live", TITLES), {
 			wrapper: wrapperFor(),
 		});
 		await waitFor(() => expect(result.current.pinnedGroups).toHaveLength(2));
@@ -107,7 +121,7 @@ describe("useGroupHierarchy", () => {
 
 	it("unpins a group and reloads the pinned list", async () => {
 		mockGetPinned.mockResolvedValueOnce([pinned("Misc", 0)]);
-		const { result } = renderHook(() => useGroupHierarchy("p1", "live"), {
+		const { result } = renderHook(() => useGroupHierarchy("p1", "live", TITLES), {
 			wrapper: wrapperFor(),
 		});
 		await waitFor(() => expect(result.current.isPinned("Misc")).toBe(true));
@@ -121,9 +135,9 @@ describe("useGroupHierarchy", () => {
 
 	it("shares the loaded lists with every reader of the same provider and type", async () => {
 		const wrapper = wrapperFor();
-		const first = renderHook(() => useGroupHierarchy("p1", "live"), { wrapper });
+		const first = renderHook(() => useGroupHierarchy("p1", "live", TITLES), { wrapper });
 		await waitFor(() => expect(first.result.current.loaded).toBe(true));
-		const second = renderHook(() => useGroupHierarchy("p1", "live"), { wrapper });
+		const second = renderHook(() => useGroupHierarchy("p1", "live", TITLES), { wrapper });
 
 		expect(second.result.current.loaded).toBe(true);
 		expect(mockGetHierarchy).toHaveBeenCalledTimes(1);
@@ -138,7 +152,7 @@ describe("useGroupHierarchy", () => {
 		const pinnedLoad = deferred<PinnedGroup[]>();
 		mockGetPinned.mockReturnValue(pinnedLoad.promise);
 		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-		const { result } = renderHook(() => useGroupHierarchy("p1", "live"), {
+		const { result } = renderHook(() => useGroupHierarchy("p1", "live", TITLES), {
 			wrapper: wrapperFor(),
 		});
 		expect(result.current.entries).toEqual([]);
@@ -174,6 +188,15 @@ describe("useGroupHierarchy", () => {
 		]);
 	});
 
+	it("shows no group while it isn't told which ones have channels", async () => {
+		const { result } = renderHook(() => useGroupHierarchy("p1", "live"), {
+			wrapper: wrapperFor(),
+		});
+		await waitFor(() => expect(result.current.loaded).toBe(true));
+		expect(result.current.superCategories).toEqual([]);
+		expect(result.current.topLevelGroups).toEqual([]);
+	});
+
 	it("does nothing until a provider is chosen", async () => {
 		const { result } = renderHook(() => useGroupHierarchy(null, "live"), {
 			wrapper: wrapperFor(),
@@ -195,7 +218,7 @@ describe("useGroupHierarchy", () => {
 		const failure = new Error("database locked");
 		mockGetHierarchy.mockRejectedValueOnce(failure);
 		try {
-			const { result } = renderHook(() => useGroupHierarchy("p1", "live"), {
+			const { result } = renderHook(() => useGroupHierarchy("p1", "live", TITLES), {
 				wrapper: wrapperFor(),
 			});
 			await waitFor(() => expect(result.current.loaded).toBe(true));
@@ -216,7 +239,7 @@ describe("useGroupHierarchy", () => {
 		try {
 			const { result } = renderHook(
 				() => {
-					const value = useGroupHierarchy("p1", "live");
+					const value = useGroupHierarchy("p1", "live", TITLES);
 					seen.push(value.loaded);
 					return value;
 				},
@@ -246,7 +269,7 @@ describe("useGroupHierarchy", () => {
 	});
 
 	it("shows a group pinned while the computer is offline", async () => {
-		const { result } = renderHook(() => useGroupHierarchy("p1", "live"), {
+		const { result } = renderHook(() => useGroupHierarchy("p1", "live", TITLES), {
 			wrapper: wrapperFor(),
 		});
 		await waitFor(() => expect(result.current.loaded).toBe(true));

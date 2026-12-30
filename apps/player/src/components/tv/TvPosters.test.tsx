@@ -1,15 +1,44 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render as renderPlain,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
+import { writeGroupSort } from "@/lib/player-prefs";
+import { getGroupChoices, getGroupOrder } from "@/lib/tauri";
 import type { Channel } from "@/lib/types";
 import { makeMovie } from "@/test/detail-fixtures";
+import { makeGroup } from "@/test/group-fixtures";
+import { wrapperFor } from "@/test/query";
 import { TV_START_ATTRIBUTE } from "@/lib/tv-focus";
+import type { WatchMark } from "@/lib/watched";
 import { TvPosters } from "./TvPosters";
+import { TV_FADED } from "./ui";
 import { TvNavContext } from "./tv-nav";
 
 vi.mock("@/hooks/useNow", () => ({ useNow: () => 1_800_000_000 }));
+vi.mock("@/hooks/useWatchMarks", () => ({ useCardMarks: () => markOf }));
+vi.mock("@/hooks/useChannels", () => ({
+	useChannels: () => ({ providers: [{ id: "p1", name: "Main" }], initialized: true }),
+	useProviderIds: () => ["p1"],
+}));
+vi.mock("@/lib/tauri", () => ({
+	getGroupOrder: vi.fn(async () => []),
+	getGroupChoices: vi.fn(async () => ({ groups: [], hidingNew: [] })),
+	chooseGroups: vi.fn(),
+}));
+
+const markOf = vi.hoisted(() => vi.fn<(item: unknown) => unknown>(() => null));
+
+const render = (ui: ReactElement) => renderPlain(ui, { wrapper: wrapperFor() });
 
 const movie = (id: string, groupTitle: string, overrides: Partial<Channel> = {}): Channel =>
 	makeMovie({ id, name: id, groupTitle, ...overrides });
@@ -25,10 +54,17 @@ const SINGLE = [movie("a1", "Action"), movie("a2", "Action")];
 const posters = (
 	memory: Map<string, unknown>,
 	items: readonly Channel[],
-	onOpen: (item: Channel) => void = () => {}
+	onOpen: (item: Channel) => void = () => {},
+	onMenu?: (item: Channel) => void
 ) => (
 	<TvNavContext.Provider value={{ section: "movie", openSection: () => {}, memory }}>
-		<TvPosters title="Movies" memoryKey="movie" items={items} onOpen={onOpen} />
+		<TvPosters
+			title="Movies"
+			contentType="movie"
+			items={items}
+			onOpen={onOpen}
+			onMenu={onMenu}
+		/>
 	</TvNavContext.Provider>
 );
 
@@ -41,6 +77,7 @@ const names = (list: HTMLElement) =>
 		.map((row) => row.textContent);
 
 describe("TvPosters", () => {
+	beforeEach(() => localStorage.clear());
 	afterEach(cleanup);
 
 	it("shows the title as the screen's heading and uses it to name the grid", () => {
@@ -109,7 +146,7 @@ describe("TvPosters", () => {
 		render(posters(memory, MIXED));
 		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
 		fireEvent.keyDown(active(grid()), { key: "ArrowRight" });
-		expect(memory.get("movie")).toEqual({ group: 1, item: 1, inGroups: false });
+		expect(memory.get("movie")).toEqual({ group: "Action", item: 1, inGroups: false });
 
 		cleanup();
 		render(posters(memory, MIXED));
@@ -122,7 +159,7 @@ describe("TvPosters", () => {
 		const memory = new Map<string, unknown>();
 		render(posters(memory, MIXED));
 		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
-		expect(memory.get("movie")).toEqual({ group: 1, item: 0, inGroups: true });
+		expect(memory.get("movie")).toEqual({ group: "Action", item: 0, inGroups: true });
 
 		cleanup();
 		render(posters(memory, MIXED));
@@ -131,17 +168,71 @@ describe("TvPosters", () => {
 		expect(active(grid())).not.toHaveAttribute(TV_START_ATTRIBUTE);
 	});
 
-	it("falls back to the last group when the one it remembers has gone", () => {
+	it("sorts the groups from their menu, and stays on the same group", () => {
+		render(posters(new Map(), MIXED));
+		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
+		expect(names(groups())).toEqual(["All4", "Action3", "Comedy1"]);
+
+		fireEvent.keyDown(active(groups()), { key: "ContextMenu" });
+		fireEvent.click(screen.getByRole("button", { name: "SizeLargest first" }));
+		expect(names(groups())).toEqual(["All4", "Comedy1", "Action3"]);
+		expect(active(groups())).toHaveTextContent("Action");
+		expect(names(grid())).toEqual(["Aa1", "Aa2", "Aa3"]);
+		expect(getGroupOrder).toHaveBeenLastCalledWith("movie");
+	});
+
+	it("hides the group the cursor is on, and puts it back from its place", async () => {
+		render(posters(new Map(), MIXED));
+		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
+		fireEvent.keyDown(active(groups()), { key: "ContextMenu" });
+		expect(screen.getByRole("dialog", { name: "Action" })).toBeInTheDocument();
+		// It goes on to the next group, with the cursor still on the groups.
+		await act(async () =>
+			fireEvent.click(screen.getByRole("button", { name: "Hide this group" }))
+		);
+		expect(active(groups())).toHaveTextContent("Comedy1");
+		expect(active(groups())).toHaveAttribute(TV_START_ATTRIBUTE);
+		expect(names(groups())).toContain("ActionUndo");
+	});
+
+	it("keeps the groups for one with others hidden, which come back from there", async () => {
+		vi.mocked(getGroupChoices).mockResolvedValue({
+			groups: [makeGroup("Comedy", { contentType: "movie", hidden: true })],
+			hidingNew: [],
+		});
+		const memory = new Map([["movie", { group: "Action", item: 0, inGroups: true }]]);
+		render(posters(memory, SINGLE));
+		await waitFor(() => expect(names(groups())).toEqual(["All2", "Action2"]));
+		expect(active(groups())).toHaveTextContent("Action2");
+		expect(within(grid()).getAllByRole("option")).toHaveLength(2);
+	});
+
+	it("starts in the posters when the groups it was in are gone", () => {
+		const memory = new Map([["movie", { group: "Action", item: 0, inGroups: true }]]);
+		render(posters(memory, SINGLE));
+		expect(document.activeElement).toBe(active(grid()));
+	});
+
+	it("keeps its place as the sorting changes while everything shows", () => {
+		render(posters(new Map(), MIXED));
+		fireEvent.keyDown(active(grid()), { key: "ArrowRight" });
+		act(() => writeGroupSort("size-reversed"));
+		expect(active(groups())).toHaveTextContent("All");
+		expect(active(grid())).toHaveTextContent("a2");
+	});
+
+	it("falls back to everything when the group it remembers has gone", () => {
 		const memory = new Map<string, unknown>([
-			["movie", { group: 9, item: 0, inGroups: false }],
+			["movie", { group: "Gone", item: 0, inGroups: false }],
 		]);
 		render(posters(memory, MIXED));
-		expect(names(grid())).toEqual(["Cc1"]);
+		expect(active(groups())).toHaveTextContent("All");
+		expect(names(grid())).toEqual(["Aa1", "Aa2", "Aa3", "Cc1"]);
 	});
 
 	it("uses everything when a remembered group is gone and only one is left", () => {
 		const memory = new Map<string, unknown>([
-			["movie", { group: 2, item: 0, inGroups: false }],
+			["movie", { group: "Comedy", item: 0, inGroups: false }],
 		]);
 		render(posters(memory, SINGLE));
 		expect(names(grid())).toEqual(["Aa1", "Aa2"]);
@@ -167,5 +258,28 @@ describe("TvPosters", () => {
 			"http://logo.example.test/p.png"
 		);
 		expect(screen.getByRole("option", { name: "W without" })).toBeInTheDocument();
+	});
+
+	it("shows how far each is watched, and fades what's done except under the cursor", () => {
+		const marks: Record<string, WatchMark> = {
+			a1: { done: true, at: 1, share: 1, left: 0 },
+			a2: { done: false, at: 1, share: 0.5, left: 2520 },
+		};
+		markOf.mockImplementation((item) => marks[(item as Channel).id] ?? null);
+		render(posters(new Map(), MIXED));
+		const cell = (name: string) => screen.getByText(name).closest("[role=option]")!;
+		expect(within(cell("a1") as HTMLElement).getByLabelText("Watched")).toBeInTheDocument();
+		expect(screen.getByText("a1")).toHaveClass(TV_FADED);
+		expect(cell("a2")).toHaveTextContent("42 min left");
+		expect(screen.getByText("a2")).not.toHaveClass(TV_FADED);
+		expect(cell("a3")).toHaveTextContent(/^Aa3$/);
+		markOf.mockImplementation(() => null);
+	});
+
+	it("opens a poster's menu on the Menu key", () => {
+		const onMenu = vi.fn();
+		render(posters(new Map(), MIXED, () => {}, onMenu));
+		fireEvent.keyDown(active(grid()), { key: "ContextMenu" });
+		expect(onMenu).toHaveBeenCalledExactlyOnceWith(MIXED[0], 0);
 	});
 });

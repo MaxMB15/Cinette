@@ -153,11 +153,16 @@ jobs:
         run: pnpm run format:check
 
       # Clippy type-checks too, and any warning fails the job.
-      - name: Lint mvp-core with Clippy
-        run: cargo clippy --locked -p mvp-core --all-targets -- -D warnings
+      - name: Lint mvp-core and tally with Clippy
+        run: cargo clippy --locked -p mvp-core -p tally --all-targets -- -D warnings
 
       - name: Run Rust tests
-        run: cargo test --locked -p mvp-core -- --include-ignored
+        run: cargo test --locked -p mvp-core -p tally -- --include-ignored
+
+      - name: Check and test the counter
+        run: |
+          pnpm --filter ./counter run build
+          pnpm --filter ./counter test
 
       - name: Run desktop tests with coverage
         working-directory: apps/player

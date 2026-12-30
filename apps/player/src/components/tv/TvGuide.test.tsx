@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useNowNext } from "@/hooks/useNowNext";
 import { formatHHMM } from "@/lib/epg-window";
+import { getGroupChoices } from "@/lib/tauri";
 import type { Channel, EpgProgram } from "@/lib/types";
 import { makeChannel } from "@/test/channel-fixtures";
+import { makeGroup } from "@/test/group-fixtures";
 import { makeProgramme } from "@/test/detail-fixtures";
+import { wrapperFor } from "@/test/query";
 import { timeLeft } from "./TvControls";
+import { ALL_GROUPS } from "./TvGroups";
 import { TvGuidePage, TvGuidePanel } from "./TvGuide";
 import { timeSpan } from "./TvLive";
 import { TvNavContext } from "./tv-nav";
@@ -35,6 +40,15 @@ vi.mock("@/hooks/useNow", async () => {
 	return { useNow: () => useSyncExternalStore(clock.subscribe, () => clock.now) };
 });
 vi.mock("@/hooks/useNowNext", () => ({ useNowNext: vi.fn() }));
+vi.mock("@/lib/tauri", () => ({
+	getGroupOrder: vi.fn(async () => []),
+	getGroupChoices: vi.fn(async () => ({ groups: [], hidingNew: [] })),
+	chooseGroups: vi.fn(),
+}));
+vi.mock("@/hooks/useChannels", () => ({
+	useChannels: () => ({ providers: [] }),
+	useProviderIds: () => [],
+}));
 
 const HALF = 1800;
 /** On the half hour, where the grid starts. */
@@ -296,13 +310,14 @@ describe("TvGuidePage", () => {
 			<TvGuidePage live={CHANNELS} onPlay={onPlay} />
 		</TvNavContext.Provider>
 	);
+	const renderPage = (ui: ReactElement) => render(ui, { wrapper: wrapperFor() });
 	const groups = () => screen.getByRole("listbox", { name: "Groups" });
 	const grid = (group = "All channels") =>
 		screen.getByRole("listbox", { name: `Channels in ${group}` });
 	const active = (list: HTMLElement) => within(list).getByRole("option", { selected: true });
 
 	it("shows the groups beside the grid, with the focus in the grid", () => {
-		render(page(new Map()));
+		renderPage(page(new Map()));
 		expect(screen.getByRole("heading", { name: "Guide" })).toBeInTheDocument();
 		expect(within(groups()).getAllByRole("option")).toHaveLength(3);
 		expect(document.activeElement).toBe(active(grid()));
@@ -311,28 +326,64 @@ describe("TvGuidePage", () => {
 
 	it("shows the group the cursor reaches, and remembers where it was", () => {
 		const memory = new Map<string, unknown>();
-		render(page(memory));
+		renderPage(page(memory));
 		fireEvent.keyDown(active(grid()), { key: "ArrowDown" });
-		expect(memory.get("guide")).toEqual({ group: 0, channel: 1, inGroups: false });
+		expect(memory.get("guide")).toEqual({
+			group: ALL_GROUPS,
+			channel: 1,
+			inGroups: false,
+		});
 
 		fireEvent.keyDown(active(groups()), { key: "ArrowDown" });
 		expect(within(grid("Music")).getAllByRole("option")).toHaveLength(2);
-		expect(memory.get("guide")).toEqual({ group: 1, channel: 0, inGroups: true });
+		expect(memory.get("guide")).toEqual({ group: "Music", channel: 0, inGroups: true });
+	});
+
+	it("opens the menu of the group the cursor is on, which hides and sorts it", () => {
+		renderPage(page(new Map([["guide", { group: "Music", channel: 0, inGroups: true }]])));
+		fireEvent.keyDown(active(groups()), { key: "ContextMenu" });
+		const menu = within(screen.getByRole("dialog", { name: "Music" }));
+		expect(menu.getByRole("button", { name: "Hide this group" })).toBeInTheDocument();
+		fireEvent.click(menu.getByRole("button", { name: /^Name/ }));
+		fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+		expect(
+			within(groups())
+				.getAllByRole("option")
+				.map((option) => option.textContent)
+		).toEqual(["All channels3", "Music2", "News1"]);
+	});
+
+	it("says so in place of the grid when every group is hidden", async () => {
+		vi.mocked(getGroupChoices).mockResolvedValue({
+			groups: [makeGroup("News", { hidden: true })],
+			hidingNew: [],
+		});
+		renderPage(
+			<TvNavContext.Provider
+				value={{ section: "guide", openSection: () => {}, memory: new Map() }}
+			>
+				<TvGuidePage live={[]} onPlay={() => {}} />
+			</TvNavContext.Provider>
+		);
+		expect(await screen.findByRole("button", { name: /Choose groups/ })).toBeInTheDocument();
+		expect(screen.queryByRole("listbox")).toBeNull();
 	});
 
 	it("comes back to the groups if that's where the focus was", () => {
-		render(page(new Map([["guide", { group: 1, channel: 0, inGroups: true }]])));
+		renderPage(page(new Map([["guide", { group: "Music", channel: 0, inGroups: true }]])));
 		expect(document.activeElement).toBe(active(groups()));
 	});
 
 	it("describes the last channel when the remembered one has gone", () => {
-		render(page(new Map([["guide", { group: 1, channel: 9, inGroups: false }]])));
+		renderPage(page(new Map([["guide", { group: "Music", channel: 9, inGroups: false }]])));
 		expect(detailsLine("No schedule information for this channel")).toBeInTheDocument();
 	});
 
 	it("plays the channel under the cursor with its group to step through", () => {
 		const onPlay = vi.fn();
-		render(page(new Map([["guide", { group: 1, channel: 1, inGroups: false }]]), onPlay));
+		renderPage(
+			page(new Map([["guide", { group: "Music", channel: 1, inGroups: false }]]), onPlay)
+		);
 		fireEvent.keyDown(active(grid("Music")), { key: "Enter" });
 		expect(onPlay).toHaveBeenCalledExactlyOnceWith(sports, [music, sports]);
 	});

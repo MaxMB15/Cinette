@@ -8,9 +8,11 @@ import type { NowNext } from "@/hooks/useNowNext";
 import type { TvView } from "@/hooks/useTvPlayer";
 import { formatHHMM } from "@/lib/epg-window";
 import { LIVE_SLACK } from "@/lib/live-seek";
+import type { RemoteSession } from "@/lib/tauri";
 import type { Channel, EpgProgram } from "@/lib/types";
 import { makeChannel } from "@/test/channel-fixtures";
 import type { TvRowOptions, TvTileOptions } from "./tv-buttons";
+import { TvSessionsContext } from "./tv-nav";
 import { timeLeft, TvControls, tvSubtitleTop, type TvLiveBar, type TvVideoBar } from "./TvControls";
 
 const NOW = 1_800_000_000;
@@ -59,6 +61,8 @@ const makeTiles = (): TvTileOptions => ({
 	onSource: vi.fn(),
 	onAutoplayChange: vi.fn(),
 	onAudio: vi.fn(),
+	leveling: "Off",
+	onLeveling: vi.fn(),
 	speed: "Normal",
 	onSpeed: vi.fn(),
 });
@@ -195,7 +199,7 @@ describe("TvControls", () => {
 				within(tray())
 					.getAllByRole("button")
 					.map((b) => b.textContent)
-			).toEqual(["SpeedNormal", "DownloadNeeds storage"]);
+			).toEqual(["Volume levelingOff", "SpeedNormal", "DownloadNeeds storage"]);
 			expect(screen.queryByText("More")).not.toBeInTheDocument();
 			expect(controls().style.background).toContain("rgba(0, 0, 0, 0.78) 36%");
 		});
@@ -203,6 +207,49 @@ describe("TvControls", () => {
 		it("shades the top of the screen for the clock", () => {
 			render(<TvControls {...makeProps()} />);
 			expect(controls().style.background).toContain("rgba(0, 0, 0, 0.45) 0%");
+		});
+	});
+
+	describe("while another device controls the TV", () => {
+		const PHONE: RemoteSession = {
+			sessionId: "s1",
+			deviceId: "d1",
+			name: "Max's iPhone",
+			deviceType: "phone",
+			connected: true,
+		};
+		const renderControlled = (overrides: Partial<Props> = {}) =>
+			render(
+				<TvSessionsContext.Provider value={[PHONE]}>
+					<TvControls {...makeProps(overrides)} />
+				</TvSessionsContext.Provider>
+			);
+		const line = () => screen.queryByTestId("tv-controlled-line");
+
+		it("names the device beside the time, and draws the line, with the controls", () => {
+			renderControlled();
+			expect(screen.getByText("Max's iPhone")).toBeInTheDocument();
+			expect(screen.getByText(formatHHMM(NOW))).toBeInTheDocument();
+			expect(line()).toBeInTheDocument();
+			// Just a name here: the D-pad stays on the row.
+			expect(screen.queryByRole("button", { name: "Disconnect Max's iPhone" })).toBeNull();
+		});
+
+		it("still names it over a panel, while the controls are hidden, but without the time", () => {
+			renderControlled({ view: "none", panel: true });
+			expect(controls()).toHaveClass("invisible");
+			expect(screen.getByText("Max's iPhone")).toBeInTheDocument();
+			expect(line()).toBeInTheDocument();
+			expect(screen.queryByText(formatHHMM(NOW))).toBeNull();
+		});
+
+		it.each([
+			["the video alone", { view: "none" }],
+			["the bar along the foot", { view: "none", strip: true }],
+		] as const)("shows nothing over %s", (_, overrides) => {
+			renderControlled(overrides);
+			expect(screen.queryByText("Max's iPhone")).toBeNull();
+			expect(line()).toBeNull();
 		});
 	});
 
@@ -393,7 +440,7 @@ describe("TvControls", () => {
 		it("presses an option in the tray, but not one that's faded", () => {
 			const tiles = makeTiles();
 			render(<TvControls {...makeProps({ view: "tray", tiles })} />);
-			const [speed, save] = within(tray()).getAllByRole("button");
+			const [, speed, save] = within(tray()).getAllByRole("button");
 			fireEvent.click(speed);
 			fireEvent.click(save);
 			expect(tiles.onSpeed).toHaveBeenCalledTimes(1);

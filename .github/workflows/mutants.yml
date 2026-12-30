@@ -26,6 +26,7 @@ on:
           - mvp-core
           - tauri-plugin-mpv
           - hls-remux
+          - tally
           - max-video-player
 
 permissions:
@@ -88,6 +89,7 @@ jobs:
             [ {package: "mvp-core", shards: 4},
               {package: "tauri-plugin-mpv", shards: 4},
               {package: "hls-remux", shards: 1},
+              {package: "tally", shards: 1},
               {package: "max-video-player", shards: 16} ]
             | map(select($only == "all" or .package == $only))
             | {include: [.[] | .package as $p | .shards as $n

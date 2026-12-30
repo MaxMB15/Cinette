@@ -10,6 +10,7 @@ import {
 	type ReactNode,
 } from "react";
 import { useLatestRef } from "@/hooks/useLatestRef";
+import { listKeyTarget } from "@/lib/list-keys";
 import { cn } from "@/lib/utils";
 
 /** What the trigger needs: its toggle and the attributes that tie it to the menu. */
@@ -24,6 +25,9 @@ interface MenuProps {
 	onOpenChange: (open: boolean) => void;
 	/** The button that opens it, given the props it needs. */
 	trigger: (props: MenuTriggerProps) => ReactNode;
+	/** Names the list it shows, for a menu whose items open other lists, so the
+	 *  focus moves on to each. */
+	view?: string;
 	/** The popover's look and where it sits next to the trigger. */
 	className?: string;
 	children: ReactNode;
@@ -39,7 +43,7 @@ const ITEMS = '[role^="menuitem"]';
  * and on Escape or a pick, which put focus back on the button. The arrow
  * keys, Home and End move between the items.
  */
-export const Menu = ({ open, onOpenChange, trigger, className, children }: MenuProps) => {
+export const Menu = ({ open, onOpenChange, trigger, view, className, children }: MenuProps) => {
 	const ref = useRef<HTMLDivElement>(null);
 	const menuRef = useRef<HTMLDivElement>(null);
 	const onOpenChangeRef = useLatestRef(onOpenChange);
@@ -53,7 +57,7 @@ export const Menu = ({ open, onOpenChange, trigger, className, children }: MenuP
 		};
 		window.addEventListener("pointerdown", outside);
 		return () => window.removeEventListener("pointerdown", outside);
-	}, [open, onOpenChangeRef]);
+	}, [open, view, onOpenChangeRef]);
 	// Focus goes back to the button, so it isn't lost with the menu.
 	const close = () => {
 		onOpenChange(false);
@@ -75,16 +79,7 @@ export const Menu = ({ open, onOpenChange, trigger, className, children }: MenuP
 		}
 		const items = [...menuRef.current!.querySelectorAll<HTMLElement>(ITEMS)];
 		const at = items.indexOf(document.activeElement as HTMLElement);
-		const to =
-			e.key === "ArrowDown"
-				? (at + 1) % items.length
-				: e.key === "ArrowUp"
-					? (at - 1 + items.length) % items.length
-					: e.key === "Home"
-						? 0
-						: e.key === "End"
-							? items.length - 1
-							: null;
+		const to = listKeyTarget(e.key, at, items.length);
 		if (to === null) return;
 		e.preventDefault();
 		e.stopPropagation();

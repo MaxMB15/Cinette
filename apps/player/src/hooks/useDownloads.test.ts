@@ -9,6 +9,7 @@ import {
 	aggregateForSeries,
 	DownloadsProvider,
 	groupDownloads,
+	NoDownloadsProvider,
 	supersedes,
 	useDownloads,
 } from "./useDownloads";
@@ -58,6 +59,12 @@ const rec = (over: Partial<DownloadRecord>): DownloadRecord => ({
 describe("aggregateForSeries", () => {
 	it("returns none when no episodes downloaded", () => {
 		expect(aggregateForSeries([], 24)).toBe("none");
+	});
+	it("returns failed when episodes failed and none is there", () => {
+		const recs = [rec({ status: "failed" }), rec({ status: "cancelled" })];
+		expect(aggregateForSeries(recs, 24)).toBe("failed");
+		expect(aggregateForSeries([rec({ status: "cancelled" })], 24)).toBe("none");
+		expect(aggregateForSeries([...recs, rec({ status: "completed" })], 24)).toBe("partial");
 	});
 	it("returns downloading when any in progress", () => {
 		const recs = [rec({ status: "downloading" }), rec({ status: "completed" })];
@@ -292,5 +299,22 @@ describe("DownloadsProvider", () => {
 		} finally {
 			consoleError.mockRestore();
 		}
+	});
+});
+
+describe("NoDownloadsProvider", () => {
+	it("has no downloads and asks the backend for none", async () => {
+		const { result } = renderHook(() => useDownloads(), {
+			wrapper: ({ children }: { children: ReactNode }) =>
+				createElement(NoDownloadsProvider, null, children),
+		});
+		expect(result.current.downloads).toEqual([]);
+		expect(result.current.byChannel.size).toBe(0);
+		expect(result.current.bySeries.size).toBe(0);
+		expect(result.current.retentionDays).toBeNull();
+		await expect(result.current.refresh()).resolves.toBeUndefined();
+		await expect(result.current.setRetentionDays(7)).resolves.toBe(0);
+		expect(listDownloads).not.toHaveBeenCalled();
+		expect(setDownloadRetention).not.toHaveBeenCalled();
 	});
 });

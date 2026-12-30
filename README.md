@@ -27,7 +27,7 @@ It used to be called Max Video Player.
 
 **It's fast.** The app is built in Rust with [Tauri](https://tauri.app), which uses the web view your system already has instead of shipping its own copy of Chromium the way Electron apps do. Video plays through [mpv](https://mpv.io) with your computer's hardware decoder, and mpv draws it itself instead of handing it to the web page that holds the controls. Playlists and programme guides are parsed in Rust and saved in a local database, and the app only downloads them again when they're due on the schedule you set. The channel list only draws the rows you can see, however long the playlist is.
 
-**It collects nothing.** There are no accounts, ads, analytics or telemetry, and the developer gets no data from the app. Your playlists, logins, favorites and history stay on your computer. You don't have to take that on trust. All of the code is here for anyone to read, every release is built from it by GitHub Actions, and the [privacy policy](docs/privacy.md) lists each service the app talks to and what it sends.
+**It never collects data about you.** There are no accounts and no ads, and your playlists, logins, favorites and history stay on your computer. Many apps start measuring you as soon as you open them, with an ID to follow what you do. Cinette has no such ID. The one thing it can tell us is that someone used it today, and only if you say yes when it asks. That shows us how popular it is, so we can decide to put more time into making it better. You don't have to take that on trust. All of the code is here for anyone to read, every release is built from it by GitHub Actions, and the [privacy policy](docs/privacy.md) lists each service the app talks to and what it sends.
 
 **You set it up your way.** Choose how often each provider and its guide refresh. Pin, rename, reorder and create categories. Pick whether intros, recaps and credits are skipped automatically, with a button or not at all, and how far the back and forward buttons jump. Set the default volume and hardware decoding, where downloads go, how many run at once and how long they're kept, and how early recordings start and how late they run.
 
@@ -39,7 +39,7 @@ It used to be called Max Video Player.
 | **Linux** | [**AppImage**](https://github.com/MaxMB15/Cinette/releases/latest/download/Cinette_amd64.AppImage) · [Debian / Ubuntu (.deb)](https://github.com/MaxMB15/Cinette/releases/latest/download/Cinette_amd64.deb) · [Fedora (.rpm)](https://github.com/MaxMB15/Cinette/releases/latest/download/Cinette_x86_64.rpm) | x86_64 |
 | Windows | Planned | |
 | iOS, iPadOS | Coming soon to the App Store | |
-| Android, Fire TV | Planned | |
+| **Android, Fire TV, Google TV** | [**TV and Fire TV (.apk)**](https://github.com/MaxMB15/Cinette/releases/latest/download/Cinette_armeabi-v7a.apk) · [Phone and tablet (.apk)](https://github.com/MaxMB15/Cinette/releases/latest/download/Cinette_arm64-v8a.apk) | Android 9 or later, Fire OS 7 or later |
 
 These links always point at the newest version. Older versions and release notes are on the [releases page](https://github.com/MaxMB15/Cinette/releases), and the [changelog](CHANGELOG.md) lists what changed in each one. Once installed, the app updates itself.
 
@@ -84,6 +84,16 @@ The AppImage needs glibc 2.38 or later, which Ubuntu 24.04, Debian 13 and curren
 Both packages need WebKitGTK 2.40 or later, which all of these releases have.
 
 Ubuntu 22.04 and releases based on it, such as Linux Mint 21 and Pop!_OS 22.04, aren't supported. Their libmpv is too old for the app, and their glibc is too old for the AppImage.
+
+**Fire TV, Google TV and Android TV.** Most TVs and streaming sticks run 32-bit Android, so use the TV APK, `Cinette_armeabi-v7a.apk`. To install it:
+
+1. Install an app that can download files, such as Downloader by AFTVnews, from the Appstore or Google Play.
+2. Let that app install apps. On a Fire TV, that's Settings → My Fire TV → Developer Options → Install unknown apps. If Developer Options isn't there, open About under My Fire TV and select your Fire TV's name seven times. On Google TV and Android TV, it's Settings → Apps → Security & restrictions → Unknown sources.
+3. In Downloader, enter `https://github.com/MaxMB15/Cinette/releases/latest/download/Cinette_armeabi-v7a.apk` and install the file it downloads.
+
+**Android phones and tablets.** Open the phone and tablet APK's link on the device, and let your browser install apps when Android asks.
+
+When a new version is out, Cinette shows Update available. Install downloads it and opens Android's installer, where you press Install or Update. The first time, Android asks you to let Cinette install apps.
 
 ## Features
 
@@ -148,7 +158,7 @@ Cinette doesn't come with any channels or content. You need a playlist from a pr
 
 <br>
 
-No. There are no accounts, analytics or telemetry. The app connects to the providers you add, to GitHub to check for updates, and to OMDb, OpenSubtitles or Google Gemini only if you add a key for them. When OMDb finds a title, the app also fetches extra ratings for it from [whatson-api](https://whatson-api.onrender.com), and times to skip from SkipDB and IntroDB. Your playlists, favorites and history stay in a database on your computer.
+Not about you. There are no accounts, and we never see what you watch. The app asks once if it may count you as someone who used Cinette today. If you say yes, it sends that at most once a day, with the kind of device and the version, and no ID, so we can never identify you from it. If you say no, it sends nothing. The [privacy policy](docs/privacy.md#counting-how-many-people-use-cinette) lists everything in it. The app connects to the providers you add, to GitHub to check for updates, and to OMDb, OpenSubtitles or Google Gemini only if you add a key for them. When OMDb finds a title, the app also fetches extra ratings for it from [whatson-api](https://whatson-api.onrender.com), and times to skip from SkipDB and IntroDB. Your playlists, favorites and history stay in a database on your computer.
 
 </details>
 

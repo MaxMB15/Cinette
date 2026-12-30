@@ -307,6 +307,7 @@ fn plan(
         .map(|t| AudioTrack {
             codec: t.codec.clone(),
             language: t.language.clone(),
+            title: None,
             default: t.default,
             // The converter doesn't read layouts, and the choice of track
             // doesn't use them.

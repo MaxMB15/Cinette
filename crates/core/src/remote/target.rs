@@ -34,6 +34,7 @@
 //!   so where the user picks it.
 
 use super::catalog::{CatalogItem, CatalogQuery};
+use super::library::{LibraryCall, LibraryChange, Packed, TargetLibrary};
 use super::channel::Channel;
 use super::consent::{Answer, ConsentQueue, Outcome, RequestId, Resolved};
 use super::handshake::{Established, Next, Peer, TargetHandshake, VerificationCode};
@@ -45,7 +46,9 @@ use super::message::{
 };
 use super::sessions::{Session, Sessions};
 use super::settings::{self, ControlMode, Decision, RemoteSettings};
-use super::transfer::flow::{Asked, Progress, ProviderResult, ProviderSettings, Step, TargetFlow};
+use super::transfer::flow::{
+    Asked, Progress, ProviderSettings, Saved, ServiceKey, Step, TargetFlow,
+};
 use super::transfer::merge::Report;
 use super::transfer::refs::Salt;
 use super::transfer::{Export, What};
@@ -82,6 +85,11 @@ pub const RATE: f64 = 20.0;
 const MAX_ID_BYTES: usize = 256;
 /// The furthest one relative seek can move, in seconds.
 const MAX_SEEK_BY: f64 = 86_400.0;
+/// The most parts one set of subtitles comes in. A part fills at most one
+/// message, so this keeps what a target holds for them small.
+const MAX_SUBTITLE_PARTS: u32 = 64;
+/// The most subtitles can be moved, in seconds either way.
+const MAX_SUBTITLE_DELAY: f64 = 3_600.0;
 
 /// What the platform layer should do.
 #[derive(Debug, Clone, PartialEq)]
@@ -110,6 +118,14 @@ pub enum Action {
         request: u64,
         query: CatalogQuery,
     },
+    /// Answer a call on this device's library with packed JSON, then call
+    /// [`Target::finish_library`]. A connection has at most one read and
+    /// one edit running.
+    Library {
+        conn: ConnId,
+        request: u64,
+        call: LibraryCall,
+    },
     /// Advertise this record, replacing any earlier one, or stop advertising.
     Advertise(Option<DiscoveryRecord>),
     /// The blocked devices changed: save the list, for [`Target::block`]
@@ -135,15 +151,16 @@ pub enum Action {
         salt: Salt,
         export: Box<Export>,
     },
-    /// A controller sent providers the user allowed: save them as this
-    /// device's own, and call [`Target::providers_saved`]. They hold logins:
-    /// never log them, and drop them once saved.
+    /// A controller sent providers and API keys the user allowed: save them
+    /// as this device's own, and call [`Target::providers_saved`]. They hold
+    /// logins and keys: never log them, and drop them once saved.
     SaveProviders {
         conn: ConnId,
         grant: String,
         /// The sending device's name, for a provider whose name is taken.
         from: String,
         providers: Vec<ProviderSettings>,
+        keys: Vec<ServiceKey>,
     },
     /// How a transfer with a controller is going, for the UI.
     TransferProgress {
@@ -226,6 +243,8 @@ struct Conn {
     /// The catalog requests waiting for an answer that are searches, whose
     /// pages have no cursor to go on from.
     searches: HashSet<u64>,
+    /// The library calls waiting or running, and the answers going out.
+    library: TargetLibrary,
     /// The transfer this controller asked for, while it's asked or running.
     flow: Option<TargetFlow>,
 }
@@ -240,6 +259,22 @@ fn has_not_asked(c: &Conn) -> bool {
     matches!(c.stage, Stage::Handshake(_) | Stage::Ready(_))
 }
 
+/// Took too long over the handshake, or went quiet for [`IDLE_TIMEOUT`].
+fn is_stale(c: &Conn, now: Instant) -> bool {
+    match c.stage {
+        Stage::Handshake(_) | Stage::Ready(_) => now.duration_since(c.opened) >= HANDSHAKE_TIMEOUT,
+        Stage::Waiting(..) => false,
+        _ => now.duration_since(c.last_heard) >= IDLE_TIMEOUT,
+    }
+}
+
+/// When the connection dropped: `now`, or when it went quiet for
+/// [`IDLE_TIMEOUT`] if that came first. A suspended app only finds out once
+/// it runs again, and the controller has been reconnecting since then.
+fn dropped_at(c: &Conn, now: Instant) -> Instant {
+    now.min(c.last_heard + IDLE_TIMEOUT)
+}
+
 pub struct Target {
     key: DeviceKey,
     device_type: DeviceType,
@@ -247,6 +282,8 @@ pub struct Target {
     epoch: String,
     version: u64,
     state: PlaybackSnapshot,
+    /// Whether Cinette is on this device's screen. See [`Target::set_open`].
+    open: bool,
     /// When the last state went out, and the position it gave.
     last_sent: Option<(Instant, f64)>,
     conns: BTreeMap<ConnId, Conn>,
@@ -276,6 +313,7 @@ impl Target {
             epoch: super::to_hex(&super::random_bytes::<8>()),
             version: 0,
             state: PlaybackSnapshot::default(),
+            open: true,
             last_sent: None,
             conns: BTreeMap::new(),
             next_conn: 0,
@@ -307,7 +345,6 @@ impl Target {
 
     /// Lets the device with this id ask again, from now on.
     pub fn unblock(&mut self, device: &DeviceId) -> Vec<Action> {
-        self.consent.forgive(device);
         let before = self.blocked.len();
         self.blocked.retain(|b| b.device_id != *device);
         if self.blocked.len() == before {
@@ -330,16 +367,23 @@ impl Target {
         self.settings.name(&self.default_name)
     }
 
-    /// Offers history transfers or receiving providers too, once the
-    /// platform layer carries out their actions. Control, the catalog and
-    /// renames are always offered. Connections from now on see the change.
+    /// Offers history transfers or receiving providers and API keys too, once
+    /// the platform layer carries out their actions. Control, the catalog, the
+    /// library and renames are always offered. Connections from now on see
+    /// the change.
     pub fn offer(&mut self, history: bool, providers: bool) {
-        self.features = vec![Feature::Control, Feature::Catalog, Feature::Rename];
+        self.features = vec![
+            Feature::Control,
+            Feature::Catalog,
+            Feature::Library,
+            Feature::Rename,
+        ];
         if history {
             self.features.push(Feature::History);
         }
         if providers {
             self.features.push(Feature::Providers);
+            self.features.push(Feature::ApiKeys);
         }
     }
 
@@ -419,6 +463,7 @@ impl Target {
                 last_heard: now,
                 messages: TokenBucket::new(RATE, RATE),
                 searches: HashSet::new(),
+                library: TargetLibrary::default(),
                 flow: None,
             },
         );
@@ -440,7 +485,8 @@ impl Target {
                     if self.consent.withdraw(conn).is_some() {
                         self.sync_prompt(&mut actions);
                     }
-                    self.sessions.detach(conn, now);
+                    self.sessions.detach(conn, dropped_at(&c, now));
+                    self.sessions.expire(now);
                     actions.push(self.sessions_changed());
                 }
                 _ => {}
@@ -456,6 +502,11 @@ impl Target {
         let Some(c) = self.conns.get_mut(&conn) else {
             return actions;
         };
+        // A suspended app reads what came while it was away only once it runs
+        // again. The tick that was due first closes a connection gone quiet.
+        if is_stale(c, now) {
+            return self.tick(now);
+        }
         c.last_heard = now;
         match std::mem::replace(&mut c.stage, Stage::Closed) {
             Stage::Handshake(handshake) => {
@@ -580,11 +631,14 @@ impl Target {
             }
             Stage::InSession(mut auth) => {
                 let opened = open(&mut auth, conn, frame, &mut actions);
-                // The running transfer's next step only goes as fast as the
-                // other side acknowledges, so it doesn't count. Anything
-                // else does, including steps of no transfer here.
+                // The running transfer's next step, and the acknowledgement
+                // of a library piece, only go as fast as this side sends, so
+                // they don't count. Anything else does, including steps of
+                // no transfer here.
                 let expected = match (&opened, self.conns.get(&conn)) {
-                    (Opened::Message(m), Some(c)) => c.flow.as_ref().is_some_and(|f| f.expects(m)),
+                    (Opened::Message(m), Some(c)) => {
+                        c.flow.as_ref().is_some_and(|f| f.expects(m)) || c.library.expects(m)
+                    }
                     _ => false,
                 };
                 let allowed = expected || self.conn_token(conn, now);
@@ -616,18 +670,24 @@ impl Target {
                 };
                 match message {
                     Message::Command { id, command } => {
-                        match (allowed, validate(&command, &self.state)) {
-                            (false, _) => error(
-                                &mut auth,
-                                conn,
-                                Some(id),
-                                ErrorCode::RateLimited,
-                                &mut actions,
-                            ),
-                            (true, Err(code)) => {
-                                error(&mut auth, conn, Some(id), code, &mut actions)
+                        // With Cinette off the screen, only sound would
+                        // play, with nothing there to stop it, or the load
+                        // would wait for a video surface that never comes.
+                        let starts =
+                            matches!(command, Command::Load { .. } | Command::Play { .. });
+                        let checked = if !allowed {
+                            Err(ErrorCode::RateLimited)
+                        } else if starts && !self.open && !self.device_type.plays_in_background() {
+                            Err(ErrorCode::Unsupported)
+                        } else {
+                            validate(&command, &self.state)
+                        };
+                        match checked {
+                            Err(code) => {
+                                tracing::info!("[remote] refused {}: {code:?}", command.name());
+                                error(&mut auth, conn, Some(id), code, &mut actions);
                             }
-                            (true, Ok(())) => actions.push(Action::Apply {
+                            Ok(()) => actions.push(Action::Apply {
                                 conn,
                                 request: id,
                                 command,
@@ -659,6 +719,35 @@ impl Target {
                                     query,
                                 })
                             }
+                        }
+                        self.set_stage(conn, Stage::InSession(auth));
+                    }
+                    Message::Library { id, call } => {
+                        let asked = match (allowed, call.is_valid(), self.conns.get_mut(&conn)) {
+                            (false, ..) => Err(ErrorCode::RateLimited),
+                            (true, false, _) => Err(ErrorCode::Invalid),
+                            (true, true, Some(c)) => c.library.ask(id, call),
+                            (true, true, None) => Ok(None),
+                        };
+                        match asked {
+                            Err(code) => error(&mut auth, conn, Some(id), code, &mut actions),
+                            Ok(Some((request, call))) => actions.push(Action::Library {
+                                conn,
+                                request,
+                                call,
+                            }),
+                            Ok(None) => {}
+                        }
+                        self.set_stage(conn, Stage::InSession(auth));
+                    }
+                    Message::LibraryAck { re, seq } => {
+                        let pieces = self
+                            .conns
+                            .get_mut(&conn)
+                            .and_then(|c| c.library.acked(re, seq))
+                            .unwrap_or_default();
+                        for piece in &pieces {
+                            send(&mut auth, conn, piece, &mut actions);
                         }
                         self.set_stage(conn, Stage::InSession(auth));
                     }
@@ -759,18 +848,7 @@ impl Target {
             if let Some(old) = old {
                 self.close(old, Some(CloseReason::Cancelled), actions);
             }
-            let state = self.versioned();
-            send(
-                &mut auth,
-                conn,
-                &Message::Accepted {
-                    session_id: id,
-                    state,
-                },
-                actions,
-            );
-            self.set_stage(conn, Stage::InSession(auth));
-            actions.push(self.sessions_changed());
+            self.let_in(conn, auth, id, actions);
             return;
         }
         let decision = if blocked {
@@ -824,7 +902,7 @@ impl Target {
     fn start_session(
         &mut self,
         conn: ConnId,
-        mut auth: Authenticated,
+        auth: Authenticated,
         now: Instant,
         actions: &mut Vec<Action>,
     ) {
@@ -839,20 +917,33 @@ impl Target {
                 if let Some(old) = old {
                     self.close(old, Some(CloseReason::Cancelled), actions);
                 }
-                let state = self.versioned();
-                send(
-                    &mut auth,
-                    conn,
-                    &Message::Accepted {
-                        session_id: session.id,
-                        state,
-                    },
-                    actions,
-                );
-                self.set_stage(conn, Stage::InSession(auth));
-                actions.push(self.sessions_changed());
+                self.let_in(conn, auth, session.id, actions);
             }
         }
+    }
+
+    /// Lets the controller on `conn` into session `session_id`, a new one or
+    /// one it resumes, and says where this device is.
+    fn let_in(
+        &mut self,
+        conn: ConnId,
+        mut auth: Authenticated,
+        session_id: String,
+        actions: &mut Vec<Action>,
+    ) {
+        let state = self.versioned();
+        send(
+            &mut auth,
+            conn,
+            &Message::Accepted { session_id, state },
+            actions,
+        );
+        // A session starts with it open.
+        if !self.open {
+            send_open(&mut auth, conn, false, actions);
+        }
+        self.set_stage(conn, Stage::InSession(auth));
+        actions.push(self.sessions_changed());
     }
 
     /// The user answered the dialog. Deny on a request for control blocks
@@ -1046,10 +1137,36 @@ impl Target {
         self.version += 1;
         self.last_sent = Some((now, self.state.position));
         let message = Message::State(self.versioned());
+        self.send_to_sessions(&message)
+    }
+
+    /// Cinette left this device's screen, or is back on it. The controllers
+    /// in a session hear it, and the sessions go on.
+    pub fn set_open(&mut self, open: bool) -> Vec<Action> {
+        let mut actions = Vec::new();
+        if open == self.open {
+            return actions;
+        }
+        self.open = open;
+        for (&conn, c) in &mut self.conns {
+            if let Stage::InSession(auth) = &mut c.stage {
+                send_open(auth, conn, open, &mut actions);
+            }
+        }
+        actions
+    }
+
+    /// Tells every controller in a session that `change` happened to this
+    /// device's library, so the screens it shows for this device show it.
+    pub fn library_changed(&mut self, change: LibraryChange) -> Vec<Action> {
+        self.send_to_sessions(&Message::LibraryChanged { change })
+    }
+
+    fn send_to_sessions(&mut self, message: &Message) -> Vec<Action> {
         let mut actions = Vec::new();
         for (&conn, c) in self.conns.iter_mut() {
             if let Stage::InSession(auth) = &mut c.stage {
-                send(auth, conn, &message, &mut actions);
+                send(auth, conn, message, &mut actions);
             }
         }
         actions
@@ -1121,6 +1238,36 @@ impl Target {
         actions
     }
 
+    /// The answer to a library call, packed. It goes out in pieces as the
+    /// controller acknowledges them, and the connection's next call starts.
+    pub fn finish_library(
+        &mut self,
+        conn: ConnId,
+        request: u64,
+        result: Result<Packed, ErrorCode>,
+    ) -> Vec<Action> {
+        let mut actions = Vec::new();
+        if let Some(Conn {
+            stage: Stage::InSession(auth),
+            library,
+            ..
+        }) = self.conns.get_mut(&conn)
+        {
+            let (messages, next) = library.finished(request, result);
+            for message in &messages {
+                send(auth, conn, message, &mut actions);
+            }
+            if let Some((request, call)) = next {
+                actions.push(Action::Library {
+                    conn,
+                    request,
+                    call,
+                });
+            }
+        }
+        actions
+    }
+
     /// The controllers, connected or waiting to resume.
     pub fn sessions(&self) -> Vec<SessionInfo> {
         self.sessions.list().iter().map(session_info).collect()
@@ -1138,21 +1285,15 @@ impl Target {
         for (conn, _) in std::mem::take(&mut self.evicted) {
             actions.push(Action::Close { conn });
         }
-        let stale: Vec<ConnId> = self
+        let stale: Vec<(ConnId, Instant)> = self
             .conns
             .iter()
-            .filter(|(_, c)| match c.stage {
-                Stage::Handshake(_) | Stage::Ready(_) => {
-                    now.duration_since(c.opened) >= HANDSHAKE_TIMEOUT
-                }
-                Stage::Waiting(..) => false,
-                _ => now.duration_since(c.last_heard) >= IDLE_TIMEOUT,
-            })
-            .map(|(&conn, _)| conn)
+            .filter(|(_, c)| is_stale(c, now))
+            .map(|(&conn, c)| (conn, dropped_at(c, now)))
             .collect();
         let mut sessions_changed = false;
-        for conn in stale {
-            if self.sessions.detach(conn, now).is_some() {
+        for (conn, at) in stale {
+            if self.sessions.detach(conn, at).is_some() {
                 sessions_changed = true;
             }
             self.close(conn, Some(CloseReason::Timeout), &mut actions);
@@ -1258,7 +1399,7 @@ impl Target {
         actions.push(Action::Close { conn });
     }
 
-    /// A controller in a session asks for history or providers. Always
+    /// A controller in a session asks for history, providers or keys. Always
     /// allow doesn't cover it: the user always gets the dialog.
     fn request_transfer(
         &mut self,
@@ -1281,11 +1422,8 @@ impl Target {
         let checked = match Asked::from_request(request) {
             None => Err(refuse(ErrorCode::Invalid)),
             Some((id, asked)) => {
-                let feature = match asked.kind() {
-                    RequestKind::Providers => Feature::Providers,
-                    _ => Feature::History,
-                };
-                if !self.features.contains(&feature) || !auth.peer.features.contains(&feature) {
+                let offered = |f| self.features.contains(f) && auth.peer.features.contains(f);
+                if !asked.needs().iter().all(offered) {
                     Err((Some(id), ErrorCode::Unsupported))
                 } else if c.flow.is_some() {
                     Err((Some(id), ErrorCode::Busy))
@@ -1302,9 +1440,17 @@ impl Target {
             }
         };
         let (peer, code) = (auth.peer.clone(), auth.code);
-        match self.consent.submit(now, conn, peer, code, asked.kind()) {
-            Err(reason) => {
-                let code = refusal(reason);
+        // A pause after a denial isn't another request in the way, so the
+        // controller hears it apart from busy and can say to wait.
+        let submitted = if self.consent.pausing(now) {
+            Err(ErrorCode::RateLimited)
+        } else {
+            self.consent
+                .submit(now, conn, peer, code, asked.kind())
+                .map_err(refusal)
+        };
+        match submitted {
+            Err(code) => {
                 self.reply(conn, &Message::Error { re: Some(id), code }, actions);
             }
             Ok((_, replaced)) => {
@@ -1430,15 +1576,10 @@ impl Target {
         self.with_flow(conn, |flow, steps| flow.imported(transfer, result, steps))
     }
 
-    /// The providers a controller sent were saved.
-    pub fn providers_saved(
-        &mut self,
-        conn: ConnId,
-        grant: &str,
-        results: Vec<ProviderResult>,
-    ) -> Vec<Action> {
+    /// The providers and API keys a controller sent were saved.
+    pub fn providers_saved(&mut self, conn: ConnId, grant: &str, saved: Saved) -> Vec<Action> {
         self.with_flow(conn, |flow, steps| {
-            flow.providers_saved(grant, results, steps)
+            flow.providers_saved(grant, saved, steps)
         })
     }
 
@@ -1521,11 +1662,16 @@ impl Target {
                     salt,
                     export,
                 }),
-                Step::SaveProviders { grant, providers } => actions.push(Action::SaveProviders {
+                Step::SaveProviders {
+                    grant,
+                    providers,
+                    keys,
+                } => actions.push(Action::SaveProviders {
                     conn,
                     grant,
                     from: self.peer_name(conn),
                     providers,
+                    keys,
                 }),
                 Step::Progress {
                     transfer,
@@ -1669,6 +1815,14 @@ fn send(auth: &mut Authenticated, conn: ConnId, message: &Message, actions: &mut
     }
 }
 
+/// Tells the controller on `conn` whether Cinette is on this device's
+/// screen, if its hello offers [`Feature::AppOpen`].
+fn send_open(auth: &mut Authenticated, conn: ConnId, open: bool, actions: &mut Vec<Action>) {
+    if auth.peer.features.contains(&Feature::AppOpen) {
+        send(auth, conn, &Message::AppOpen { open }, actions);
+    }
+}
+
 fn error(
     auth: &mut Authenticated,
     conn: ConnId,
@@ -1687,7 +1841,7 @@ fn reply_error(
     actions: &mut Vec<Action>,
 ) {
     match message {
-        Message::Command { id, .. } | Message::Catalog { id, .. } => {
+        Message::Command { id, .. } | Message::Catalog { id, .. } | Message::Library { id, .. } => {
             error(auth, conn, Some(*id), ErrorCode::Unsupported, actions)
         }
         _ => error(auth, conn, None, ErrorCode::Unsupported, actions),
@@ -1755,7 +1909,10 @@ pub fn validate(command: &Command, state: &PlaybackSnapshot) -> Result<(), Error
         }
     };
     match command {
-        Command::Load { item_id, start_at } => {
+        // Only the target's player knows how many sources the item has.
+        Command::Load {
+            item_id, start_at, ..
+        } => {
             if !id_ok(item_id) {
                 return Err(ErrorCode::Invalid);
             }
@@ -1763,7 +1920,9 @@ pub fn validate(command: &Command, state: &PlaybackSnapshot) -> Result<(), Error
                 if !at.is_finite() || *at < 0.0 {
                     return Err(ErrorCode::Invalid);
                 }
-                require(caps.resume_at)?;
+                // With nothing playing, the capabilities are no player's,
+                // and the one that opens for this can start anywhere.
+                require(state.item.is_none() || caps.resume_at)?;
             }
             Ok(())
         }
@@ -1804,6 +1963,26 @@ pub fn validate(command: &Command, state: &PlaybackSnapshot) -> Result<(), Error
             } else {
                 Err(ErrorCode::NotFound)
             }
+        }
+        Command::ExternalSubtitle {
+            item_id,
+            part,
+            cues,
+            delay,
+            ..
+        } => {
+            let times_ok = cues
+                .iter()
+                .all(|cue| cue.start.is_finite() && cue.end.is_finite());
+            if *part >= MAX_SUBTITLE_PARTS
+                || !times_ok
+                || !delay.is_finite()
+                || delay.abs() > MAX_SUBTITLE_DELAY
+            {
+                return Err(ErrorCode::Invalid);
+            }
+            current(item_id)?;
+            require(caps.external_subtitles)
         }
         Command::Stop => Ok(()),
     }

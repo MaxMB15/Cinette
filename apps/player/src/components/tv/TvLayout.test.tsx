@@ -7,17 +7,26 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { BrowserRouter, MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { Dialog } from "@/components/ui/dialog";
 import { TV_LIST_ATTRIBUTE, TV_START_ATTRIBUTE } from "@/lib/tv-focus";
-import { mpvSetVisible } from "@/lib/tauri";
+import { formatHHMM } from "@/lib/epg-window";
+import { mpvSetVisible, type RemoteSession } from "@/lib/tauri";
 import { TvLayout } from "./TvLayout";
 import { useRemembered, useTvNav } from "./tv-nav";
+import { HEADER_HEIGHT } from "./ui";
+
+const NOW = 1_800_000_000;
 
 const mounts = vi.hoisted(() => ({ providers: 0, history: 0 }));
+const remote = vi.hoisted(() => ({ sessions: [] as RemoteSession[] }));
 
-vi.mock("@/lib/tauri", () => ({ mpvSetVisible: vi.fn() }));
+vi.mock("@/hooks/useNow", () => ({ useNow: () => NOW }));
+vi.mock("@/lib/tauri", () => ({ mpvSetVisible: vi.fn(), remoteDisconnect: vi.fn() }));
+vi.mock("@/hooks/useRemoteTarget", () => ({ useRemoteSessions: () => remote.sessions }));
 vi.mock("@/components/remote/RemoteControls", async () => {
 	const { useEffect: effect } = await import("react");
 	return {
-		ControllersBar: () => <p>What another device sent</p>,
+		ControllersNotice: ({ sessions }: { sessions: RemoteSession[] }) => (
+			<p>Devices notice for {sessions.map((s) => s.name).join(", ")}</p>
+		),
 		ProvidersAddedNotice: () => {
 			effect(() => {
 				mounts.providers++;
@@ -91,24 +100,35 @@ const cursor = () =>
 		selected: true,
 	});
 
-const box = (el: Element, left: number) =>
+const box = (el: Element, left: number, top = 0) =>
 	vi.spyOn(el, "getBoundingClientRect").mockReturnValue({
 		left,
 		right: left + 100,
-		top: 0,
-		bottom: 100,
+		top,
+		bottom: top + 100,
 		width: 100,
 		height: 100,
 		x: left,
-		y: 0,
+		y: top,
 		toJSON: () => ({}),
 	});
+
+const PHONE: RemoteSession = {
+	sessionId: "s1",
+	deviceId: "d1",
+	name: "Max's iPhone",
+	deviceType: "phone",
+	connected: true,
+};
+const pill = () => screen.getByRole("button", { name: "Disconnect Max's iPhone" });
+const line = () => screen.queryByTestId("tv-controlled-line");
 
 describe("TvLayout", () => {
 	beforeEach(() => {
 		vi.mocked(mpvSetVisible).mockResolvedValue(undefined);
 		mounts.providers = 0;
 		mounts.history = 0;
+		remote.sessions = [];
 	});
 
 	afterEach(() => {
@@ -125,26 +145,59 @@ describe("TvLayout", () => {
 			expect(document.documentElement).not.toHaveClass("tv");
 		});
 
-		it("shows the rail beside the page, with what another device sent", () => {
+		it("shows the rail beside the page, and the time in the corner after it", () => {
 			render(layoutAt("/"));
 			const main = screen.getByRole("main");
 			expect(screen.getByRole("navigation", { name: "Sections" })).toBeInTheDocument();
 			expect(within(main).getByText("Page / of live")).toBeInTheDocument();
-			const bar = within(main).getByText("What another device sent");
-			expect(bar).toBeInTheDocument();
+			const time = within(main).getByText(formatHHMM(NOW));
 			// A page with no marked row takes the focus on its own first control.
 			expect(within(main).getByRole("button", { name: "The start" })).toSatisfy(
 				(start: Element) =>
-					(start.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+					(start.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
 			);
+			// As tall as a page's header, so the time lines up with its title.
+			expect(time.closest<HTMLElement>("div[style]")!.style.height).toBe(
+				`${HEADER_HEIGHT}rem`
+			);
+			expect(line()).toBeNull();
 		});
 
-		it("gives the player the whole screen, with no rail or bar", () => {
+		it("names a device controlling the TV in the corner, with a line along the top", () => {
+			remote.sessions = [PHONE];
+			render(layoutAt("/"));
+			expect(
+				within(screen.getByRole("main")).getByRole("button", {
+					name: "Disconnect Max's iPhone",
+				})
+			).toBe(pill());
+			expect(line()).toBeInTheDocument();
+			expect(line()!.closest("main")).toBeNull();
+		});
+
+		it("reaches the device's pill with Up from the page's top row", () => {
+			Element.prototype.scrollIntoView = vi.fn();
+			remote.sessions = [PHONE];
+			render(layoutAt("/"));
+			const start = button("The start");
+			box(start, 900, 200);
+			box(pill(), 900);
+			act(() => start.focus());
+			fireEvent.keyDown(start, { key: "ArrowUp" });
+			expect(pill()).toHaveFocus();
+			delete (Element.prototype as Partial<Element>).scrollIntoView;
+		});
+
+		it("gives the player the whole screen, with no rail or corner", () => {
+			remote.sessions = [PHONE];
 			render(layoutAt("/player"));
 			expect(screen.getByText("Page /player of live")).toBeInTheDocument();
 			expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
 			expect(screen.queryByRole("main")).not.toBeInTheDocument();
-			expect(screen.queryByText("What another device sent")).not.toBeInTheDocument();
+			expect(screen.queryByText(formatHHMM(NOW))).not.toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Disconnect Max's iPhone" })).toBeNull();
+			// The player's controls draw it when they show.
+			expect(line()).toBeNull();
 		});
 	});
 
@@ -209,13 +262,16 @@ describe("TvLayout", () => {
 
 	describe("the notices", () => {
 		it("shows each notice once, with the page and with the player", () => {
+			remote.sessions = [PHONE];
 			render(layoutAt("/"));
 			expect(screen.getAllByText("Providers notice")).toHaveLength(1);
 			expect(screen.getAllByText("History notice")).toHaveLength(1);
+			expect(screen.getAllByText("Devices notice for Max's iPhone")).toHaveLength(1);
 			open("Open player");
 			expect(screen.getByText("Page /player of live")).toBeInTheDocument();
 			expect(screen.getAllByText("Providers notice")).toHaveLength(1);
 			expect(screen.getAllByText("History notice")).toHaveLength(1);
+			expect(screen.getAllByText("Devices notice for Max's iPhone")).toHaveLength(1);
 		});
 
 		it("doesn't start a notice over when moving to and from the player", () => {

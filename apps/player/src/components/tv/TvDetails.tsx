@@ -1,32 +1,41 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Heart, Play, Repeat } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Check, Heart, Layers, Play, RotateCcw, Undo2 } from "lucide-react";
+import { WatchMenu } from "@/components/channels/WatchMenu";
 import { Dialog } from "@/components/ui/dialog";
 import { RatingsRow } from "@/components/ui/ratings-row";
 import { useChannels } from "@/hooks/useChannels";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { useSheetDetails } from "@/hooks/useMediaDetails";
-import { dedupeEpisodes, episodeLabel, sortEpisodes } from "@/lib/episodes";
+import { useSetWatched, useWatchMarks } from "@/hooks/useWatchMarks";
+import { WatchBar, WatchedIcon } from "@/components/ui/watch-mark";
+import { dedupeEpisodes, episodeName, sortEpisodes } from "@/lib/episodes";
+import { formatCount } from "@/lib/format";
 import { mediaFacts } from "@/lib/media-facts";
+import { playbackPositionsQuery } from "@/lib/queries";
 import { channelSources, describeSource, withSource } from "@/lib/sources";
 import { focusTvStart } from "@/lib/tv-focus";
 import { cn } from "@/lib/utils";
 import type { Channel, OmdbData, WhatsonData } from "@/lib/types";
+import { timeLeft, watchMarks, type WatchMark } from "@/lib/watched";
 import { TvList } from "./TvList";
-import { TvButton, TvTextRow } from "./ui";
+import { TvRoundButton } from "./TvRoundButton";
+import { TvButton, TvOptionsHint, TvTextRow } from "./ui";
 import { useRemembered } from "./tv-nav";
 
 const ROW_HEIGHT = 2.75;
-const LISTS_HEIGHT = ROW_HEIGHT * 7;
+const LISTS_HEIGHT = 7 * ROW_HEIGHT;
 
 export interface TvDetailsProps {
 	item: Channel;
 	onClose: () => void;
-	onPlay: (channel: Channel, episodes?: Channel[]) => void;
+	/** `resume` goes on from where it was left without asking. */
+	onPlay: (channel: Channel, episodes?: Channel[], resume?: boolean) => void;
 	episodesOf: (show: Channel) => Promise<Channel[]>;
-	/** What the movie's first button says. */
+	/** What the movie's first button says when it's playing already. */
 	playLabel?: string;
 	/** The episode to open a show on, instead of where the viewer last was. */
 	currentEpisode?: Channel;
@@ -40,14 +49,14 @@ const seasonName = (season: number): string =>
 
 /**
  * A movie or show on the whole screen. A movie opens on Play, and a show on
- * its first episode, so OK starts watching right away. Back closes it.
+ * the episode to go on with, so OK starts watching right away. Back closes it.
  */
 export const TvDetails = ({
 	item,
 	onClose,
 	onPlay,
 	episodesOf,
-	playLabel = "Play",
+	playLabel,
 	currentEpisode,
 	omdbData: prefetchedOmdbData,
 	whatsonData: prefetchedWhatsonData,
@@ -62,14 +71,19 @@ export const TvDetails = ({
 	const facts = mediaFacts(omdbData, whatsonData, item.logoUrl);
 	const favorite = channels.find((c) => c.id === item.id)?.isFavorite ?? item.isFavorite;
 
-	const favoriteButton = (
-		<TvButton onClick={() => void toggleFavorite(item.id)}>
-			<Heart
-				aria-hidden
-				className={favorite ? "size-[1.25rem] fill-current" : "size-[1.25rem]"}
+	const marks = useWatchMarks();
+	const { episodes, failed, start } = useEpisodes(isShow ? item : null, episodesOf);
+	const mark = isShow ? episodes && marks.ofShow(item.name, episodes) : marks.ofItem(item);
+	const buttons = (
+		<>
+			<TvRoundButton
+				icon={Heart}
+				filled={favorite}
+				label={favorite ? "Remove from favorites" : "Add to favorites"}
+				onClick={() => void toggleFavorite(item.id)}
 			/>
-			{favorite ? "Remove from favorites" : "Add to favorites"}
-		</TvButton>
+			<WatchedButton items={isShow ? episodes : [item]} watched={mark?.done ?? false} />
+		</>
 	);
 
 	return (
@@ -77,13 +91,14 @@ export const TvDetails = ({
 			label={item.name}
 			onClose={onClose}
 			overlayClassName="bg-background"
-			className={`flex size-full gap-[2rem] p-[2rem] text-foreground ${isShow ? "" : "items-center"}`}
+			className={`group/page flex size-full gap-[2rem] p-[2rem] text-foreground ${isShow ? "" : "items-center"}`}
 		>
 			<div
 				className={`flex shrink-0 flex-col gap-[1rem] ${isShow ? "w-[13rem]" : "w-[17rem]"}`}
 			>
 				<Poster url={facts.poster} name={item.name} />
-				{isShow && favoriteButton}
+				{/* The first one's name starts under it, and not left of the screen. */}
+				{isShow && <div className="flex gap-[0.7rem]">{buttons}</div>}
 			</div>
 			<div className="flex min-w-0 flex-1 flex-col">
 				<h2 className="line-clamp-2 text-[2rem] leading-[2.5rem] font-semibold">
@@ -100,27 +115,104 @@ export const TvDetails = ({
 						{facts.plot}
 					</p>
 				)}
-				{isShow ? (
-					<Episodes
-						show={item}
-						episodesOf={episodesOf}
-						onPlay={onPlay}
-						current={currentEpisode}
-					/>
-				) : (
+				{!isShow ? (
 					<>
 						{facts.director && <Credit label="Directed by" names={facts.director} />}
 						{facts.actors && <Credit label="With" names={facts.actors} />}
 						<MovieActions
 							movie={item}
+							mark={mark}
 							playLabel={playLabel}
-							favoriteButton={favoriteButton}
 							onPlay={onPlay}
-						/>
+						>
+							{buttons}
+						</MovieActions>
 					</>
+				) : episodes && episodes.length > 0 ? (
+					<Episodes
+						show={item}
+						episodes={episodes}
+						start={currentEpisode ?? start}
+						onPlay={onPlay}
+					/>
+				) : (
+					<p className="mt-[1rem] text-base opacity-70">
+						{failed
+							? "This provider didn't send the episodes. Press Back and try again."
+							: episodes === null
+								? "Loading episodes"
+								: "This show has no episodes yet."}
+					</p>
 				)}
 			</div>
+			<TvOptionsHint className="absolute top-[2.2rem] right-[2rem]" />
 		</Dialog>
+	);
+};
+
+/** Where an episode sits, by its numbers. */
+type EpisodePlace = Pick<Channel, "season" | "episode">;
+
+/**
+ * A show's episodes, in order and each once, and the one to go on with.
+ * Nothing loads for a movie, which is null here.
+ */
+const useEpisodes = (show: Channel | null, episodesOf: TvDetailsProps["episodesOf"]) => {
+	const queryClient = useQueryClient();
+	const [loaded, setLoaded] = useState<{
+		episodes: Channel[] | null;
+		failed: boolean;
+		start?: EpisodePlace;
+	}>({ episodes: null, failed: false });
+	// The player passes a new function each time it renders, and a new show
+	// object too, so only another show loads again.
+	const loadRef = useLatestRef(async () => {
+		if (!show) return null;
+		const [list, positions] = await Promise.all([
+			episodesOf(show),
+			// Stryker disable next-line ArrayDeclaration: a text in it is no place, so it marks nothing either.
+			queryClient.fetchQuery(playbackPositionsQuery()).catch(() => []),
+		]);
+		const episodes = sortEpisodes(dedupeEpisodes(list));
+		const next = watchMarks(positions).ofShow(show.name, episodes)?.show.next;
+		return { episodes, failed: false, start: next ?? undefined };
+	});
+	const id = show?.id;
+	useEffect(() => {
+		let live = true;
+		loadRef
+			.current()
+			.then((result) => {
+				if (live && result) setLoaded(result);
+			})
+			.catch(() => {
+				if (live) setLoaded({ episodes: null, failed: true });
+			});
+		return () => {
+			live = false;
+		};
+	}, [id, loadRef]);
+	return loaded;
+};
+
+/** Marks a movie or a whole show as watched, or as not watched. */
+const WatchedButton = ({
+	items,
+	watched,
+}: {
+	/** Null while a show's episodes load. */
+	items: readonly Channel[] | null;
+	watched: boolean;
+}) => {
+	const setWatched = useSetWatched()!;
+	return (
+		<TvRoundButton
+			icon={watched ? Undo2 : Check}
+			label={watched ? "Mark as not watched" : "Mark as watched"}
+			onClick={() => {
+				if (items) setWatched(items, !watched).catch(console.error);
+			}}
+		/>
 	);
 };
 
@@ -170,53 +262,82 @@ const Credit = ({ label, names }: { label: string; names: string }) => (
 	</p>
 );
 
-/** Play, favorite, and the source, which OK steps through when the movie has several. */
+/**
+ * The movie's one main button, which goes on from where it was left and says
+ * how far that is, then the round ones: starting over, those a show has too,
+ * and the source, which OK steps through when the movie has several.
+ */
 const MovieActions = ({
 	movie,
+	mark,
 	playLabel,
-	favoriteButton,
+	children,
 	onPlay,
 }: {
 	movie: Channel;
-	playLabel: string;
-	favoriteButton: ReactNode;
-	onPlay: (channel: Channel) => void;
+	mark: WatchMark | null;
+	playLabel?: string;
+	/** The buttons after the ones that play. */
+	children: ReactNode;
+	onPlay: TvDetailsProps["onPlay"];
 }) => {
+	const setWatched = useSetWatched()!;
 	const sources = channelSources(movie);
 	const [source, setSource] = useRemembered(`source:${movie.id}`, 0);
-	const detail = describeSource(sources[source] ?? movie.url);
+	const url = sources[source] ?? movie.url;
+	const started = mark !== null && !mark.done;
+	const play = (resume: boolean) =>
+		onPlay(url === movie.url ? movie : withSource(movie, url), undefined, resume);
 	return (
-		<div className="mt-[1.5rem] flex gap-[0.75rem]">
-			<TvButton
-				onClick={() => {
-					const url = sources[source] ?? movie.url;
-					onPlay(url === movie.url ? movie : withSource(movie, url));
-				}}
-			>
-				<Play aria-hidden className="size-[1.25rem] fill-current" />
-				{playLabel}
+		<div className="mt-[1.6rem] flex items-center gap-[0.7rem]">
+			<TvButton className="relative overflow-clip pr-[1.2rem]" onClick={() => play(started)}>
+				<Play aria-hidden className="size-[1.1rem] fill-current" />
+				{playLabel ?? (started ? "Resume" : "Play")}
+				{started && (
+					<>
+						<span className="text-[0.85rem] font-normal opacity-65">
+							{timeLeft(mark.left)}
+						</span>
+						<WatchBar
+							share={mark.share!}
+							className="absolute inset-x-0 bottom-0 rounded-none"
+						/>
+					</>
+				)}
 			</TvButton>
-			{favoriteButton}
+			{started && !playLabel && (
+				<TvRoundButton
+					icon={RotateCcw}
+					label="Start over"
+					onClick={() => {
+						setWatched([movie], false)
+							.then(() => play(false))
+							.catch(console.error);
+					}}
+				/>
+			)}
+			{children}
 			{sources.length > 1 && (
-				<TvButton
-					className="min-w-0"
+				<TvRoundButton
+					icon={Layers}
+					label={[`Source ${source + 1} of ${sources.length}`, describeSource(url)]
+						.filter(Boolean)
+						.join(", ")}
 					onClick={() => setSource((source + 1) % sources.length)}
-				>
-					<Repeat aria-hidden className="size-[1.25rem] shrink-0" />
-					Source {source + 1} of {sources.length}
-					{detail && <span className="min-w-0 truncate opacity-70">{detail}</span>}
-				</TvButton>
+				/>
 			)}
 		</div>
 	);
 };
 
+const seasonOf = (ep: EpisodePlace): number => ep.season ?? 0;
+
 /** Where an episode sits in the seasons and in its own season's list. */
-const placeOf = (episodes: readonly Channel[], at: Channel) => {
-	const seasons = [...new Set(episodes.map((ep) => ep.season ?? 0))];
-	const inSeason = episodes.filter((ep) => (ep.season ?? 0) === (at.season ?? 0));
+const placeOf = (episodes: readonly Channel[], at: EpisodePlace) => {
+	const seasons = [...new Set(episodes.map(seasonOf))];
+	const inSeason = episodes.filter((ep) => seasonOf(ep) === seasonOf(at));
 	return {
-		season: Math.max(0, seasons.indexOf(at.season ?? 0)),
+		season: Math.max(0, seasons.indexOf(seasonOf(at))),
 		episode: Math.max(
 			0,
 			inSeason.findIndex((ep) => ep.episode === at.episode)
@@ -228,71 +349,50 @@ const placeOf = (episodes: readonly Channel[], at: Channel) => {
 /** A show's seasons and the episodes of the season the cursor is on. */
 const Episodes = ({
 	show,
-	episodesOf,
+	episodes,
+	start,
 	onPlay,
-	current,
 }: {
 	show: Channel;
-	episodesOf: TvDetailsProps["episodesOf"];
+	episodes: Channel[];
+	/** The episode to open on, instead of where the viewer last was. */
+	start?: EpisodePlace;
 	onPlay: TvDetailsProps["onPlay"];
-	current?: Channel;
 }) => {
-	const [episodes, setEpisodes] = useState<Channel[] | null>(null);
-	const [failed, setFailed] = useState(false);
-	const [place, setPlace] = useRemembered(`episodes:${show.id}`, {
-		season: 0,
-		episode: 0,
-		inSeasons: false,
-	});
+	const [place, setPlace] = useRemembered(
+		`episodes:${show.id}`,
+		{ season: 0, episode: 0, inSeasons: false },
+		start && placeOf(episodes, start)
+	);
+	/** The episode whose menu is open, by its place in the season, or -1. */
+	const [menuAt, setMenuAt] = useState(-1);
+	const marks = useWatchMarks();
 	const listsRef = useRef<HTMLDivElement>(null);
-	// The player passes a new function each time it renders, and a new show
-	// object too, so only another show loads again.
-	const loadRef = useLatestRef(() => episodesOf(show));
-	const currentRef = useLatestRef(current);
-	const setPlaceRef = useLatestRef(setPlace);
-
-	useEffect(() => {
-		let live = true;
-		loadRef
-			.current()
-			.then((list) => {
-				if (!live) return;
-				const sorted = sortEpisodes(dedupeEpisodes(list));
-				setEpisodes(sorted);
-				const at = currentRef.current;
-				if (at) setPlaceRef.current(placeOf(sorted, at));
-			})
-			.catch(() => {
-				if (live) setFailed(true);
-			});
-		return () => {
-			live = false;
-		};
-	}, [show.id, loadRef, currentRef, setPlaceRef]);
 
 	// Xtream providers hand episodes out on request, so the focus comes here
 	// from the favorite button once they're in.
-	const loaded = episodes !== null && episodes.length > 0;
-	useEffect(() => {
-		// Stryker disable next-line LogicalOperator: the lists are on the page exactly while they're loaded, so these two are never different.
-		if (loaded && listsRef.current) focusTvStart(listsRef.current);
-	}, [loaded]);
+	useEffect(
+		() => {
+			focusTvStart(listsRef.current!);
+		},
+		// Stryker disable next-line ArrayDeclaration: any constant list runs the effect once, as an empty one does.
+		[]
+	);
 
-	if (episodes === null || episodes.length === 0) {
-		return (
-			<p className="mt-[1rem] text-base opacity-70">
-				{failed
-					? "This provider didn't send the episodes. Press Back and try again."
-					: episodes === null
-						? "Loading episodes"
-						: "This show has no episodes yet."}
-			</p>
-		);
-	}
-
-	const seasons = [...new Set(episodes.map((ep) => ep.season ?? 0))];
+	const seasons = useMemo(
+		() =>
+			[...new Set(episodes.map(seasonOf))].map((season) => {
+				const inSeason = episodes.filter((ep) => seasonOf(ep) === season);
+				return {
+					season,
+					episodes: inSeason,
+					watched: inSeason.filter((ep) => marks.ofItem(ep)?.done).length,
+				};
+			}),
+		[episodes, marks]
+	);
 	const season = seasons[Math.min(place.season, seasons.length - 1)];
-	const inSeason = episodes.filter((ep) => (ep.season ?? 0) === season);
+	const menuFor: Channel | undefined = season.episodes[menuAt];
 
 	return (
 		<div ref={listsRef} className="mt-auto flex gap-[1rem]">
@@ -301,30 +401,79 @@ const Episodes = ({
 					className="w-[11rem] shrink-0"
 					items={seasons}
 					label="Seasons"
-					itemKey={(s) => String(s)}
+					itemKey={(s) => String(s.season)}
 					active={place.season}
 					onActiveChange={(i) => setPlace({ season: i, episode: 0, inSeasons: true })}
 					rowHeight={ROW_HEIGHT}
 					height={LISTS_HEIGHT}
 					start={place.inSeasons}
 					itemClassName="rounded-[0.5rem]"
-					renderItem={(s) => <TvTextRow label={seasonName(s)} />}
+					renderItem={(s) => {
+						const total = s.episodes.length;
+						const done = s.watched === total;
+						return (
+							<TvTextRow
+								label={seasonName(s.season)}
+								faded={done}
+								end={
+									done ? (
+										<WatchedIcon className="size-[1.1rem] opacity-60" />
+									) : s.watched > 0 ? (
+										`${s.watched} of ${total}`
+									) : (
+										formatCount(total, "episode")
+									)
+								}
+							/>
+						);
+					}}
 				/>
 			)}
 			<TvList
 				className="min-w-0 flex-1"
-				items={inSeason}
-				label={seasonName(season)}
+				items={season.episodes}
+				label={seasonName(season.season)}
 				itemKey={(ep) => ep.id}
 				active={place.episode}
 				onActiveChange={(i) => setPlace({ ...place, episode: i, inSeasons: false })}
-				onSelect={(ep) => onPlay(ep, episodes)}
+				onSelect={(ep, i) => {
+					// Also when the cursor never moved from where the show opened.
+					setPlace({ ...place, episode: i, inSeasons: false });
+					onPlay(ep, episodes);
+				}}
+				onMenu={(_ep, i) => setMenuAt(i)}
 				rowHeight={ROW_HEIGHT}
 				height={LISTS_HEIGHT}
 				start={!place.inSeasons}
 				itemClassName="rounded-[0.5rem]"
-				renderItem={(ep) => <TvTextRow label={episodeLabel(ep)} />}
+				renderItem={(ep) => {
+					const mark = marks.ofItem(ep);
+					return (
+						<TvTextRow
+							lead={
+								ep.episode != null && (
+									<span className="w-[1.4rem] shrink-0 text-right text-[0.9rem] tabular-nums opacity-55">
+										{ep.episode}
+									</span>
+								)
+							}
+							label={episodeName(ep)}
+							mark={mark}
+							end={mark && !mark.done ? timeLeft(mark.left) : undefined}
+						/>
+					);
+				}}
 			/>
+			{menuFor && (
+				<WatchMenu
+					title={episodeName(menuFor)}
+					mark={marks.ofItem(menuFor)}
+					items={async () => [menuFor]}
+					upToHere={season.episodes.slice(0, menuAt + 1)}
+					onPlay={(resume) => onPlay(menuFor, episodes, resume)}
+					onClose={() => setMenuAt(-1)}
+				/>
+			)}
 		</div>
 	);
 };

@@ -9,13 +9,18 @@ import type { Channel, EpgProgram } from "@/lib/types";
 
 const state = vi.hoisted(() => ({
 	channels: [] as Channel[],
+	providers: [] as { id: string }[],
 	guideVersion: 0,
 	now: 0,
 	programs: new Map<string, EpgProgram[]>(),
 }));
 
 vi.mock("@/hooks/useChannels", () => ({
-	useChannels: () => ({ channels: state.channels, guideVersion: state.guideVersion }),
+	useChannels: () => ({
+		channels: state.channels,
+		providers: state.providers,
+		guideVersion: state.guideVersion,
+	}),
 }));
 vi.mock("@/hooks/useNow", () => ({ useNow: () => state.now }));
 vi.mock("@/hooks/useGuidePrograms", () => ({
@@ -93,6 +98,7 @@ describe("useNowNext", () => {
 	beforeEach(() => {
 		vi.mocked(useGuidePrograms).mockClear();
 		state.channels = [news];
+		state.providers = [{ id: "p1" }, { id: "p2" }];
 		state.guideVersion = 7;
 		state.now = NOW;
 		state.programs = new Map([
@@ -108,8 +114,10 @@ describe("useNowNext", () => {
 		]);
 	});
 
-	it("loads every channel's guide around now, again as the channels or guide change", () => {
-		state.channels = [news, makeChannel({ id: "sport" })];
+	it("loads every live channel's guide around now, again as they or the guide change", () => {
+		// The movies that arrive later change nothing about the guide.
+		const movie = makeChannel({ id: "film", contentType: "movie" });
+		state.channels = [news, makeChannel({ id: "sport" }), movie];
 		renderHook(() => useNowNext());
 		expect(useGuidePrograms).toHaveBeenLastCalledWith(
 			guideRangeFor(NOW, NOW, NOW),
@@ -118,14 +126,28 @@ describe("useNowNext", () => {
 		);
 	});
 
-	it("loads nothing while there are no channels", () => {
-		state.channels = [];
-		renderHook(() => useNowNext());
+	it("loads the guide again with another provider, not as channels come or a group is hidden", () => {
+		const { rerender } = renderHook(() => useNowNext());
+		const version = () => vi.mocked(useGuidePrograms).mock.lastCall?.[2];
+		state.channels = [news, makeChannel({ id: "sport" }), makeChannel({ id: "film" })];
+		rerender();
+		expect(version()).toBe("2:7");
+		state.providers = [{ id: "p1" }];
+		rerender();
+		expect(version()).toBe("1:7");
+	});
+
+	it("loads nothing while there are no live channels", () => {
+		state.channels = [makeChannel({ id: "film", contentType: "movie" })];
+		const { rerender } = renderHook(() => useNowNext());
 		expect(useGuidePrograms).toHaveBeenLastCalledWith(
 			guideRangeFor(NOW, NOW, NOW),
 			null,
-			"0:7"
+			"2:7"
 		);
+		state.channels = [...state.channels, news];
+		rerender();
+		expect(vi.mocked(useGuidePrograms).mock.lastCall?.[1]).toBe("all");
 	});
 
 	it("keeps its range as the clock moves inside it, and moves on past its end", () => {

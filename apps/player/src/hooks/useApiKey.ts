@@ -3,6 +3,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useChanged } from "@/hooks/useChanged";
+import { useTauriEvent } from "@/hooks/useRemoteTarget";
+import type { KeyService, RemoteProvidersAdded } from "@/lib/tauri";
 
 /** Where a save is up to. "saved" and "removed" show for a moment, then go back to idle. */
 export type KeySaveStatus = "idle" | "saving" | "saved" | "removed" | "error";
@@ -12,6 +14,8 @@ export type KeyTestStatus = "idle" | "testing" | "valid" | "invalid" | "unreacha
 
 /** The backend calls behind one API key. */
 export interface ApiKeyService {
+	/** What another device calls the service when it sends a key for it. */
+	id: KeyService;
 	/** The saved key, or null when none is saved. */
 	load: () => Promise<string | null>;
 	/** Saves the key. A blank key removes the saved one. */
@@ -54,7 +58,7 @@ export const SAVED_MS = 2000;
  * and the results of saving and checking it. Editing the field drops any
  * result that hasn't come back yet, so a check of the old text can't mark
  * the new text valid. Pass a service defined once, outside any component,
- * since a new one loads the key again.
+ * since a new one loads the key again. So does a key another device sends.
  */
 export const useApiKey = (service: ApiKeyService): ApiKeyState => {
 	const [value, setValueState] = useState("");
@@ -62,6 +66,9 @@ export const useApiKey = (service: ApiKeyService): ApiKeyState => {
 	const [loadFailed, setLoadFailed] = useState(false);
 	const [saveStatus, setSaveStatus] = useState<KeySaveStatus>("idle");
 	const [testStatus, setTestStatus] = useState<KeyTestStatus>("idle");
+	// What another device last sent that had a key for this service.
+	const [sent, setSent] = useState<RemoteProvidersAdded | null>(null);
+	const dirty = loadFailed || value.trim() !== saved;
 
 	// Goes up on every edit. A result only shows when it hasn't moved since
 	// the save or check began.
@@ -89,8 +96,26 @@ export const useApiKey = (service: ApiKeyService): ApiKeyState => {
 		setTestStatus((status) => (status === "testing" ? status : "idle"));
 	}
 
+	// Another device sent a key for this service, and it's saved here now. Text
+	// that isn't saved yet stays.
+	useTauriEvent<RemoteProvidersAdded>("remote://providers-added", (added) => {
+		if (!added.keys?.includes(service.id)) return;
+		if (!dirty) edited.current = false;
+		// A check of the old key says nothing about this one.
+		generation.current += 1;
+		setTestStatus("idle");
+		setSent(added);
+	});
+
 	useEffect(() => {
 		shown.current = service;
+		return () => {
+			shown.current = null;
+			clearTimer();
+		};
+	}, [service]);
+
+	useEffect(() => {
 		savedFor.current = null;
 		// Each run drops its own load when it ends, so a load from an earlier
 		// run, or from Strict Mode's first one, can't land after a newer one.
@@ -111,10 +136,8 @@ export const useApiKey = (service: ApiKeyService): ApiKeyState => {
 			});
 		return () => {
 			current = false;
-			shown.current = null;
-			clearTimer();
 		};
-	}, [service]);
+	}, [service, sent]);
 
 	const setValue = useCallback((next: string) => {
 		edited.current = true;
@@ -207,7 +230,7 @@ export const useApiKey = (service: ApiKeyService): ApiKeyState => {
 		loadFailed,
 		saveStatus,
 		testStatus,
-		dirty: loadFailed || value.trim() !== saved,
+		dirty,
 		setValue,
 		save,
 		test,

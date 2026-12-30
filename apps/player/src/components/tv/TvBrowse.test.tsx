@@ -5,13 +5,17 @@ import type { Mock } from "vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useCatalog, type HistoryActions } from "@/hooks/useCatalog";
+import { WatchMenu } from "@/components/channels/WatchMenu";
 import { useChannels } from "@/hooks/useChannels";
 import { useHistoryStaleOnLeave } from "@/hooks/useWatchHistory";
-import { getXtreamSeriesEpisodes } from "@/lib/tauri";
+import { getAllChannels, getGroupChoices, getXtreamSeriesEpisodes } from "@/lib/tauri";
 import { getZapList, setZapList } from "@/lib/tv-zap";
-import type { Channel, WatchHistoryEntry } from "@/lib/types";
+import type { Channel, GroupChoices, WatchHistoryEntry } from "@/lib/types";
 import { makeChannel, makeHistoryEntry } from "@/test/channel-fixtures";
+import { deferred } from "@/test/deferred";
 import { makeEpisode } from "@/test/detail-fixtures";
+import { createTestQueryClient, wrapperFor } from "@/test/query";
+import { channelsQuery } from "@/lib/queries";
 import { TvBrowse } from "./TvBrowse";
 import { TvDetails } from "./TvDetails";
 import { TvFavorites } from "./TvFavorites";
@@ -30,7 +34,17 @@ vi.mock("react-router", async (importOriginal) => ({
 }));
 vi.mock("@/hooks/useChannels", () => ({ useChannels: vi.fn() }));
 vi.mock("@/hooks/useWatchHistory", () => ({ useHistoryStaleOnLeave: vi.fn() }));
-vi.mock("@/lib/tauri", () => ({ getXtreamSeriesEpisodes: vi.fn() }));
+const mark = vi.hoisted(() => ({ done: false, at: 1, share: 0.5, left: 60 }));
+vi.mock("@/hooks/useWatchMarks", () => ({ useCardMarks: () => () => mark }));
+vi.mock("@/components/channels/WatchMenu", () => ({
+	WatchMenu: vi.fn(({ title }: { title: string }) => <p>Menu of {title}</p>),
+}));
+vi.mock("@/lib/tauri", () => ({
+	getAllChannels: vi.fn(),
+	getGroupChoices: vi.fn(),
+	getHistoryChannels: vi.fn(async () => []),
+	getXtreamSeriesEpisodes: vi.fn(),
+}));
 vi.mock("@/hooks/useCatalog", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@/hooks/useCatalog")>();
 	return { ...actual, useCatalog: vi.fn(actual.useCatalog) };
@@ -64,11 +78,15 @@ const OTHER_SHOW = makeEpisode(1, 1, "Start", { id: "other", seriesTitle: "Other
 const CHANNELS = [NEWS, SPORT, DUNE, ALIEN, FINALE, PILOT, OTHER_SHOW];
 
 const openSection = vi.fn();
+const toggleFavorite = vi.fn();
 
 const channelsAre = (channels: Channel[], loading = false) =>
-	vi
-		.mocked(useChannels)
-		.mockReturnValue({ channels, loading } as unknown as ReturnType<typeof useChannels>);
+	vi.mocked(useChannels).mockReturnValue({
+		channels,
+		loading,
+		initialized: false,
+		toggleFavorite,
+	} as unknown as ReturnType<typeof useChannels>);
 
 const browse = (section: TvSection, memory: TvNav["memory"]) => (
 	<TvNavContext.Provider value={{ section, openSection, memory }}>
@@ -76,8 +94,11 @@ const browse = (section: TvSection, memory: TvNav["memory"]) => (
 	</TvNavContext.Provider>
 );
 
-const show = (section: TvSection, memory: TvNav["memory"] = new Map()) =>
-	render(browse(section, memory));
+const show = (
+	section: TvSection,
+	memory: TvNav["memory"] = new Map(),
+	client = createTestQueryClient()
+) => render(browse(section, memory), { wrapper: wrapperFor(client) });
 
 const lastPlayed = () => navigate.mock.lastCall?.[1].state as Record<string, unknown>;
 
@@ -161,8 +182,124 @@ describe("TvBrowse", () => {
 			expect(screen.queryByText("Live screen")).not.toBeInTheDocument();
 		});
 
+		describe("when the provider has some", () => {
+			const hidden = (hidden: boolean): GroupChoices => ({
+				groups: [
+					{
+						providerId: "p1",
+						contentType: "movie",
+						name: "Films",
+						channelCount: 3,
+						hidden,
+					},
+				],
+				hidingNew: [],
+			});
+			const providers = [{ id: "p1", channelCount: 3 }];
+			beforeEach(() => {
+				vi.mocked(useChannels).mockReturnValue({
+					channels: [],
+					providers,
+					initialized: true,
+				} as unknown as ReturnType<typeof useChannels>);
+			});
+
+			it("counts no groups while there are channels, or without a provider", () => {
+				const only = (channels: Channel[], list: typeof providers) =>
+					vi.mocked(useChannels).mockReturnValue({
+						channels,
+						providers: list,
+						initialized: true,
+					} as unknown as ReturnType<typeof useChannels>);
+				only(CHANNELS, providers);
+				show("live");
+				cleanup();
+				only([], []);
+				show("live");
+				expect(screen.getByText("Add a provider to see channels here")).toBeInTheDocument();
+				expect(getGroupChoices).not.toHaveBeenCalled();
+			});
+
+			it("opens the section when every group is hidden, which offers to choose them", async () => {
+				vi.mocked(getGroupChoices).mockResolvedValue(hidden(true));
+				show("live");
+				expect(screen.getByText("Loading channels")).toBeInTheDocument();
+				expect(await screen.findByText("Live screen")).toBeInTheDocument();
+			});
+
+			it("offers Settings when none is hidden", async () => {
+				vi.mocked(getGroupChoices).mockResolvedValue(hidden(false));
+				show("live");
+				expect(
+					await screen.findByText("Add a provider to see channels here")
+				).toBeInTheDocument();
+			});
+
+			it("says the channels load while they do, without counting the groups", async () => {
+				vi.mocked(getAllChannels).mockReturnValue(deferred<Channel[]>().promise);
+				const client = createTestQueryClient();
+				void client.prefetchQuery(channelsQuery());
+				show("live", new Map(), client);
+				expect(screen.getByText("Loading channels")).toBeInTheDocument();
+				expect(getGroupChoices).not.toHaveBeenCalled();
+			});
+		});
+
 		it("shows channels that are there while more load", () => {
 			channelsAre(CHANNELS, true);
+			show("live");
+			expect(screen.getByText("Live screen")).toBeInTheDocument();
+		});
+	});
+
+	describe("while only the live channels have loaded", () => {
+		const liveOnly = (context: Partial<ReturnType<typeof useChannels>> = {}) =>
+			vi.mocked(useChannels).mockReturnValue({
+				channels: [NEWS, SPORT],
+				loadingRest: true,
+				loading: false,
+				loadFailed: false,
+				...context,
+			} as unknown as ReturnType<typeof useChannels>);
+
+		it("shows Live TV and the search", () => {
+			liveOnly();
+			const view = show("live");
+			expect(propsOf(TvLive).live).toEqual([NEWS, SPORT]);
+			view.unmount();
+			show("search");
+			expect(propsOf(TvSearch).loadingRest).toBe(true);
+		});
+
+		it.each<TvSection>(["movie", "series", "favorites", "history"])(
+			"says the library loads in %s, then shows it",
+			(section) => {
+				liveOnly();
+				const memory = new Map();
+				const view = show(section, memory);
+				expect(screen.getByText("Loading your library")).toBeInTheDocument();
+				expect(screen.queryByText(/ screen$/)).not.toBeInTheDocument();
+				channelsAre(CHANNELS);
+				view.rerender(browse(section, memory));
+				expect(screen.queryByText("Loading your library")).not.toBeInTheDocument();
+				expect(screen.getByText(/ screen$/)).toBeInTheDocument();
+			}
+		);
+
+		it("says the channels load when the library has no live ones", () => {
+			liveOnly({ channels: [] });
+			show("live");
+			expect(screen.getByText("Loading channels")).toBeInTheDocument();
+			expect(
+				screen.queryByText("Add a provider to see channels here")
+			).not.toBeInTheDocument();
+		});
+
+		it("offers to load the rest again when it failed, and keeps Live TV", () => {
+			liveOnly({ loadFailed: true });
+			const view = show("movie");
+			expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+			view.unmount();
 			show("live");
 			expect(screen.getByText("Live screen")).toBeInTheDocument();
 		});
@@ -212,7 +349,7 @@ describe("TvBrowse", () => {
 			show("movie");
 			const props = propsOf(TvPosters);
 			expect(props.title).toBe("Movies");
-			expect(props.memoryKey).toBe("movie");
+			expect(props.contentType).toBe("movie");
 			expect(props.items.map((item) => item.name)).toEqual(["Dune", "Alien"]);
 		});
 
@@ -220,7 +357,7 @@ describe("TvBrowse", () => {
 			show("series");
 			const props = propsOf(TvPosters);
 			expect(props.title).toBe("Series");
-			expect(props.memoryKey).toBe("series");
+			expect(props.contentType).toBe("series");
 			expect(props.items.map((item) => item.name)).toEqual(["Show", "Other"]);
 		});
 
@@ -350,6 +487,55 @@ describe("TvBrowse", () => {
 		});
 	});
 
+	describe("the menu of a poster", () => {
+		const menu = () => propsOf(WatchMenu);
+
+		it("plays a movie, from where it was left or from the start, and closes", async () => {
+			show("movie");
+			act(() => propsOf(TvPosters).onMenu!(DUNE));
+			expect(screen.getByText("Menu of Dune")).toBeInTheDocument();
+			expect(menu().mark).toBe(mark);
+			expect(menu().onOpen).toBeUndefined();
+			await expect(menu().items()).resolves.toEqual([DUNE]);
+
+			act(() => menu().onPlay!(true));
+			expect(lastPlayed()).toEqual({
+				url: DUNE.url,
+				channelName: "Dune",
+				channel: DUNE,
+				resume: true,
+			});
+			act(() => menu().onPlay!(false));
+			expect(lastPlayed()).not.toHaveProperty("resume");
+
+			act(() => menu().onClose());
+			expect(screen.queryByText("Menu of Dune")).not.toBeInTheDocument();
+		});
+
+		it("opens a show, and marks all its episodes", async () => {
+			show("favorites");
+			act(() => propsOf(TvFavorites).onMenu!(PILOT));
+			expect(menu().onPlay).toBeUndefined();
+			await expect(menu().items()).resolves.toEqual([FINALE, PILOT]);
+			act(() => menu().onOpen!());
+			expect(screen.getByText(`Details of ${PILOT.name}`)).toBeInTheDocument();
+		});
+
+		it("adds what it's about to the favorites, or takes it out", () => {
+			show("movie");
+			act(() => propsOf(TvPosters).onMenu!({ ...DUNE, isFavorite: true }));
+			expect(menu().favorite?.on).toBe(true);
+			menu().favorite!.toggle();
+			expect(toggleFavorite).toHaveBeenCalledExactlyOnceWith(DUNE.id);
+		});
+
+		it("is there for a show on its own page too", () => {
+			show("series");
+			act(() => propsOf(TvPosters).onMenu!(PILOT));
+			expect(screen.getByText(`Menu of ${PILOT.name}`)).toBeInTheDocument();
+		});
+	});
+
 	describe("opening a history entry", () => {
 		const open = (entry: WatchHistoryEntry, memory: TvNav["memory"] = new Map()) => {
 			show("history", memory);
@@ -435,11 +621,12 @@ describe("TvBrowse", () => {
 				expect(screen.getByText("Details of Other")).toBeInTheDocument();
 			});
 
-			it("leaves what's open alone when no show has that id or name", () => {
+			it("says it's gone, and leaves what's open alone, when no show has that id or name", () => {
 				const memory = new Map([["details", DUNE]]);
 				pickWith("Another name", "another-id", memory);
 				expect(memory.get("details")).toBe(DUNE);
 				expect(screen.getByText("Details of Dune")).toBeInTheDocument();
+				expect(propsOf(TvHistory).missingId).toBe(makeHistoryEntry().channelId);
 				expect(navigate).not.toHaveBeenCalled();
 			});
 		});
@@ -457,22 +644,23 @@ describe("TvBrowse", () => {
 			expect(lastPlayed()).not.toHaveProperty("seriesEpisodes");
 		});
 
-		it("says when a live channel has gone, and plays nothing", () => {
+		it("says when a live channel has gone, and plays nothing", async () => {
 			open(makeHistoryEntry({ channelId: "gone", channelName: "Sport" }));
+			await waitFor(() => expect(propsOf(TvHistory).missingId).toBe("gone"));
 			expect(navigate).not.toHaveBeenCalled();
 			expect(getZapList()).toEqual([]);
-			expect(propsOf(TvHistory).missingId).toBe("gone");
 		});
 
-		it("says when a movie has gone", () => {
+		it("says when a movie has gone", async () => {
 			open(
 				makeHistoryEntry({ channelId: "m", channelName: "Elsewhere", contentType: "movie" })
 			);
-			expect(propsOf(TvHistory).missingId).toBe("m");
+			await waitFor(() => expect(propsOf(TvHistory).missingId).toBe("m"));
 		});
 
-		it("drops what it said when the next entry opens", () => {
+		it("drops what it said when the next entry opens", async () => {
 			open(makeHistoryEntry({ channelId: "gone", channelName: "Sport" }));
+			await waitFor(() => expect(propsOf(TvHistory).missingId).toBe("gone"));
 			act(() =>
 				propsOf(TvHistory).onOpen(
 					makeHistoryEntry({ channelId: "sport", channelName: "Sport" })

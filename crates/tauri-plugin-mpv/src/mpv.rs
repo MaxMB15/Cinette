@@ -4,9 +4,10 @@
 //! Thread-safe MPV plugin state.
 //! Owns MpvEngine + the platform renderer, coordinates load/fallback.
 
-pub use crate::engine::{ListedTrack, MediaInfo, PlayerState};
+pub use crate::engine::{MediaInfo, PlayerState};
 use crate::engine::MpvEngine;
 use crate::idle_inhibit::IdleInhibitor;
+use crate::leveling::Leveling;
 use crate::lock::lock_or_recover;
 use crate::renderer::PlatformRenderer;
 use std::sync::{
@@ -33,8 +34,9 @@ use crate::android::{embedded_options as android_embedded_options, AndroidSurfac
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) type EmbeddedRenderer = (Box<dyn PlatformRenderer>, Vec<(&'static str, &'static str)>);
 
-/// The error for a subtitle change sent for a stream that isn't playing.
-pub(crate) const NOT_PLAYING: &str = "the subtitles are for a stream that isn't playing";
+/// The error for a subtitle or track change sent for a stream that isn't
+/// playing.
+pub(crate) const NOT_PLAYING: &str = "the change is for a stream that isn't playing";
 
 /// The subtitles the frontend gave mpv for the item that plays.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -93,6 +95,9 @@ pub struct MpvState {
     /// exits the next time it wakes from `wait_event`, dropping its client
     /// and releasing the core.
     reconnect_kill: Mutex<Option<Arc<AtomicBool>>>,
+    /// The engine's `live` flag, kept here so setting it doesn't wait for
+    /// `inner`.
+    live: Arc<AtomicBool>,
     /// Held through each whole `load()` and `stop()`, and while subtitles
     /// change. These are async commands, so without it they can run at once,
     /// and a stop could stop the engine that a newer load had just created.
@@ -113,8 +118,10 @@ impl Default for MpvState {
 
 impl MpvState {
     pub fn new() -> Self {
+        let engine = MpvEngine::new();
         Self {
-            inner: Mutex::new(MpvEngine::new()),
+            live: engine.live.clone(),
+            inner: Mutex::new(engine),
             renderer: Mutex::new(None),
             bounds: Mutex::new(None),
             fallback_active: AtomicBool::new(false),
@@ -275,7 +282,7 @@ impl MpvState {
         // would have nothing to trip and the watcher would keep its client
         // handle alive — leaking the libmpv core on the next load.
         *lock_or_recover(&self.reconnect_kill) = Some(kill.clone());
-        crate::reconnect::spawn(c, url.to_string(), app.clone(), kill);
+        crate::reconnect::spawn(c, url.to_string(), app.clone(), kill, self.live.clone());
     }
 
     #[cfg(target_os = "macos")]
@@ -647,13 +654,15 @@ impl MpvState {
         }
     }
 
-    /// The channel name, live flag and logo address for the lock screen.
-    /// Only iOS shows them.
+    /// The channel name, live flag and logo address. Only iOS shows them, on
+    /// the lock screen. `live` also tells a lost live stream from a movie
+    /// that ended.
     pub fn set_media_info(&self, title: Option<String>, live: bool, artwork: Option<String>) {
+        self.live.store(live, Ordering::Release);
         #[cfg(target_os = "ios")]
         crate::ios::set_media_info(title, live, artwork);
         #[cfg(not(target_os = "ios"))]
-        let _ = (title, live, artwork);
+        let _ = (title, artwork);
     }
 
     /// How many seconds the lock screen's skip buttons jump back and
@@ -696,9 +705,27 @@ impl MpvState {
         lock_or_recover(&self.inner).sub_remove(id)
     }
 
-    /// Fails unless `url` plays. Subtitle changes go through here with
-    /// `transition` held, so no load or stop can come between the check and
-    /// the change.
+    /// Shows subtitle track `id` of the stream `url`, or none, in place of
+    /// the subtitle file the frontend added. Nothing changes once another
+    /// stream plays or playback has stopped.
+    pub fn select_subtitle(&self, id: Option<i64>, url: &str) -> Result<(), String> {
+        let _transition = lock_or_recover(&self.transition);
+        self.check_playing(url)?;
+        lock_or_recover(&self.subtitles).file = None;
+        lock_or_recover(&self.inner).select_subtitle(id)
+    }
+
+    /// Plays audio track `id` of the stream `url`. Nothing changes once
+    /// another stream plays or playback has stopped.
+    pub fn select_audio(&self, id: i64, url: &str) -> Result<(), String> {
+        let _transition = lock_or_recover(&self.transition);
+        self.check_playing(url)?;
+        lock_or_recover(&self.inner).select_audio(id)
+    }
+
+    /// Fails unless `url` plays. Subtitle and track changes go through here
+    /// with `transition` held, so no load or stop can come between the check
+    /// and the change.
     fn check_playing(&self, url: &str) -> Result<(), String> {
         if lock_or_recover(&self.inner).current_url() == Some(url) {
             Ok(())
@@ -721,16 +748,20 @@ impl MpvState {
         result
     }
 
+    /// Moves the subtitles mpv draws, as `MpvEngine::set_sub_pos` does, until
+    /// the next load.
+    pub fn set_sub_pos(&self, pos: f64) -> Result<(), String> {
+        lock_or_recover(&self.inner).set_sub_pos(pos)
+    }
+
+    /// Evens out the volume, as `MpvEngine::set_leveling` does, until the
+    /// next load.
+    pub fn set_leveling(&self, leveling: Leveling) -> Result<(), String> {
+        lock_or_recover(&self.inner).set_leveling(leveling)
+    }
+
     pub fn media_info(&self) -> MediaInfo {
         lock_or_recover(&self.inner).media_info()
-    }
-
-    pub fn tracks(&self) -> Vec<ListedTrack> {
-        lock_or_recover(&self.inner).tracks()
-    }
-
-    pub fn set_audio(&self, id: i64) -> Result<(), String> {
-        lock_or_recover(&self.inner).set_audio(id)
     }
 
     pub fn set_speed(&self, speed: f64) -> Result<(), String> {

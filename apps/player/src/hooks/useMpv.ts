@@ -12,6 +12,8 @@ import {
 	mpvSeek,
 	mpvSetVolume,
 	mpvGetState,
+	mpvSelectSubtitle,
+	mpvSelectAudio,
 } from "@/lib/tauri";
 import {
 	readBackBufferMib,
@@ -19,6 +21,7 @@ import {
 	readVolumePreference,
 	writeVolumePreference,
 } from "@/lib/player-prefs";
+import { displayUrl } from "@/lib/file-url";
 import { isOpeningStream } from "@/lib/stream-opening";
 import { createChangeTracker } from "@/lib/change-tracker";
 import { useLatestRef } from "@/hooks/useLatestRef";
@@ -35,9 +38,16 @@ const DEFAULT_STATE: PolledMpvState = {
 	reachedEnd: false,
 	waiting: false,
 	fallbackActive: false,
+	tracks: [],
 	buffered: null,
 	positionAt: 0,
 };
+
+/** How long after another stream was open a refusal can be about that one. */
+const RELEASE_WINDOW_MS = 5000;
+/** The waits before each new try, as for a cast (`RELEASE_RETRY_MS`). */
+const RELEASE_WAITS_MS: readonly number[] = [1000, 2000];
+const NO_TRIES: readonly number[] = [];
 
 export const useMpv = () => {
 	const [state, setState] = useState<PolledMpvState>(DEFAULT_STATE);
@@ -88,6 +98,8 @@ export const useMpv = () => {
 	}, []);
 	const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 	const loadingRef = useRef(false);
+	/** When a poll last saw a stream open. */
+	const lastOpenRef = useRef(-Infinity);
 	// The volume the user last chose this session, or the default volume from
 	// Settings. mpv is recreated on every load and starts at 100, so this is
 	// re-applied after each load to keep volume / mute consistent across
@@ -122,13 +134,19 @@ export const useMpv = () => {
 		const sent = ++pollsSentRef.current;
 		return mpvGetState()
 			.then((s) => {
-				console.debug("[useMpv] poll state:", JSON.stringify(s));
+				// A stream's address has the provider's login in it, so logs only
+				// name its server.
+				console.debug(
+					"[useMpv] poll state:",
+					JSON.stringify({ ...s, currentUrl: s.currentUrl && displayUrl(s.currentUrl) })
+				);
 				// A poll that lands mid-load may describe the previous stream (or
 				// none at all). Keep the reset state until the load returns.
 				if (loadingRef.current) return;
 				if (sent < pollTakenRef.current) return;
 				pollTakenRef.current = sent;
 				const readAt = performance.now();
+				if (s.currentUrl && s.playbackStarted) lastOpenRef.current = readAt;
 				setState((prev) => {
 					const seeking = seeks.isStale(seekMark);
 					return {
@@ -147,6 +165,7 @@ export const useMpv = () => {
 						fallbackActive: loads.isStale(loadMark)
 							? prev.fallbackActive
 							: s.fallbackActive,
+						tracks: s.tracks,
 						buffered: s.buffered ?? null,
 					};
 				});
@@ -190,14 +209,14 @@ export const useMpv = () => {
 			(event) => {
 				console.warn(
 					`[useMpv] reconnecting (attempt #${event.payload.attempt}):`,
-					event.payload.url
+					displayUrl(event.payload.url)
 				);
 				setReconnecting(true);
 				setReconnectAttempt(event.payload.attempt);
 			}
 		);
 		const reconnectedP = listen<{ url: string }>("mpv://reconnected", (event) => {
-			console.info("[useMpv] reconnected:", event.payload.url);
+			console.info("[useMpv] reconnected:", displayUrl(event.payload.url));
 			setReconnecting(false);
 			setReconnectAttempt(0);
 			// Defensive: if our `eof-reached` path drove the retry, the
@@ -236,7 +255,10 @@ export const useMpv = () => {
 			setBuffering(false);
 		});
 		const loadFailedP = listen<{ url: string }>("mpv://load-failed", (event) => {
-			console.error("[useMpv] load failed (retries exhausted):", event.payload.url);
+			console.error(
+				"[useMpv] load failed (retries exhausted):",
+				displayUrl(event.payload.url)
+			);
 			setLoadFailed(true);
 			setReconnecting(false);
 			setReconnectAttempt(0);
@@ -296,7 +318,16 @@ export const useMpv = () => {
 	const lastKnownPositionRef = useRef(0);
 	// The stream stopped before it ever played, for example because the server
 	// answered with an error. Reconnect and retries-exhausted states outrank it.
-	const openFailed = state.openFailed && !reconnecting && !loadFailed;
+	//
+	// Many accounts allow one connection, and a provider can count the last
+	// stream's for a second or two after it closed. So a stream that's refused
+	// right after another one was open is tried again first, and still shows as
+	// opening. `triesLeft` has the wait before each try.
+	const [triesLeft, setTriesLeft] = useState<readonly number[]>(NO_TRIES);
+	const tryingAgain = state.openFailed && triesLeft.length > 0;
+	const openFailed = state.openFailed && !tryingAgain && !reconnecting && !loadFailed;
+	/** Where the last load started, for trying it again. */
+	const startRef = useRef<number | undefined>(undefined);
 	// Refs that mirror state so the `online` listener (registered once)
 	// reads the latest values without re-binding on every poll.
 	const loadFailedRef = useLatestRef(loadFailed);
@@ -327,7 +358,7 @@ export const useMpv = () => {
 			if (loadingRef.current) return;
 			const expected = requestedUrlRef.current ?? lastUrlRef.current;
 			if (expected !== null && event.payload.url !== expected) return;
-			console.info("[useMpv] mpv window closed:", event.payload.url);
+			console.info("[useMpv] mpv window closed:", displayUrl(event.payload.url));
 			setWindowClosedId((id) => id + 1);
 		});
 		return () => {
@@ -335,18 +366,37 @@ export const useMpv = () => {
 		};
 	}, []);
 
+	// Answers the newest load asked for while another ran: true once that one is
+	// done, as the plugin runs one at a time, or false when the viewer went past
+	// it, as when changing channels fast.
+	const nextLoadRef = useRef<((goes: boolean) => void) | null>(null);
+	const answerNextLoad = useCallback(
+		(goes: boolean) => {
+			const answer = nextLoadRef.current;
+			nextLoadRef.current = null;
+			answer?.(goes);
+		},
+		// Stryker disable next-line ArrayDeclaration: it only reads a ref, so it's the same function with any deps.
+		[]
+	);
+	useEffect(
+		() => () => answerNextLoad(false),
+		// Stryker disable next-line ArrayDeclaration: answerNextLoad never changes, so this runs once with any deps.
+		[answerNextLoad]
+	);
+
 	// `load(url)` is a fresh start from 00:00 (used for channel switches /
 	// initial play). `load(url, startPos)` is a resume — used by the
 	// `online`-triggered auto-recovery and by the Retry button to preserve
 	// playback position across a hard restart of the mpv instance.
 	// `keepSubtitles` is for loading the same item again, see `mpvLoad`.
-	const load = useCallback(
-		async (url: string, startPos?: number, keepSubtitles = false) => {
-			if (loadingRef.current) return;
+	const loadNow = useCallback(
+		async (url: string, startPos: number | undefined, keepSubtitles: boolean) => {
 			loadingRef.current = true;
 			const loaded = loads.begin();
 			loadedThisMountRef.current = true;
 			requestedUrlRef.current = url;
+			startRef.current = startPos;
 			setLoadPending(true);
 			setLoadId((id) => id + 1);
 			setError(null);
@@ -385,6 +435,7 @@ export const useMpv = () => {
 				reachedEnd: false,
 				waiting: false,
 				fallbackActive: false,
+				tracks: [],
 				buffered: null,
 			}));
 			try {
@@ -422,10 +473,41 @@ export const useMpv = () => {
 					changedWhileLoadingRef.current = false;
 					refresh();
 				}
+				answerNextLoad(true);
 			}
 		},
-		[loads, refresh]
+		// Stryker disable next-line ArrayDeclaration: none of these ever change, so it's the same function with any deps.
+		[loads, refresh, answerNextLoad]
 	);
+
+	const load = useCallback(
+		async (url: string, startPos?: number, keepSubtitles = false): Promise<void> => {
+			const justLeft = performance.now() - lastOpenRef.current < RELEASE_WINDOW_MS;
+			setTriesLeft(justLeft ? RELEASE_WAITS_MS : NO_TRIES);
+			answerNextLoad(false);
+			if (loadingRef.current) {
+				const goes = await new Promise<boolean>((resolve) => {
+					nextLoadRef.current = resolve;
+				});
+				if (!goes) return;
+			}
+			await loadNow(url, startPos, keepSubtitles);
+		},
+		// Stryker disable next-line ArrayDeclaration: none of these ever change, so it's the same function with any deps.
+		[loadNow, answerNextLoad]
+	);
+
+	// `state.openFailed` clears as the load starts, which ends the wait here,
+	// as a stop or another load does.
+	useEffect(() => {
+		const url = requestedUrlRef.current;
+		if (!tryingAgain || !url) return;
+		const timer = setTimeout(() => {
+			setTriesLeft((left) => left.slice(1));
+			loadNow(url, startRef.current, true).catch(() => {});
+		}, triesLeft[0]);
+		return () => clearTimeout(timer);
+	}, [tryingAgain, triesLeft, loadNow]);
 
 	/**
 	 * Loads the current stream again from where it got to, for the Retry
@@ -499,16 +581,25 @@ export const useMpv = () => {
 		}
 	}, []);
 
-	const stop = useCallback(async () => {
-		console.log("[useMpv] stop called");
-		try {
-			await mpvStop();
-			requestedUrlRef.current = null;
-			setState(DEFAULT_STATE);
-		} catch (e) {
-			console.error("[useMpv] mpvStop failed:", e);
-		}
-	}, []);
+	const stop = useCallback(
+		async () => {
+			console.log("[useMpv] stop called");
+			answerNextLoad(false);
+			setTriesLeft(NO_TRIES);
+			try {
+				await mpvStop();
+				requestedUrlRef.current = null;
+				setState(DEFAULT_STATE);
+				// Nothing draws under the page now, so it goes black again, as
+				// when the player stops for another device it controls.
+				setFirstFrameReady(false);
+			} catch (e) {
+				console.error("[useMpv] mpvStop failed:", e);
+			}
+		},
+		// Stryker disable next-line ArrayDeclaration: answerNextLoad never changes, so it's the same function with any deps.
+		[answerNextLoad]
+	);
 
 	const seek = useCallback(
 		async (position: number) => {
@@ -545,6 +636,26 @@ export const useMpv = () => {
 			}
 		},
 		[volumeChanges]
+	);
+
+	// A track pick names the stream that plays, so one meant for a stream that
+	// has since ended fails. The state shows the pick at once.
+	const selectSubtitle = useCallback(
+		async (id: number | null) => {
+			await mpvSelectSubtitle(id, currentUrlRef.current ?? "");
+			await refresh();
+		},
+		// Stryker disable next-line ArrayDeclaration: The ref and refresh never change, so it's the same function with any deps.
+		[currentUrlRef, refresh]
+	);
+
+	const selectAudio = useCallback(
+		async (id: number) => {
+			await mpvSelectAudio(id, currentUrlRef.current ?? "");
+			await refresh();
+		},
+		// Stryker disable next-line ArrayDeclaration: The ref and refresh never change, so it's the same function with any deps.
+		[currentUrlRef, refresh]
 	);
 
 	// Mute is volume 0; unmuting restores the volume from before the mute.
@@ -621,6 +732,8 @@ export const useMpv = () => {
 		seek,
 		setVolume,
 		toggleMute,
+		selectSubtitle,
+		selectAudio,
 		refresh,
 	};
 };

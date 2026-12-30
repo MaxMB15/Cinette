@@ -22,8 +22,11 @@ mod keep_awake;
 mod lan_server;
 mod logging;
 mod progress;
+#[cfg(desktop)]
+mod quit;
 mod remote;
 mod streams;
+mod usage;
 #[cfg(any(target_os = "ios", target_os = "macos", test))]
 mod wifi;
 #[cfg(test)]
@@ -177,6 +180,8 @@ register_commands![
     remote_commands::remote_leave,
     remote_commands::remote_command,
     remote_commands::remote_catalog,
+    remote_commands::remote_library,
+    remote_commands::remote_key_services,
     remote_commands::remote_send_providers,
     remote_commands::remote_cancel_transfer,
     remote_commands::remote_ask_history,
@@ -190,6 +195,7 @@ register_commands![
     commands::get_content_counts,
     commands::remove_provider,
     commands::get_all_channels,
+    commands::get_live_channels,
     commands::toggle_favorite,
     commands::refresh_provider,
     commands::update_provider,
@@ -225,6 +231,8 @@ register_commands![
     commands::clear_watch_history_of_type,
     commands::save_playback_position,
     commands::get_playback_position,
+    commands::get_playback_positions,
+    commands::set_watched,
     commands::mark_position_finished,
     commands::delete_playback_position,
     progress::hand_off_progress,
@@ -241,6 +249,11 @@ register_commands![
     commands::pin_group,
     commands::unpin_group,
     commands::get_pinned_groups,
+    commands::get_group_order,
+    commands::get_group_choices,
+    commands::choose_groups,
+    commands::set_hide_new_groups,
+    commands::get_history_channels,
     commands::get_gemini_api_key,
     commands::set_gemini_api_key,
     commands::test_gemini_api_key,
@@ -251,8 +264,14 @@ register_commands![
     commands::rename_super_category,
     commands::delete_super_category,
     commands::get_install_info,
+    commands::check_android_update,
     commands::package_update,
+    commands::quit_risk,
+    usage::get_tally,
+    usage::set_tally_allowed,
+    usage::count_today,
     commands::enqueue_movie_download,
+    commands::get_download_audio,
     commands::enqueue_episode_download,
     commands::enqueue_episodes_batch,
     commands::list_downloads,
@@ -333,6 +352,10 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(quit::menu::build)
+        .on_menu_event(quit::menu::on_event);
 
     // Metadata and subtitle lookups name the app's version in their user agent.
     mvp_core::http::set_app_version(env!("CARGO_PKG_VERSION"));
@@ -353,6 +376,9 @@ pub fn run() {
             // request would hang, so the app stops here instead.
             #[cfg(target_os = "android")]
             android_tls::init().expect("HTTPS certificate checks could not start");
+            // An update Android's installer has finished with, if any.
+            #[cfg(target_os = "android")]
+            let _ = std::fs::remove_file(std::env::temp_dir().join(commands::UPDATE_APK));
 
             let app_dir = app
                 .path()
@@ -398,6 +424,8 @@ pub fn run() {
 
             app.manage(AppState {
                 cache: Mutex::new(cache),
+                #[cfg(remote)]
+                shared: Default::default(),
             });
 
             let downloads_root = app_dir.join("downloads");
@@ -432,6 +460,15 @@ pub fn run() {
                 tauri_plugin_mpv::watch_background(move |background| {
                     let state = crate::remote::Lifecycle::from_background(background);
                     crate::remote::set_foreground(&handle, state)
+                });
+            }
+            // Tauri has no event for Android's onStop, which says the app left
+            // the screen, so the mpv plugin, which pauses then, passes it on.
+            #[cfg(target_os = "android")]
+            {
+                let handle = app.handle().clone();
+                tauri_plugin_mpv::watch_stop(move || {
+                    crate::remote::set_foreground(&handle, crate::remote::Lifecycle::Background)
                 });
             }
             #[cfg(all(remote, not(target_os = "android")))]
@@ -500,13 +537,22 @@ pub fn run() {
             if let tauri::RunEvent::WindowEvent { event, .. } = &event {
                 match event {
                     tauri::WindowEvent::Suspended => {
-                        crate::remote::set_foreground(app, crate::remote::Lifecycle::Background)
+                        crate::remote::set_foreground(app, crate::remote::Lifecycle::Covered)
                     }
                     tauri::WindowEvent::Resumed => {
                         crate::remote::set_foreground(app, crate::remote::Lifecycle::Foreground)
                     }
                     _ => {}
                 }
+            }
+            #[cfg(desktop)]
+            if let tauri::RunEvent::WindowEvent {
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } = &event
+                && !quit::can_quit(app)
+            {
+                api.prevent_close();
             }
             if let tauri::RunEvent::Exit = event {
                 crate::downloads::manager::stop_all_for_exit(app);

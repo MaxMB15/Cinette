@@ -2,17 +2,32 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render as renderPlain,
+	screen,
+	within,
+} from "@testing-library/react";
 import { useChannels } from "@/hooks/useChannels";
 import { useSheetDetails } from "@/hooks/useMediaDetails";
 import { TV_START_ATTRIBUTE } from "@/lib/tv-focus";
-import type { Channel, OmdbData, WhatsonData } from "@/lib/types";
+import { getPlaybackPositions, setWatched } from "@/lib/tauri";
+import type { Channel, OmdbData, PlaybackPosition, WhatsonData } from "@/lib/types";
+import { deferred } from "@/test/deferred";
 import { makeEpisode, makeMovie, makeOmdb } from "@/test/detail-fixtures";
+import { wrapperFor } from "@/test/query";
 import { TvDetails, type TvDetailsProps } from "./TvDetails";
 import { TvNavContext } from "./tv-nav";
+import { TV_FADED } from "./ui";
 
 vi.mock("@/hooks/useChannels", () => ({ useChannels: vi.fn() }));
 vi.mock("@/hooks/useMediaDetails", () => ({ useSheetDetails: vi.fn() }));
+vi.mock("@/lib/tauri", () => ({ getPlaybackPositions: vi.fn(), setWatched: vi.fn() }));
+
+const render = (ui: ReactElement) => renderPlain(ui, { wrapper: wrapperFor() });
 
 const toggleFavorite = vi.fn();
 
@@ -66,6 +81,8 @@ describe("TvDetails", () => {
 	beforeEach(() => {
 		channelsAre([]);
 		detailsAre(null);
+		vi.mocked(getPlaybackPositions).mockResolvedValue([]);
+		vi.mocked(setWatched).mockResolvedValue(undefined);
 	});
 
 	afterEach(() => {
@@ -154,7 +171,9 @@ describe("TvDetails", () => {
 				{ ...SINTEL, isFavorite: true },
 			]);
 			render(details());
-			expect(button("Remove from favorites")).toBeInTheDocument();
+			expect(button("Remove from favorites").querySelector("svg")).toHaveClass(
+				"fill-current"
+			);
 		});
 
 		it("goes by the item when the channel list doesn't have it", () => {
@@ -176,7 +195,7 @@ describe("TvDetails", () => {
 			render(details({ onPlay }));
 			expect(document.activeElement).toBe(button("Play"));
 			fireEvent.click(button("Play"));
-			expect(onPlay).toHaveBeenCalledExactlyOnceWith(SINTEL);
+			expect(onPlay).toHaveBeenCalledExactlyOnceWith(SINTEL, undefined, false);
 		});
 
 		it("says what the caller wants on its first button", () => {
@@ -230,7 +249,7 @@ describe("TvDetails", () => {
 				const onPlay = vi.fn();
 				render(details({ item: MANY, onPlay }));
 				fireEvent.click(button("Play"));
-				expect(onPlay).toHaveBeenCalledExactlyOnceWith(MANY);
+				expect(onPlay).toHaveBeenCalledExactlyOnceWith(MANY, undefined, false);
 			});
 
 			it("plays the source that's picked", () => {
@@ -239,16 +258,21 @@ describe("TvDetails", () => {
 				fireEvent.click(button(/^Source 1 of 2/));
 				fireEvent.click(button("Play"));
 				expect(onPlay).toHaveBeenCalledExactlyOnceWith(
-					expect.objectContaining({ id: MANY.id, url: url2 })
+					expect.objectContaining({ id: MANY.id, url: url2 }),
+					undefined,
+					false
 				);
 			});
 
 			it("says what's different about each source", () => {
 				render(details({ item: MANY }));
 				fireEvent.click(button(/^Source 1 of 2/));
-				expect(button(/^Source 2 of 2/)).toHaveTextContent("other.example.test · MKV");
-				// It's on its own, so a long name can shorten without the count.
-				expect(screen.getByText("other.example.test · MKV")).toBeInTheDocument();
+				expect(button("Source 2 of 2, other.example.test · MKV")).toBeInTheDocument();
+			});
+
+			it("only counts a source that says nothing about itself", () => {
+				render(details({ item: makeMovie({ sourceList: ["here", "there"] }) }));
+				expect(button("Source 1 of 2")).toBeInTheDocument();
 			});
 
 			it("remembers the source for each movie", () => {
@@ -266,7 +290,7 @@ describe("TvDetails", () => {
 				const memory = new Map<string, unknown>([[`source:${MANY.id}`, 5]]);
 				render(details({ item: MANY, onPlay }, memory));
 				fireEvent.click(button("Play"));
-				expect(onPlay).toHaveBeenCalledExactlyOnceWith(MANY);
+				expect(onPlay).toHaveBeenCalledExactlyOnceWith(MANY, undefined, false);
 			});
 		});
 	});
@@ -396,7 +420,7 @@ describe("TvDetails", () => {
 			await show({ onPlay, episodesOf: () => Promise.resolve([S1E2, S1E1]) });
 			expect(screen.queryByRole("listbox", { name: "Seasons" })).not.toBeInTheDocument();
 			const episodes = list("Season 1");
-			expect(names(episodes)).toEqual(["1 Pilot", "2 Finale"]);
+			expect(names(episodes)).toEqual(["1Pilot", "2Finale"]);
 			expect(document.activeElement).toBe(active(episodes));
 			expect(active(episodes)).toHaveAttribute(TV_START_ATTRIBUTE);
 			expect(episodes.style.height).toBe("19.25rem");
@@ -404,6 +428,7 @@ describe("TvDetails", () => {
 
 			fireEvent.keyDown(active(episodes), { key: "ArrowDown" });
 			fireEvent.keyDown(active(episodes), { key: "Enter" });
+			fireEvent.keyUp(active(episodes), { key: "Enter" });
 			expect(onPlay).toHaveBeenCalledExactlyOnceWith(
 				expect.objectContaining({ id: S1E2.id }),
 				[expect.objectContaining({ id: S1E1.id }), expect.objectContaining({ id: S1E2.id })]
@@ -414,16 +439,20 @@ describe("TvDetails", () => {
 			await show({
 				episodesOf: () => Promise.resolve([S1E1, { ...S1E1, id: "copy", url: "http://x" }]),
 			});
-			expect(names(list("Season 1"))).toEqual(["1 Pilot"]);
+			expect(names(list("Season 1"))).toEqual(["1Pilot"]);
 		});
 
 		it("lists the seasons, in order, with episodes without a season as their own", async () => {
 			await show({ episodesOf: () => Promise.resolve([S2E1, S1E1, SPECIAL]) });
 			const seasons = list("Seasons");
-			expect(names(seasons)).toEqual(["Other episodes", "Season 1", "Season 2"]);
+			expect(names(seasons)).toEqual([
+				"Other episodes1 episode",
+				"Season 11 episode",
+				"Season 21 episode",
+			]);
 			expect(seasons.style.height).toBe("19.25rem");
 			expect(active(seasons).style.height).toBe("2.75rem");
-			expect(names(list("Other episodes"))).toEqual(["1 Special"]);
+			expect(names(list("Other episodes"))).toEqual(["1Special"]);
 		});
 
 		it("shows the season the cursor reaches, from its first episode", async () => {
@@ -437,7 +466,7 @@ describe("TvDetails", () => {
 			});
 
 			fireEvent.keyDown(active(list("Seasons")), { key: "ArrowDown" });
-			expect(names(list("Season 2"))).toEqual(["1 Return"]);
+			expect(names(list("Season 2"))).toEqual(["1Return"]);
 			expect(memory.get("episodes:show")).toEqual({
 				season: 1,
 				episode: 0,
@@ -474,12 +503,16 @@ describe("TvDetails", () => {
 				},
 				memory
 			);
+			expect(active(list("Season 2"))).toHaveTextContent("1Return");
+			expect(document.activeElement).toBe(active(list("Season 2")));
+			// Playing it without moving there first still remembers the place.
+			fireEvent.keyDown(active(list("Season 2")), { key: "Enter" });
+			fireEvent.keyUp(active(list("Season 2")), { key: "Enter" });
 			expect(memory.get("episodes:show")).toEqual({
 				season: 1,
 				episode: 0,
 				inSeasons: false,
 			});
-			expect(active(list("Season 2"))).toHaveTextContent("1 Return");
 		});
 
 		it("finds the current episode's place inside its season", async () => {
@@ -489,7 +522,7 @@ describe("TvDetails", () => {
 				// Another season's episode 2 comes first, and isn't where it opens.
 				episodesOf: () => Promise.resolve([S1E2, S2E1, two]),
 			});
-			expect(active(list("Season 2"))).toHaveTextContent("2 Two");
+			expect(active(list("Season 2"))).toHaveTextContent("2Two");
 		});
 
 		it("opens episodes without a season on the current one", async () => {
@@ -499,7 +532,7 @@ describe("TvDetails", () => {
 				currentEpisode: second,
 				episodesOf: () => Promise.resolve([S1E1, first, second]),
 			});
-			expect(active(list("Other episodes"))).toHaveTextContent("2 Second");
+			expect(active(list("Other episodes"))).toHaveTextContent("2Second");
 			expect(active(list("Seasons"))).toHaveTextContent("Other episodes");
 		});
 
@@ -509,7 +542,7 @@ describe("TvDetails", () => {
 				episodesOf: () => Promise.resolve([S1E1, S2E1]),
 			});
 			expect(active(list("Seasons"))).toHaveTextContent("Season 1");
-			expect(active(list("Season 1"))).toHaveTextContent("1 Pilot");
+			expect(active(list("Season 1"))).toHaveTextContent("1Pilot");
 		});
 
 		it("keeps a season's row when an earlier season appears", async () => {
@@ -518,7 +551,7 @@ describe("TvDetails", () => {
 				{ episodesOf: () => Promise.resolve([S1E1, S2E1]) },
 				memory
 			);
-			const row = screen.getByRole("option", { name: "Season 2" });
+			const row = screen.getByRole("option", { name: /^Season 2/ });
 			rerender(
 				details(
 					{
@@ -529,13 +562,13 @@ describe("TvDetails", () => {
 				)
 			);
 			await act(async () => {});
-			expect(screen.getByRole("option", { name: "Season 2" })).toBe(row);
+			expect(screen.getByRole("option", { name: /^Season 2/ })).toBe(row);
 		});
 
 		it("keeps an episode's row when an earlier episode appears", async () => {
 			const memory = new Map<string, unknown>();
 			const { rerender } = await show({ episodesOf: () => Promise.resolve([S1E2]) }, memory);
-			const row = screen.getByRole("option", { name: "2 Finale" });
+			const row = screen.getByRole("option", { name: "2Finale" });
 			rerender(
 				details(
 					{
@@ -546,7 +579,7 @@ describe("TvDetails", () => {
 				)
 			);
 			await act(async () => {});
-			expect(screen.getByRole("option", { name: "2 Finale" })).toBe(row);
+			expect(screen.getByRole("option", { name: "2Finale" })).toBe(row);
 		});
 
 		it("moves the focus to the lists when a show with episodes follows one without", async () => {
@@ -563,14 +596,217 @@ describe("TvDetails", () => {
 				)
 			);
 			await act(async () => {});
-			expect(document.activeElement).toBe(screen.getByRole("option", { name: "1 Pilot" }));
+			expect(document.activeElement).toBe(screen.getByRole("option", { name: "1Pilot" }));
 		});
 
 		it("labels an episode without a title of its own by its number", async () => {
 			await show({
 				episodesOf: () => Promise.resolve([makeEpisode(1, 3, "", { name: "Show S01E03" })]),
 			});
-			expect(names(list("Season 1"))).toEqual(["Episode 3"]);
+			expect(names(list("Season 1"))).toEqual(["3Episode 3"]);
+		});
+	});
+
+	describe("what's been watched", () => {
+		const place = (contentKey: string, position: number, finished = false) => ({
+			contentKey,
+			positionSeconds: position,
+			durationSeconds: 3000,
+			updatedAt: 1,
+			finished,
+		});
+		const watchedAre = (...places: PlaybackPosition[]) =>
+			vi.mocked(getPlaybackPositions).mockResolvedValue(places);
+		const EPISODES = [S1E1, S1E2, S2E1, makeEpisode(2, 2, "Again")];
+		const episodesOf = () => Promise.resolve(EPISODES);
+		const bar = () =>
+			screen.getByRole("dialog").querySelector<HTMLElement>(".bg-primary[style]");
+
+		describe("on a movie that's started", () => {
+			beforeEach(() => watchedAre(place("movie:sintel", 750)));
+
+			it("goes on from there with its main button, which says how far that is", async () => {
+				const onPlay = vi.fn();
+				await show({ item: SINTEL, onPlay });
+				expect(document.activeElement).toBe(button("Resume38 min left"));
+				expect(bar()?.style.width).toBe("25%");
+				fireEvent.click(button("Resume38 min left"));
+				expect(onPlay).toHaveBeenCalledExactlyOnceWith(SINTEL, undefined, true);
+				expect(setWatched).not.toHaveBeenCalled();
+			});
+
+			it("starts over once the place is forgotten", async () => {
+				const onPlay = vi.fn();
+				const saved = deferred<void>();
+				vi.mocked(setWatched).mockReturnValue(saved.promise);
+				await show({ item: SINTEL, onPlay });
+				await act(async () => void fireEvent.click(button("Start over")));
+				expect(setWatched).toHaveBeenCalledExactlyOnceWith(["movie:sintel"], false);
+				expect(onPlay).not.toHaveBeenCalled();
+				await act(async () => saved.resolve());
+				expect(onPlay).toHaveBeenCalledExactlyOnceWith(SINTEL, undefined, false);
+			});
+
+			it("doesn't start over what it couldn't forget", async () => {
+				const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+				const onPlay = vi.fn();
+				vi.mocked(setWatched).mockRejectedValue("locked");
+				await show({ item: SINTEL, onPlay });
+				await act(async () => void fireEvent.click(button("Start over")));
+				expect(logged).toHaveBeenCalledWith("locked");
+				expect(onPlay).not.toHaveBeenCalled();
+				logged.mockRestore();
+			});
+
+			it("only goes on with what's playing behind it", async () => {
+				await show({ item: SINTEL, playLabel: "Keep watching" });
+				expect(button("Keep watching38 min left")).toBeInTheDocument();
+				expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+			});
+		});
+
+		it("has nothing to start over in a new movie", async () => {
+			await show({ item: SINTEL });
+			expect(button("Play")).toHaveTextContent(/^Play$/);
+			expect(bar()).toBeNull();
+			expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+		});
+
+		it("only offers to take the mark off a watched movie", async () => {
+			watchedAre(place("movie:sintel", 3000, true));
+			await show({ item: SINTEL });
+			expect(bar()).toBeNull();
+			expect(button("Play")).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+			fireEvent.click(button("Mark as not watched"));
+			expect(setWatched).toHaveBeenCalledExactlyOnceWith(["movie:sintel"], false);
+		});
+
+		it("marks a movie", async () => {
+			await show({ item: SINTEL });
+			watchedAre(place("movie:sintel", 3000, true));
+			await act(async () => void fireEvent.click(button("Mark as watched")));
+			expect(setWatched).toHaveBeenCalledExactlyOnceWith(["movie:sintel"], true);
+			expect(button("Mark as not watched")).toBeInTheDocument();
+		});
+
+		it("logs a mark that couldn't be saved", async () => {
+			const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+			const failure = new Error("locked");
+			vi.mocked(setWatched).mockRejectedValue(failure);
+			await show({ item: SINTEL });
+			await act(async () => void fireEvent.click(button("Mark as watched")));
+			expect(logged).toHaveBeenCalledWith(failure);
+			logged.mockRestore();
+		});
+
+		it("opens a show on the episode to go on with, over where the viewer last was", async () => {
+			watchedAre(
+				place("series:show:s1e1", 3000, true),
+				place("series:show:s1e2", 3000, true),
+				place("series:show:s2e1", 1500)
+			);
+			const memory = new Map<string, unknown>([
+				["episodes:show", { season: 0, episode: 1, inSeasons: false }],
+			]);
+			await show({ episodesOf }, memory);
+			const row = active(list("Season 2"));
+			expect(document.activeElement).toBe(row);
+			expect(row).toHaveTextContent("1Return25 min left");
+			expect(bar()?.style.width).toBe("50%");
+			expect(names(list("Seasons"))).toEqual(["Season 1", "Season 22 episodes"]);
+			expect(within(list("Seasons")).getByLabelText("Watched")).toBeInTheDocument();
+			expect(screen.getByText("Season 1")).toHaveClass(TV_FADED);
+			expect(screen.getByText("Season 2")).not.toHaveClass(TV_FADED);
+		});
+
+		it("opens on the episode that plays, over the one to go on with", async () => {
+			watchedAre(place("series:show:s1e1", 3000, true));
+			await show({ episodesOf, currentEpisode: S2E1 });
+			expect(active(list("Season 2"))).toHaveTextContent("1Return");
+		});
+
+		it("counts a season that's partly watched", async () => {
+			watchedAre(place("series:show:s2e1", 3000, true));
+			await show({ episodesOf });
+			expect(names(list("Seasons"))).toEqual(["Season 12 episodes", "Season 21 of 2"]);
+			expect(within(list("Season 2")).getByLabelText("Watched")).toBeInTheDocument();
+		});
+
+		it("marks the whole show", async () => {
+			await show({ episodesOf });
+			watchedAre(
+				...EPISODES.map((ep) =>
+					place(`series:show:s${ep.season}e${ep.episode}`, 3000, true)
+				)
+			);
+			await act(async () => void fireEvent.click(button("Mark as watched")));
+			expect(vi.mocked(setWatched).mock.calls[0][0]).toHaveLength(4);
+			expect(within(list("Seasons")).getAllByLabelText("Watched")).toHaveLength(2);
+			expect(button("Mark as not watched")).toBeInTheDocument();
+		});
+
+		it("marks nothing while the episodes load", async () => {
+			const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+			await show({ episodesOf: () => new Promise(() => {}) });
+			await act(async () => void fireEvent.click(button("Mark as watched")));
+			expect(setWatched).not.toHaveBeenCalled();
+			expect(logged).not.toHaveBeenCalled();
+			logged.mockRestore();
+		});
+
+		it("lists the episodes even when the places don't load", async () => {
+			vi.mocked(getPlaybackPositions).mockRejectedValue("locked");
+			await show({ episodesOf });
+			expect(names(list("Season 1"))).toEqual(["1Pilot", "2Finale"]);
+		});
+
+		it("has a menu for an episode", async () => {
+			const onPlay = vi.fn();
+			await show({ episodesOf, onPlay });
+			fireEvent.keyDown(active(list("Season 1")), { key: "ContextMenu" });
+			expect(screen.getByRole("dialog", { name: "Pilot" })).toBeInTheDocument();
+			// Nothing comes before the first.
+			expect(screen.queryByRole("button", { name: /^Mark 1 to/ })).toBeNull();
+			fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+			const openMenu = () => {
+				fireEvent.keyDown(active(list("Season 1")), { key: "ArrowDown" });
+				fireEvent.keyDown(active(list("Season 1")), { key: "ContextMenu" });
+				return screen.getByRole("dialog", { name: "Finale" });
+			};
+			const menu = openMenu();
+			const mark = within(menu).getByRole("button", { name: "Mark 1 to 2 as watched" });
+			await act(async () => void fireEvent.click(mark));
+			expect(setWatched).toHaveBeenLastCalledWith(
+				["series:show:s1e1", "series:show:s1e2"],
+				true
+			);
+			expect(screen.queryByRole("dialog", { name: "Finale" })).toBeNull();
+
+			const pick = (name: string) => {
+				const row = within(openMenu()).getByRole("button", { name });
+				return act(async () => void fireEvent.click(row));
+			};
+			await pick("Mark as watched");
+			expect(setWatched).toHaveBeenLastCalledWith(["series:show:s1e2"], true);
+
+			await pick("Play");
+			expect(onPlay).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ id: S1E2.id }),
+				expect.arrayContaining([expect.objectContaining({ id: S2E1.id })]),
+				false
+			);
+		});
+
+		it("lists an episode without a number by its name alone", async () => {
+			const extra = makeEpisode(1, 1, "", {
+				id: "extra",
+				name: "Show Extra",
+				episode: undefined,
+			});
+			await show({ episodesOf: () => Promise.resolve([extra]) });
+			expect(names(list("Season 1"))).toEqual(["Show Extra"]);
+			expect(active(list("Season 1")).querySelectorAll("span")).toHaveLength(1);
 		});
 	});
 });

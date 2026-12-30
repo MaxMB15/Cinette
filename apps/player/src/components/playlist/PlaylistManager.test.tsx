@@ -16,7 +16,16 @@ const state = vi.hoisted(() => ({
 	refreshProvider: vi.fn(),
 	updateProvider: vi.fn(),
 	/** What PlaylistManager last gave the settings dialog. */
-	settings: null as { onRefreshNow: (id: string) => Promise<void> } | null,
+	settings: null as {
+		onRefreshNow: (id: string) => Promise<void>;
+		onUpdateProvider: (
+			id: string,
+			name: string,
+			url: string,
+			username?: string,
+			password?: string
+		) => Promise<void>;
+	} | null,
 }));
 
 vi.mock("@/hooks/useChannels", () => ({
@@ -54,6 +63,7 @@ vi.mock("./ProviderSettingsModal", () => ({
 		provider: Provider;
 		onClose: () => void;
 		onRefreshNow: (id: string) => Promise<void>;
+		onUpdateProvider: NonNullable<typeof state.settings>["onUpdateProvider"];
 	}) => {
 		state.settings = props;
 		return (
@@ -95,9 +105,12 @@ describe("PlaylistManager list", () => {
 		expect(screen.queryByRole("heading", { name: "Your Providers" })).toBeNull();
 	});
 
-	it("shows each provider's address, type and channel count", () => {
+	it("shows each provider's server, type and channel count, and never its login", () => {
 		state.providers = [
-			makeProvider({ channelCount: 1 }),
+			makeProvider({
+				url: "http://example.com/get.php?username=USER&password=SECRET",
+				channelCount: 1,
+			}),
 			makeProvider({
 				id: "p2",
 				name: "Panel",
@@ -110,7 +123,8 @@ describe("PlaylistManager list", () => {
 
 		const home = within(card("Home"));
 		expect(home.getByText("m3u")).toBeInTheDocument();
-		expect(home.getByText("http://example.com/list.m3u")).toBeInTheDocument();
+		expect(home.getByText("example.com")).toBeInTheDocument();
+		expect(card("Home")).not.toHaveTextContent(/USER|SECRET/);
 		expect(home.getByText("1 channel")).toBeInTheDocument();
 		expect(within(card("Panel")).getByText("xtream")).toBeInTheDocument();
 		expect(
@@ -279,5 +293,42 @@ describe("PlaylistManager actions", () => {
 
 		fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
 		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	describe("changes from the settings", () => {
+		const panel = makeProvider({
+			id: "xt",
+			name: "Panel",
+			type: "xtream",
+			url: "http://panel.example.test",
+			username: "user",
+			password: "old",
+		});
+		const save = async (name: string, url: string, password: string) => {
+			state.providers = [makeProvider({ id: "first", name: "Home" }), panel];
+			state.updateProvider.mockResolvedValue(undefined);
+			state.refreshProvider.mockResolvedValue(undefined);
+			render(<PlaylistManager />);
+			fireEvent.click(cardButton("Panel", "Settings"));
+			await act(() => state.settings!.onUpdateProvider("xt", name, url, "user", password));
+			await flush();
+			expect(state.updateProvider).toHaveBeenLastCalledWith(
+				"xt",
+				name,
+				url,
+				"user",
+				password
+			);
+		};
+
+		it("refreshes the channels after a new password or address", async () => {
+			await save("Panel", panel.url, "new");
+			expect(state.refreshProvider).toHaveBeenCalledExactlyOnceWith("xt");
+		});
+
+		it("doesn't after a new name", async () => {
+			await save("Den", panel.url, "old");
+			expect(state.refreshProvider).not.toHaveBeenCalled();
+		});
 	});
 });

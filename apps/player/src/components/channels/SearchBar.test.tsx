@@ -47,4 +47,11 @@ describe("SearchBar", () => {
 		expect(root).toHaveClass("relative", "flex-1", "w-auto");
 		expect(root).not.toHaveClass("w-52");
 	});
+
+	it("keeps the system from correcting what's typed", () => {
+		render(<SearchBar value="" onChange={() => {}} />);
+		const field = screen.getByRole("textbox");
+		expect(field).toHaveAttribute("autocorrect", "off");
+		expect(field).toHaveAttribute("autocapitalize", "none");
+	});
 });

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-import { useState, useMemo, useEffect } from "react";
+import { AudioNote } from "@/components/downloads/AudioNote";
+import { useStartDownload } from "@/components/downloads/StartDownload";
+import { useState, useMemo, useEffect, useRef, type ReactNode } from "react";
 import {
 	X,
 	Play,
@@ -24,16 +26,26 @@ import {
 import { mediaFacts } from "@/lib/media-facts";
 import { RatingsRow } from "@/components/ui/ratings-row";
 import { channelSources, withSource, describeSource } from "@/lib/sources";
-import { dedupeEpisodes, episodeTitle } from "@/lib/episodes";
+import { dedupeEpisodes, episodeName, episodeTitle } from "@/lib/episodes";
 import { formatCount } from "@/lib/format";
 import { aggregateIconState, downloadIconState, isActiveDownload } from "@/lib/download-status";
 import { useDownloads, aggregateForSeries } from "@/hooks/useDownloads";
 import { useSheetDetails } from "@/hooks/useMediaDetails";
 import { useSheetDrag } from "@/hooks/useSheetDrag";
+import { useSetWatched, useWatchMarks } from "@/hooks/useWatchMarks";
+import { PRESSABLE, usePressMenu } from "@/hooks/usePressMenu";
+import { Chip, ChipCount } from "@/components/ui/chip";
+import { WatchBar, WatchedButton, WatchedIcon } from "@/components/ui/watch-mark";
+import type { PopoverAnchor } from "@/lib/popover";
+import { timeLeft, type WatchMark } from "@/lib/watched";
+import { cn } from "@/lib/utils";
 import { DownloadButton } from "@/components/downloads/DownloadButton";
 import { RetentionNote } from "@/components/downloads/RetentionNote";
 import { ConfirmDialog } from "@/components/downloads/ConfirmDialog";
+import { MarkButton, PlayButton, SMALL_BUTTON } from "./drawer-buttons";
+import { InfoFavoriteButton } from "./InfoFavoriteButton";
 import { OmdbKeyHint } from "./OmdbKeyHint";
+import { WatchMenu } from "./WatchMenu";
 
 interface SeriesDetailDrawerProps {
 	showTitle: string;
@@ -42,8 +54,9 @@ interface SeriesDetailDrawerProps {
 	 *  card/drawer aggregate state stays consistent. */
 	seriesChannelId: string;
 	onClose: () => void;
-	onPlay: (channel: Channel) => void;
-	/** URL currently playing (when opened from the player), highlighted in the source list. */
+	/** `resume` goes on from where it was left without asking. */
+	onPlay: (channel: Channel, resume: boolean) => void;
+	/** What the player plays, when it was opened there. */
 	currentUrl?: string;
 	// Optional pre-fetched data from PlayerView to avoid double-fetch
 	prefetchedOmdbData?: OmdbData | null;
@@ -70,7 +83,10 @@ const episodeGroupDownloads = (eps: Channel[], downloads: Map<string, DownloadRe
 	};
 };
 
-type Step = "seasons" | "episodes" | "sources";
+const seasonOf = (ep: Channel): number => ep.season ?? 0;
+
+const seasonName = (season: number): string =>
+	season === 0 ? "Unknown Season" : `Season ${season}`;
 
 export const SeriesDetailModal = ({
 	showTitle,
@@ -83,13 +99,14 @@ export const SeriesDetailModal = ({
 	prefetchedWhatsonData,
 }: SeriesDetailDrawerProps) => {
 	const [visible, setVisible] = useState(false);
-	const [step, setStep] = useState<Step>("seasons");
 	const [batchConfirm, setBatchConfirm] = useState<{
 		count: number;
 		onConfirm: () => void;
 	} | null>(null);
-	const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
+	/** The episode whose sources show in place of the episodes. */
 	const [sourceEp, setSourceEp] = useState<Channel | null>(null);
+	/** The episode whose menu is open, and where. */
+	const [menu, setMenu] = useState<{ episode: Channel; at: PopoverAnchor } | null>(null);
 	const firstEp = episodes[0];
 	const { omdbData, whatsonData, omdbLoading, hasOmdbKey, infoLoading } = useSheetDetails(
 		firstEp ? { id: firstEp.id, title: showTitle, kind: "series" } : null,
@@ -109,7 +126,9 @@ export const SeriesDetailModal = ({
 	};
 	const { sheetRef, handleProps } = useSheetDrag({ onClose: handleClose, enabled: visible });
 
+	const marks = useWatchMarks();
 	const { bySeries } = useDownloads();
+	const startDownload = useStartDownload();
 	// Episode channelId → its download record, for this series.
 	const episodeDownloadMap = useMemo(() => {
 		const map = new Map<string, DownloadRecord>();
@@ -130,18 +149,22 @@ export const SeriesDetailModal = ({
 		if (missing.length === 0) return;
 		const run = () => {
 			persistEpisodeList();
-			void enqueueEpisodesBatch(missing, seriesChannelId, showTitle);
+			return startDownload({
+				url: missing[0].url,
+				many: missing.length > 1,
+				start: (audio) => enqueueEpisodesBatch(missing, seriesChannelId, showTitle, audio),
+			});
 		};
 		if (missing.length >= 10) {
 			setBatchConfirm({
 				count: missing.length,
 				onConfirm: () => {
 					setBatchConfirm(null);
-					run();
+					void run();
 				},
 			});
 		} else {
-			run();
+			return run();
 		}
 	};
 
@@ -160,54 +183,41 @@ export const SeriesDetailModal = ({
 		return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
 	}, [deduped]);
 
-	const currentEpisodes = useMemo(
-		() =>
-			selectedSeason !== null ? (seasons.find(([s]) => s === selectedSeason)?.[1] ?? []) : [],
-		[seasons, selectedSeason]
+	const showMark = marks.ofShow(showTitle, deduped);
+	const next = showMark?.show.next;
+	const playing = deduped.find((ep) => channelSources(ep).some((url) => url === currentUrl));
+	/** The episode that plays, or else the one to go on with, or the first. */
+	const nextUp: Channel | undefined =
+		playing ??
+		// An episode without numbers is never the one to go on with.
+		(next && deduped.find((ep) => ep.season === next.season && ep.episode === next.episode)) ??
+		(seasons.find(([s]) => s > 0) ?? seasons[0])?.[1][0];
+	// It stays on the season it opened with, whatever is marked meanwhile.
+	const [picked, setPicked] = useState(() => nextUp && seasonOf(nextUp));
+	const [selectedSeason, currentEpisodes] = seasons.find(([s]) => s === picked) ??
+		seasons[0] ?? [0, []];
+
+	// A long season opens with the episode to go on with in view.
+	const listRef = useRef<HTMLDivElement>(null);
+	useEffect(
+		() => {
+			const list = listRef.current!;
+			const row = list.querySelector<HTMLElement>("[data-next]");
+			if (row) list.scrollTop = row.offsetTop - list.clientHeight / 3;
+		},
+		// Stryker disable next-line ArrayDeclaration: any constant list runs the effect once, as an empty one does.
+		[]
 	);
 
 	// The header's download control covers the whole series.
 	const series = episodeGroupDownloads(deduped, episodeDownloadMap);
 
-	const handleSeasonClick = (season: number) => {
-		setSelectedSeason(season);
-		setStep("episodes");
-	};
-
-	// Clicking an episode plays its default source; other sources are picked
-	// via the episode's "sources" button (or the player's source menu).
-	const handleEpisodeClick = (ep: Channel) => {
-		onPlay(ep);
+	/** Plays an episode, from its default source unless another was picked. */
+	const handlePlay = (ep: Channel, resume = false) => {
+		onPlay(ep, resume);
 		handleClose();
 	};
-
-	const handleShowSources = (ep: Channel) => {
-		setSourceEp(ep);
-		setStep("sources");
-	};
-
-	const handleBack = () => {
-		if (step === "sources") {
-			setSourceEp(null);
-			setStep("episodes");
-		} else if (step === "episodes") {
-			setStep("seasons");
-		}
-	};
-
-	const handleSourcePick = (channel: Channel) => {
-		onPlay(channel);
-		handleClose();
-	};
-
-	const backLabel =
-		step === "episodes"
-			? showTitle
-			: step === "sources"
-				? selectedSeason === 0
-					? "Unknown Season"
-					: `Season ${selectedSeason}`
-				: "";
+	const season = episodeGroupDownloads(currentEpisodes, episodeDownloadMap);
 
 	// Derived display values
 	const {
@@ -222,7 +232,14 @@ export const SeriesDetailModal = ({
 	} = mediaFacts(omdbData, whatsonData, showLogoUrl);
 
 	const truncatedActors = actors && actors.length > 60 ? actors.slice(0, 57) + "..." : actors;
-	const genreRuntime = [genre, runtime ? `${runtime}/ep` : null].filter(Boolean).join(" · ");
+	const genreRuntime = [
+		genre,
+		runtime && `${runtime}/ep`,
+		deduped.length > 0 &&
+			`${formatCount(seasons.length, "season")}, ${formatCount(deduped.length, "episode")}`,
+	]
+		.filter(Boolean)
+		.join(" · ");
 
 	return (
 		<div className="fixed inset-0 z-50">
@@ -254,42 +271,32 @@ export const SeriesDetailModal = ({
 					{...handleProps}
 					className="flex items-center justify-between px-5 py-2 shrink-0 select-none"
 				>
-					{step !== "seasons" ? (
+					{sourceEp ? (
 						<button
-							onClick={handleBack}
+							onClick={() => setSourceEp(null)}
 							className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors"
 						>
 							<ChevronLeft className="h-4 w-4" />
-							{backLabel}
+							{seasonName(seasonOf(sourceEp))}
 						</button>
 					) : (
-						<div className="flex-1 flex items-center gap-3">
-							<DownloadButton
-								showLabel
-								state={series.state}
-								onStart={() => startBatch(series.missing)}
-								onStop={() => void stopDownloads(series.activeIds)}
-								stopCount={series.activeIds.length}
-								onRemove={() => removeDownloads(series.completedIds)}
-								removeSummary={formatCount(series.completedIds.length, "episode")}
-								className="text-sm text-muted-foreground hover:text-foreground"
-							/>
-							<RetentionNote records={series.records} compact />
-						</div>
+						<RetentionNote records={series.records} compact />
 					)}
-					<button
-						onClick={handleClose}
-						aria-label="Close"
-						className="shrink-0 text-muted-foreground hover:text-foreground transition-colors ml-3"
-					>
-						<X className="h-4 w-4" />
-					</button>
+					<div className="flex items-center gap-2 shrink-0 ml-auto pl-3">
+						<InfoFavoriteButton channelId={seriesChannelId} />
+						<button
+							onClick={handleClose}
+							aria-label="Close"
+							className="text-muted-foreground hover:text-foreground transition-colors"
+						>
+							<X className="h-4 w-4" />
+						</button>
+					</div>
 				</div>
 
-				{/* Info card — seasons step only */}
-				{step === "seasons" && (
+				{!sourceEp && (
 					<>
-						<div className="flex gap-4 px-5 pb-4 shrink-0">
+						<div className="flex flex-wrap gap-4 px-5 pb-4 shrink-0">
 							{/* Poster */}
 							<div className="w-20 h-28 rounded-xl bg-secondary overflow-hidden shrink-0 flex items-center justify-center">
 								{posterSrc ? (
@@ -367,27 +374,37 @@ export const SeriesDetailModal = ({
 								)}
 							</div>
 
-							{/* Season/episode stats — ~35% of remaining space */}
-							<div className="flex flex-col justify-center gap-2.5 flex-1 min-w-0 shrink-0">
-								<div className="flex flex-col gap-1.5">
-									<div className="flex flex-col items-center justify-center rounded-xl bg-secondary px-3 py-2.5 text-center">
-										<span className="text-base font-bold tabular-nums leading-none">
-											{seasons.length}
-										</span>
-										<span className="text-[11px] text-muted-foreground mt-0.5">
-											{seasons.length === 1 ? "Season" : "Seasons"}
-										</span>
-									</div>
-									<div className="flex flex-col items-center justify-center rounded-xl bg-secondary px-3 py-2.5 text-center">
-										<span className="text-base font-bold tabular-nums leading-none">
-											{deduped.length}
-										</span>
-										<span className="text-[11px] text-muted-foreground mt-0.5">
-											{deduped.length === 1 ? "Episode" : "Episodes"}
-										</span>
+							{/* On a phone they get a full-width row under the details. */}
+							{deduped.length > 0 && (
+								<div className="flex min-w-0 flex-1 shrink-0 flex-col justify-center gap-2.5 max-sm:basis-full">
+									{!currentUrl && nextUp && (
+										<PlayButton
+											mark={marks.ofItem(nextUp)}
+											episode={episodeCode(nextUp)}
+											onPlay={(resume) => handlePlay(nextUp, resume)}
+										/>
+									)}
+									<div className="flex gap-2">
+										<MarkButton
+											items={deduped}
+											watched={showMark?.done ?? false}
+										/>
+										<DownloadButton
+											showLabel
+											state={series.state}
+											onStart={() => startBatch(series.missing)}
+											onStop={() => void stopDownloads(series.activeIds)}
+											stopCount={series.activeIds.length}
+											onRemove={() => removeDownloads(series.completedIds)}
+											removeSummary={formatCount(
+												series.completedIds.length,
+												"episode"
+											)}
+											className={SMALL_BUTTON}
+										/>
 									</div>
 								</div>
-							</div>
+							)}
 						</div>
 
 						{/* Plot — shown below the main row when available */}
@@ -403,101 +420,57 @@ export const SeriesDetailModal = ({
 					</>
 				)}
 
-				{/* Step: Seasons */}
-				{step === "seasons" && (
-					<div className="overflow-y-auto overscroll-y-none flex-1 px-3 py-2">
-						{seasons.map(([s, eps]) => {
-							const season = episodeGroupDownloads(eps, episodeDownloadMap);
-							return (
-								<div
+				{!sourceEp && seasons.length > 1 && (
+					<div className="flex shrink-0 items-center gap-3 px-5 pt-3 pb-1">
+						<div
+							role="group"
+							aria-label="Seasons"
+							className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto scrollbar-hide"
+						>
+							{seasons.map(([s, eps]) => (
+								<SeasonChip
 									key={s}
-									className="w-full flex items-center gap-3 px-3 rounded-xl hover:bg-accent transition-colors"
-								>
-									<button
-										onClick={() => handleSeasonClick(s)}
-										className="flex-1 flex items-center gap-3 py-3 text-left min-w-0"
-									>
-										<div className="w-8 h-8 rounded-lg bg-secondary flex items-center justify-center shrink-0">
-											<span className="text-[10px] font-bold text-muted-foreground">
-												{s === 0 ? "?" : String(s)}
-											</span>
-										</div>
-										<div className="flex-1 min-w-0">
-											<p className="text-sm font-medium">
-												{s === 0 ? "Unknown Season" : `Season ${s}`}
-											</p>
-											<p className="text-xs text-muted-foreground mt-0.5">
-												{formatCount(eps.length, "episode")}
-											</p>
-										</div>
-										<ChevronRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-									</button>
-									<DownloadButton
-										state={season.state}
-										onStart={() => startBatch(season.missing)}
-										onStop={() => void stopDownloads(season.activeIds)}
-										stopCount={season.activeIds.length}
-										onRemove={() => removeDownloads(season.completedIds)}
-										removeSummary={formatCount(
-											season.completedIds.length,
-											"episode"
-										)}
-										className="shrink-0 h-8 w-8 justify-center rounded-md hover:bg-accent"
-									/>
-								</div>
-							);
-						})}
-						{seasons.length === 0 && (
-							<p className="text-sm text-muted-foreground text-center py-8">
-								No episodes found
-							</p>
-						)}
+									season={s}
+									watched={eps.filter((ep) => marks.ofItem(ep)?.done).length}
+									total={eps.length}
+									active={s === selectedSeason}
+									onSelect={() => setPicked(s)}
+								/>
+							))}
+						</div>
+						<DownloadButton
+							showLabel={seasonName(selectedSeason)}
+							itemId={String(selectedSeason)}
+							state={season.state}
+							onStart={() => startBatch(season.missing)}
+							onStop={() => void stopDownloads(season.activeIds)}
+							stopCount={season.activeIds.length}
+							onRemove={() => removeDownloads(season.completedIds)}
+							removeSummary={formatCount(season.completedIds.length, "episode")}
+							className="shrink-0 rounded-md px-2 py-1 hover:bg-accent"
+						/>
 					</div>
 				)}
 
-				{/* Step: Episodes */}
-				{step === "episodes" && (
-					<div className="overflow-y-auto overscroll-y-none flex-1 px-3 py-2">
+				{!sourceEp && (
+					<div
+						ref={listRef}
+						className="relative overflow-y-auto overscroll-y-none flex-1 px-3 py-2"
+					>
 						{currentEpisodes.map((ep) => {
-							const sourceCount = channelSources(ep).length;
 							const epDl = episodeDownloadMap.get(ep.id);
-							const epState = downloadIconState(epDl);
 							return (
-								<div
+								<EpisodeRow
 									key={ep.id}
-									className="flex items-center gap-1 pr-2 rounded-xl hover:bg-accent transition-colors"
+									episode={ep}
+									mark={marks.ofItem(ep)}
+									next={ep === nextUp}
+									onPlay={() => handlePlay(ep)}
+									onSources={() => setSourceEp(ep)}
+									onMenu={(at) => setMenu({ episode: ep, at })}
 								>
-									<button
-										onClick={() => handleEpisodeClick(ep)}
-										className="flex-1 min-w-0 flex items-center gap-3 px-3 py-2.5 text-left"
-									>
-										<div className="w-8 h-8 rounded-lg bg-secondary flex items-center justify-center shrink-0">
-											<span className="text-[10px] font-bold text-muted-foreground">
-												{ep.episode != null
-													? String(ep.episode).padStart(2, "0")
-													: "?"}
-											</span>
-										</div>
-										<div className="flex-1 min-w-0">
-											<p className="text-sm truncate">
-												{episodeTitle(ep.name)}
-											</p>
-										</div>
-										{sourceCount <= 1 && (
-											<Play className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-										)}
-									</button>
-									{sourceCount > 1 && (
-										<button
-											onClick={() => handleShowSources(ep)}
-											title="Choose source"
-											aria-label={`Choose from ${sourceCount} sources`}
-											className="flex items-center gap-1 px-2 py-1 rounded-full bg-secondary/80 hover:bg-secondary text-[10px] font-medium text-muted-foreground hover:text-foreground shrink-0 transition-colors"
-										>
-											<Layers className="h-3 w-3" />
-											{sourceCount} sources
-											<ChevronRight className="h-3 w-3" />
-										</button>
+									{epDl && (
+										<AudioNote record={epDl} compact className="shrink-0" />
 									)}
 									{epDl && (
 										<RetentionNote
@@ -507,32 +480,37 @@ export const SeriesDetailModal = ({
 										/>
 									)}
 									<DownloadButton
-										state={epState}
+										state={downloadIconState(epDl)}
+										error={epDl?.error}
 										onStart={() => {
 											persistEpisodeList();
-											void enqueueEpisodeDownload(
-												ep,
-												seriesChannelId,
-												showTitle
-											);
+											return startDownload({
+												url: ep.url,
+												start: (audio) =>
+													enqueueEpisodeDownload(
+														ep,
+														seriesChannelId,
+														showTitle,
+														audio
+													),
+											});
 										}}
 										onStop={() => epDl && void stopDownload(epDl.id)}
 										onRemove={() => epDl && removeDownload(epDl.id)}
 										className="shrink-0 h-8 w-8 justify-center rounded-md hover:bg-accent"
 									/>
-								</div>
+								</EpisodeRow>
 							);
 						})}
-						{currentEpisodes.length === 0 && (
+						{deduped.length === 0 && (
 							<p className="text-sm text-muted-foreground text-center py-8">
-								No episodes
+								No episodes found
 							</p>
 						)}
 					</div>
 				)}
 
-				{/* Step: Sources */}
-				{step === "sources" && sourceEp && (
+				{sourceEp && (
 					<div className="flex flex-col flex-1 overflow-hidden">
 						<div className="px-5 pb-3 shrink-0">
 							<p className="text-sm font-semibold truncate">
@@ -551,7 +529,7 @@ export const SeriesDetailModal = ({
 										key={src}
 										className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-accent transition-colors text-left"
 										onClick={() =>
-											handleSourcePick(
+											handlePlay(
 												src === sourceEp.url
 													? sourceEp
 													: withSource(sourceEp, src)
@@ -596,6 +574,18 @@ export const SeriesDetailModal = ({
 				<div className="shrink-0 pb-2" />
 			</div>
 
+			{menu && (
+				<WatchMenu
+					title={episodeName(menu.episode)}
+					at={menu.at}
+					mark={marks.ofItem(menu.episode)}
+					items={async () => [menu.episode]}
+					upToHere={currentEpisodes.slice(0, currentEpisodes.indexOf(menu.episode) + 1)}
+					onPlay={(resume) => handlePlay(menu.episode, resume)}
+					onClose={() => setMenu(null)}
+				/>
+			)}
+
 			<ConfirmDialog
 				open={batchConfirm !== null}
 				title="Download episodes?"
@@ -604,6 +594,120 @@ export const SeriesDetailModal = ({
 				onConfirm={() => batchConfirm?.onConfirm()}
 				onCancel={() => setBatchConfirm(null)}
 			/>
+		</div>
+	);
+};
+
+/** Such as "S2 E5", or nothing for an episode without numbers. */
+const episodeCode = ({ season, episode }: Channel): string | undefined =>
+	season == null || episode == null ? undefined : `S${season} E${episode}`;
+
+const SeasonChip = ({
+	season,
+	watched,
+	total,
+	active,
+	onSelect,
+}: {
+	season: number;
+	/** How many of its episodes are watched, of how many there are. */
+	watched: number;
+	total: number;
+	active: boolean;
+	onSelect: () => void;
+}) => (
+	<Chip active={active} aria-pressed={active} onClick={onSelect}>
+		{seasonName(season)}
+		{watched === total ? (
+			<WatchedIcon className="-mr-0.5 ml-1.5 size-3 opacity-70" />
+		) : (
+			<ChipCount>{watched > 0 ? `${watched} of ${total}` : total}</ChipCount>
+		)}
+	</Chip>
+);
+
+const EpisodeRow = ({
+	episode,
+	mark,
+	next,
+	onPlay,
+	onSources,
+	onMenu,
+	children,
+}: {
+	episode: Channel;
+	mark: WatchMark | null;
+	/** It's the one to go on with. */
+	next: boolean;
+	onPlay: () => void;
+	onSources: () => void;
+	onMenu: (at: PopoverAnchor) => void;
+	/** Its download, at the end of the row. */
+	children: ReactNode;
+}) => {
+	const press = usePressMenu(onMenu);
+	const setWatched = useSetWatched();
+	const watched = mark?.done ?? false;
+	const sources = channelSources(episode).length;
+	return (
+		<div
+			data-next={next || undefined}
+			className={cn(
+				"group flex items-center gap-1 pr-2 rounded-xl hover:bg-accent transition-colors",
+				PRESSABLE,
+				next && "bg-accent/70"
+			)}
+			{...press}
+		>
+			<button
+				onClick={onPlay}
+				className="flex-1 min-w-0 flex items-center gap-3 px-3 py-2 text-left"
+			>
+				<span className="w-8 h-8 rounded-lg bg-secondary flex items-center justify-center shrink-0 text-[11px] font-bold text-muted-foreground tabular-nums">
+					{episode.episode ?? "?"}
+				</span>
+				<span
+					className={cn(
+						"flex-1 min-w-0 text-sm truncate",
+						watched && "text-muted-foreground",
+						next && "font-medium"
+					)}
+				>
+					{episodeName(episode)}
+				</span>
+				{mark && !watched && (
+					<span className="flex shrink-0 items-center gap-2.5 text-xs font-medium text-secondary-foreground">
+						<WatchBar share={mark.share!} className="w-14 sm:w-24" />
+						{timeLeft(mark.left)}
+					</span>
+				)}
+				{watched && !setWatched && (
+					<WatchedIcon className="h-4 w-4 text-muted-foreground" />
+				)}
+			</button>
+			{sources > 1 && (
+				<button
+					onClick={onSources}
+					title="Choose source"
+					aria-label={`Choose from ${sources} sources`}
+					className="flex items-center gap-1 px-2 py-1 rounded-full bg-secondary/80 hover:bg-secondary text-[10px] font-medium text-muted-foreground hover:text-foreground shrink-0 transition-colors"
+				>
+					<Layers className="h-3 w-3" />
+					{sources}
+					<span className="max-sm:hidden">sources</span>
+					<ChevronRight className="h-3 w-3 max-sm:hidden" />
+				</button>
+			)}
+			{setWatched && (
+				<WatchedButton
+					plain
+					watched={watched}
+					onToggle={() => {
+						setWatched([episode], !watched).catch(console.error);
+					}}
+				/>
+			)}
+			{children}
 		</div>
 	);
 };

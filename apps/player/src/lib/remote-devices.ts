@@ -3,7 +3,7 @@
 
 /** How remote control names devices and counts down a request. */
 
-import { getPlatform, isMobilePlatform } from "@/lib/platform";
+import { getPlatform, isMobilePlatform, readViewport, TABLET_MIN_WIDTH } from "@/lib/platform";
 import type { Platform } from "@/lib/types";
 
 const TYPE_NAMES = new Map([
@@ -27,13 +27,18 @@ export const discoveryLimit = (platform: Platform = getPlatform()): string | nul
 		? "Other devices can only find this one while you're using Cinette."
 		: null;
 
+/** Where macOS and iOS let Cinette onto the local network. The other
+ *  systems don't ask. */
+const LOCAL_NETWORK_SETTING: Partial<Record<Platform, string>> = {
+	macos: "under Local Network in System Settings, Privacy & Security",
+	ios: "in Settings, Privacy & Security, Local Network",
+};
+
 /** What shows while macOS keeps Cinette off the local network. */
-export const LOCAL_NETWORK_DENIED =
-	"Cinette can't look for other devices. Allow it under Local Network in System Settings, Privacy & Security.";
+export const LOCAL_NETWORK_DENIED = `Cinette can't look for other devices. Allow it ${LOCAL_NETWORK_SETTING.macos}.`;
 
 /** What shows while iOS keeps Cinette off the local network. */
-export const LOCAL_NETWORK_DENIED_IOS =
-	"Cinette can't look for other devices. Allow it in Settings, Privacy & Security, Local Network.";
+export const LOCAL_NETWORK_DENIED_IOS = `Cinette can't look for other devices. Allow it ${LOCAL_NETWORK_SETTING.ios}.`;
 
 /** Where to allow the local network on `platform`. */
 export const localNetworkDenied = (platform: Platform): string =>
@@ -42,6 +47,35 @@ export const localNetworkDenied = (platform: Platform): string =>
 /** A device type as the protocol spells it, like `fire-tv`, in words. */
 export const deviceTypeName = (deviceType: string): string =>
 	TYPE_NAMES.get(deviceType) ?? "Device";
+
+/** This device's type for the dialogs, as the protocol spells it. A TV has
+ *  no need to tell its make, and a Fire TV's icon is a TV's. */
+export const thisDeviceType = (platform: Platform = getPlatform()): string => {
+	const tablet = readViewport().screenShortSide >= TABLET_MIN_WIDTH;
+	switch (platform) {
+		case "macos":
+			return "mac";
+		case "tv":
+			return "android-tv";
+		case "ios":
+			return tablet ? "ipad" : "iphone";
+		case "android":
+			return tablet ? "android-tablet" : "android-phone";
+		default:
+			return "linux-pc";
+	}
+};
+
+/** A short word for a device type, as in "the TV" or "your Mac". */
+export const deviceWord = (deviceType: string): string => {
+	if (isTv(deviceType)) return "TV";
+	if (deviceType.endsWith("-pc")) return "computer";
+	if (deviceType.startsWith("android-")) return deviceType.slice("android-".length);
+	return TYPE_NAMES.get(deviceType) ?? "device";
+};
+
+/** This device in words, as in "this iPhone". */
+export const thisDevice = (): string => `this ${deviceWord(thisDeviceType())}`;
 
 /** Whether a device of this type is a TV, which the picker lists first. */
 export const isTv = (deviceType: string): boolean =>
@@ -52,21 +86,26 @@ export const isTv = (deviceType: string): boolean =>
 export const secondsLeft = (expiresAt: number, now: number): number =>
 	Math.max(0, Math.ceil((expiresAt - now) / 1000));
 
-/** A 6-digit code in two groups of three, the way both screens show it. */
-export const formatCode = (code: string): string =>
-	code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
-
 /** Why a link ended, as the store keeps it. */
 export type Ended = { target: string } | "unreachable" | "lost" | "left";
 
 /** A sentence for a link that ended, or null when this device left. */
-export const endedText = (name: string, reason: Ended): string | null => {
+export const endedText = (
+	name: string,
+	reason: Ended,
+	platform: Platform = getPlatform()
+): string | null => {
 	const code = typeof reason === "string" ? reason : reason.target;
 	switch (code) {
 		case "left":
 			return null;
-		case "unreachable":
-			return `Couldn't reach ${name}. A firewall on that device may be blocking Cinette.`;
+		case "unreachable": {
+			// macOS and iOS refuse it until the user lets Cinette on the local network.
+			const setting = LOCAL_NETWORK_SETTING[platform];
+			return setting
+				? `Couldn't reach ${name}. Check that Cinette is allowed ${setting}. A firewall on that device may also be blocking it.`
+				: `Couldn't reach ${name}. A firewall on that device may be blocking Cinette.`;
+		}
 		case "denied":
 			return `${name} didn't allow it.`;
 		case "expired":

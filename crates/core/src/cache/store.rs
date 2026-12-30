@@ -11,11 +11,15 @@ use crate::iptv::whatson::WhatsonData;
 use crate::iptv::xtream;
 use crate::models::channel::Channel;
 use crate::models::playlist::{ContentCounts, Provider, ProviderType};
+use crate::search::Search;
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Result as SqlResult};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
@@ -131,6 +135,8 @@ const JSON_CACHES: [JsonCache; 5] = [OMDB_CACHE, MDBLIST_CACHE, WHATSON_CACHE, O
 
 pub struct CacheStore {
     conn: Connection,
+    /// See [`CacheStore::library_version`].
+    library_version: Arc<AtomicU64>,
 }
 
 /// A step that rewrites saved rows after a change in what they mean.
@@ -236,19 +242,23 @@ impl CacheStore {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let conn = Connection::open(db_path)?;
-        let store = Self { conn };
+        let store = Self::new(Connection::open(db_path)?)?;
         store.init_tables()?;
         store.migrate()?;
         Ok(store)
     }
 
     pub fn open_in_memory() -> Result<Self, CacheError> {
-        let conn = Connection::open_in_memory()?;
-        let store = Self { conn };
+        let store = Self::new(Connection::open_in_memory()?)?;
         store.init_tables()?;
         store.migrate()?;
         Ok(store)
+    }
+
+    /// A store on `conn`, whose tables may not be there yet.
+    fn new(conn: Connection) -> Result<Self, CacheError> {
+        let library_version = library::count_changes(&conn)?;
+        Ok(Self { conn, library_version })
     }
 
     fn init_tables(&self) -> Result<(), CacheError> {
@@ -347,6 +357,16 @@ impl CacheStore {
                 cache.table, cache.key
             ))?;
         }
+        // The favorites a refresh came back without. The name tells whether the
+        // channel that has the id later is the same one, since a playlist's
+        // ids are its channels' places in the list.
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS lost_favorites (
+                channel_id  TEXT PRIMARY KEY,
+                provider_id TEXT NOT NULL,
+                name        TEXT NOT NULL
+            );"
+        )?;
         self.conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS group_hierarchy (
                 provider_id TEXT NOT NULL,
@@ -377,6 +397,25 @@ impl CacheStore {
             );"
         )?;
         self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS group_order (
+                provider_id TEXT NOT NULL,
+                content_type TEXT NOT NULL,
+                group_name TEXT NOT NULL,
+                place INTEGER NOT NULL,
+                PRIMARY KEY (provider_id, content_type, group_name)
+            );"
+        )?;
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS group_choices (
+                provider_id TEXT NOT NULL,
+                content_type TEXT NOT NULL,
+                group_name TEXT NOT NULL,
+                hidden INTEGER NOT NULL,
+                PRIMARY KEY (provider_id, content_type, group_name)
+            );"
+        )?;
+        self.add_column("providers", "hide_new_groups INTEGER NOT NULL DEFAULT 0")?;
+        self.conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS downloads (
                 id                 TEXT PRIMARY KEY,
                 channel_id         TEXT NOT NULL,
@@ -398,7 +437,9 @@ impl CacheStore {
                 end_at             INTEGER,
                 program_title      TEXT,
                 program_start      INTEGER,
-                program_end        INTEGER
+                program_end        INTEGER,
+                audio              TEXT,
+                missing_audio      TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_downloads_channel ON downloads(channel_id);
             CREATE INDEX IF NOT EXISTS idx_downloads_series ON downloads(series_channel_id);
@@ -416,6 +457,8 @@ impl CacheStore {
             "program_title TEXT",
             "program_start INTEGER",
             "program_end INTEGER",
+            "audio TEXT",
+            "missing_audio TEXT",
         ] {
             self.add_column("downloads", column)?;
         }
@@ -756,9 +799,13 @@ impl CacheStore {
         Ok(())
     }
 
+    /// The providers the user added. The placeholder row that
+    /// [`upsert_channel`](Self::upsert_channel) makes for downloaded episodes
+    /// is left out, since it's no provider of theirs.
     pub fn get_providers(&self) -> Result<Vec<Provider>, CacheError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, provider_type, url, username, password, last_updated, channel_count, epg_url FROM providers"
+            "SELECT id, name, provider_type, url, username, password, last_updated, channel_count, epg_url FROM providers
+             WHERE provider_type <> 'sentinel'"
         )?;
         let providers = stmt.query_map([], |row| {
             let ptype: String = row.get(2)?;
@@ -861,7 +908,10 @@ impl CacheStore {
         for table in [
             "epg_programmes",
             "group_hierarchy",
+            "group_order",
+            "group_choices",
             "pinned_groups",
+            "lost_favorites",
             "channels",
         ] {
             self.conn.execute(
@@ -923,23 +973,28 @@ impl CacheStore {
     // --- Channels ---
 
     pub fn save_channels(&self, provider_id: &str, channels: &[Channel]) -> Result<(), CacheError> {
-        self.save_channels_keeping(provider_id, channels, &[])
+        self.save_channels_keeping(provider_id, channels, &[], &[])
             .map(|_| ())
     }
 
     /// Replaces a provider's saved channels with `channels`, but leaves the
     /// saved channels of each content type in `kept` as they are. A refresh
     /// passes the content types whose list didn't load, so a panel that fails
-    /// to answer for its movies doesn't empty them. Returns how many channels
-    /// the provider has saved now.
+    /// to answer for its movies doesn't empty them. `groups` are the content
+    /// types and names of the provider's groups in its own order, if it lists
+    /// them apart. Otherwise their order is the one `channels` name them in.
+    /// Returns how many channels the provider has saved now.
     pub fn save_channels_keeping(
         &self,
         provider_id: &str,
         channels: &[Channel],
         kept: &[&str],
+        groups: &[(&str, String)],
     ) -> Result<usize, CacheError> {
         let tx = self.conn.unchecked_transaction()?;
         let count = self.save_channels_inner(provider_id, channels, kept)?;
+        self.save_group_order(provider_id, channels, kept, groups)?;
+        self.hide_added_groups(provider_id)?;
         tx.commit()?;
         Ok(count)
     }
@@ -959,21 +1014,27 @@ impl CacheStore {
             .filter_map(|r| r.ok())
             .collect();
 
-        // SQLite takes an empty list here, which keeps nothing.
-        let placeholders = vec!["?"; kept.len()].join(", ");
+        // Any of them can be missing this time. The ones that aren't leave this
+        // table again below.
         self.conn.execute(
-            &format!(
-                "DELETE FROM channels WHERE provider_id = ? AND content_type NOT IN ({placeholders})"
-            ),
-            params_from_iter(std::iter::once(provider_id).chain(kept.iter().copied())),
+            "INSERT OR REPLACE INTO lost_favorites (channel_id, provider_id, name)
+             SELECT id, provider_id, name FROM channels
+              WHERE provider_id = ?1 AND is_favorite = 1",
+            params![provider_id],
         )?;
+
+        self.delete_provider_rows("channels", provider_id, kept)?;
 
         let mut stmt = self.conn.prepare(
             "INSERT INTO channels (id, provider_id, name, url, logo_url, group_title, tvg_id, tvg_name, is_favorite, content_type, sources, series_title, season, episode)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
         )?;
 
-        for ch in channels {
+        // `get_all_channels` sorts by name at each start. Rows that are saved
+        // in that order take no time to sort, which saves a TV stick a second.
+        let mut by_name: Vec<&Channel> = channels.iter().collect();
+        by_name.sort_by(|a, b| a.name.cmp(&b.name));
+        for ch in by_name {
             let sources_json = serde_json::to_string(&ch.sources)
                 .unwrap_or_else(|_| "[]".to_string());
             // Restore is_favorite for channels that were favorited before the refresh.
@@ -995,6 +1056,18 @@ impl CacheStore {
                 ch.episode.map(|e| e as i64),
             ])?;
         }
+        self.conn.execute(
+            "UPDATE channels SET is_favorite = 1
+              WHERE id IN (SELECT l.channel_id FROM lost_favorites l
+                           JOIN channels c ON c.id = l.channel_id AND c.name = l.name
+                           WHERE l.provider_id = ?1)",
+            params![provider_id],
+        )?;
+        self.conn.execute(
+            "DELETE FROM lost_favorites
+              WHERE provider_id = ?1 AND channel_id IN (SELECT id FROM channels)",
+            params![provider_id],
+        )?;
 
         let count: usize = self.conn.query_row(
             "SELECT COUNT(*) FROM channels WHERE provider_id = ?1",
@@ -1004,30 +1077,73 @@ impl CacheStore {
         Ok(count)
     }
 
-    pub fn get_channels(&self, provider_id: &str) -> Result<Vec<Channel>, CacheError> {
+    /// Saves the provider's order of its groups: the ones in `groups` first,
+    /// then the rest as `channels` name them. The content types in `kept` keep
+    /// the order they had.
+    fn save_group_order(
+        &self,
+        provider_id: &str,
+        channels: &[Channel],
+        kept: &[&str],
+        groups: &[(&str, String)],
+    ) -> Result<(), CacheError> {
+        self.delete_provider_rows("group_order", provider_id, kept)?;
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, url, logo_url, group_title, tvg_id, tvg_name, is_favorite, content_type, sources, series_title, season, episode
-             FROM channels WHERE provider_id = ?1 ORDER BY name"
+            "INSERT INTO group_order (provider_id, content_type, group_name, place)
+             VALUES (?1, ?2, ?3, ?4)",
         )?;
-        let mut channels = stmt.query_map(params![provider_id], |row| {
-            let sources_json: String = row.get(9).unwrap_or_else(|_| "[]".to_string());
-            let sources: Vec<String> = serde_json::from_str(&sources_json).unwrap_or_default();
-            Ok(Channel {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                url: row.get(2)?,
-                logo_url: row.get(3)?,
-                group_title: row.get(4)?,
-                tvg_id: row.get(5)?,
-                tvg_name: row.get(6)?,
-                is_favorite: row.get::<_, i32>(7)? != 0,
-                content_type: row.get(8)?,
-                sources,
-                series_title: row.get(10)?,
-                season: row.get::<_, Option<i64>>(11)?.map(|s| s as u32),
-                episode: row.get::<_, Option<i64>>(12)?.map(|e| e as u32),
-            })
-        })?.collect::<SqlResult<Vec<_>>>()?;
+        let listed = groups.iter().map(|(kind, name)| (*kind, name.as_str()));
+        let named = channels
+            .iter()
+            .map(|ch| (ch.content_type.as_str(), ch.group_title.as_str()));
+        let mut seen = HashSet::new();
+        for (kind, name) in listed.chain(named) {
+            if !kept.contains(&kind) && seen.insert((kind, name)) {
+                stmt.execute(params![provider_id, kind, name, seen.len() as i64])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes a provider's rows of `table`, but not those of the content
+    /// types in `kept`.
+    fn delete_provider_rows(
+        &self,
+        table: &str,
+        provider_id: &str,
+        kept: &[&str],
+    ) -> Result<(), CacheError> {
+        // SQLite takes an empty list here, which keeps nothing.
+        let placeholders = vec!["?"; kept.len()].join(", ");
+        self.conn.execute(
+            &format!(
+                "DELETE FROM {table} WHERE provider_id = ? AND content_type NOT IN ({placeholders})"
+            ),
+            params_from_iter(std::iter::once(provider_id).chain(kept.iter().copied())),
+        )?;
+        Ok(())
+    }
+
+    /// The names of the groups of one content type, as the providers order
+    /// them, one provider after the other. A name two providers share is in it
+    /// twice. A provider that hasn't refreshed since its order was first saved
+    /// has none.
+    pub fn get_group_order(&self, content_type: &str) -> Result<Vec<String>, CacheError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT o.group_name FROM group_order o JOIN providers p ON p.id = o.provider_id
+             WHERE o.content_type = ?1 ORDER BY p.rowid, o.place",
+        )?;
+        let names = stmt
+            .query_map(params![content_type], |row| row.get(0))?
+            .collect::<SqlResult<Vec<_>>>()?;
+        Ok(names)
+    }
+
+    pub fn get_channels(&self, provider_id: &str) -> Result<Vec<Channel>, CacheError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CHANNEL_COLUMNS} FROM channels WHERE provider_id = ?1 ORDER BY name"
+        ))?;
+        let mut channels = stmt.query_map(params![provider_id], channel_from_row)?.collect::<SqlResult<Vec<_>>>()?;
         enrich_stale_series(&mut channels);
         Ok(channels)
     }
@@ -1052,30 +1168,33 @@ impl CacheStore {
         Ok(counts)
     }
 
+    /// Every channel, by name, but not those of hidden groups. A favorite
+    /// comes whatever its group, marked as from a hidden one.
     pub fn get_all_channels(&self) -> Result<Vec<Channel>, CacheError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, name, url, logo_url, group_title, tvg_id, tvg_name, is_favorite, content_type, sources, series_title, season, episode
-             FROM channels ORDER BY name"
-        )?;
-        let mut channels = stmt.query_map([], |row| {
-            let sources_json: String = row.get(9).unwrap_or_else(|_| "[]".to_string());
-            let sources: Vec<String> = serde_json::from_str(&sources_json).unwrap_or_default();
-            Ok(Channel {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                url: row.get(2)?,
-                logo_url: row.get(3)?,
-                group_title: row.get(4)?,
-                tvg_id: row.get(5)?,
-                tvg_name: row.get(6)?,
-                is_favorite: row.get::<_, i32>(7)? != 0,
-                content_type: row.get(8)?,
-                sources,
-                series_title: row.get(10)?,
-                season: row.get::<_, Option<i64>>(11)?.map(|s| s as u32),
-                episode: row.get::<_, Option<i64>>(12)?.map(|e| e as u32),
-            })
-        })?.collect::<SqlResult<Vec<_>>>()?;
+        self.channels_by_name("1")
+    }
+
+    /// The live channels of [`Self::get_all_channels`]. A TV shows these while
+    /// the rest of a big library loads.
+    pub fn get_live_channels(&self) -> Result<Vec<Channel>, CacheError> {
+        self.channels_by_name("content_type = 'live'")
+    }
+
+    /// The channels `filter` picks that aren't hidden, by name. SQLite would sort a big library
+    /// by writing all of it to a temporary file, so it's sorted here.
+    fn channels_by_name(&self, filter: &str) -> Result<Vec<Channel>, CacheError> {
+        let Hiding { shown, only_favorite } = self.hiding("channels")?;
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {CHANNEL_COLUMNS}, {only_favorite} FROM channels WHERE {filter} AND {shown}"
+            ))?;
+        let mut channels = stmt
+            .query_map([], |row| {
+                Ok(Channel { group_hidden: row.get(13)?, ..channel_from_row(row)? })
+            })?
+            .collect::<SqlResult<Vec<_>>>()?;
+        channels.sort_by(|a, b| a.name.cmp(&b.name));
         enrich_stale_series(&mut channels);
         Ok(channels)
     }
@@ -1083,28 +1202,9 @@ impl CacheStore {
     /// Look up a single channel by its ID. Used to resolve Xtream series metadata.
     pub fn get_channel_by_id(&self, channel_id: &str) -> Result<Option<Channel>, CacheError> {
         let result = self.conn.query_row(
-            "SELECT id, name, url, logo_url, group_title, tvg_id, tvg_name, is_favorite, content_type, sources, series_title, season, episode
-             FROM channels WHERE id = ?1",
+            &format!("SELECT {CHANNEL_COLUMNS} FROM channels WHERE id = ?1"),
             params![channel_id],
-            |row| {
-                let sources_json: String = row.get(9).unwrap_or_else(|_| "[]".to_string());
-                let sources: Vec<String> = serde_json::from_str(&sources_json).unwrap_or_default();
-                Ok(Channel {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    url: row.get(2)?,
-                    logo_url: row.get(3)?,
-                    group_title: row.get(4)?,
-                    tvg_id: row.get(5)?,
-                    tvg_name: row.get(6)?,
-                    is_favorite: row.get::<_, i32>(7)? != 0,
-                    content_type: row.get(8)?,
-                    sources,
-                    series_title: row.get(10)?,
-                    season: row.get::<_, Option<i64>>(11)?.map(|s| s as u32),
-                    episode: row.get::<_, Option<i64>>(12)?.map(|e| e as u32),
-                })
-            },
+            channel_from_row,
         );
         match result {
             Ok(ch) => Ok(Some(ch)),
@@ -1148,16 +1248,19 @@ impl CacheStore {
             |row| row.get(0),
         )?;
         let new_val = if current == 0 { 1 } else { 0 };
-        self.conn.execute(
-            "UPDATE channels SET is_favorite = ?1 WHERE id = ?2",
-            params![new_val, channel_id],
-        )?;
+        self.only_favorites(|| {
+            self.conn.execute(
+                "UPDATE channels SET is_favorite = ?1 WHERE id = ?2",
+                params![new_val, channel_id],
+            )
+        })?;
         Ok(new_val == 1)
     }
 
     /// Insert or update a single channel row, keyed on `channel.id`.
     /// On conflict, mutable fields are updated but `is_favorite` and `provider_id` are preserved.
     /// Ensures the `provider_id` row exists in the `providers` table (idempotent INSERT OR IGNORE).
+    /// A row made here has the type `sentinel`, which `get_providers` leaves out.
     pub fn upsert_channel(&self, provider_id: &str, ch: &Channel) -> Result<(), CacheError> {
         // Satisfy the FK constraint: ensure the provider row exists.
         self.conn.execute(
@@ -1263,6 +1366,26 @@ impl CacheStore {
         Ok(())
     }
 
+    /// When the provider's saved guide runs out, in seconds since the epoch:
+    /// the time by which half of its guide channels have no programs left.
+    /// None when it has no programs.
+    ///
+    /// Many providers send only the next few hours, so the app downloads the
+    /// guide again before this time rather than waiting a full interval.
+    pub fn epg_runs_out(&self, provider_id: &str) -> Result<Option<i64>, CacheError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT MAX(end_time) AS last_end FROM epg_programmes
+             WHERE provider_id = ?1
+             GROUP BY channel_id
+             ORDER BY last_end",
+        )?;
+        let ends = stmt
+            .query_map(params![provider_id], |row| row.get::<_, i64>(0))?
+            .collect::<SqlResult<Vec<_>>>()?;
+        // The lower middle, so with an even count exactly half have run out.
+        Ok(ends.get(ends.len().saturating_sub(1) / 2).copied())
+    }
+
     pub fn get_epg_programmes(
         &self,
         channel_id: &str,
@@ -1279,7 +1402,7 @@ impl CacheStore {
             params![channel_id, range_start, range_end],
             Self::row_to_epg_programme,
         )?;
-        rows.collect::<SqlResult<Vec<_>>>().map_err(CacheError::Db)
+        Ok(one_guide_each(rows.collect::<SqlResult<_>>()?))
     }
 
     /// Fetch all EPG programmes across all channels within a time range.
@@ -1296,7 +1419,7 @@ impl CacheStore {
              ORDER BY channel_id ASC, start_time ASC",
         )?;
         let rows = stmt.query_map(params![range_start, range_end], Self::row_to_epg_programme)?;
-        rows.collect::<SqlResult<Vec<_>>>().map_err(CacheError::Db)
+        Ok(one_guide_each(rows.collect::<SqlResult<_>>()?))
     }
 
     /// The EPG programmes of the channels with these guide ids within a time
@@ -1322,7 +1445,7 @@ impl CacheStore {
             params![range_start, range_end, ids],
             Self::row_to_epg_programme,
         )?;
-        rows.collect::<SqlResult<Vec<_>>>().map_err(CacheError::Db)
+        Ok(one_guide_each(rows.collect::<SqlResult<_>>()?))
     }
 
     /// Reads a row whose columns are those of `StoredEpgProgram`, in order.
@@ -1340,31 +1463,44 @@ impl CacheStore {
     }
 
     /// Search EPG programmes by title/description, joining with channels for display info.
-    /// Only returns current and future programmes (end_time > range_start).
+    /// `crate::search` says what fits.
+    /// Only returns current and future programmes (end_time > range_start), and
+    /// none on the channels of a hidden group.
     pub fn search_epg_programmes(
         &self,
         query: &str,
         range_start: i64,
     ) -> Result<Vec<StoredEpgProgramWithChannel>, CacheError> {
-        let pattern = format!("%{query}%");
-        let mut stmt = self.conn.prepare(
+        let search = Search::new(query);
+        self.conn.create_scalar_function(
+            "fits_search",
+            2,
+            // mutants: skip BinaryOperator: The flags only help SQLite plan the query, which finds the same without them.
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            move |row| {
+                let title = row.get_raw(0).as_str()?;
+                Ok(search.fits(title, row.get_raw(1).as_str_or_null()?))
+            },
+        )?;
+        let shown = self.hiding("c")?.shown;
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT e.channel_id, e.title, e.description, e.start_time, e.end_time,
-                    COALESCE(c.name, e.channel_id) AS channel_name,
+                    c.name AS channel_name,
                     c.logo_url AS channel_logo
              FROM (
                  SELECT channel_id, MIN(start_time) AS min_start
                  FROM epg_programmes
-                 WHERE (LOWER(title) LIKE LOWER(?1) OR LOWER(description) LIKE LOWER(?1))
-                   AND end_time > ?2
+                 WHERE end_time > ?1 AND fits_search(title, description)
                  GROUP BY channel_id
              ) best
              JOIN epg_programmes e ON e.channel_id = best.channel_id
                                    AND e.start_time = best.min_start
-             LEFT JOIN channels c ON c.tvg_id = e.channel_id
+             JOIN channels c ON c.tvg_id = e.channel_id AND {shown}
+             GROUP BY c.id
              ORDER BY e.start_time ASC
-             LIMIT 50",
-        )?;
-        let rows = stmt.query_map(params![pattern, range_start], |row| {
+             LIMIT 50"
+        ))?;
+        let rows = stmt.query_map(params![range_start], |row| {
             Ok(StoredEpgProgramWithChannel {
                 channel_id: row.get(0)?,
                 title: row.get(1)?,
@@ -1681,6 +1817,10 @@ impl CacheStore {
         self.write_position(content_key, duration_seconds, duration_seconds, true)
     }
 
+    /// Saves the position, stamped with the time now. The same place saved
+    /// again keeps its time, so a paused item that's saved again, as before
+    /// an export, doesn't look newer than a later viewing on another device
+    /// when history is merged.
     fn write_position(
         &self,
         content_key: &str,
@@ -1699,7 +1839,10 @@ impl CacheStore {
                 position_seconds = excluded.position_seconds,
                 duration_seconds = excluded.duration_seconds,
                 updated_at       = excluded.updated_at,
-                finished         = excluded.finished",
+                finished         = excluded.finished
+             WHERE position_seconds <> excluded.position_seconds
+                OR duration_seconds <> excluded.duration_seconds
+                OR finished <> excluded.finished",
             params![content_key, position_seconds, duration_seconds, now, finished],
         )?;
         Ok(())
@@ -1709,25 +1852,45 @@ impl CacheStore {
         &self,
         content_key: &str,
     ) -> Result<Option<PlaybackPosition>, CacheError> {
-        let result = self.conn.query_row(
-            "SELECT content_key, position_seconds, duration_seconds, updated_at, finished
-             FROM playback_positions WHERE content_key = ?1",
-            params![content_key],
-            |row| {
-                Ok(PlaybackPosition {
-                    content_key: row.get(0)?,
-                    position_seconds: row.get(1)?,
-                    duration_seconds: row.get(2)?,
-                    updated_at: row.get(3)?,
-                    finished: row.get(4)?,
-                })
-            },
-        );
-        match result {
-            Ok(pos) => Ok(Some(pos)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(e) => Err(CacheError::Db(e)),
+        let position = self
+            .conn
+            .query_row(
+                &format!("SELECT {POSITION_COLUMNS} FROM playback_positions WHERE content_key = ?1"),
+                params![content_key],
+                position_from_row,
+            )
+            .optional()?;
+        Ok(position)
+    }
+
+    /// Every saved position, for marking what's watched in the lists.
+    pub fn get_playback_positions(&self) -> Result<Vec<PlaybackPosition>, CacheError> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("SELECT {POSITION_COLUMNS} FROM playback_positions"))?;
+        let positions = stmt
+            .query_map([], position_from_row)?
+            .collect::<SqlResult<Vec<_>>>()?;
+        Ok(positions)
+    }
+
+    /// Marks each key as watched to the end, or forgets it. The length stays
+    /// what it was. One that was never opened has none, and its position is
+    /// then 0, which no player offers to resume.
+    pub fn set_watched(&self, content_keys: &[String], watched: bool) -> Result<(), CacheError> {
+        let tx = self.conn.unchecked_transaction()?;
+        for key in content_keys {
+            if watched {
+                let duration = self
+                    .get_playback_position(key)?
+                    .map_or(0.0, |p| p.duration_seconds);
+                self.mark_position_finished(key, duration)?;
+            } else {
+                self.delete_playback_position(key)?;
+            }
         }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn delete_playback_position(&self, content_key: &str) -> Result<(), CacheError> {
@@ -1827,8 +1990,11 @@ impl CacheStore {
         )?.collect::<Result<Vec<_>, _>>()?;
         drop(stmt);
 
+        // Only the groups that show were sorted, so a hidden one keeps its place.
         tx.execute(
-            "DELETE FROM group_hierarchy WHERE provider_id = ?1 AND content_type = ?2",
+            "DELETE FROM group_hierarchy WHERE provider_id = ?1 AND content_type = ?2
+                AND group_name NOT IN (SELECT group_name FROM group_choices
+                    WHERE provider_id = ?1 AND content_type = ?2 AND hidden = 1)",
             params![provider_id, content_type],
         )?;
 
@@ -1836,7 +2002,7 @@ impl CacheStore {
             new_entries.iter().map(|(name, _, _)| *name).collect();
         for (group_name, super_category, sort_order) in new_entries {
             tx.execute(
-                "INSERT INTO group_hierarchy (provider_id, content_type, group_name, super_category, sort_order, is_user_override)
+                "INSERT OR REPLACE INTO group_hierarchy (provider_id, content_type, group_name, super_category, sort_order, is_user_override)
                  VALUES (?1, ?2, ?3, ?4, ?5, 0)",
                 params![provider_id, content_type, group_name, super_category, sort_order],
             )?;
@@ -1938,8 +2104,9 @@ impl CacheStore {
                 (id, channel_id, title, kind, series_channel_id, status, dest_path,
                  total_bytes, downloaded_bytes, avg_rate_bps, error, created_at, finished_at,
                  keep, last_played_at, source_channel_id, start_at, end_at, program_title,
-                 program_start, program_end)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)
+                 program_start, program_end, audio, missing_audio)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,
+                     ?22,?23)
              ON CONFLICT(id) DO UPDATE SET
                 status=excluded.status,
                 dest_path=excluded.dest_path,
@@ -1953,13 +2120,15 @@ impl CacheStore {
                 end_at=excluded.end_at,
                 program_title=excluded.program_title,
                 program_start=excluded.program_start,
-                program_end=excluded.program_end",
+                program_end=excluded.program_end,
+                missing_audio=excluded.missing_audio",
             params![
                 rec.id, rec.channel_id, rec.title, kind, rec.series_channel_id,
                 rec.status.as_str(), rec.dest_path, rec.total_bytes, rec.downloaded_bytes,
                 rec.avg_rate_bps, rec.error, rec.created_at, rec.finished_at,
                 rec.keep, rec.last_played_at, rec.source_channel_id, rec.start_at,
                 rec.end_at, rec.program_title, rec.program_start, rec.program_end,
+                to_json(&rec.audio)?, to_json(&rec.missing_audio)?,
             ],
         )?;
         Ok(())
@@ -1989,7 +2158,7 @@ impl CacheStore {
     // 6=dest_path, 7=total_bytes, 8=downloaded_bytes, 9=avg_rate_bps,
     // 10=error, 11=created_at, 12=finished_at, 13=keep, 14=last_played_at,
     // 15=source_channel_id, 16=start_at, 17=end_at, 18=program_title,
-    // 19=program_start, 20=program_end
+    // 19=program_start, 20=program_end, 21=audio, 22=missing_audio
     fn row_to_download(row: &rusqlite::Row) -> SqlResult<DownloadRecord> {
         let kind_str: String = row.get(3)?;
         let status_str: String = row.get(5)?;
@@ -2019,6 +2188,9 @@ impl CacheStore {
             program_title: row.get(18)?,
             program_start: row.get(19)?,
             program_end: row.get(20)?,
+            // What a newer app wrote and this one can't read counts as nothing.
+            audio: from_json(row.get(21)?),
+            missing_audio: from_json(row.get(22)?),
         })
     }
 
@@ -2264,10 +2436,57 @@ pub(crate) fn playback_key(
     Some(format!("{content_type}:{}", normalize_title(name)))
 }
 
+/// A value for a column that holds JSON, or null for None.
+fn to_json<T: Serialize>(value: &Option<T>) -> Result<Option<String>, serde_json::Error> {
+    value.as_ref().map(serde_json::to_string).transpose()
+}
+
+/// The value in a column that holds JSON. None when it can't be read.
+fn from_json<T: DeserializeOwned>(text: Option<String>) -> Option<T> {
+    serde_json::from_str(&text?).ok()
+}
+
 /// Trim, lowercase and collapse runs of whitespace, like `normalize` in
 /// `lib/playback.ts`.
 fn normalize_title(title: &str) -> String {
     crate::remote::transfer::refs::normalize_title(title)
+}
+
+/// What [`channel_from_row`] reads, in its order.
+const POSITION_COLUMNS: &str =
+    "content_key, position_seconds, duration_seconds, updated_at, finished";
+
+fn position_from_row(row: &rusqlite::Row) -> SqlResult<PlaybackPosition> {
+    Ok(PlaybackPosition {
+        content_key: row.get(0)?,
+        position_seconds: row.get(1)?,
+        duration_seconds: row.get(2)?,
+        updated_at: row.get(3)?,
+        finished: row.get(4)?,
+    })
+}
+
+const CHANNEL_COLUMNS: &str = "id, name, url, logo_url, group_title, tvg_id, tvg_name, \
+    is_favorite, content_type, sources, series_title, season, episode";
+
+fn channel_from_row(row: &rusqlite::Row) -> SqlResult<Channel> {
+    let sources: String = row.get(9).unwrap_or_else(|_| "[]".to_string());
+    Ok(Channel {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        url: row.get(2)?,
+        logo_url: row.get(3)?,
+        group_title: row.get(4)?,
+        tvg_id: row.get(5)?,
+        tvg_name: row.get(6)?,
+        is_favorite: row.get::<_, i32>(7)? != 0,
+        content_type: row.get(8)?,
+        sources: serde_json::from_str(&sources).unwrap_or_default(),
+        series_title: row.get(10)?,
+        season: row.get::<_, Option<i64>>(11)?.map(|s| s as u32),
+        episode: row.get::<_, Option<i64>>(12)?.map(|e| e as u32),
+        group_hidden: false,
+    })
 }
 
 /// For series channels loaded from an older cache that has NULL series_title/season/episode,
@@ -2275,12 +2494,8 @@ fn normalize_title(title: &str) -> String {
 /// Does not modify the database — the next playlist refresh will persist the correct values.
 fn enrich_stale_series(channels: &mut [Channel]) {
     for ch in channels.iter_mut() {
-        if ch.content_type != "series" {
-            continue;
-        }
-        if (ch.series_title.is_none() || ch.season.is_none() || ch.episode.is_none())
-            && let Some((title, season, episode)) = parse_series_name(&ch.name)
-        {
+        let saved = (ch.series_title.as_deref(), ch.season, ch.episode);
+        if let Some((title, season, episode)) = stale_series(&ch.content_type, &ch.name, saved) {
             ch.series_title = Some(title);
             ch.season = Some(season);
             ch.episode = Some(episode);
@@ -2288,7 +2503,49 @@ fn enrich_stale_series(channels: &mut [Channel]) {
     }
 }
 
+/// The show, season and episode a series channel's name says, unless all
+/// three are `saved`.
+fn stale_series(
+    content_type: &str,
+    name: &str,
+    saved: (Option<&str>, Option<u32>, Option<u32>),
+) -> Option<(String, u32, u32)> {
+    match saved {
+        (Some(_), Some(_), Some(_)) => None,
+        _ if content_type != "series" => None,
+        _ => parse_series_name(name),
+    }
+}
+
+mod groups;
+mod library;
 mod transfer;
+
+use groups::Hiding;
+pub use groups::{GroupChoice, ProviderGroup};
+
+/// Keeps one provider's programs for each channel. Two providers can have a
+/// guide for the same channel, and showing both would list every program twice.
+/// The one with the most programs stays, or the first by id when they're even.
+/// `programmes` is sorted by channel.
+fn one_guide_each(programmes: Vec<StoredEpgProgram>) -> Vec<StoredEpgProgram> {
+    let mut kept = Vec::with_capacity(programmes.len());
+    for channel in programmes.chunk_by(|a, b| a.channel_id == b.channel_id) {
+        let mut counts = std::collections::BTreeMap::new();
+        for p in channel {
+            *counts.entry(p.provider_id.as_str()).or_insert(0) += 1;
+        }
+        let most = counts.values().max();
+        let provider = counts.iter().find(|(_, count)| Some(*count) == most);
+        kept.extend(
+            channel
+                .iter()
+                .filter(|p| provider.is_some_and(|(id, _)| *id == p.provider_id))
+                .cloned(),
+        );
+    }
+    kept
+}
 
 #[cfg(test)]
 mod tests {
@@ -2347,6 +2604,7 @@ mod tests {
             series_title: None,
             season: None,
             episode: None,
+            group_hidden: false,
         }
     }
 
@@ -2442,6 +2700,107 @@ mod tests {
 
         let all = store.get_all_channels().unwrap();
         assert_eq!(all.len(), 3);
+    }
+
+    #[test]
+    fn live_channels_are_the_live_ones_by_name() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "P")).unwrap();
+        let of_kind = |id: &str, name: &str, kind: &str| Channel {
+            content_type: kind.into(),
+            ..make_channel(id, name, "G")
+        };
+        let channels = [
+            of_kind("ch1", "Z", "live"),
+            of_kind("ch2", "M", "movie"),
+            of_kind("ch3", "S", "series"),
+            of_kind("ch4", "A", "live"),
+        ];
+        store.save_channels("p1", &channels).unwrap();
+        store.toggle_favorite("ch1").unwrap();
+
+        let live = store.get_live_channels().unwrap();
+        let mut all = store.get_all_channels().unwrap();
+        all.retain(|ch| ch.content_type == "live");
+        assert_eq!(live, all);
+        assert_eq!(live.iter().map(|ch| ch.id.as_str()).collect::<Vec<_>>(), ["ch4", "ch1"]);
+        assert!(live[1].is_favorite);
+    }
+
+    #[test]
+    fn channels_are_saved_in_the_order_they_are_read() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "P")).unwrap();
+        // Two share a name, and keep the playlist's order.
+        let channels = [("ch1", "C"), ("ch2", "A"), ("ch4", "B"), ("ch3", "B")]
+            .map(|(id, name)| make_channel(id, name, "G"));
+        store.save_channels("p1", &channels).unwrap();
+
+        let mut stmt = store.conn.prepare("SELECT id FROM channels ORDER BY rowid").unwrap();
+        let saved: Vec<String> =
+            stmt.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
+        let read: Vec<String> =
+            store.get_all_channels().unwrap().into_iter().map(|c| c.id).collect();
+        assert_eq!(saved, ["ch2", "ch4", "ch3", "ch1"]);
+        assert_eq!(read, saved);
+    }
+
+    #[test]
+    fn a_favorite_comes_back_with_its_channel() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "Home")).unwrap();
+        let news = make_channel("p1-ch-0", "News", "News");
+        let sport = make_channel("p1-ch-1", "Sport", "Sport");
+        let both = [news.clone(), sport.clone()];
+        store.save_channels("p1", &both).unwrap();
+        store.toggle_favorite("p1-ch-1").unwrap();
+        let hearts = || -> Vec<String> {
+            let all = store.get_all_channels().unwrap();
+            all.into_iter()
+                .filter(|c| c.is_favorite)
+                .map(|c| c.id)
+                .collect()
+        };
+
+        // Two refreshes come back without the favorite, the third has it.
+        for _ in 0..2 {
+            store.save_channels("p1", std::slice::from_ref(&news)).unwrap();
+            assert!(hearts().is_empty());
+        }
+        store.save_channels("p1", &both).unwrap();
+        assert_eq!(hearts(), ["p1-ch-1"]);
+
+        // A heart taken off afterwards stays off.
+        store.toggle_favorite("p1-ch-1").unwrap();
+        store.save_channels("p1", std::slice::from_ref(&news)).unwrap();
+        store.save_channels("p1", &both).unwrap();
+        assert!(hearts().is_empty());
+    }
+
+    #[test]
+    fn another_channel_does_not_get_a_lost_favorite() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "Home")).unwrap();
+        let news = make_channel("p1-ch-0", "News", "News");
+        let sport = make_channel("p1-ch-1", "Sport", "Sport");
+        store
+            .save_channels("p1", &[news.clone(), sport.clone()])
+            .unwrap();
+        store.toggle_favorite("p1-ch-1").unwrap();
+        store.save_channels("p1", std::slice::from_ref(&news)).unwrap();
+
+        // A playlist's ids are places in the list, so another channel can
+        // take the lost one's id. Another provider's refresh changes nothing.
+        store.save_channels("p2", &[]).unwrap();
+        assert_eq!(count(&store, "SELECT COUNT(*) FROM lost_favorites"), 1);
+        let kids = make_channel("p1-ch-1", "Kids", "Kids");
+        store.save_channels("p1", &[news.clone(), kids]).unwrap();
+        store.save_channels("p1", &[news, sport]).unwrap();
+        assert!(store
+            .get_all_channels()
+            .unwrap()
+            .iter()
+            .all(|c| !c.is_favorite));
     }
 
     #[test]
@@ -2609,6 +2968,7 @@ mod tests {
             series_title: None,   // stale — not yet parsed
             season: None,
             episode: None,
+            group_hidden: false,
         };
         store.save_channels("p1", &[stale]).unwrap();
 
@@ -2638,6 +2998,7 @@ mod tests {
             series_title: None,
             season: None,
             episode: None,
+            group_hidden: false,
         };
         store.save_channels("p1", &[stale]).unwrap();
 
@@ -3300,6 +3661,44 @@ mod tests {
     }
 
     #[test]
+    fn sorting_the_groups_that_show_leaves_a_hidden_one_in_its_category() {
+        let store = CacheStore::open_in_memory().unwrap();
+        for (name, content_type) in [("Sports", "live"), ("News", "live"), ("Gone", "live"), ("News", "movie")] {
+            store.save_group_hierarchy("p1", content_type, name, Some("US"), 7, false).unwrap();
+        }
+        let choice = |name: &str, content_type: &str, hidden| groups::GroupChoice {
+            provider_id: "p1".into(),
+            content_type: content_type.into(),
+            name: name.into(),
+            hidden,
+        };
+        store
+            .choose_groups(&[choice("News", "live", true), choice("Gone", "live", false), choice("Sports", "movie", true)])
+            .unwrap();
+        store.replace_group_hierarchy("p1", "live", &[("Sports", Some("Games"), 0)]).unwrap();
+
+        let saved = |content_type| -> Vec<(String, Option<String>)> {
+            let mut entries: Vec<_> = store
+                .get_group_hierarchy("p1", content_type)
+                .unwrap()
+                .into_iter()
+                .map(|e| (e.group_name, e.super_category))
+                .collect();
+            entries.sort();
+            entries
+        };
+        assert_eq!(
+            saved("live"),
+            [("News".into(), Some("US".into())), ("Sports".into(), Some("Games".into()))]
+        );
+        assert_eq!(saved("movie"), [("News".into(), Some("US".into()))]);
+
+        // One that's hidden while it's sorted is saved once.
+        store.replace_group_hierarchy("p1", "live", &[("News", Some("World"), 0)]).unwrap();
+        assert_eq!(saved("live"), [("News".into(), Some("World".into()))]);
+    }
+
+    #[test]
     fn test_pinned_groups_crud() {
         let store = CacheStore::open_in_memory().unwrap();
         store.pin_group("p1", "live", "US: Sports", 0).unwrap();
@@ -3316,6 +3715,38 @@ mod tests {
     }
 
     // --- Playback Position Tests ---
+
+    #[test]
+    fn marking_as_watched_keeps_a_known_length_and_clearing_forgets_it() {
+        let store = CacheStore::open_in_memory().unwrap();
+        assert_eq!(store.get_playback_positions().unwrap(), []);
+        store.save_playback_position("movie:heat", 960.0, 6000.0).unwrap();
+        store.save_playback_position("movie:dune", 60.0, 9000.0).unwrap();
+
+        let keys = ["movie:heat".to_string(), "series:show:s1e1".to_string()];
+        store.set_watched(&keys, true).unwrap();
+        let mut saved = store.get_playback_positions().unwrap();
+        saved.sort_by(|a, b| a.content_key.cmp(&b.content_key));
+        let brief: Vec<_> = saved
+            .iter()
+            .map(|p| (p.content_key.as_str(), p.position_seconds, p.duration_seconds, p.finished))
+            .collect();
+        assert_eq!(
+            brief,
+            [
+                ("movie:dune", 60.0, 9000.0, false),
+                ("movie:heat", 6000.0, 6000.0, true),
+                // Never opened, so at 0, which nothing offers to resume.
+                ("series:show:s1e1", 0.0, 0.0, true),
+            ]
+        );
+        assert!(saved.iter().all(|p| p.updated_at > 0));
+
+        store.set_watched(&keys, false).unwrap();
+        let left = store.get_playback_positions().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].content_key, "movie:dune");
+    }
 
     #[test]
     fn test_playback_position_roundtrip() {
@@ -3337,6 +3768,43 @@ mod tests {
         store.save_playback_position("k", 55.0, 100.0).unwrap();
         let pos = store.get_playback_position("k").unwrap().unwrap();
         assert_eq!(pos.position_seconds, 55.0);
+    }
+
+    #[test]
+    fn the_same_place_saved_again_keeps_its_time() {
+        let store = CacheStore::open_in_memory().unwrap();
+        let updated_at = |store: &CacheStore| {
+            store
+                .get_playback_position("movie:heat")
+                .unwrap()
+                .unwrap()
+                .updated_at
+        };
+        let set_old = |store: &CacheStore| {
+            store
+                .conn
+                .execute("UPDATE playback_positions SET updated_at = 5", [])
+                .unwrap();
+        };
+        store.save_playback_position("movie:heat", 960.0, 6000.0).unwrap();
+        set_old(&store);
+        // Paused, and saved again before an export.
+        store.save_playback_position("movie:heat", 960.0, 6000.0).unwrap();
+        assert_eq!(updated_at(&store), 5);
+        // Watched on: a new place, a new length or the end is a new time.
+        store.save_playback_position("movie:heat", 1500.0, 6000.0).unwrap();
+        assert!(updated_at(&store) > 5);
+        set_old(&store);
+        store.save_playback_position("movie:heat", 1500.0, 6010.0).unwrap();
+        assert!(updated_at(&store) > 5);
+        set_old(&store);
+        store.mark_position_finished("movie:heat", 6010.0).unwrap();
+        assert!(updated_at(&store) > 5);
+        set_old(&store);
+        store.save_playback_position("movie:heat", 6010.0, 6010.0).unwrap();
+        let pos = store.get_playback_position("movie:heat").unwrap().unwrap();
+        assert!(pos.updated_at > 5);
+        assert!(!pos.finished);
     }
 
     #[test]
@@ -3386,6 +3854,8 @@ mod tests {
             program_title: None,
             program_start: None,
             program_end: None,
+            audio: None,
+            missing_audio: None,
         }
     }
 
@@ -3454,7 +3924,7 @@ mod tests {
             VALUES ('d1', 'c1', 'A Movie', 'movie', 'completed', '/tmp/d1.mkv', 100);",
         )
         .unwrap();
-        let store = CacheStore { conn };
+        let store = CacheStore::new(conn).unwrap();
         store.init_tables().unwrap();
         let got = store.get_download("d1").unwrap().unwrap();
         assert!(!got.keep);
@@ -3488,7 +3958,7 @@ mod tests {
             VALUES ('d1', 'c1', 'A Movie', 'movie', 'completed', '/tmp/d1.mkv', 100);",
         )
         .unwrap();
-        let store = CacheStore { conn };
+        let store = CacheStore::new(conn).unwrap();
         store.init_tables().unwrap();
         let got = store.get_download("d1").unwrap().unwrap();
         assert_eq!(got.source_channel_id, None);
@@ -3504,6 +3974,38 @@ mod tests {
         let store = CacheStore::open_in_memory().unwrap();
         store.add_column("downloads", "end_at INTEGER").unwrap();
         assert!(store.add_column("no_such_table", "x INTEGER").is_err());
+    }
+
+    #[test]
+    fn a_downloads_audio_round_trips_and_keeps_the_choice() {
+        use crate::downloads::tracks::{AudioChoice, MissingAudio};
+        let store = CacheStore::open_in_memory().unwrap();
+        let chosen = AudioChoice {
+            language: Some("nld".into()),
+            track: 1,
+            of: 2,
+        };
+        let mut rec = movie_record("d1", "c1");
+        rec.audio = Some(chosen.clone());
+        store.upsert_download(&rec).unwrap();
+        assert_eq!(store.get_download("d1").unwrap().as_ref(), Some(&rec));
+
+        // A check just before the download finds other audio.
+        rec.audio = None;
+        rec.missing_audio = Some(MissingAudio {
+            wanted: Some("nld".into()),
+            kept: None,
+        });
+        store.upsert_download(&rec).unwrap();
+        let saved = store.get_download("d1").unwrap().unwrap();
+        assert_eq!(saved.audio, Some(chosen));
+        assert_eq!(saved.missing_audio, rec.missing_audio);
+
+        store
+            .conn
+            .execute("UPDATE downloads SET audio = 'not json'", [])
+            .unwrap();
+        assert_eq!(store.get_download("d1").unwrap().unwrap().audio, None);
     }
 
     #[test]
@@ -3776,6 +4278,7 @@ mod tests {
             series_title: Some("Great Show".into()),
             season: Some(1),
             episode: Some(1),
+            group_hidden: false,
         };
 
         // Insert via upsert_channel.
@@ -3808,6 +4311,20 @@ mod tests {
     }
 
     #[test]
+    fn get_providers_leaves_out_the_downloads_placeholder() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "Home")).unwrap();
+        store
+            .upsert_channel("__downloads__", &make_channel("ep-1", "Episode 1", "Drama"))
+            .unwrap();
+
+        let ids: Vec<_> = store.get_providers().unwrap().into_iter().map(|p| p.id).collect();
+        assert_eq!(ids, ["p1"]);
+        // The placeholder row stays, so the downloaded episode keeps its channel.
+        assert_eq!(store.get_channels("__downloads__").unwrap().len(), 1);
+    }
+
+    #[test]
     fn series_episode_cache_round_trips() {
         let store = CacheStore::open_in_memory().unwrap();
 
@@ -3828,6 +4345,7 @@ mod tests {
             series_title: Some("Homeland".into()),
             season: Some(1),
             episode: Some(ep),
+            group_hidden: false,
         };
         let eps = vec![make_ep("e1", 1), make_ep("e2", 2)];
         store.save_series_episodes("series-1", &eps).unwrap();
@@ -4512,6 +5030,7 @@ mod tests {
                     channel_at("p1-live-8", "http://srv/live/u/p/8.ts", "live"),
                 ],
                 &["movie", "series"],
+                &[],
             )
             .unwrap();
 
@@ -4536,6 +5055,7 @@ mod tests {
                     "movie",
                 )],
                 &[],
+                &[],
             )
             .unwrap();
         assert_eq!(count, 1);
@@ -4543,6 +5063,119 @@ mod tests {
             ids_and_favorites(&store, "p1"),
             owned(&[("p1-movie-9", true)])
         );
+    }
+
+    fn in_group(id: &str, content_type: &str, group: &str) -> Channel {
+        let mut ch = make_channel(id, id, group);
+        ch.content_type = content_type.into();
+        ch
+    }
+
+    #[test]
+    fn groups_come_in_the_order_the_playlist_names_them() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "One")).unwrap();
+        // Saved by name, which would give News first.
+        store
+            .save_channels(
+                "p1",
+                &[
+                    in_group("z", "live", "Sports"),
+                    in_group("a", "live", "News"),
+                    in_group("b", "live", "Sports"),
+                    in_group("c", "movie", "Action"),
+                    in_group("d", "live", ""),
+                ],
+            )
+            .unwrap();
+        assert_eq!(store.get_group_order("live").unwrap(), ["Sports", "News", ""]);
+        assert_eq!(store.get_group_order("movie").unwrap(), ["Action"]);
+        assert!(store.get_group_order("series").unwrap().is_empty());
+
+        store
+            .save_channels("p1", &[in_group("a", "live", "News")])
+            .unwrap();
+        assert_eq!(store.get_group_order("live").unwrap(), ["News"]);
+        assert!(store.get_group_order("movie").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_providers_own_list_of_groups_comes_before_the_ones_only_channels_name() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "One")).unwrap();
+        let listed = [
+            ("live", "News".to_string()),
+            ("live", "Sports".to_string()),
+            ("movie", "News".to_string()),
+        ];
+        store
+            .save_channels_keeping(
+                "p1",
+                &[
+                    in_group("a", "live", "Uncategorized"),
+                    in_group("b", "live", "Sports"),
+                    in_group("c", "live", "News"),
+                ],
+                &[],
+                &listed,
+            )
+            .unwrap();
+        assert_eq!(
+            store.get_group_order("live").unwrap(),
+            ["News", "Sports", "Uncategorized"]
+        );
+        assert_eq!(store.get_group_order("movie").unwrap(), ["News"]);
+    }
+
+    #[test]
+    fn a_list_that_failed_keeps_the_order_of_its_groups() {
+        let store = CacheStore::open_in_memory().unwrap();
+        store.upsert_provider(&make_provider("p1", "One")).unwrap();
+        store
+            .save_channels(
+                "p1",
+                &[
+                    in_group("a", "movie", "Drama"),
+                    in_group("b", "movie", "Action"),
+                    in_group("c", "live", "News"),
+                ],
+            )
+            .unwrap();
+        // Its categories did load, in another order, but its movies didn't.
+        store
+            .save_channels_keeping(
+                "p1",
+                &[in_group("d", "live", "Sports")],
+                &["movie"],
+                &[("movie", "Action".to_string())],
+            )
+            .unwrap();
+        assert_eq!(store.get_group_order("movie").unwrap(), ["Drama", "Action"]);
+        assert_eq!(store.get_group_order("live").unwrap(), ["Sports"]);
+    }
+
+    #[test]
+    fn the_groups_of_the_first_provider_come_first_and_go_with_it() {
+        let store = CacheStore::open_in_memory().unwrap();
+        for (id, group) in [("p2", "Sports"), ("p1", "News")] {
+            store.upsert_provider(&make_provider(id, id)).unwrap();
+            store
+                .save_channels(
+                    id,
+                    &[
+                        in_group(&format!("{id}-a"), "live", group),
+                        in_group(&format!("{id}-b"), "live", "Shared"),
+                    ],
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            store.get_group_order("live").unwrap(),
+            ["Sports", "Shared", "News", "Shared"]
+        );
+        store.remove_provider("p2").unwrap();
+        assert_eq!(store.get_group_order("live").unwrap(), ["News", "Shared"]);
+        assert_eq!(count(&store, "SELECT COUNT(*) FROM group_order"), 2);
     }
 
     // --- Removing a provider and clearing caches ---
@@ -4578,6 +5211,10 @@ mod tests {
         let film = format!("{id}-ch-1");
         let series = format!("{id}-ch-2");
         let episode = format!("{id}-ep-9");
+        // A favorite that the provider dropped.
+        let gone = make_channel(&format!("{id}-ch-3"), "Gone", "News");
+        store.save_channels(id, std::slice::from_ref(&gone)).unwrap();
+        store.toggle_favorite(&gone.id).unwrap();
         store
             .save_channels(
                 id,
@@ -4638,6 +5275,7 @@ mod tests {
             ("SELECT COUNT(*) FROM epg_programmes", 1),
             ("SELECT COUNT(*) FROM group_hierarchy", 1),
             ("SELECT COUNT(*) FROM pinned_groups", 1),
+            ("SELECT COUNT(*) FROM lost_favorites", 1),
             ("SELECT COUNT(*) FROM series_episode_cache", 1),
         ] {
             assert_eq!(count(&store, sql), left, "{sql}");
@@ -4804,6 +5442,7 @@ mod tests {
             "epg_programmes",
             "watch_history",
             "omdb_cache",
+            "lost_favorites",
             "group_hierarchy",
             "playback_positions",
             "pinned_groups",
@@ -4815,7 +5454,7 @@ mod tests {
                 "CREATE TABLE clash (x); CREATE INDEX {table} ON clash (x);"
             ))
             .unwrap();
-            let err = CacheStore { conn }.init_tables().unwrap_err();
+            let err = CacheStore::new(conn).unwrap().init_tables().unwrap_err();
             assert!(
                 err.to_string()
                     .contains(&format!("already an index named {table}")),
@@ -5061,13 +5700,137 @@ mod tests {
     }
 
     #[test]
+    fn a_guide_runs_out_when_half_of_its_channels_have_no_programs_left() {
+        let store = CacheStore::open_in_memory().unwrap();
+        assert_eq!(store.epg_runs_out("p1").unwrap(), None);
+
+        // Each channel counts once, at the end of its last program.
+        store
+            .save_epg_programmes(
+                "p1",
+                &[
+                    timed("sky.uk", "Film", 400, 900),
+                    timed("bbc.uk", "Evening", 100, 200),
+                    timed("cnn.us", "Early", 0, 300),
+                    timed("bbc.uk", "Later", 200, 500),
+                ],
+            )
+            .unwrap();
+        assert_eq!(store.epg_runs_out("p1").unwrap(), Some(500));
+
+        // With an even count, it's when exactly half have run out.
+        store
+            .save_epg_programmes(
+                "p1",
+                &[
+                    timed("itv.uk", "Quiz", 0, 400),
+                    timed("bbc.uk", "News", 0, 100),
+                    timed("sky.uk", "Film", 0, 300),
+                    timed("cnn.us", "Early", 0, 200),
+                ],
+            )
+            .unwrap();
+        assert_eq!(store.epg_runs_out("p1").unwrap(), Some(200));
+
+        // Another provider's guide doesn't count.
+        let mut other = timed("bbc.uk", "Elsewhere", 0, 50);
+        other.provider_id = "p2".into();
+        store.save_epg_programmes("p2", &[other]).unwrap();
+        assert_eq!(store.epg_runs_out("p1").unwrap(), Some(200));
+        assert_eq!(store.epg_runs_out("p2").unwrap(), Some(50));
+    }
+
+    #[test]
+    fn a_guide_search_ignores_accents_and_word_order() {
+        let store = CacheStore::open_in_memory().unwrap();
+        let named = |title: &str| StoredEpgProgram {
+            title: title.into(),
+            ..programme("tf1.fr", "p1")
+        };
+        let mut tf1 = make_channel("p1-ch-0", "TF1", "FR");
+        tf1.tvg_id = Some("tf1.fr".into());
+        store.upsert_provider(&make_provider("p1", "P")).unwrap();
+        store.save_channels("p1", &[tf1]).unwrap();
+        store
+            .save_epg_programmes("p1", &[named("Le Journal de l'Été")])
+            .unwrap();
+        for text in ["ete journal", "L'ÉTÉ"] {
+            let found = store.search_epg_programmes(text, 0).unwrap();
+            assert_eq!(found.len(), 1, "{text}");
+        }
+        // A percent sign was a wildcard once.
+        assert!(store.search_epg_programmes("%", 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn two_guides_for_a_channel_show_its_programs_once() {
+        let store = CacheStore::open_in_memory().unwrap();
+        for id in ["p1", "p2"] {
+            store.upsert_provider(&make_provider(id, id)).unwrap();
+            let mut bbc = make_channel(&format!("{id}-ch-0"), &format!("BBC {id}"), "UK");
+            bbc.tvg_id = Some("bbc.uk".into());
+            store.save_channels(id, &[bbc]).unwrap();
+        }
+        let from = |provider: &str, title: &str, start| StoredEpgProgram {
+            provider_id: provider.into(),
+            ..timed("bbc.uk", title, start, start + 100)
+        };
+        let guide = |provider: &str, extra: &[StoredEpgProgram]| {
+            let mut programmes = vec![
+                from(provider, "News", 0),
+                from(provider, "Film", 100),
+            ];
+            programmes.extend_from_slice(extra);
+            store.save_epg_programmes(provider, &programmes).unwrap();
+        };
+        let shown = |programmes: Vec<StoredEpgProgram>| -> Vec<(String, String)> {
+            programmes
+                .into_iter()
+                .map(|p| (p.provider_id, p.title))
+                .collect()
+        };
+        let of = |provider: &str, titles: &[&str]| -> Vec<(String, String)> {
+            titles
+                .iter()
+                .map(|t| (provider.to_string(), t.to_string()))
+                .collect()
+        };
+
+        guide("p1", &[]);
+        guide("p2", &[]);
+        let p1 = of("p1", &["News", "Film"]);
+        assert_eq!(shown(store.get_epg_programmes("bbc.uk", 0, 500).unwrap()), p1);
+        // A search still finds both providers' channels, each once.
+        let found = store.search_epg_programmes("news", 0).unwrap();
+        let mut names: Vec<_> = found.iter().map(|p| p.channel_name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["BBC p1", "BBC p2"]);
+
+        // The guide that knows more wins. Another channel keeps its own.
+        guide(
+            "p2",
+            &[from("p2", "Late", 200), timed("itv.uk", "Quiz", 0, 100)],
+        );
+        let mut both = of("p2", &["News", "Film", "Late"]);
+        let ids = ["bbc.uk".to_string()];
+        assert_eq!(
+            shown(store.get_epg_for_channels(&ids, 0, 500).unwrap()),
+            both
+        );
+        both.extend(of("p1", &["Quiz"]));
+        assert_eq!(shown(store.get_epg_all_channels(0, 500).unwrap()), both);
+    }
+
+    #[test]
     fn guide_search_finds_the_next_match_on_each_channel() {
         let store = CacheStore::open_in_memory().unwrap();
         store.upsert_provider(&make_provider("p1", "P")).unwrap();
         let mut bbc = make_channel("p1-ch-0", "BBC One", "UK");
         bbc.tvg_id = Some("bbc.uk".into());
         bbc.logo_url = Some("http://img.example.test/bbc.png".into());
-        store.save_channels("p1", &[bbc]).unwrap();
+        let mut cnn = make_channel("p1-ch-1", "CNN", "US");
+        cnn.tvg_id = Some("cnn.us".into());
+        store.save_channels("p1", &[bbc, cnn]).unwrap();
         let mut world = timed("cnn.us", "World Report", 250, 300);
         world.description = Some("All the NEWS from abroad".into());
         store
@@ -5079,7 +5842,7 @@ mod tests {
                     timed("bbc.uk", "Evening News", 100, 200),
                     world,
                     timed("cnn.us", "Cooking", 120, 180),
-                    timed("sky.uk", "News at Ten", 0, 120),
+                    timed("sky.uk", "News at Ten", 0, 420),
                 ],
             )
             .unwrap();
@@ -5096,7 +5859,8 @@ mod tests {
                 )
             })
             .collect();
-        // A channel with no match in the list is named by its guide id.
+        // A guide can have channels that aren't in the list, such as Sky here.
+        // Nothing plays them, so they stay out.
         assert_eq!(
             summary,
             [
@@ -5106,7 +5870,7 @@ mod tests {
                     "BBC One",
                     Some("http://img.example.test/bbc.png")
                 ),
-                ("cnn.us", "World Report", "cnn.us", None),
+                ("cnn.us", "World Report", "CNN", None),
             ]
         );
     }
@@ -5405,7 +6169,7 @@ mod tests {
             // A provider with nothing saved fails on its own row.
             store.remove_provider("empty"),
             store.save_channels("p1", &[]),
-            store.save_channels_keeping("p1", &[], &["movie"]),
+            store.save_channels_keeping("p1", &[], &["movie"], &[]),
             store.toggle_favorite("p1-ch-0"),
             store.upsert_channel("p1", &make_channel("p1-ch-9", "New", "News")),
             store.save_epg_data("p1-ch-0", "[]"),
@@ -5459,7 +6223,7 @@ mod tests {
             store.get_provider_for_channel("p1-ch-0"),
             store.remove_provider("p1"),
             store.save_channels("p1", &[]),
-            store.save_channels_keeping("p1", &[], &["movie"]),
+            store.save_channels_keeping("p1", &[], &["movie"], &[]),
             store.get_channels("p1"),
             store.get_all_channels(),
             store.get_channel_by_id("p1-ch-0"),
@@ -5468,6 +6232,7 @@ mod tests {
             store.get_epg_programmes("bbc.uk", 0, 100),
             store.get_epg_all_channels(0, 100),
             store.get_epg_for_channels(&["bbc.uk".to_string()], 0, 100),
+            store.epg_runs_out("p1"),
             store.search_epg_programmes("news", 0),
             store.get_omdb_cache("p1-ch-1", 3600),
             store.get_watch_history(10),
@@ -5476,6 +6241,7 @@ mod tests {
             store.get_group_hierarchy("p1", "live"),
             store.replace_group_hierarchy("p1", "live", &[]),
             store.get_pinned_groups("p1", "live"),
+            store.get_group_order("live"),
             store.get_download("d1"),
             store.list_downloads(),
             store.list_download_paths(),

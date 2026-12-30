@@ -67,6 +67,8 @@ mod tests {
             program_title: None,
             program_start: None,
             program_end: None,
+            audio: None,
+            missing_audio: None,
         }
     }
 

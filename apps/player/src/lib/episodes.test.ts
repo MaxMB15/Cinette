@@ -10,6 +10,7 @@ import {
 	episodeTitle,
 	findEpisode,
 	isSameEpisode,
+	playerEpisodes,
 	sortEpisodes,
 } from "./episodes";
 import type { Channel } from "./types";
@@ -245,5 +246,91 @@ describe("episodeHeading", () => {
 		expect(episodeHeading("Harbor S02E05 Harbour Lights", undefined, 5)).toBe("Harbour Lights");
 		expect(episodeHeading("Harbor S02E05 Harbour Lights", 2)).toBe("Harbour Lights");
 		expect(episodeHeading("Pilot")).toBe("Pilot");
+	});
+});
+
+describe("playerEpisodes", () => {
+	const card: Channel = {
+		...ep("card", 0, 0),
+		id: "show-card",
+		season: undefined,
+		episode: undefined,
+	};
+	const movie: Channel = {
+		...ep("heat", 1, 1),
+		contentType: "movie",
+		sources: ["http://b/heat"],
+	};
+
+	it("has nothing while nothing plays", () => {
+		expect(playerEpisodes(null, [ep("a", 1, 1)], [])).toEqual({
+			seriesContainerId: "",
+			sortedEpisodes: [],
+			availableSources: [],
+		});
+	});
+
+	it("gives a movie its own id and sources, and no episodes", () => {
+		// A movie named like an episode of a show in the list isn't one.
+		expect(playerEpisodes(movie, [movie, ep("a", 1, 1)], [])).toEqual({
+			seriesContainerId: "heat",
+			sortedEpisodes: [],
+			availableSources: [movie.url, "http://b/heat"],
+		});
+	});
+
+	it("finds an episode's show in the list, under the show's card", () => {
+		const b = ep("b", 1, 2);
+		const a = ep("a", 1, 1);
+		const other = { ...ep("x", 1, 1), seriesTitle: "Other" };
+		const result = playerEpisodes(b, [card, other, b, a], []);
+		expect(result.seriesContainerId).toBe("show-card");
+		expect(result.sortedEpisodes.map((e) => e.id)).toEqual(["show-card", "a", "b"]);
+		expect(result.availableSources).toEqual([b.url]);
+	});
+
+	it("takes the show's own episodes over the list's, and their copies' sources", () => {
+		const b = { ...ep("b", 1, 2), sources: ["http://m/b"] };
+		const copy = { ...ep("b2", 1, 2), sources: ["http://m/b", "http://n/b"] };
+		const result = playerEpisodes(b, [movie, ep("a", 1, 1)], [ep("c", 1, 3), copy, b]);
+		expect(result.sortedEpisodes.map((e) => e.id)).toEqual(["b2", "b", "c"]);
+		// The first of its show in the list groups its downloads.
+		expect(result.seriesContainerId).toBe("a");
+		expect(result.availableSources).toEqual([b.url, "http://m/b", copy.url, "http://n/b"]);
+	});
+
+	it("leaves out episodes it was given of another show", () => {
+		const b = ep("b", 1, 2);
+		const stale = [
+			{ ...ep("x", 1, 2), seriesTitle: "Other" },
+			{ ...ep("y", 1, 3), seriesTitle: "Other" },
+		];
+		const result = playerEpisodes(b, [card, b], stale);
+		expect(result.sortedEpisodes.map((e) => e.id)).toEqual(["show-card", "b"]);
+		expect(result.availableSources).toEqual([b.url]);
+	});
+
+	it("keeps the episodes it was given of the same show, with other ids", () => {
+		const recent = ep("recent-b", 1, 2);
+		const given = [ep("c", 1, 3), ep("b", 1, 2)];
+		const result = playerEpisodes(recent, [card, recent], given);
+		expect(result.sortedEpisodes.map((e) => e.id)).toEqual(["b", "c"]);
+	});
+
+	it("gives a movie the sources of the movies of its name, after its own", () => {
+		const other = { ...movie, id: "heat-2", url: "http://c/heat", sources: ["http://b/heat"] };
+		const show = { ...ep("s", 1, 1), name: movie.name };
+		const unlike = { ...movie, id: "heat-1995", name: "Heat (1995)", url: "http://d/heat" };
+		const list = [other, show, unlike, movie];
+		expect(playerEpisodes(movie, list, []).availableSources).toEqual([
+			movie.url,
+			"http://b/heat",
+			"http://c/heat",
+		]);
+		expect(playerEpisodes(other, list, []).availableSources).toEqual([
+			"http://c/heat",
+			"http://b/heat",
+			movie.url,
+		]);
 	});
 });

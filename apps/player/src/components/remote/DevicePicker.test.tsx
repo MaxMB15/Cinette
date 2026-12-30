@@ -75,7 +75,7 @@ describe("DevicePicker", () => {
 		const icon = (name: RegExp) => row(name).querySelector("svg")?.getAttribute("class");
 		expect(icon(/This device/)).toContain("lucide-laptop");
 		expect(icon(/Living Room/)).toContain("lucide-tv");
-		expect(icon(/Den/)).toContain("lucide-monitor-smartphone");
+		expect(icon(/Den/)).toContain("lucide-laptop");
 		expect(icon(/Bedroom TV/)).toContain("lucide-cast");
 		expect(icon(/Samsung/)).toContain("lucide-airplay");
 	});
@@ -83,7 +83,7 @@ describe("DevicePicker", () => {
 	it("gives a Cinette device of unknown type the general icon", () => {
 		picker({ entries: [{ id: "cinette:x", kind: "cinette", name: "Odd" }] });
 		expect(row(/Odd/).querySelector("svg")?.getAttribute("class")).toContain(
-			"lucide-monitor-smartphone"
+			"lucide-smartphone"
 		);
 	});
 
@@ -199,7 +199,7 @@ describe("DevicePicker", () => {
 		expect(onSelect).not.toHaveBeenCalled();
 		const dialog = screen.getByRole("dialog", { name: "Play on Kitchen?" });
 		expect(dialog).toHaveTextContent("needs this computer to stay on");
-		fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+		fireEvent.click(screen.getByRole("button", { name: "Play there" }));
 		expect(onSelect).toHaveBeenCalledWith("cast:2");
 		// The parent here leaves it open, so the list comes back.
 		expect(screen.getByRole("dialog", { name: "Play on" })).toBeInTheDocument();

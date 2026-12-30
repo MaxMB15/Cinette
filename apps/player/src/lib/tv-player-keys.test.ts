@@ -25,6 +25,8 @@ describe("resolveTvPlayerKey on live TV", () => {
 		["ContextMenu", GUIDE],
 		["ArrowLeft", { type: "seek", step: -1 }],
 		["ArrowRight", { type: "seek", step: 1 }],
+		["MediaRewind", { type: "seek", step: -1 }],
+		["MediaFastForward", { type: "seek", step: 1 }],
 	])("gives %s its action", (key, action) => {
 		expect(resolveTvPlayerKey(key, true)).toEqual(action);
 	});
@@ -47,7 +49,7 @@ describe("resolveTvPlayerKey on a movie or episode", () => {
 		expect(resolveTvPlayerKey(key, false)).toEqual(action);
 	});
 
-	it.each(["ArrowLeft", "ArrowRight", "Enter", "Guide"])(
+	it.each(["ArrowLeft", "ArrowRight", "MediaRewind", "MediaFastForward", "Enter", "Guide"])(
 		"leaves %s to the player's own shortcuts",
 		(key) => {
 			expect(resolveTvPlayerKey(key, false)).toBeNull();

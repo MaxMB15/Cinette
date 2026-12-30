@@ -2,12 +2,14 @@
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
 import type { ComponentProps, ReactNode } from "react";
-import { Heart } from "lucide-react";
+import { Heart, Menu } from "lucide-react";
 import { ChannelLogo } from "@/components/channels/ChannelLogo";
+import { WatchBar, WatchedIcon } from "@/components/ui/watch-mark";
 import { useNow } from "@/hooks/useNow";
 import { formatHHMM } from "@/lib/epg-window";
 import type { Channel } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { markLine, type WatchMark } from "@/lib/watched";
 
 /** The screen's height in rem, from `html.tv` in globals.css. */
 export const SCREEN_HEIGHT = 36;
@@ -15,6 +17,9 @@ export const SCREEN_HEIGHT = 36;
 export const HEADER_HEIGHT = 3.5;
 /** The height left for a screen's columns, with a margin below them. */
 export const COLUMN_HEIGHT = SCREEN_HEIGHT - HEADER_HEIGHT - 0.5;
+
+/** Fades what's been watched, except in the row under the cursor. */
+export const TV_FADED = "[.tv-cursor:not(:focus)_&]:opacity-50";
 
 /** The time, as a screen's corner shows it. */
 export const TvClock = () => {
@@ -26,14 +31,30 @@ export const TvClock = () => {
 	);
 };
 
-/** A screen's title and the time. */
-export const TvHeader = ({ title }: { title: string }) => (
+/**
+ * Says that the Menu key does something with what's under the cursor, and only
+ * shows then. It goes inside a `group/page`.
+ */
+export const TvOptionsHint = ({ className }: { className?: string }) => (
+	<span
+		className={cn(
+			"hidden shrink-0 items-center gap-[0.45rem] text-[0.8rem] leading-[1rem] font-medium opacity-60 group-has-[[data-menu]:focus]/page:flex",
+			className
+		)}
+	>
+		<Menu aria-hidden strokeWidth={2.2} className="size-[0.9rem]" />
+		Options
+	</span>
+);
+
+/** A screen's title, and what's beside it or, on Search, in its place. The layout puts the time in the corner. */
+export const TvHeader = ({ title, children }: { title?: string; children?: ReactNode }) => (
 	<header
-		className="flex items-center justify-between px-[1.5rem]"
+		className="flex items-center gap-[1.25rem] px-[1.5rem]"
 		style={{ height: `${HEADER_HEIGHT}rem` }}
 	>
-		<h1 className="text-[1.5rem] leading-[2rem] font-semibold">{title}</h1>
-		<TvClock />
+		{title && <h1 className="text-[1.5rem] leading-[2rem] font-semibold">{title}</h1>}
+		{children}
 	</header>
 );
 
@@ -42,43 +63,13 @@ export const TvButton = ({ className, children, ...props }: ComponentProps<"butt
 	<button
 		type="button"
 		className={cn(
-			"tv-cursor flex h-[2.75rem] items-center gap-[0.75rem] rounded-[0.5rem] bg-white/10 px-[1rem] text-base font-medium whitespace-nowrap",
+			"tv-cursor flex h-[2.75rem] items-center gap-[0.75rem] rounded-[0.5rem] bg-white/10 px-[1rem] text-base font-medium whitespace-nowrap [&>svg]:shrink-0",
 			className
 		)}
 		{...props}
 	>
 		{children}
 	</button>
-);
-
-/**
- * A text field beside the letters on the screen, for the system's keyboard and
- * its microphone, or a real keyboard. A WebView opens the system's keyboard as a
- * field takes the focus, which would cover the letters each time the D-pad
- * crossed this one. So that only happens when OK is pressed on it, and that
- * keyboard's own Enter key closes it again.
- */
-export const TvField = (props: ComponentProps<"input">) => (
-	<input
-		{...props}
-		inputMode="none"
-		enterKeyHint="done"
-		onKeyDown={(e) => {
-			if (e.key !== "Enter") return;
-			const field = e.currentTarget;
-			if (field.inputMode === "text") {
-				field.inputMode = "none";
-				return;
-			}
-			// The WebView only looks at inputMode as the field takes the focus.
-			field.blur();
-			field.inputMode = "text";
-			field.focus();
-		}}
-		onBlur={(e) => {
-			e.currentTarget.inputMode = "none";
-		}}
-	/>
 );
 
 /** A small logo on a dark tile, which keeps white logos readable on the white cursor. */
@@ -103,11 +94,37 @@ export const TvLogo = ({
 );
 
 /** One row of a text list, with the count or the like at its end. */
-export const TvTextRow = ({ label, end }: { label: string; end?: ReactNode }) => (
+export const TvTextRow = ({
+	lead,
+	label,
+	end,
+	mark = null,
+	faded = false,
+}: {
+	/** Before the label, such as an icon. */
+	lead?: ReactNode;
+	label: string;
+	end?: ReactNode;
+	/** How far an episode is watched. */
+	mark?: WatchMark | null;
+	/** Fades the label, except under the cursor, as a mark does once it's done. */
+	faded?: boolean;
+}) => (
 	<div className="flex h-full items-center gap-[0.5rem] rounded-[0.5rem] px-[0.75rem] text-base font-medium">
-		<span className="tv-name min-w-0 flex-1 truncate">{label}</span>
+		{lead}
+		<span className={cn("tv-name min-w-0 flex-1 truncate", (faded || mark?.done) && TV_FADED)}>
+			{label}
+		</span>
+		{mark && <TvRowMark mark={mark} />}
 		{end !== undefined && (
-			<span className="text-[0.8rem] leading-[1rem] tabular-nums opacity-70">{end}</span>
+			<span
+				className={cn(
+					"text-[0.8rem] leading-[1rem] tabular-nums",
+					typeof end === "string" && "opacity-70"
+				)}
+			>
+				{end}
+			</span>
 		)}
 	</div>
 );
@@ -120,22 +137,40 @@ export const TvEmpty = ({ title, children }: { title: string; children?: ReactNo
 	</div>
 );
 
+/** The end of a row: a check for what's watched, or how far the rest is. */
+export const TvRowMark = ({ mark }: { mark: WatchMark }) =>
+	mark.done ? (
+		<WatchedIcon className="size-[1.25rem] opacity-70" />
+	) : mark.share === null ? null : (
+		<WatchBar share={mark.share} className="w-[5rem] shrink-0" />
+	);
+
 /** One row of a channel, movie or show, with a line under its name. */
 export const TvChannelRow = ({
 	channel,
-	line,
+	mark = null,
+	line = mark ? markLine(mark) : undefined,
 	end,
 }: {
 	channel: Pick<Channel, "name" | "logoUrl" | "isFavorite">;
+	/** How far it's watched, which fills in the line. */
+	mark?: WatchMark | null;
 	line?: string;
 	end?: ReactNode;
 }) => (
 	<div className="flex h-full items-center gap-[0.75rem] rounded-[0.5rem] px-[0.5rem]">
-		<TvLogo url={channel.logoUrl} name={channel.name} />
+		<TvLogo
+			url={channel.logoUrl}
+			name={channel.name}
+			className={mark?.done ? TV_FADED : undefined}
+		/>
 		<div className="min-w-0 flex-1">
-			<p className="tv-name truncate text-base font-medium">{channel.name}</p>
+			<p className={cn("tv-name truncate text-base font-medium", mark?.done && TV_FADED)}>
+				{channel.name}
+			</p>
 			{line && <p className="truncate text-[0.8rem] leading-[1.1rem] opacity-70">{line}</p>}
 		</div>
+		{mark && <TvRowMark mark={mark} />}
 		{end !== undefined && (
 			<span className="shrink-0 text-[0.8rem] leading-[1rem] opacity-70">{end}</span>
 		)}

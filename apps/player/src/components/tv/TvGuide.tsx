@@ -20,10 +20,11 @@ import {
 import type { Channel, EpgProgram } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { timeLeft } from "./TvControls";
-import { TvGroupList, useGroupedChannels } from "./TvGroups";
+import { TvGroupList } from "./TvGroups";
 import { TvList } from "./TvList";
 import { timeSpan } from "./TvLive";
 import { TvHeader } from "./ui";
+import { useGroupedChannels } from "./useGroupedChannels";
 
 const ROW_HEIGHT = 3.25;
 /** Where the programs start in a row, past the channel's name, in rem. */
@@ -284,30 +285,33 @@ export const TvGuidePage = ({
 	live: readonly Channel[];
 	onPlay: (channel: Channel, list: readonly Channel[]) => void;
 }) => {
-	const { place, groups, group, channels, toGroup, toChannel } = useGroupedChannels(
-		"guide",
-		live
-	);
+	const { place, groups, groupAt, group, channels, tools, toGroup, toChannel } =
+		useGroupedChannels("guide", live);
 	return (
 		<div className="flex h-full flex-col">
 			<TvHeader title="Guide" />
-			<div className="flex gap-[1rem] px-[1.5rem]">
-				<TvGroupList
-					groups={groups}
-					active={place.group}
-					onActiveChange={toGroup}
-					start={place.inGroups}
-				/>
-				<TvGuide
-					channels={channels}
-					label={`Channels in ${group.name}`}
-					active={place.channel}
-					onActiveChange={toChannel}
-					onPlay={(ch) => onPlay(ch, channels)}
-					rows={7}
-					start={!place.inGroups}
-				/>
-			</div>
+			{tools.panels}
+			{tools.empty ?? (
+				<div className="flex gap-[1rem] px-[1.5rem]">
+					<TvGroupList
+						groups={groups}
+						active={groupAt}
+						onActiveChange={toGroup}
+						start={place.inGroups}
+						onMenu={tools.openMenu}
+						hidden={tools.hidden}
+					/>
+					<TvGuide
+						channels={channels}
+						label={`Channels in ${group.name}`}
+						active={place.channel}
+						onActiveChange={toChannel}
+						onPlay={(ch) => onPlay(ch, channels)}
+						rows={7}
+						start={!place.inGroups}
+					/>
+				</div>
+			)}
 		</div>
 	);
 };

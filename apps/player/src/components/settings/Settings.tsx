@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
+import { forgetGuideRefreshes } from "@/hooks/useChannels";
 import { useState, useEffect, useId, useRef } from "react";
 import { openUrl } from "@/lib/openUrl";
 import bmcQr from "@/assets/bmc-qr.png";
@@ -10,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Select } from "@/components/ui/select";
 import { usePlatform } from "@/hooks/usePlatform";
-import { castsFrom, isMobilePlatform } from "@/lib/platform";
+import { castsFrom, isMobilePlatform, levelsVolume } from "@/lib/platform";
 import type { UpdateState } from "@/hooks/useUpdateChecker";
 import { getVersion } from "@tauri-apps/api/app";
 import { useQueryClient } from "@tanstack/react-query";
@@ -39,8 +40,11 @@ import {
 } from "@/lib/tauri";
 import { clearCacheData, clearHistoryData } from "@/lib/queries";
 import { ConfirmDialog } from "@/components/downloads/ConfirmDialog";
+import { OnOffRow } from "@/components/settings/OnOffRow";
 import { RemoteControlSettings } from "@/components/settings/RemoteControlSettings";
 import { useDownloads } from "@/hooks/useDownloads";
+import { useTally } from "@/hooks/useTally";
+import { TALLY_ABOUT, TALLY_SETTING } from "@/lib/tally-text";
 import { RETENTION_OPTIONS } from "@/lib/retention";
 import { MARGIN_OPTIONS, readMargins, writeMargins } from "@/lib/recordings";
 import {
@@ -60,8 +64,12 @@ import {
 	writeSkipSegmentMode,
 	writeStreamThrough,
 	type SkipSegmentMode,
+	LEVELING_EVENT,
+	readLeveling,
+	writeLeveling,
 } from "@/lib/player-prefs";
 import { usePlayerPref } from "@/hooks/usePlayerPref";
+import { LEVELING_CHOICES } from "@/lib/playback-options";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { useScrollToOmdbKey } from "@/hooks/useScrollToOmdbKey";
 import { rememberHasOmdbKey } from "@/hooks/useHasOmdbKey";
@@ -86,12 +94,14 @@ const SKIPDB_URL = "https://skipdb.tv";
 const INTRODB_URL = "https://introdb.app";
 
 const GEMINI_KEY: ApiKeyService = {
+	id: "gemini",
 	load: getGeminiApiKey,
 	save: setGeminiApiKey,
 	test: testGeminiApiKey,
 };
 
 export const OMDB_KEY: ApiKeyService = {
+	id: "omdb",
 	load: getOmdbApiKey,
 	save: setOmdbApiKey,
 	test: testOmdbApiKey,
@@ -100,6 +110,7 @@ export const OMDB_KEY: ApiKeyService = {
 };
 
 export const OPENSUBTITLES_KEY: ApiKeyService = {
+	id: "openSubtitles",
 	load: getOpenSubtitlesApiKey,
 	save: setOpenSubtitlesApiKey,
 	test: testOpenSubtitlesApiKey,
@@ -149,13 +160,13 @@ interface SettingsProps {
 
 export const Settings = ({ updateState }: SettingsProps) => {
 	const { platform } = usePlatform();
+	const tally = useTally();
 	const queryClient = useQueryClient();
 	const [appVersion, setAppVersion] = useState("");
 	const [hwAccel, setHwAccel] = useState(readHwdecEnabled);
 	const [defaultVolume, setDefaultVolume] = useState(readDefaultVolume);
 
-	const handleHwAccelToggle = () => {
-		const next = !hwAccel;
+	const handleHwAccelToggle = (next: boolean) => {
 		setHwAccel(next);
 		writeHwdecEnabled(next);
 	};
@@ -166,6 +177,7 @@ export const Settings = ({ updateState }: SettingsProps) => {
 	};
 
 	const skipIntervals = usePlayerPref(readSkipIntervals, SKIP_INTERVALS_EVENT);
+	const leveling = usePlayerPref(readLeveling, LEVELING_EVENT);
 	const segmentModes = usePlayerPref(readSkipSegmentModes, SKIP_SEGMENT_MODES_EVENT);
 	const streamThrough = usePlayerPref(readStreamThrough, STREAM_THROUGH_EVENT);
 	// Casting runs on macOS and Linux.
@@ -197,6 +209,7 @@ export const Settings = ({ updateState }: SettingsProps) => {
 	const [downloadFolder, setDownloadFolderState] = useState("");
 	const [folderInput, setFolderInput] = useState("");
 	const [folderStatus, setFolderStatus] = useState<SaveStatus>("idle");
+	const [folderError, setFolderError] = useState<string | null>(null);
 	const [concurrency, setConcurrency] = useState(3);
 	// What's in the field, which can be blank or out of range while it's edited.
 	const [concurrencyText, setConcurrencyText] = useState("3");
@@ -273,6 +286,7 @@ export const Settings = ({ updateState }: SettingsProps) => {
 		if (!confirmed) return;
 		try {
 			await clearCacheData(queryClient);
+			forgetGuideRefreshes();
 			setCacheStatus("cleared");
 			setCacheError(null);
 			if (cacheTimerRef.current) clearTimeout(cacheTimerRef.current);
@@ -292,7 +306,9 @@ export const Settings = ({ updateState }: SettingsProps) => {
 			setFolderStatus("saved");
 			if (folderTimerRef.current) clearTimeout(folderTimerRef.current);
 			folderTimerRef.current = setTimeout(() => setFolderStatus("idle"), 2000);
-		} catch {
+			setFolderError(null);
+		} catch (err) {
+			setFolderError(String(err));
 			setFolderStatus("error");
 			if (folderTimerRef.current) clearTimeout(folderTimerRef.current);
 			folderTimerRef.current = setTimeout(() => setFolderStatus("idle"), 3000);
@@ -368,24 +384,16 @@ export const Settings = ({ updateState }: SettingsProps) => {
 						<CardTitle className="text-base">Playback</CardTitle>
 					</CardHeader>
 					<CardContent className="space-y-4">
-						<div className="flex items-center justify-between">
-							<div>
-								<p className="text-sm font-medium">Hardware decoding</p>
-								<p className="text-xs text-muted-foreground">
-									Decode video on the GPU when possible. Turn off if video shows
-									artifacts or green frames. Applies to the next video you play.
-								</p>
-							</div>
-							<Button
-								variant={hwAccel ? "default" : "secondary"}
-								size="sm"
-								aria-label="Hardware decoding"
-								aria-pressed={hwAccel}
-								onClick={handleHwAccelToggle}
-							>
-								{hwAccel ? "On" : "Off"}
-							</Button>
-						</div>
+						<OnOffRow
+							title="Hardware decoding"
+							on={hwAccel}
+							onChange={handleHwAccelToggle}
+						>
+							<p className="text-xs text-muted-foreground">
+								Decode video on the GPU when possible. Turn off if video shows
+								artifacts or green frames. Applies to the next video you play.
+							</p>
+						</OnOffRow>
 
 						<div>
 							<div className="flex items-center justify-between mb-2">
@@ -408,6 +416,27 @@ export const Settings = ({ updateState }: SettingsProps) => {
 								until you quit the app.
 							</p>
 						</div>
+
+						{levelsVolume(platform) && (
+							<div className="flex items-center justify-between gap-4">
+								<div>
+									<p className="text-sm font-medium">Volume leveling</p>
+									<p className="text-xs text-muted-foreground">
+										Same volume keeps one channel or video about as loud as the
+										next. Clear speech also makes quiet speech louder and loud
+										effects softer. Neither changes what a TV plays over AirPlay
+										or Cast.
+									</p>
+								</div>
+								<Select
+									value={leveling}
+									onChange={writeLeveling}
+									options={LEVELING_CHOICES}
+									className="w-36 shrink-0"
+									aria-label="Volume leveling"
+								/>
+							</div>
+						)}
 
 						<div className="flex items-center justify-between gap-4">
 							<div>
@@ -507,31 +536,19 @@ export const Settings = ({ updateState }: SettingsProps) => {
 							<CardTitle className="text-base">Google Cast</CardTitle>
 						</CardHeader>
 						<CardContent>
-							<div className="flex items-center justify-between gap-4">
-								<div>
-									<p className="text-sm font-medium">
-										Stream through this computer
-									</p>
-									<p className="text-xs text-muted-foreground">
-										Send what you cast through this computer, even when the TV
-										could fetch it itself. The stream then uses this computer's
-										connection and its VPN, and your provider sees this
-										computer, not the TV. This computer has to stay on while you
-										cast, and uses a little more power and network.
-									</p>
-								</div>
-								<Button
-									// Stryker disable next-line StringLiteral: The button gives an empty variant its default one, which "default" names.
-									variant={streamThrough ? "default" : "secondary"}
-									size="sm"
-									className="shrink-0"
-									aria-label="Stream through this computer"
-									aria-pressed={streamThrough}
-									onClick={() => writeStreamThrough(!streamThrough)}
-								>
-									{streamThrough ? "On" : "Off"}
-								</Button>
-							</div>
+							<OnOffRow
+								title="Stream through this computer"
+								on={streamThrough}
+								onChange={writeStreamThrough}
+							>
+								<p className="text-xs text-muted-foreground">
+									Send what you cast through this computer, even when the TV could
+									fetch it itself. The stream then uses this computer's connection
+									and its VPN, and your provider sees this computer, not the TV.
+									This computer has to stay on while you cast, and uses a little
+									more power and network.
+								</p>
+							</OnOffRow>
 						</CardContent>
 					</Card>
 				)}
@@ -614,6 +631,7 @@ export const Settings = ({ updateState }: SettingsProps) => {
 										onChange={(e) => {
 											setFolderInput(e.target.value);
 											setFolderStatus("idle");
+											setFolderError(null);
 										}}
 									/>
 									<Button
@@ -644,6 +662,11 @@ export const Settings = ({ updateState }: SettingsProps) => {
 										)}
 									</Button>
 								</div>
+								{folderError && (
+									<p role="alert" className="mt-2 text-xs text-destructive">
+										{folderError}
+									</p>
+								)}
 							</div>
 
 							{/* Concurrency */}
@@ -682,9 +705,9 @@ export const Settings = ({ updateState }: SettingsProps) => {
 							<div>
 								<p className="text-sm font-medium mb-1">Delete downloads after</p>
 								<p className="text-xs text-muted-foreground mb-2">
-									The app deletes a finished download this long after it was
-									downloaded or last played. Choose Keep on a download to hold on
-									to it.
+									The app deletes a finished download or recording this long after
+									it was saved or last played. Choose Keep on one to hold on to
+									it.
 								</p>
 								<Select
 									value={retentionDays ?? 0}
@@ -839,6 +862,21 @@ export const Settings = ({ updateState }: SettingsProps) => {
 						</CardContent>
 					</Card>
 				)}
+
+				<Card>
+					<CardHeader>
+						<CardTitle className="text-base">Privacy</CardTitle>
+					</CardHeader>
+					<CardContent>
+						<OnOffRow
+							title={TALLY_SETTING}
+							on={tally.allowed === true}
+							onChange={(on) => void tally.answer(on)}
+						>
+							<p className="text-xs text-muted-foreground">{TALLY_ABOUT}</p>
+						</OnOffRow>
+					</CardContent>
+				</Card>
 
 				<Card>
 					<CardHeader>

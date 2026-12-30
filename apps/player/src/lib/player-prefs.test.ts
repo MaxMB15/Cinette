@@ -3,6 +3,12 @@
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
+	readAutoplay,
+	readHideWatched,
+	writeHideWatched,
+	writeAutoplay,
+	readSubtitleLook,
+	writeSubtitleLook,
 	readDefaultVolume,
 	writeDefaultVolume,
 	readVolumePreference,
@@ -11,6 +17,9 @@ import {
 	readStreamThrough,
 	STREAM_THROUGH_EVENT,
 	writeStreamThrough,
+	readHandOff,
+	HAND_OFF_EVENT,
+	writeHandOff,
 	writeHwdecEnabled,
 	readSkipIntervals,
 	writeSkipInterval,
@@ -23,6 +32,14 @@ import {
 	readBackBufferMib,
 	readLiveRewind,
 	writeLiveRewind,
+	GROUP_SORT_EVENT,
+	LEVELING_EVENT,
+	readGroupSort,
+	readLeveling,
+	writeGroupSort,
+	writeLeveling,
+	type GroupSort,
+	type Leveling,
 } from "./player-prefs";
 
 describe("player-prefs", () => {
@@ -51,6 +68,57 @@ describe("player-prefs", () => {
 		it("ignores a value that isn't a number", () => {
 			localStorage.setItem("mvp_default_volume", "loud");
 			expect(readDefaultVolume()).toBe(100);
+		});
+	});
+
+	it("keeps autoplay on until it's turned off", () => {
+		expect(readAutoplay()).toBe(true);
+		writeAutoplay(false);
+		expect(readAutoplay()).toBe(false);
+		expect(localStorage.getItem("mvp_autoplay")).toBe("off");
+		writeAutoplay(true);
+		expect(readAutoplay()).toBe(true);
+		expect(localStorage.getItem("mvp_autoplay")).toBe("on");
+	});
+
+	it("keeps whether watched movies are hidden, and shows them at first", () => {
+		expect(readHideWatched()).toBe(false);
+		writeHideWatched(true);
+		expect(readHideWatched()).toBe(true);
+		expect(localStorage.getItem("mvp_hide_watched")).toBe("on");
+		writeHideWatched(false);
+		expect(readHideWatched()).toBe(false);
+		expect(localStorage.getItem("mvp_hide_watched")).toBe("off");
+	});
+
+	describe("how subtitles look", () => {
+		const save = (value: string) => localStorage.setItem("mvp_subtitle_look", value);
+
+		it("has nothing until the viewer changes something, then keeps each change", () => {
+			expect(readSubtitleLook()).toEqual({});
+			writeSubtitleLook({ size: 30 });
+			expect(readSubtitleLook()).toEqual({ size: 30 });
+			writeSubtitleLook({ font: "Georgia, serif" });
+			writeSubtitleLook({ size: 22 });
+			expect(readSubtitleLook()).toEqual({ size: 22, font: "Georgia, serif" });
+		});
+
+		it.each([8, 120])("takes a size of %d", (size) => {
+			save(JSON.stringify({ size }));
+			expect(readSubtitleLook()).toEqual({ size });
+		});
+
+		it.each([
+			'{"size":7}',
+			'{"size":121}',
+			'{"size":"30"}',
+			'{"font":""}',
+			'{"font":4}',
+			"null",
+			"not json",
+		])("leaves out what it can't use in %s", (saved) => {
+			save(saved);
+			expect(readSubtitleLook()).toEqual({});
 		});
 	});
 
@@ -96,6 +164,31 @@ describe("player-prefs", () => {
 			expect(readHwdecEnabled()).toBe(false);
 			writeHwdecEnabled(true);
 			expect(readHwdecEnabled()).toBe(true);
+		});
+	});
+
+	describe("keep playing on the device you control", () => {
+		it("is on when never set, and round-trips with an event for each change", () => {
+			expect(readHandOff()).toBe(true);
+			const listener = vi.fn();
+			window.addEventListener(HAND_OFF_EVENT, listener);
+			try {
+				writeHandOff(false);
+				expect(readHandOff()).toBe(false);
+				expect(localStorage.getItem("mvp_remote_hand_off")).toBe("off");
+				writeHandOff(true);
+				expect(readHandOff()).toBe(true);
+				expect(localStorage.getItem("mvp_remote_hand_off")).toBe("on");
+				expect(listener).toHaveBeenCalledTimes(2);
+				expect(HAND_OFF_EVENT).toBe("mvp-remote-hand-off");
+			} finally {
+				window.removeEventListener(HAND_OFF_EVENT, listener);
+			}
+		});
+
+		it("is off for anything saved but on", () => {
+			localStorage.setItem("mvp_remote_hand_off", "yes");
+			expect(readHandOff()).toBe(false);
 		});
 	});
 
@@ -148,6 +241,56 @@ describe("player-prefs", () => {
 			writeSkipInterval("back", 8);
 			window.removeEventListener(SKIP_INTERVALS_EVENT, listener);
 			expect(listener).toHaveBeenCalledTimes(1);
+		});
+	});
+
+	describe("sorting groups", () => {
+		const WAYS = [
+			"size-reversed",
+			"name",
+			"name-reversed",
+			"provider",
+			"provider-reversed",
+			"size",
+		] as const;
+
+		it("starts with the largest first", () => {
+			expect(readGroupSort()).toBe("size");
+		});
+
+		it("keeps the ways there are and nothing else, and says when it changed", () => {
+			const listener = vi.fn();
+			window.addEventListener(GROUP_SORT_EVENT, listener);
+			for (const sort of WAYS) {
+				writeGroupSort(sort);
+				expect(readGroupSort()).toBe(sort);
+			}
+			expect(localStorage.getItem("mvp_group_sort")).toBe("size");
+			writeGroupSort("random" as GroupSort);
+			window.removeEventListener(GROUP_SORT_EVENT, listener);
+			expect(readGroupSort()).toBe("size");
+			expect(listener).toHaveBeenCalledTimes(6);
+			expect(GROUP_SORT_EVENT).toBe("mvp-group-sort");
+		});
+	});
+
+	describe("volume leveling", () => {
+		it("is off when never set", () => {
+			expect(readLeveling()).toBe("off");
+		});
+
+		it("keeps the modes there are and nothing else, and says when it changed", () => {
+			const listener = vi.fn();
+			window.addEventListener(LEVELING_EVENT, listener);
+			for (const mode of ["same", "speech", "off"] as const) {
+				writeLeveling(mode);
+				expect(readLeveling()).toBe(mode);
+			}
+			writeLeveling("loud" as Leveling);
+			window.removeEventListener(LEVELING_EVENT, listener);
+			expect(readLeveling()).toBe("off");
+			expect(listener).toHaveBeenCalledTimes(3);
+			expect(LEVELING_EVENT).toBe("mvp-leveling");
 		});
 	});
 
@@ -228,6 +371,7 @@ describe("player-prefs when storage is unavailable", () => {
 			expect(readVolumePreference()).toEqual({ volume: 100, preMute: 100 });
 			expect(readHwdecEnabled()).toBe(true);
 			expect(readStreamThrough()).toBe(false);
+			expect(readHandOff()).toBe(true);
 			expect(readSkipIntervals()).toEqual({ back: 10, forward: 10 });
 		} finally {
 			getItem.mockRestore();
@@ -239,18 +383,21 @@ describe("player-prefs when storage is unavailable", () => {
 		const listener = vi.fn();
 		window.addEventListener(SKIP_INTERVALS_EVENT, listener);
 		window.addEventListener(STREAM_THROUGH_EVENT, listener);
+		window.addEventListener(HAND_OFF_EVENT, listener);
 		try {
 			expect(() => {
 				writeDefaultVolume(40);
 				writeVolumePreference({ volume: 40, preMute: 40 });
 				writeHwdecEnabled(false);
 				writeStreamThrough(true);
+				writeHandOff(false);
 				writeSkipInterval("forward", 30);
 			}).not.toThrow();
 			expect(listener).not.toHaveBeenCalled();
 		} finally {
 			window.removeEventListener(SKIP_INTERVALS_EVENT, listener);
 			window.removeEventListener(STREAM_THROUGH_EVENT, listener);
+			window.removeEventListener(HAND_OFF_EVENT, listener);
 			setItem.mockRestore();
 		}
 	});

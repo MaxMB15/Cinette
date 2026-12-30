@@ -35,7 +35,12 @@ pub mod identity;
 #[cfg(any(target_os = "ios", test))]
 mod keychain;
 #[cfg(remote)]
+pub mod keys;
+#[cfg(remote)]
+pub mod library;
+#[cfg(remote)]
 mod local;
+#[cfg(remote)]
 pub mod logos;
 #[cfg(remote)]
 pub mod providers;
@@ -54,6 +59,34 @@ mod test_client;
 pub use service::{set_foreground, Lifecycle};
 #[cfg(remote)]
 pub use service::{open, start_at_launch, stop_for_exit, RemoteService};
+
+/// Tells the devices controlling this one that its library changed, so the
+/// screens they show for it show the change. Does nothing while remote
+/// control isn't running.
+pub fn library_changed<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    change: mvp_core::remote::library::LibraryChange,
+) {
+    #[cfg(remote)]
+    if let Some(service) = tauri::Manager::try_state::<RemoteService>(app) {
+        service.handle.library_changed(change);
+    }
+    #[cfg(not(remote))]
+    let _ = (app, change);
+}
+
+/// Tells the controlling devices that a provider was added, refreshed or
+/// removed, which also changes the channels and the watch history.
+pub fn providers_changed<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use mvp_core::remote::library::LibraryChange;
+    for change in [
+        LibraryChange::Providers,
+        LibraryChange::Channels,
+        LibraryChange::History,
+    ] {
+        library_changed(app, change);
+    }
+}
 
 /// Where remote-control settings are kept, beside the app's other settings.
 #[cfg(remote)]

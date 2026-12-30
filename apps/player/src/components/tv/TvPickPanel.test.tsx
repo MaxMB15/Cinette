@@ -48,14 +48,14 @@ describe("TvPickPanel", () => {
 		renderPanel();
 		expect(cursor()).toHaveTextContent("French");
 		expect(cursor()).toHaveFocus();
-		expect(within(row(/French/)).getByLabelText("Playing")).toBeInTheDocument();
-		expect(within(row(/English/)).queryByLabelText("Playing")).not.toBeInTheDocument();
+		expect(within(row(/French/)).getByLabelText("Selected")).toBeInTheDocument();
+		expect(within(row(/English/)).queryByLabelText("Selected")).not.toBeInTheDocument();
 	});
 
 	it("starts at the first choice when the current one isn't in the list", () => {
 		renderPanel("es");
 		expect(cursor()).toHaveTextContent("English");
-		expect(screen.queryByLabelText("Playing")).not.toBeInTheDocument();
+		expect(screen.queryByLabelText("Selected")).not.toBeInTheDocument();
 	});
 
 	it("moves the cursor with the D-pad, and OK picks the choice under it by its key", () => {

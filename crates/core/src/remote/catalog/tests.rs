@@ -16,10 +16,17 @@ fn xtream_movie() -> Channel {
     }
 }
 
+/// The sites of a provider on `host`.
+fn on(host: &str) -> ProviderSites {
+    let mut sites = ProviderSites::default();
+    sites.add_host(host);
+    sites
+}
+
 #[test]
 fn an_item_carries_no_url_or_login() {
     let channel = xtream_movie();
-    let item = CatalogItem::from_channel(&channel, &["panel.example".into()]);
+    let item = CatalogItem::from_channel(&channel, &on("panel.example"));
     let json = serde_json::to_string(&item).unwrap();
     assert!(!json.contains("somepass"));
     assert!(!json.contains("someuser"));
@@ -43,7 +50,7 @@ fn an_episode_keeps_its_series_season_and_number() {
         episode: Some(3),
         ..Channel::default()
     };
-    let item = CatalogItem::from_channel(&channel, &[]);
+    let item = CatalogItem::from_channel(&channel, &ProviderSites::default());
     assert_eq!(item.series_title.as_deref(), Some("Show"));
     assert_eq!((item.season, item.episode), (Some(1), Some(3)));
 }
@@ -52,7 +59,7 @@ fn an_episode_keeps_its_series_season_and_number() {
 fn a_logo_on_a_provider_server_is_left_out() {
     let mut channel = xtream_movie();
     channel.logo_url = Some("http://PANEL.example:8080/images/42.png".into());
-    let item = CatalogItem::from_channel(&channel, &["panel.example".into()]);
+    let item = CatalogItem::from_channel(&channel, &on("panel.example"));
     assert_eq!(item.logo, None);
 }
 
@@ -71,6 +78,103 @@ fn only_plain_logo_urls_are_shared() {
     assert!(!shareable_logo("file:///etc/passwd", &hosts));
     assert!(!shareable_logo("data:image/png;base64,AAAA", &hosts));
     assert!(!shareable_logo("not a url", &hosts));
+}
+
+#[test]
+fn a_logo_next_to_a_provider_stays_here() {
+    let sites = on("panel.example.tv");
+    for logo in [
+        "http://logos.example.tv/a.png",
+        "http://example.tv/a.png",
+        "http://EXAMPLE.TV./a.png",
+    ] {
+        assert!(!sites.shareable(logo), "{logo}");
+    }
+    for logo in ["https://logos.other.tv/a.png", "https://tv.example/a.png"] {
+        assert!(sites.shareable(logo), "{logo}");
+    }
+    assert!(!on("localhost").shareable("http://localhost/a.png"));
+    assert!(on("localhost").shareable("http://otherhost/a.png"));
+}
+
+#[test]
+fn addresses_are_compared_whole() {
+    let sites = on("10.0.0.5");
+    assert!(!sites.shareable("http://10.0.0.5:8080/a.png"));
+    assert!(sites.shareable("http://10.0.1.5/a.png"));
+    let sites = on("[fd00::1]");
+    assert!(!sites.shareable("http://[fd00::1]/a.png"));
+    assert!(sites.shareable("http://[fd00::2]/a.png"));
+}
+
+#[test]
+fn a_logo_that_could_carry_a_token_stays_here_wherever_it_is() {
+    let sites = ProviderSites::default();
+    assert!(sites.shareable("https://logos.example/a.png"));
+    for logo in [
+        "https://logos.example/a.png?token=x",
+        "https://user:pass@logos.example/a.png",
+        "file:///etc/a.png",
+        "not a url",
+    ] {
+        assert!(!sites.shareable(logo), "{logo}");
+    }
+}
+
+#[test]
+fn the_sites_are_those_of_the_servers_guides_streams_and_other_sources() {
+    let provider = Provider {
+        id: "p1".into(),
+        name: "Home".into(),
+        provider_type: crate::models::playlist::ProviderType::Xtream,
+        url: "http://Panel.one.example:8080".into(),
+        username: None,
+        password: None,
+        last_updated: None,
+        channel_count: 1,
+        epg_url: Some("http://guide.two.example/xmltv.php".into()),
+    };
+    let channel = Channel {
+        url: "http://line.three.example/live/1.ts".into(),
+        sources: vec!["rtmp://line.four.example/live/1".into()],
+        ..Channel::default()
+    };
+    let sites = ProviderSites::of(&[provider], &[channel]);
+    for site in ["one", "two", "three", "four"] {
+        // The example domains' own site is their last two labels.
+        assert!(!sites.shareable(&format!("http://logos.{site}.example/a.png")));
+    }
+    assert!(sites.shareable("http://logos.five.example/a.png"));
+}
+
+#[test]
+fn a_server_says_which_host_its_urls_are_on() {
+    for (url, expected) in [
+        ("http://a.example:8080/live/1.ts", "http://a.example:8080"),
+        ("https://a.example", "https://a.example"),
+        ("https://a.example?x=/y", "https://a.example"),
+        ("https://a.example#/y", "https://a.example"),
+        ("http://user:pw@a.example/x", "http://user:pw@a.example"),
+        ("http://[fd00::1]:80/x", "http://[fd00::1]:80"),
+        ("xtream://series/42", "xtream://series"),
+    ] {
+        assert_eq!(server(url), Some(expected));
+        assert!(provider_host(url).is_some(), "{url}");
+        assert_eq!(provider_host(expected), provider_host(url), "{url}");
+    }
+    // These name a host in a way only the whole URL tells, or none.
+    for url in [
+        "http:///a.example/x",
+        "http://\t/a.example/x",
+        "http://a.example\\@b.example/x",
+        "http://a.ex\u{e4}mple/x",
+        " http://a.example/x",
+        "HTTP://a.example/x",
+        "rtmp://a.example/x",
+        "nonsense",
+    ] {
+        assert_eq!(server(url), None, "{url}");
+    }
 }
 
 #[test]
