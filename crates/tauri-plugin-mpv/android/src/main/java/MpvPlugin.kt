@@ -38,6 +38,10 @@ object MpvNative {
     @JvmStatic
     external fun pause()
 
+    /** Goes on with a paused stream. False when there's none. */
+    @JvmStatic
+    external fun play(): Boolean
+
     /** Says the app left the screen. Pauses the stream that plays, too. */
     @JvmStatic
     external fun stopped()
@@ -57,8 +61,8 @@ class VisibleArgs {
 }
 
 @InvokeArg
-class KeepScreenOnArgs {
-    var on: Boolean = false
+class PlayingArgs {
+    var playing: Boolean = false
 }
 
 /**
@@ -70,17 +74,21 @@ class KeepScreenOnArgs {
 class MpvPlugin(private val activity: Activity) : Plugin(activity) {
     private var surfaceView: SurfaceView? = null
     private var webView: WebView? = null
+    private val sound = SoundTurns(activity)
 
     /**
-     * Pauses when the HDMI output goes, as when the TV turns off or the
-     * stick is unplugged from it, and Fire TV's test criteria ask. Playback
-     * stays paused when it comes back. The broadcast is sticky, so the one
-     * that arrives on registering only reports the current state.
+     * Pauses when headphones go, so the sound doesn't move to the speaker,
+     * and when the HDMI output goes, as when the TV turns off or the stick is
+     * unplugged from it, and Fire TV's test criteria ask. Playback stays
+     * paused when they come back. HDMI's broadcast is sticky, so the one that
+     * arrives on registering only reports the current state.
      */
-    private val hdmiReceiver = object : BroadcastReceiver() {
+    private val outputReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (isInitialStickyBroadcast) return
-            if (intent.getIntExtra(AudioManager.EXTRA_AUDIO_PLUG_STATE, 1) == 0) {
+            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY ||
+                intent.getIntExtra(AudioManager.EXTRA_AUDIO_PLUG_STATE, 1) == 0
+            ) {
                 MpvNative.pause()
             }
         }
@@ -89,11 +97,12 @@ class MpvPlugin(private val activity: Activity) : Plugin(activity) {
     override fun load(webView: WebView) {
         this.webView = webView
         val filter = IntentFilter(AudioManager.ACTION_HDMI_AUDIO_PLUG)
-        // A system broadcast, which reaches a receiver that isn't exported.
+        filter.addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        // System broadcasts, which reach a receiver that isn't exported.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            activity.registerReceiver(hdmiReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            activity.registerReceiver(outputReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
-            activity.registerReceiver(hdmiReceiver, filter)
+            activity.registerReceiver(outputReceiver, filter)
         }
         val parent = webView.parent as? ViewGroup ?: return
         val view = SurfaceView(activity)
@@ -124,11 +133,13 @@ class MpvPlugin(private val activity: Activity) : Plugin(activity) {
      * A device controlling this one hears that Cinette left the screen.
      */
     override fun onStop(activity: AppCompatActivity) {
+        // A stream paused for a call must not go on once the app is away.
+        sound.letGo()
         MpvNative.stopped()
     }
 
     override fun onDestroy(activity: AppCompatActivity) {
-        activity.unregisterReceiver(hdmiReceiver)
+        activity.unregisterReceiver(outputReceiver)
     }
 
     /** Moves the view to a rect in the page's CSS pixels. */
@@ -161,12 +172,16 @@ class MpvPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    /** Keeps the screen on, and a TV's screensaver off, while a stream plays. */
+    /**
+     * Whether a stream plays. While it does, the screen stays on, a TV's
+     * screensaver stays off, and it has its turn with the sound.
+     */
     @Command
-    fun setKeepScreenOn(invoke: Invoke) {
-        val args = invoke.parseArgs(KeepScreenOnArgs::class.java)
+    fun setPlaying(invoke: Invoke) {
+        val args = invoke.parseArgs(PlayingArgs::class.java)
         activity.runOnUiThread {
-            if (args.on) {
+            sound.onPlaying(args.playing)
+            if (args.playing) {
                 activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             } else {
                 activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

@@ -44,6 +44,7 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 
 ### Fixed
 
+- On Android, a phone call, an alarm or a voice assistant pauses the video, and it goes on afterwards. Pulling out headphones, or another app that starts to play, pauses it too. It played on through all of them before. A paused video also no longer keeps the screen on.
 - On Android phones and tablets, the app stays clear of the status bar and the bar at the bottom, the update message no longer covers the tabs, and the app's icon isn't cut off.
 - On a TV, the remote's Menu button works, as in the player and on a group, and OK opens the TV's keyboard on a text field. The app never got either press before.
 - Some Xtream providers send no series, movies or channels when asked for all of them, but do for each category. Cinette now asks for each category then, so their series show, and a refresh no longer removes the series it saved before. A series in more than one category shows once, in the first one the provider lists.

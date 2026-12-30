@@ -134,9 +134,10 @@ fn run_command(command: &'static str, payload: serde_json::Value) {
     }
 }
 
-/// Keeps the screen on, and a TV's screensaver off, while a stream plays.
-pub fn set_keep_screen_on(on: bool) {
-    run_command("setKeepScreenOn", serde_json::json!({ "on": on }));
+/// Says whether a stream plays. While it does, the screen stays on, a TV's
+/// screensaver stays off, and a call or another app's sound pauses it.
+pub fn set_playing(playing: bool) {
+    run_command("setPlaying", serde_json::json!({ "playing": playing }));
 }
 
 /// A JNI global reference to an `android.view.Surface`. mpv reads `wid` as
@@ -272,31 +273,43 @@ pub extern "system" fn Java_app_cinette_mpv_MpvNative_stopped<'local>(
     _env: jni::EnvUnowned<'local>,
     _class: jni::objects::JClass<'local>,
 ) {
-    pause_playing();
+    set_paused(true);
     if let Some(watcher) = STOP_WATCHER.get() {
         watcher();
     }
 }
 
 /// `MpvNative.pause()` in the Kotlin plugin, called on the UI thread when
-/// the HDMI output goes.
+/// the HDMI output or the headphones go, and for another app's sound.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_cinette_mpv_MpvNative_pause<'local>(
     _env: jni::EnvUnowned<'local>,
     _class: jni::objects::JClass<'local>,
 ) {
-    pause_playing();
+    set_paused(true);
 }
 
-/// Pauses whatever plays, if anything does, through the surface callback's
-/// own client.
-fn pause_playing() {
+/// `MpvNative.play()` in the Kotlin plugin, called on the UI thread when the
+/// sound that paused the stream is over. Says whether there's a stream.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_cinette_mpv_MpvNative_play<'local>(
+    _env: jni::EnvUnowned<'local>,
+    _class: jni::objects::JClass<'local>,
+) -> jni::sys::jboolean {
+    set_paused(false).into()
+}
+
+/// Pauses whatever plays, or goes on with it, if there's anything, through
+/// the surface callback's own client. Says whether there was.
+fn set_paused(paused: bool) -> bool {
     let state = lock_or_recover(&SURFACE);
-    if let Some(client) = &state.client
-        && let Err(e) = client.set_property("pause", true)
-    {
-        tracing::warn!("[MPV android] pausing failed: {e}");
+    let Some(client) = &state.client else {
+        return false;
+    };
+    if let Err(e) = client.set_property("pause", paused) {
+        tracing::warn!("[MPV android] setting pause to {paused} failed: {e}");
     }
+    true
 }
 
 /// The surface below the web view. The view outlives this value: Kotlin
@@ -344,7 +357,7 @@ impl AndroidSurfaceRenderer {
 impl PlatformRenderer for AndroidSurfaceRenderer {
     /// mpv already has the surface through `wid`. This hands the surface
     /// callback a client, in case the surface changed since, and starts the
-    /// thread that reports the first frame.
+    /// thread that reports the first frame and each pause.
     fn attach(&mut self, mpv: &mut Mpv) -> Result<(), String> {
         // No name, for the reason `MpvEngine::create_event_client` gives.
         let surface_client = mpv
@@ -421,14 +434,16 @@ impl Drop for AndroidSurfaceRenderer {
     }
 }
 
-/// Waits for the first video frame and reports it.
+/// Reports the first video frame, and passes on each pause and what goes on
+/// after it, whether the viewer asked for it or something else did.
 fn run_watcher(client: Mpv, kill: Arc<AtomicBool>, mut first_frame: Option<Box<dyn FnOnce() + Send>>) {
     let _ = client.disable_deprecated_events();
-    if let Err(e) = client.observe_property("vo-configured", Format::Flag, 1) {
-        tracing::warn!("[MPV android] observe vo-configured failed: {e}");
-        return;
+    for name in ["vo-configured", "pause"] {
+        if let Err(e) = client.observe_property(name, Format::Flag, 1) {
+            tracing::warn!("[MPV android] observe {name} failed: {e}");
+        }
     }
-    while first_frame.is_some() && !kill.load(Ordering::Acquire) {
+    while !kill.load(Ordering::Acquire) {
         match client.wait_event(0.5) {
             Some(Ok(Event::Shutdown)) => break,
             Some(Ok(Event::PropertyChange {
@@ -440,6 +455,11 @@ fn run_watcher(client: Mpv, kill: Arc<AtomicBool>, mut first_frame: Option<Box<d
                     cb();
                 }
             }
+            Some(Ok(Event::PropertyChange {
+                name: "pause",
+                change: PropertyData::Flag(paused),
+                ..
+            })) if !kill.load(Ordering::Acquire) => set_playing(!paused),
             _ => {}
         }
     }
