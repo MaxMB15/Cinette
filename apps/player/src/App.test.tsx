@@ -188,7 +188,7 @@ describe("App", () => {
 		// It asks to count today as it opens. Nothing leaves before a yes.
 		expect(callsTo("count_today")).toHaveLength(1);
 
-		fireEvent.click(screen.getByRole("button", { name: "Yes, count me" }));
+		fireEvent.click(screen.getByRole("button", { name: "Yes, that's fine" }));
 		await waitFor(() =>
 			expect(screen.queryByText("Can we count you?")).not.toBeInTheDocument()
 		);

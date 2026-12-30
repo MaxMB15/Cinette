@@ -37,19 +37,20 @@ describe.each([
 		expect(!!screen.queryByText("You can change this in Settings.")).toBe(!on);
 	});
 
-	it("starts on the no, and makes neither answer stand out", () => {
+	it("starts on the no, with the yes in blue", () => {
 		tv.on = on;
 		ask();
-		expect(button("No thanks")).toHaveFocus();
-		expect(button("No thanks").className).toBe(button("Yes, count me").className);
+		expect(button("No, not now")).toHaveFocus();
+		expect(button("No, not now")).not.toHaveClass("bg-primary");
+		expect(button("Yes, that's fine")).toHaveClass("bg-primary", "text-background");
 	});
 
 	it("takes the answer, and closing it for a no", () => {
 		tv.on = on;
 		const onAnswer = ask();
-		fireEvent.click(button("Yes, count me"));
+		fireEvent.click(button("Yes, that's fine"));
 		expect(onAnswer).toHaveBeenLastCalledWith(true);
-		fireEvent.click(button("No thanks"));
+		fireEvent.click(button("No, not now"));
 		expect(onAnswer).toHaveBeenLastCalledWith(false);
 		fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
 		expect(onAnswer).toHaveBeenCalledTimes(3);
