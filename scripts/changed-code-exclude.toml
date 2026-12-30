@@ -26,6 +26,14 @@ files = ["crates/tauri-plugin-mpv/src/ios.rs"]
 reason = "The iOS renderer and lock screen only build for iOS."
 
 [[exclude]]
+files = ["crates/tauri-plugin-mpv/src/pip/macos.rs", "crates/tauri-plugin-mpv/src/pip/unavailable.rs"]
+reason = "The macOS picture in picture window needs a real screen, and Linux, where CI measures coverage, only has a stand-in for it."
+
+[[exclude]]
+files = ["crates/tauri-plugin-mpv/src/sw_render.rs"]
+reason = "It draws for picture in picture on iOS. Its tests run on macOS, and CI measures Rust coverage on Linux."
+
+[[exclude]]
 files = ["crates/tauri-plugin-mpv/src/gl_render.rs"]
 reason = "mpv's OpenGL render context needs a real OpenGL context."
 

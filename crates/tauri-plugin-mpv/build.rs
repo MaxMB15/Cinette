@@ -32,6 +32,9 @@ const COMMANDS: &[&str] = &[
     "airplay_select_audio",
     "airplay_stop",
     "airplay_get_state",
+    "pip_get_state",
+    "pip_start",
+    "pip_stop",
 ];
 
 fn main() {

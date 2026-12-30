@@ -1,5 +1,5 @@
 [default]
-description = "Allows all MPV player and AirPlay commands"
+description = "Allows all MPV player, AirPlay and picture in picture commands"
 permissions = [
     "allow-mpv-load",
     "allow-mpv-play",
@@ -31,4 +31,7 @@ permissions = [
     "allow-airplay-select-audio",
     "allow-airplay-stop",
     "allow-airplay-get-state",
+    "allow-pip-get-state",
+    "allow-pip-start",
+    "allow-pip-stop",
 ]

@@ -28,6 +28,7 @@ use libmpv2::{render::mpv_render_update, Mpv};
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
+    NSAutoresizingMaskOptions,
     NSOpenGLContext, NSOpenGLPFAAccelerated, NSOpenGLPFADoubleBuffer, NSOpenGLPFAOpenGLProfile,
     NSOpenGLPixelFormat, NSOpenGLPixelFormatAttribute, NSOpenGLProfileVersion3_2Core, NSOpenGLView,
     NSView, NSWindowOrderingMode,
@@ -96,6 +97,8 @@ struct RenderInner {
     /// Shared with `MacosGlRenderer::set_visible`. Rendering skips the GPU
     /// calls while it is false.
     video_active: Arc<AtomicBool>,
+    /// Whether a frame has been drawn, which `redraw` can draw again.
+    drawn: Cell<bool>,
 }
 
 /// Embeds libmpv video in the Tauri window with an NSOpenGLView and OpenGL
@@ -112,6 +115,8 @@ pub struct MacosGlRenderer {
     /// Whether to render at all. `set_visible` toggles it. It starts true
     /// because the player page is showing when playback starts.
     video_active: Arc<AtomicBool>,
+    /// Whether the view is in the picture in picture window, which sizes it.
+    in_pip: bool,
 }
 
 impl MacosGlRenderer {
@@ -148,7 +153,27 @@ impl MacosGlRenderer {
             render: None,
             first_frame_cb: Mutex::new(None),
             video_active: Arc::new(AtomicBool::new(true)),
+            in_pip: false,
         })
+    }
+
+    fn render_ref(&self) -> RenderRef {
+        self.render.as_ref().map(Arc::downgrade).unwrap_or_default()
+    }
+}
+
+/// The render state, for work queued on the main thread. It's weak so that
+/// work can't keep the state alive past `detach`.
+type RenderRef = Weak<MainThreadBound<RenderInner>>;
+
+/// Draws the last frame again at the view's new size. While playback is
+/// paused no new frame comes to do that, and the old one shows stretched.
+fn redraw(render: &RenderRef, mtm: MainThreadMarker) {
+    if let Some(render) = render.upgrade() {
+        let render = render.get(mtm);
+        if render.drawn.get() && render.video_active.load(Ordering::Acquire) {
+            render.draw(mtm);
+        }
     }
 }
 
@@ -189,9 +214,7 @@ fn build_views(content_view: Retained<NSView>, mtm: MainThreadMarker) -> Result<
     // The web view needs no drawsBackground call here. wry turns it off
     // itself because tauri.conf.json makes the window transparent.
 
-    // Below with no relative view puts the GL view under every other
-    // subview, the WKWebView included.
-    content_view.addSubview_positioned_relativeTo(&gl_view, NSWindowOrderingMode::Below, None);
+    place_below(&gl_view, &content_view);
 
     tracing::info!("[macOS renderer] NSOpenGLView created (Core 3.2 profile)");
     Ok(Views {
@@ -199,6 +222,12 @@ fn build_views(content_view: Retained<NSView>, mtm: MainThreadMarker) -> Result<
         gl_view,
         gl_context,
     })
+}
+
+/// Puts the GL view under every other view in the window, the WKWebView
+/// included, which below with no relative view does.
+fn place_below(gl_view: &NSView, content_view: &NSView) {
+    content_view.addSubview_positioned_relativeTo(gl_view, NSWindowOrderingMode::Below, None);
 }
 
 /// Logs the view tree at debug level, to show where the WKWebView sits.
@@ -264,6 +293,7 @@ impl PlatformRenderer for MacosGlRenderer {
                 gl_context: gl_context.clone(),
                 first_frame_cb: Cell::new(first_frame_cb),
                 video_active,
+                drawn: Cell::new(false),
             };
             Ok(inner.into_shared(mtm))
         })?;
@@ -285,9 +315,13 @@ impl PlatformRenderer for MacosGlRenderer {
     }
 
     fn set_frame(&mut self, x: f64, y: f64, w: f64, h: f64) {
+        if self.in_pip {
+            return;
+        }
         let Some(views) = self.views.clone() else {
             return;
         };
+        let render = self.render_ref();
         on_main_async(move |mtm| {
             let Views {
                 content_view: parent,
@@ -313,10 +347,42 @@ impl PlatformRenderer for MacosGlRenderer {
             };
             gl_view.setFrame(NSRect::new(NSPoint::new(x, appkit_y), NSSize::new(w, h)));
             gl_context.update(mtm);
+            redraw(&render, mtm);
         });
     }
 
+    fn set_pip(&mut self, on: bool, _mpv: &Mpv) -> Result<(), String> {
+        let Some(views) = self.views.clone() else {
+            return Ok(());
+        };
+        if on {
+            // The player page may be closed, and the window shows it anyway.
+            self.set_visible(true);
+        }
+        self.in_pip = on;
+        let render = self.render_ref();
+        on_main_async(move |mtm| {
+            let Views {
+                content_view,
+                gl_view,
+                gl_context,
+            } = views.get(mtm);
+            if on {
+                crate::pip::host::place(gl_view, mtm);
+            } else {
+                gl_view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewNotSizable);
+                place_below(gl_view, content_view);
+            }
+            gl_context.update(mtm);
+            redraw(&render, mtm);
+        });
+        Ok(())
+    }
+
     fn set_visible(&mut self, visible: bool) {
+        if self.in_pip {
+            return;
+        }
         // This takes effect without a hop to the main thread. While it is
         // false render_frame returns before rendering or flushing. Audio keeps
         // playing because CoreAudio doesn't depend on the render context.
@@ -408,33 +474,16 @@ impl RenderInner {
             return;
         }
 
-        let view: &NSView = &self.gl_view;
-        self.gl_context.setView(Some(view), mtm);
-        self.gl_context.makeCurrentContext();
-
-        let bounds = view.bounds();
-        let scale = view
-            .window()
-            .map_or(1.0, |window| window.backingScaleFactor());
-        let w = (bounds.size.width * scale) as i32;
-        let h = (bounds.size.height * scale) as i32;
-        if w < 1 || h < 1 {
-            return;
-        }
-
+        self.make_current(mtm);
         match self.ctx.update() {
             Ok(flags) => {
+                // mpv also calls back for updates that aren't frames.
                 if flags & mpv_render_update::Frame != 0 {
-                    // FBO 0 is the default framebuffer. GL's Y axis points up, so
-                    // flip it.
-                    if let Err(e) = self.ctx.render::<*mut c_void>(0, w, h, true) {
-                        tracing::trace!("[macOS renderer] render error: {}", e);
+                    if !self.draw(mtm) {
                         return;
                     }
-                    // mpv also calls back for updates that aren't frames. Flushing
-                    // then would show whatever is left in the back buffer.
-                    self.gl_context.flushBuffer();
                     self.ctx.report_swap();
+                    self.drawn.set(true);
                     let n = FRAME_COUNT.fetch_add(1, Ordering::Relaxed);
                     if n < 5 || n.is_multiple_of(60) {
                         tracing::debug!("[macOS renderer] frame presented (#{n})");
@@ -448,6 +497,34 @@ impl RenderInner {
             }
             Err(e) => tracing::trace!("[macOS renderer] update error: {}", e),
         }
+    }
+
+    fn make_current(&self, mtm: MainThreadMarker) {
+        self.gl_context.setView(Some(&self.gl_view), mtm);
+        self.gl_context.makeCurrentContext();
+    }
+
+    /// Draws mpv's current frame at the view's size and shows it. Returns
+    /// whether it did.
+    fn draw(&self, mtm: MainThreadMarker) -> bool {
+        self.make_current(mtm);
+        let view: &NSView = &self.gl_view;
+        let bounds = view.bounds();
+        let scale = view
+            .window()
+            .map_or(1.0, |window| window.backingScaleFactor());
+        let w = (bounds.size.width * scale) as i32;
+        let h = (bounds.size.height * scale) as i32;
+        if w < 1 || h < 1 {
+            return false;
+        }
+        // FBO 0 is the default framebuffer. GL's Y axis points up, so flip it.
+        if let Err(e) = self.ctx.render::<*mut c_void>(0, w, h, true) {
+            tracing::trace!("[macOS renderer] render error: {}", e);
+            return false;
+        }
+        self.gl_context.flushBuffer();
+        true
     }
 }
 

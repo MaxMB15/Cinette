@@ -18,6 +18,7 @@ use crate::lock::lock_or_recover;
 use crate::log_url::origin_for_log;
 use crate::mpv::MpvState;
 use crate::renderer::PlatformRenderer;
+use crate::sw_render::SoftwareOutput;
 use libmpv2::{
     events::{Event, PropertyData},
     Format, Mpv,
@@ -159,13 +160,15 @@ pub fn watch_background(watcher: impl Fn(bool) + Send + Sync + 'static) {
 }
 
 /// iOS stops apps that use the GPU in the background, so video output is
-/// off while the app is in the background. Audio keeps playing.
+/// off while the app is in the background, unless picture in picture shows
+/// it. Audio keeps playing.
 extern "C" fn on_lifecycle(background: bool) {
     IN_BACKGROUND.store(background, Ordering::Release);
     for watcher in lock_or_recover(&WATCHERS).iter() {
         watcher(background);
     }
-    run_in_order(move |state| state.set_video_enabled(!background));
+    // Picture in picture plays on, with frames drawn on the CPU.
+    run_in_order(move |state| state.set_video_enabled(!background || state.pip_active()));
 }
 
 extern "C" fn on_remote(command: i32, value: f64) {
@@ -388,6 +391,8 @@ pub struct IosMetalRenderer {
     /// Stops the watcher thread, whose client handle keeps the mpv core
     /// alive. Tripped in `detach`, before the engine stops.
     watcher_kill: Option<Arc<AtomicBool>>,
+    /// Draws the frames for picture in picture while it's on.
+    pip: Option<SoftwareOutput>,
     detached: bool,
 }
 
@@ -401,6 +406,7 @@ impl IosMetalRenderer {
             layer,
             first_frame_cb: Mutex::new(None),
             watcher_kill: None,
+            pip: None,
             detached: false,
         })
     }
@@ -447,6 +453,22 @@ impl PlatformRenderer for IosMetalRenderer {
         unsafe { mvp_ios_surface_set_visible(visible) };
     }
 
+    fn set_pip(&mut self, on: bool, mpv: &Mpv) -> Result<(), String> {
+        if on {
+            self.pip = Some(SoftwareOutput::start(mpv, pip::Frames)?);
+        } else if let Some(output) = self.pip.take() {
+            // Closed in the background, where the Metal output it goes back
+            // to must stay off until the app shows. See `on_lifecycle`.
+            if in_background()
+                && let Err(e) = mpv.set_property("vid", "no")
+            {
+                tracing::warn!("[MPV ios] turning the video off failed: {e}");
+            }
+            output.stop(mpv);
+        }
+        Ok(())
+    }
+
     fn set_first_frame_callback(&mut self, cb: Box<dyn FnOnce() + Send>) {
         *self.first_frame_cb.get_mut().unwrap_or_else(|p| p.into_inner()) = Some(cb);
     }
@@ -459,6 +481,8 @@ impl PlatformRenderer for IosMetalRenderer {
         if let Some(kill) = self.watcher_kill.take() {
             kill.store(true, Ordering::Release);
         }
+        // Its render context has to go before mpv does.
+        drop(self.pip.take());
         unsafe { mvp_ios_surface_detach() };
     }
 }
@@ -655,5 +679,119 @@ impl OutputResize {
         if let Err(e) = client.set_property("video-aspect-override", "no") {
             tracing::warn!("[MPV ios] clearing the resize nudge failed: {e}");
         }
+    }
+}
+
+/// Picture in picture through AVKit, in `ios/Sources/Pip.swift`. The renderer
+/// feeds it frames, see `set_pip`.
+pub(crate) mod pip {
+    use super::run_in_order;
+    use crate::lock::lock_or_recover;
+    use crate::pip::PipAction;
+    use crate::sw_render::{draw_size, Canvas, FrameSink};
+    use std::ffi::c_void;
+    use std::sync::Mutex;
+    use tauri::{AppHandle, Runtime};
+
+    type DrawFn = extern "C" fn(*mut c_void, *mut c_void, isize) -> bool;
+
+    unsafe extern "C" {
+        fn mvp_ios_pip_register(
+            event: Option<extern "C" fn(i32)>,
+            size: Option<extern "C" fn(i32, i32)>,
+        );
+        fn mvp_ios_pip_available() -> bool;
+        fn mvp_ios_pip_open(shape: f64, paused: bool);
+        fn mvp_ios_pip_close();
+        fn mvp_ios_pip_set_shape(shape: f64);
+        fn mvp_ios_pip_frame(width: i32, height: i32, context: *mut c_void, draw: DrawFn);
+    }
+
+    /// Event codes from `MvpPipEvent` in `Pip.swift`. The other one is that it
+    /// failed to start.
+    const EVENT_RETURNED: i32 = 0;
+    const EVENT_CLOSED: i32 = 1;
+
+    /// The video's shape, and the window's size in pixels, which is 0 by 0
+    /// until iOS says.
+    static SIZE: Mutex<(f64, (i32, i32))> = Mutex::new((16.0 / 9.0, (0, 0)));
+
+    pub(crate) fn install<R: Runtime>(_app: &AppHandle<R>) {
+        unsafe { mvp_ios_pip_register(Some(on_event), Some(on_size)) };
+    }
+
+    extern "C" fn on_event(event: i32) {
+        // One that failed to start goes back to the player it's still in.
+        let action = match event {
+            EVENT_CLOSED => PipAction::Close,
+            _ => PipAction::Return,
+        };
+        if event != EVENT_CLOSED && event != EVENT_RETURNED {
+            tracing::warn!("[MPV ios] picture in picture didn't start");
+        }
+        run_in_order(move |state| {
+            if let Err(e) = state.pip_action(action) {
+                tracing::warn!("[MPV ios] {action:?} from picture in picture failed: {e}");
+            }
+        });
+    }
+
+    extern "C" fn on_size(width: i32, height: i32) {
+        lock_or_recover(&SIZE).1 = (width, height);
+    }
+
+    pub(crate) fn available() -> bool {
+        unsafe { mvp_ios_pip_available() }
+    }
+
+    pub(crate) fn open(shape: f64, paused: bool) -> Result<(), String> {
+        *lock_or_recover(&SIZE) = (shape, (0, 0));
+        unsafe { mvp_ios_pip_open(shape, paused) };
+        Ok(())
+    }
+
+    pub(crate) fn close() {
+        unsafe { mvp_ios_pip_close() };
+    }
+
+    pub(crate) fn set_shape(shape: f64) {
+        lock_or_recover(&SIZE).0 = shape;
+        unsafe { mvp_ios_pip_set_shape(shape) };
+    }
+
+    /// The window hears it with Now Playing, which says so on every pause.
+    pub(crate) fn set_paused(_paused: bool) {}
+
+    /// Hands each frame to the window.
+    pub(crate) struct Frames;
+
+    /// What `draw_into` needs to draw a frame.
+    struct Frame<'a> {
+        size: (i32, i32),
+        draw: &'a mut dyn FnMut(Canvas) -> bool,
+    }
+
+    impl FrameSink for Frames {
+        fn show(&mut self, draw: &mut dyn FnMut(Canvas) -> bool) {
+            let (shape, window) = *lock_or_recover(&SIZE);
+            let size = draw_size(shape, window);
+            let mut frame = Frame { size, draw };
+            // SAFETY: Swift calls `draw_into` with this frame before it
+            // returns, if at all.
+            unsafe {
+                mvp_ios_pip_frame(size.0, size.1, std::ptr::from_mut(&mut frame).cast(), draw_into);
+            }
+        }
+    }
+
+    extern "C" fn draw_into(frame: *mut c_void, pixels: *mut c_void, stride: isize) -> bool {
+        // SAFETY: `show` passes its frame, and waits.
+        let frame = unsafe { &mut *frame.cast::<Frame>() };
+        (frame.draw)(Canvas {
+            pixels,
+            stride: stride.unsigned_abs(),
+            width: frame.size.0,
+            height: frame.size.1,
+        })
     }
 }

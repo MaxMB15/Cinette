@@ -1,6 +1,6 @@
 ## Default Permission
 
-Allows all MPV player and AirPlay commands
+Allows all MPV player, AirPlay and picture in picture commands
 
 #### This default permission set includes the following:
 
@@ -34,6 +34,9 @@ Allows all MPV player and AirPlay commands
 - `allow-airplay-select-audio`
 - `allow-airplay-stop`
 - `allow-airplay-get-state`
+- `allow-pip-get-state`
+- `allow-pip-start`
+- `allow-pip-stop`
 
 ## Permission Table
 
@@ -820,6 +823,84 @@ Enables the mpv_sub_remove command without any pre-configured scope.
 <td>
 
 Denies the mpv_sub_remove command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`mpv:allow-pip-get-state`
+
+</td>
+<td>
+
+Enables the pip_get_state command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`mpv:deny-pip-get-state`
+
+</td>
+<td>
+
+Denies the pip_get_state command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`mpv:allow-pip-start`
+
+</td>
+<td>
+
+Enables the pip_start command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`mpv:deny-pip-start`
+
+</td>
+<td>
+
+Denies the pip_start command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`mpv:allow-pip-stop`
+
+</td>
+<td>
+
+Enables the pip_stop command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`mpv:deny-pip-stop`
+
+</td>
+<td>
+
+Denies the pip_stop command without any pre-configured scope.
 
 </td>
 </tr>

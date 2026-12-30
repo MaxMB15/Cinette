@@ -205,6 +205,10 @@ Rust half is `src/android.rs`.
   alarm or a voice assistant pauses it, and it goes on afterwards, unless the app left
   the screen meanwhile. Another app that starts to play pauses it for good.
 
+- Picture in picture (`PictureInPicture.kt`) plays on, since Android only pauses the
+  activity then. Closing its window, or locking the phone, stops the activity, which
+  pauses the stream as above.
+
 The libraries come from `scripts/lib/libmpv-android.sh`. It follows
 [mpv-android's build scripts](https://github.com/mpv-android/mpv-android/tree/master/buildscripts)
 with fewer dependencies: mbedtls for FFmpeg's HTTPS, freetype, fribidi, harfbuzz,

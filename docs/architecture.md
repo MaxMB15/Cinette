@@ -157,6 +157,8 @@ allow, a new controller waits until the user allows it on this screen. The proto
 | `renderer.rs` | The `PlatformRenderer` trait (`attach`, `resize`, `detach`) each platform implements |
 | `macos.rs`, `linux.rs`, `ios.rs` | The embedded renderers |
 | `mpv.rs` | `MpvState`, the managed state that picks the renderer and falls back to a separate window |
+| `pip.rs` | Picture in picture. See [below](#picture-in-picture) |
+| `sw_render.rs` | mpv's frames drawn on the CPU, for picture in picture on iOS |
 | `reconnect.rs` | Detects stalls and dropped connections, reloads the stream, and tells the frontend when the video stops or starts moving |
 | `idle_inhibit.rs` | Keeps the display awake during playback |
 | `commands.rs` | The `plugin:mpv|*` commands |
@@ -273,6 +275,25 @@ leaves out. `AndroidSurfaceRenderer` in `android.rs` passes mpv the `Surface` of
 and reports each new or destroyed surface to Rust. HTTPS goes through rustls with
 Android's certificate checks. [android.md](android.md) covers building, the video
 surface and the Gradle project.
+
+### Picture in picture
+
+`MpvState` starts and ends picture in picture, and tells the frontend with `mpv://pip`.
+While it's on, a new load plays in the same window, and mpv draws all subtitles, since
+the frontend can't draw over it. Each platform shows it its own way:
+
+- macOS: `pip/macos.rs` makes a floating `NSPanel` with its own buttons, and
+  `MacosGlRenderer` moves its `NSOpenGLView` there and back. AVKit's picture in picture
+  shows video that doesn't come from AVPlayer at the wrong size on macOS.
+- iOS: AVKit's own window (`ios/Sources/Pip.swift`). It only takes an app's frames as
+  sample buffers, and iOS ends an app that uses the GPU in the background. So
+  `sw_render.rs` swaps mpv's Metal output for the software one of its render API, and
+  back afterwards. Decoding stays in hardware, with `videotoolbox-copy`. A new output
+  restarts the decoder between keyframes, where mpv would give up on hardware decoding
+  after three errors, so that limit goes up first.
+- Android: the system's, which shrinks the whole activity and pauses the page.
+  `PictureInPicture.kt` hides the page and has the video fill the window.
+- Linux has none. Wayland has no way for an app to keep its window on top.
 
 ## Data flow
 

@@ -27,6 +27,7 @@ import { useDonationPrompt } from "./hooks/useDonationPrompt";
 import { useCountDays, useTally } from "./hooks/useTally";
 import { useLearnGroupOrder } from "./hooks/useLearnGroupOrder";
 import { useLockScreenSkip } from "./hooks/useLockScreenSkip";
+import { useReturnFromPip } from "./hooks/usePip";
 import { useRemoteLibraryChanges } from "./hooks/useRemoteLibraryChanges";
 import { useRemoteTarget } from "./hooks/useRemoteTarget";
 import { FullscreenProvider } from "./lib/fullscreen-context";
@@ -92,6 +93,7 @@ const AppRoutes = ({ updateState }: AppRoutesProps) => {
 	}, [onPlayer, leaveStart]);
 
 	useLockScreenSkip();
+	useReturnFromPip();
 	// Other Cinette devices' commands for this one.
 	useRemoteTarget();
 	// Changes to the library of the device this one controls.

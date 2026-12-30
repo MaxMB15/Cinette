@@ -518,6 +518,10 @@ pub(crate) struct RendererLog {
     pub(crate) frames: Vec<[f64; 4]>,
     pub(crate) sizes: Vec<(u32, u32)>,
     pub(crate) visible: Vec<bool>,
+    /// Each move into the picture in picture window (`true`) or out of it.
+    pub(crate) pip: Vec<bool>,
+    /// What the next move fails with.
+    pub(crate) pip_error: Option<String>,
     pub(crate) attached: bool,
     pub(crate) dropped: bool,
     pub(crate) first_frame: Option<Box<dyn FnOnce() + Send>>,
@@ -575,6 +579,15 @@ impl PlatformRenderer for FakeRenderer {
 
     fn set_visible(&mut self, visible: bool) {
         self.log.lock().unwrap().visible.push(visible);
+    }
+
+    fn set_pip(&mut self, on: bool, _mpv: &Mpv) -> Result<(), String> {
+        let mut log = self.log.lock().unwrap();
+        log.pip.push(on);
+        match log.pip_error.take() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     fn set_first_frame_callback(&mut self, cb: Box<dyn FnOnce() + Send>) {

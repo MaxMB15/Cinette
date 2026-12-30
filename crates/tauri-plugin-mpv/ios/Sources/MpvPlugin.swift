@@ -211,6 +211,17 @@ final class MpvHost: NSObject {
     CATransaction.setDisableActions(true)
     view.frame = target
     CATransaction.commit()
+    if #available(iOS 15.0, *) { PipHost.shared.place() }
+  }
+
+  /// Puts `source` right over the video, if it isn't there, and returns the
+  /// frame that a video of `shape` fills there. `nil` without a video.
+  func placePipSource(_ source: UIView, shape: Double) -> CGRect? {
+    guard let view = videoView, let container = view.superview else { return nil }
+    if source.superview !== container {
+      container.insertSubview(source, aboveSubview: view)
+    }
+    return AVMakeRect(aspectRatio: CGSize(width: shape, height: 1), insideRect: view.frame)
   }
 
   func setVisible(_ visible: Bool) {
@@ -278,6 +289,9 @@ final class MpvHost: NSObject {
     center.nowPlayingInfo = info
     center.playbackState = playing ? .playing : .paused
     self.playing = playing
+    if #available(iOS 15.0, *) {
+      PipHost.shared.updatePlayback(duration: duration, position: position, playing: playing)
+    }
   }
 
   /// Replaces the logo, or removes it when `image` is nil. Shows it right
@@ -343,7 +357,8 @@ final class MpvHost: NSObject {
     commands.skipForwardCommand.preferredIntervals = [NSNumber(value: forward)]
   }
 
-  private func sendRemote(_ command: MvpRemoteCommand, _ value: Double = 0)
+  @discardableResult
+  func sendRemote(_ command: MvpRemoteCommand, _ value: Double = 0)
     -> MPRemoteCommandHandlerStatus
   {
     if AirPlayHost.shared.handleRemote(command, value) { return .success }
@@ -377,10 +392,10 @@ final class MpvHost: NSObject {
       switch type {
       case .began:
         self.resumeAfterInterruption = self.playing
-        _ = self.sendRemote(.pause)
+        self.sendRemote(.pause)
       case .ended:
         if self.resumeAfterInterruption && shouldResume {
-          _ = self.sendRemote(.play)
+          self.sendRemote(.play)
         }
         self.resumeAfterInterruption = false
       @unknown default:
@@ -394,7 +409,7 @@ final class MpvHost: NSObject {
     guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
       AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable
     else { return }
-    DispatchQueue.main.async { _ = self.sendRemote(.pause) }
+    DispatchQueue.main.async { self.sendRemote(.pause) }
   }
 }
 

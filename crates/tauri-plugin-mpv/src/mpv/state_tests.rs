@@ -15,6 +15,7 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use super::{KeptSubtitles, MpvState, NOT_PLAYING};
+use crate::pip::{PipAction, PipChange};
 use crate::test_support::{
     headless, headless_options, load_headless, reload_headless, wait_until, wav, y4m, FakeRenderer,
     MediaDir, SharedLog, TestApp,
@@ -729,4 +730,214 @@ fn keeps_the_display_awake_only_while_playing() {
     assert!(state.idle_inhibitor.is_active());
     state.stop();
     assert!(!state.idle_inhibitor.is_active());
+}
+
+/// Collects what the frontend hears about picture in picture.
+fn pip_changes(state: &MpvState) -> Arc<Mutex<Vec<(bool, bool)>>> {
+    let changes = Arc::new(Mutex::new(Vec::new()));
+    let heard = changes.clone();
+    state.on_pip_change(move |PipChange { active, show }| {
+        heard.lock().unwrap().push((active, show));
+    });
+    changes
+}
+
+fn start_pip(state: &MpvState) {
+    state.start_pip_with(|_, _| Ok(())).expect("start");
+}
+
+/// Loads `url` into `state`, as `load` does into the app's.
+fn load_into(state: &MpvState, app: &TestApp, url: &str) -> SharedLog {
+    let (renderer, log) = FakeRenderer::working();
+    load_headless(state, &app.handle(), url, None, Ok(renderer)).expect("load");
+    log
+}
+
+#[test]
+fn picture_in_picture_needs_something_embedded_that_plays() {
+    let app = TestApp::new();
+    let state = MpvState::new();
+    let changes = pip_changes(&state);
+    let open = |_, _| panic!("opened a window");
+    assert!(state.start_pip_with(open).is_err());
+
+    let media = MediaDir::new();
+    let path = media.file("tone.wav", &wav(5));
+    load_headless(&state, &app.handle(), &path, None, Err("no window".into())).unwrap();
+    assert!(state.start_pip_with(open).is_err());
+    assert!(!state.pip_active());
+    assert!(changes.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_video_moves_into_picture_in_picture_and_back() {
+    let app = TestApp::new();
+    let media = MediaDir::new();
+    let path = media.file("blank.y4m", &y4m(5));
+    let state = MpvState::new();
+    let changes = pip_changes(&state);
+    state.set_bounds(10.0, 20.0, 300.0, 200.0);
+    let log = load_into(&state, &app, &path);
+    wait_for_playback(&state);
+    // The test's video is square, which says little about the window's shape.
+    let client = state.inner.lock().unwrap().create_event_client().unwrap();
+    client.set_property("video-aspect-override", "2.0").unwrap();
+    wait_until("the wide video", || number(&state, "video-params/aspect") == 2.0);
+    state.pause().unwrap();
+
+    let mut opened = None;
+    state
+        .start_pip_with(|shape, paused| {
+            opened = Some((shape, paused));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(opened, Some((2.0, true)));
+    assert!(state.pip_active());
+    // Once it's there, a second start has nothing to do.
+    state.start_pip_with(|_, _| panic!("opened it twice")).unwrap();
+    assert_eq!(log.lock().unwrap().pip, [true]);
+    assert_eq!(*changes.lock().unwrap(), [(true, false)]);
+
+    log.lock().unwrap().frames.clear();
+    state.pip_action(PipAction::Return).unwrap();
+    assert!(!state.pip_active());
+    {
+        let log = log.lock().unwrap();
+        assert_eq!(log.pip, [true, false]);
+        assert_eq!(log.frames, [[10.0, 20.0, 300.0, 200.0]]);
+        assert!(log.visible.is_empty());
+    }
+    assert_eq!(*changes.lock().unwrap(), [(true, false), (false, true)]);
+
+    // It ended already.
+    state.pip_action(PipAction::Return).unwrap();
+    state.pip_action(PipAction::Close).unwrap();
+    assert_eq!(changes.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn closing_picture_in_picture_pauses_and_leaves_the_page_as_it_is() {
+    let app = TestApp::new();
+    let media = MediaDir::new();
+    let path = media.file("tone.wav", &wav(10));
+    let state = MpvState::new();
+    let changes = pip_changes(&state);
+    let log = load_into(&state, &app, &path);
+    wait_for_playback(&state);
+    start_pip(&state);
+    // Another page opens while it plays on.
+    state.set_visible(false);
+    log.lock().unwrap().visible.clear();
+
+    state.pip_action(PipAction::Close).unwrap();
+    assert_eq!(property(&state, "pause"), "yes");
+    assert_eq!(log.lock().unwrap().visible, [false]);
+    assert_eq!(*changes.lock().unwrap(), [(true, false), (false, false)]);
+}
+
+#[test]
+fn the_window_plays_and_pauses() {
+    let app = TestApp::new();
+    let media = MediaDir::new();
+    let path = media.file("tone.wav", &wav(10));
+    let state = MpvState::new();
+    load_into(&state, &app, &path);
+    wait_for_playback(&state);
+    start_pip(&state);
+    state.pip_action(PipAction::TogglePlay).unwrap();
+    assert_eq!(property(&state, "pause"), "yes");
+    state.pip_action(PipAction::TogglePlay).unwrap();
+    assert_eq!(property(&state, "pause"), "no");
+    assert!(state.pip_active());
+}
+
+#[test]
+fn a_new_stream_plays_in_the_open_window_until_a_stop() {
+    let app = TestApp::new();
+    let media = MediaDir::new();
+    let path = media.file("tone.wav", &wav(10));
+    let state = MpvState::new();
+    let changes = pip_changes(&state);
+    load_into(&state, &app, &path);
+    start_pip(&state);
+
+    let next = load_into(&state, &app, &path);
+    assert_eq!(next.lock().unwrap().pip, [true]);
+    assert!(state.pip_active());
+    assert_eq!(*changes.lock().unwrap(), [(true, false)]);
+
+    state.stop();
+    assert!(!state.pip_active());
+    assert_eq!(*changes.lock().unwrap(), [(true, false), (false, false)]);
+    // The stream after that plays in the app.
+    let after = load_into(&state, &app, &path);
+    assert!(after.lock().unwrap().pip.is_empty());
+}
+
+#[test]
+fn a_load_that_fails_closes_the_window() {
+    let app = TestApp::new();
+    let media = MediaDir::new();
+    let path = media.file("tone.wav", &wav(10));
+    let state = MpvState::new();
+    let changes = pip_changes(&state);
+    load_into(&state, &app, &path);
+    start_pip(&state);
+    state
+        .load_with(true, false, None, || Err("no stream".into()))
+        .unwrap_err();
+    assert!(!state.pip_active());
+    assert_eq!(*changes.lock().unwrap(), [(true, false), (false, false)]);
+}
+
+#[test]
+fn a_window_that_fails_leaves_the_video_in_the_app() {
+    let app = TestApp::new();
+    let media = MediaDir::new();
+    let path = media.file("tone.wav", &wav(10));
+    let state = MpvState::new();
+    let log = load_into(&state, &app, &path);
+    assert_eq!(
+        state.start_pip_with(|_, _| Err("no room".into())),
+        Err("no room".into())
+    );
+    assert!(log.lock().unwrap().pip.is_empty());
+
+    log.lock().unwrap().pip_error = Some("no surface".into());
+    assert_eq!(state.start_pip_with(|_, _| Ok(())), Err("no surface".into()));
+    assert_eq!(log.lock().unwrap().pip, [true, false]);
+    assert!(!state.pip_active());
+}
+
+#[test]
+fn mpv_draws_every_subtitle_in_picture_in_picture() {
+    let app = TestApp::new();
+    let media = MediaDir::new();
+    let path = media.file("tone.wav", &wav(10));
+    let subtitles = media.file("en.srt", SRT);
+    let state = MpvState::new();
+    let drawn = || property(&state, "sub-visibility");
+    load_into(&state, &app, &path);
+    wait_for_playback(&state);
+    state.sub_add(&subtitles, true, &path).unwrap();
+    assert_eq!(drawn(), "no");
+
+    start_pip(&state);
+    assert_eq!(drawn(), "yes");
+    // A file picked there, and one a retry keeps.
+    state.sub_add(&subtitles, true, &path).unwrap();
+    assert_eq!(drawn(), "yes");
+    let (renderer, _log) = FakeRenderer::working();
+    reload_headless(&state, &app.handle(), &path, Ok(renderer)).unwrap();
+    wait_for_playback(&state);
+    assert_eq!(drawn(), "yes");
+
+    state.pip_action(PipAction::Return).unwrap();
+    assert_eq!(drawn(), "no");
+    // Subtitles from the stream itself are mpv's either way.
+    state.sub_add(&subtitles, false, &path).unwrap();
+    start_pip(&state);
+    state.pip_action(PipAction::Return).unwrap();
+    assert_eq!(drawn(), "yes");
 }

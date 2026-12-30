@@ -45,6 +45,14 @@ object MpvNative {
     /** Says the app left the screen. Pauses the stream that plays, too. */
     @JvmStatic
     external fun stopped()
+
+    /** Says the device has picture in picture. */
+    @JvmStatic
+    external fun pipAvailable()
+
+    /** Says picture in picture is over, and whether the viewer closed it. */
+    @JvmStatic
+    external fun pipEnded(closed: Boolean)
 }
 
 @InvokeArg
@@ -53,6 +61,13 @@ class FrameArgs {
     var y: Double = 0.0
     var width: Double = 0.0
     var height: Double = 0.0
+}
+
+@InvokeArg
+class PipArgs {
+    /** The video's width over its height. */
+    var shape: Double = 16.0 / 9.0
+    var playing: Boolean = false
 }
 
 @InvokeArg
@@ -74,6 +89,7 @@ class PlayingArgs {
 class MpvPlugin(private val activity: Activity) : Plugin(activity) {
     private var surfaceView: SurfaceView? = null
     private var webView: WebView? = null
+    private var pip: PictureInPicture? = null
     private val sound = SoundTurns(activity)
 
     /**
@@ -104,6 +120,13 @@ class MpvPlugin(private val activity: Activity) : Plugin(activity) {
         } else {
             activity.registerReceiver(outputReceiver, filter)
         }
+        // On a slow start this comes before the web view is in the window. A
+        // view keeps what's posted to it until it is.
+        if (webView.parent != null) addVideoView(webView) else webView.post { addVideoView(webView) }
+    }
+
+    /** Puts the view for the video under the web view. */
+    private fun addVideoView(webView: WebView) {
         val parent = webView.parent as? ViewGroup ?: return
         val view = SurfaceView(activity)
         view.holder.addCallback(object : SurfaceHolder.Callback {
@@ -123,6 +146,10 @@ class MpvPlugin(private val activity: Activity) : Plugin(activity) {
         parent.addView(view, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         webView.setBackgroundColor(Color.TRANSPARENT)
         surfaceView = view
+        if (PictureInPicture.available(activity)) {
+            pip = PictureInPicture(activity, view, webView)
+            MpvNative.pipAvailable()
+        }
     }
 
     /**
@@ -140,6 +167,7 @@ class MpvPlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun onDestroy(activity: AppCompatActivity) {
         activity.unregisterReceiver(outputReceiver)
+        pip?.destroy()
     }
 
     /** Moves the view to a rect in the page's CSS pixels. */
@@ -147,17 +175,48 @@ class MpvPlugin(private val activity: Activity) : Plugin(activity) {
     fun setFrame(invoke: Invoke) {
         val args = invoke.parseArgs(FrameArgs::class.java)
         activity.runOnUiThread {
-            val view = surfaceView
-            val web = webView
-            if (view != null && web != null) {
-                val density = activity.resources.displayMetrics.density
-                val params = view.layoutParams
-                params.width = Math.round(args.width * density).toInt().coerceAtLeast(1)
-                params.height = Math.round(args.height * density).toInt().coerceAtLeast(1)
-                view.layoutParams = params
-                view.x = web.x + (args.x * density).toFloat()
-                view.y = web.y + (args.y * density).toFloat()
-            }
+            pip?.placeVideo { placeVideo(args) } ?: placeVideo(args)
+            invoke.resolve()
+        }
+    }
+
+    private fun placeVideo(args: FrameArgs) {
+        val view = surfaceView ?: return
+        val web = webView ?: return
+        val density = activity.resources.displayMetrics.density
+        val params = view.layoutParams
+        params.width = Math.round(args.width * density).toInt().coerceAtLeast(1)
+        params.height = Math.round(args.height * density).toInt().coerceAtLeast(1)
+        view.layoutParams = params
+        view.x = web.x + (args.x * density).toFloat()
+        view.y = web.y + (args.y * density).toFloat()
+    }
+
+    /** Shrinks the app to a small window with the video. */
+    @Command
+    fun enterPip(invoke: Invoke) {
+        val args = invoke.parseArgs(PipArgs::class.java)
+        activity.runOnUiThread {
+            pip?.enter(args.shape, args.playing)
+            invoke.resolve()
+        }
+    }
+
+    /** Closes that window, if it's open. */
+    @Command
+    fun leavePip(invoke: Invoke) {
+        activity.runOnUiThread {
+            pip?.leave()
+            invoke.resolve()
+        }
+    }
+
+    /** Gives that window the shape of a new video. */
+    @Command
+    fun reshapePip(invoke: Invoke) {
+        val args = invoke.parseArgs(PipArgs::class.java)
+        activity.runOnUiThread {
+            pip?.reshape(args.shape)
             invoke.resolve()
         }
     }
@@ -181,6 +240,7 @@ class MpvPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(PlayingArgs::class.java)
         activity.runOnUiThread {
             sound.onPlaying(args.playing)
+            pip?.onPlaying(args.playing)
             if (args.playing) {
                 activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             } else {

@@ -9,10 +9,11 @@ use crate::engine::MpvEngine;
 use crate::idle_inhibit::IdleInhibitor;
 use crate::leveling::Leveling;
 use crate::lock::lock_or_recover;
+use crate::pip::{self, PipAction, PipChange};
 use crate::renderer::PlatformRenderer;
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
 };
 
 #[cfg(target_os = "macos")]
@@ -108,7 +109,17 @@ pub struct MpvState {
     /// as a retry or another source for the same item, gives them to the new
     /// mpv instance. Locked after `transition` and before `inner`.
     subtitles: Mutex<KeptSubtitles>,
+    /// Whether the video is in the picture in picture window. Set with
+    /// `transition` held.
+    pip: AtomicBool,
+    /// Whether the player page shows, so the video goes back there, hidden
+    /// or not, when picture in picture ends.
+    visible: AtomicBool,
+    /// Hears picture in picture start and end.
+    pip_sink: OnceLock<PipSink>,
 }
+
+type PipSink = Box<dyn Fn(PipChange) + Send + Sync>;
 
 impl Default for MpvState {
     fn default() -> Self {
@@ -131,6 +142,9 @@ impl MpvState {
             reconnect_kill: Mutex::new(None),
             transition: Mutex::new(()),
             subtitles: Mutex::new(KeptSubtitles::default()),
+            pip: AtomicBool::new(false),
+            visible: AtomicBool::new(true),
+            pip_sink: OnceLock::new(),
         }
     }
 
@@ -209,6 +223,7 @@ impl MpvState {
             let renderer = lock_or_recover(&self.renderer).take();
             drop(renderer);
             lock_or_recover(&self.inner).stop();
+            self.close_pip();
         }
         // The old stream stopped above, so a failed load leaves nothing
         // playing. Turning the session off also clears its Now Playing info.
@@ -253,6 +268,21 @@ impl MpvState {
         // waiting on the renderer lock in `resize()`, so it's dropped after
         // the lock is released.
         drop(replaced);
+    }
+
+    /// Connects `renderer` to a new mpv instance, in the picture in picture
+    /// window when that's open.
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "ios", target_os = "android"))]
+    fn attach(
+        &self,
+        renderer: &mut dyn PlatformRenderer,
+        mpv: &mut libmpv2::Mpv,
+    ) -> Result<(), String> {
+        renderer.attach(mpv)?;
+        if self.pip_active() {
+            renderer.set_pip(true, mpv)?;
+        }
+        Ok(())
     }
 
     /// Helper: spawn the auto-reconnect monitor for the currently loaded URL.
@@ -332,21 +362,13 @@ impl MpvState {
             Err(e) => return self.launch_fallback(url, start_pos, app, &e, fallback),
         };
 
-        // Emit mpv://first-frame when the first video frame is rendered so the
-        // frontend knows to make the WKWebView transparent.
-        {
-            use tauri::Emitter;
-            let app_clone = app.clone();
-            renderer.set_first_frame_callback(Box::new(move || {
-                let _ = app_clone.emit("mpv://first-frame", ());
-            }));
-        }
+        renderer.set_first_frame_callback(first_frame(app));
 
         // Create mpv with embedded options and attach the renderer.
         let attach_result = {
             let mut engine = lock_or_recover(&self.inner);
             match engine.create(&self.options(options)) {
-                Ok(mpv) => renderer.attach(mpv),
+                Ok(mpv) => self.attach(&mut *renderer, mpv),
                 Err(e) => Err(e),
             }
         };
@@ -366,7 +388,7 @@ impl MpvState {
             let mut engine = lock_or_recover(&self.inner);
             #[cfg(target_os = "linux")]
             engine.configure_audio()?;
-            kept.restore(&engine, false);
+            kept.restore(&engine, self.pip_active());
             engine.loadfile(url, start_pos)?;
             engine.set_current_url(url);
             engine.create_event_client().ok()
@@ -388,13 +410,7 @@ impl MpvState {
         // any lock is taken.
         let mut metal_renderer = IosMetalRenderer::new()?;
 
-        {
-            use tauri::Emitter;
-            let app_clone = app.clone();
-            metal_renderer.set_first_frame_callback(Box::new(move || {
-                let _ = app_clone.emit("mpv://first-frame", ());
-            }));
-        }
+        metal_renderer.set_first_frame_callback(first_frame(app));
 
         let wid = metal_renderer.wid();
         let mut options = vec![("wid", wid.as_str())];
@@ -405,11 +421,11 @@ impl MpvState {
             // Start without video if the app is in the background. This is
             // read with the engine locked, so the lifecycle job that turns
             // video back on can only run after mpv exists.
-            if crate::ios::in_background() {
+            if crate::ios::in_background() && !self.pip_active() {
                 options.push(("vid", "no"));
             }
             match engine.create(&options) {
-                Ok(mpv) => metal_renderer.attach(mpv),
+                Ok(mpv) => self.attach(&mut metal_renderer, mpv),
                 Err(e) => Err(e),
             }
         };
@@ -424,7 +440,7 @@ impl MpvState {
         let kept = lock_or_recover(&self.subtitles).clone();
         let event_client = {
             let mut engine = lock_or_recover(&self.inner);
-            kept.restore(&engine, false);
+            kept.restore(&engine, self.pip_active());
             engine.loadfile(url, start_pos)?;
             engine.set_current_url(url);
             engine.create_event_client().ok()
@@ -446,13 +462,7 @@ impl MpvState {
         // any lock is taken.
         let mut surface_renderer = AndroidSurfaceRenderer::new()?;
 
-        {
-            use tauri::Emitter;
-            let app_clone = app.clone();
-            surface_renderer.set_first_frame_callback(Box::new(move || {
-                let _ = app_clone.emit("mpv://first-frame", ());
-            }));
-        }
+        surface_renderer.set_first_frame_callback(first_frame(app));
 
         let wid = surface_renderer.wid();
         let back_buffer = back_buffer_option(self.back_buffer_mib.load(Ordering::Acquire));
@@ -466,7 +476,7 @@ impl MpvState {
         let attach_result = {
             let mut engine = lock_or_recover(&self.inner);
             match engine.create(&options) {
-                Ok(mpv) => surface_renderer.attach(mpv),
+                Ok(mpv) => self.attach(&mut surface_renderer, mpv),
                 Err(e) => Err(e),
             }
         };
@@ -481,7 +491,7 @@ impl MpvState {
         let kept = lock_or_recover(&self.subtitles).clone();
         let event_client = {
             let mut engine = lock_or_recover(&self.inner);
-            kept.restore(&engine, false);
+            kept.restore(&engine, self.pip_active());
             engine.loadfile(url, start_pos)?;
             engine.set_current_url(url);
             engine.create_event_client().ok()
@@ -559,8 +569,10 @@ impl MpvState {
         Ok(engine.create_event_client().ok())
     }
 
-    /// Shows or hides the video surface without stopping playback.
+    /// Shows or hides the video surface without stopping playback. In the
+    /// picture in picture window it always shows.
     pub fn set_visible(&self, visible: bool) {
+        self.visible.store(visible, Ordering::Release);
         if let Some(r) = lock_or_recover(&self.renderer).as_mut() {
             r.set_visible(visible);
         }
@@ -589,6 +601,7 @@ impl MpvState {
         let result = lock_or_recover(&self.inner).play();
         if result.is_ok() {
             self.idle_inhibitor.inhibit();
+            self.show_paused_in_pip(false);
         }
         result
     }
@@ -597,6 +610,7 @@ impl MpvState {
         let result = lock_or_recover(&self.inner).pause();
         if result.is_ok() {
             self.idle_inhibitor.uninhibit();
+            self.show_paused_in_pip(true);
         }
         result
     }
@@ -633,8 +647,139 @@ impl MpvState {
         self.idle_inhibitor.uninhibit();
         self.fallback_active.store(false, Ordering::Release);
         *lock_or_recover(&self.subtitles) = KeptSubtitles::default();
+        self.close_pip();
         #[cfg(target_os = "ios")]
         crate::ios::set_audio_active(false);
+    }
+
+    /// Whether the video is in the picture in picture window.
+    pub fn pip_active(&self) -> bool {
+        self.pip.load(Ordering::Acquire)
+    }
+
+    /// Has `sink` hear picture in picture start and end. Only the first one
+    /// set is called.
+    pub(crate) fn on_pip_change(&self, sink: impl Fn(PipChange) + Send + Sync + 'static) {
+        let _ = self.pip_sink.set(Box::new(sink));
+    }
+
+    fn tell_pip(&self, active: bool, show: bool) {
+        if let Some(sink) = self.pip_sink.get() {
+            sink(PipChange { active, show });
+        }
+    }
+
+    /// Moves what plays into the picture in picture window. Channels picked
+    /// after that play there too, until it ends.
+    pub(crate) fn start_pip(&self) -> Result<(), String> {
+        self.start_pip_with(pip::host::open)
+    }
+
+    /// The body of `start_pip()`, with the platform's window passed in as
+    /// `open`, which gets the video's shape and whether it's paused.
+    pub(crate) fn start_pip_with(
+        &self,
+        open: impl FnOnce(f64, bool) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let _transition = lock_or_recover(&self.transition);
+        if self.pip_active() {
+            return Ok(());
+        }
+        if self.fallback_active.load(Ordering::Acquire) {
+            return Err("the video plays in a window of its own".into());
+        }
+        let (shape, paused) = {
+            let engine = lock_or_recover(&self.inner);
+            engine.mpv()?;
+            (pip::shape(engine.video_aspect()), engine.is_paused())
+        };
+        open(shape, paused)?;
+        self.pip.store(true, Ordering::Release);
+        if let Err(e) = self.move_video(true) {
+            self.leave_pip(false);
+            return Err(e);
+        }
+        self.tell_pip(true, false);
+        Ok(())
+    }
+
+    /// Does what the viewer did in the picture in picture window.
+    pub(crate) fn pip_action(&self, action: PipAction) -> Result<(), String> {
+        match action {
+            PipAction::TogglePlay if lock_or_recover(&self.inner).is_paused() => self.play(),
+            PipAction::TogglePlay => self.pause(),
+            PipAction::Return | PipAction::Close => {
+                let _transition = lock_or_recover(&self.transition);
+                if !self.pip_active() {
+                    return Ok(());
+                }
+                // Closing it with the player out of sight would leave only
+                // the sound.
+                let close = action == PipAction::Close;
+                if close && let Err(e) = self.pause() {
+                    tracing::warn!("[MPV] pausing for closed picture in picture failed: {e}");
+                }
+                self.leave_pip(!close);
+                Ok(())
+            }
+        }
+    }
+
+    /// Takes the video out of the picture in picture window, back to where
+    /// the frontend last had it. Needs `transition` held.
+    fn leave_pip(&self, show: bool) {
+        self.pip.store(false, Ordering::Release);
+        if let Err(e) = self.move_video(false) {
+            tracing::warn!("[MPV] taking the video out of picture in picture failed: {e}");
+        }
+        if !show {
+            self.set_visible(self.visible.load(Ordering::Acquire));
+        }
+        pip::host::close();
+        self.tell_pip(false, show);
+    }
+
+    /// Ends picture in picture once nothing plays in it.
+    fn close_pip(&self) {
+        if self.pip.swap(false, Ordering::AcqRel) {
+            pip::host::close();
+            self.tell_pip(false, false);
+        }
+    }
+
+    /// Moves the video into the picture in picture window or out of it, and
+    /// has mpv draw the subtitles there, since the frontend can't.
+    fn move_video(&self, to_pip: bool) -> Result<(), String> {
+        // Out of its mutex while it moves, which can wait for the main thread.
+        // See `load_with`.
+        let renderer = lock_or_recover(&self.renderer).take();
+        if let Some(mut renderer) = renderer {
+            let moved = match lock_or_recover(&self.inner).mpv() {
+                Ok(mpv) => renderer.set_pip(to_pip, mpv),
+                Err(e) => Err(e),
+            };
+            self.install_renderer(renderer);
+            moved?;
+        }
+        if let Some((_, true)) = &lock_or_recover(&self.subtitles).file {
+            lock_or_recover(&self.inner).set_subtitles_drawn(to_pip)?;
+        }
+        Ok(())
+    }
+
+    /// Gives the picture in picture window the shape of the video that just
+    /// started in it.
+    fn fit_pip(&self) {
+        if self.pip_active() {
+            let aspect = lock_or_recover(&self.inner).video_aspect();
+            pip::host::set_shape(pip::shape(aspect));
+        }
+    }
+
+    fn show_paused_in_pip(&self, paused: bool) {
+        if self.pip_active() {
+            pip::host::set_paused(paused);
+        }
     }
 
     pub fn seek(&self, position: f64) -> Result<(), String> {
@@ -680,13 +825,14 @@ impl MpvState {
 
     /// Adds a subtitle track in place of the one in use. `overlay` is whether
     /// the frontend draws the subtitles over the video, and then mpv doesn't.
-    /// The frontend can't draw over the fallback window, so mpv always draws
-    /// them there. `url` is the stream the subtitles are for, and nothing
+    /// The frontend can't draw over the fallback window or the picture in
+    /// picture one, so mpv always draws them there. `url` is the stream the subtitles are for, and nothing
     /// changes once another one plays or playback has stopped.
     pub fn sub_add(&self, path: &str, overlay: bool, url: &str) -> Result<(), String> {
         let _transition = lock_or_recover(&self.transition);
         self.check_playing(url)?;
-        let visible = !overlay || self.fallback_active.load(Ordering::Acquire);
+        let visible =
+            !overlay || self.fallback_active.load(Ordering::Acquire) || self.pip_active();
         lock_or_recover(&self.inner).sub_add(path, visible)?;
         lock_or_recover(&self.subtitles).file = Some((path.to_string(), overlay));
         Ok(())
@@ -781,6 +927,20 @@ impl MpvState {
         state.fallback_active = self.fallback_active.load(Ordering::Acquire);
         state
     }
+}
+
+/// What a renderer calls once the first video frame shows. It tells the
+/// frontend, which then makes the web view transparent, and fits the picture
+/// in picture window. A render thread must not read from mpv, so that part
+/// runs elsewhere.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "ios", target_os = "android"))]
+fn first_frame<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Box<dyn FnOnce() + Send> {
+    use tauri::{Emitter, Manager};
+    let app = app.clone();
+    Box::new(move || {
+        let _ = app.emit("mpv://first-frame", ());
+        std::thread::spawn(move || app.state::<MpvState>().fit_pip());
+    })
 }
 
 /// Replace the `hwdec` option with `no` when hardware decoding is disabled.
