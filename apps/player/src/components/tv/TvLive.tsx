@@ -6,11 +6,10 @@ import { programProgress, useNowNext } from "@/hooks/useNowNext";
 import { formatHHMM } from "@/lib/epg-window";
 import type { Channel, EpgProgram } from "@/lib/types";
 import { TvFavoriteButton } from "./TvFavoriteButton";
-import { ALL_GROUPS, TvGroupList, groupIndex, useTvGroups } from "./TvGroups";
-import { useTvGroupTools } from "./TvGroupTools";
+import { TvGroupList } from "./TvGroups";
 import { TvList } from "./TvList";
 import { COLUMN_HEIGHT, TvChannelRow, TvHeader } from "./ui";
-import { useRemembered } from "./tv-nav";
+import { useGroupedChannels } from "./useGroupedChannels";
 
 const CHANNEL_ROW = 3.4;
 /** How many programs after the current one fit under it. */
@@ -30,23 +29,8 @@ export const TvLive = ({
 }) => {
 	const { toggleFavorite } = useChannels();
 	const { now, nowNextOf, scheduleOf } = useNowNext();
-	const [place, setPlace] = useRemembered("live", {
-		group: ALL_GROUPS,
-		channel: 0,
-		inGroups: false,
-	});
-	const { groups, itemsOf, sortPicks } = useTvGroups(live, "All channels", "live");
-
-	const groupAt = groupIndex(groups, place.group);
-	const group = groups[groupAt];
-	const tools = useTvGroupTools({
-		contentType: "live",
-		groups,
-		group,
-		sortPicks,
-		onGoTo: (id) => setPlace({ group: id, channel: 0, inGroups: true }),
-	});
-	const channels = itemsOf(group);
+	const { place, groups, groupAt, group, channels, tools, toGroup, toChannel } =
+		useGroupedChannels("live", live);
 	const channel: Channel | undefined = channels[Math.min(place.channel, channels.length - 1)];
 
 	return (
@@ -58,9 +42,7 @@ export const TvLive = ({
 					<TvGroupList
 						groups={groups}
 						active={groupAt}
-						onActiveChange={(i) =>
-							setPlace({ group: groups[i].id, channel: 0, inGroups: true })
-						}
+						onActiveChange={toGroup}
 						start={place.inGroups}
 						onMenu={tools.openMenu}
 						hidden={tools.hidden}
@@ -71,7 +53,7 @@ export const TvLive = ({
 						label={`Channels in ${group.name}`}
 						itemKey={(ch) => ch.id}
 						active={place.channel}
-						onActiveChange={(i) => setPlace({ ...place, channel: i, inGroups: false })}
+						onActiveChange={toChannel}
 						onSelect={(ch) => onPlay(ch, channels)}
 						rowHeight={CHANNEL_ROW}
 						height={COLUMN_HEIGHT}
@@ -143,7 +125,9 @@ export const ChannelInfo = ({
 				</div>
 			) : (
 				<p className="mt-[1rem] text-[0.8rem] leading-[1.1rem] opacity-70">
-					{schedule.length === 0 ? "No guide for this channel" : "Nothing on right now"}
+					{schedule.length === 0
+						? "No schedule information for this channel"
+						: "Nothing on right now"}
 				</p>
 			)}
 			{upcoming.length > 0 && (

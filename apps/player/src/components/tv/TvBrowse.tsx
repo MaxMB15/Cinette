@@ -15,6 +15,7 @@ import { setZapList } from "@/lib/tv-zap";
 import type { Channel, WatchHistoryEntry } from "@/lib/types";
 import { TvDetails } from "./TvDetails";
 import { TvFavorites } from "./TvFavorites";
+import { TvGuidePage } from "./TvGuide";
 import { TvHistory } from "./TvHistory";
 import type { TvKind } from "./TvKinds";
 import { TvLive } from "./TvLive";
@@ -165,6 +166,7 @@ export const TvBrowse = () => {
 				/>
 			)}
 			{section === "live" && <TvLive live={byType.live} onPlay={playChannel} />}
+			{section === "guide" && <TvGuidePage live={byType.live} onPlay={playChannel} />}
 			{section === "movie" && (
 				<TvPosters
 					title="Movies"
