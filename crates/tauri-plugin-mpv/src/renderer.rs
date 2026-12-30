@@ -36,6 +36,13 @@ pub trait PlatformRenderer: Send + Sync {
     /// Shows or hides the video surface without stopping playback.
     fn set_visible(&mut self, visible: bool);
 
+    /// Moves the video into the picture in picture window, or back to the
+    /// app's own. While it's there, `set_frame` and `set_visible` change
+    /// nothing. Platforms where the system moves it need nothing here.
+    fn set_pip(&mut self, _on: bool, _mpv: &Mpv) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Registers a callback that runs once, when the first video frame is
     /// shown. Call it before `attach`.
     ///

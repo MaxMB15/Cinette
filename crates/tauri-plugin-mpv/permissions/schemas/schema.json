@@ -655,10 +655,46 @@
           "markdownDescription": "Denies the mpv_sub_remove command without any pre-configured scope."
         },
         {
-          "description": "Allows all MPV player and AirPlay commands\n#### This default permission set includes:\n\n- `allow-mpv-load`\n- `allow-mpv-play`\n- `allow-mpv-pause`\n- `allow-mpv-stop`\n- `allow-mpv-seek`\n- `allow-mpv-set-volume`\n- `allow-mpv-set-bounds`\n- `allow-mpv-set-visible`\n- `allow-mpv-get-state`\n- `allow-mpv-get-media-info`\n- `allow-mpv-sub-add`\n- `allow-mpv-sub-remove`\n- `allow-mpv-select-subtitle`\n- `allow-mpv-select-audio`\n- `allow-mpv-set-sub-delay`\n- `allow-mpv-set-sub-pos`\n- `allow-mpv-set-leveling`\n- `allow-mpv-set-media-info`\n- `allow-mpv-set-skip-intervals`\n- `allow-mpv-set-speed`\n- `allow-airplay-set-detection`\n- `allow-airplay-choose`\n- `allow-airplay-get-route`\n- `allow-airplay-play`\n- `allow-airplay-pause`\n- `allow-airplay-seek`\n- `allow-airplay-select-subtitle`\n- `allow-airplay-select-audio`\n- `allow-airplay-stop`\n- `allow-airplay-get-state`",
+          "description": "Enables the pip_get_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pip-get-state",
+          "markdownDescription": "Enables the pip_get_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pip_get_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pip-get-state",
+          "markdownDescription": "Denies the pip_get_state command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pip_start command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pip-start",
+          "markdownDescription": "Enables the pip_start command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pip_start command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pip-start",
+          "markdownDescription": "Denies the pip_start command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pip_stop command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pip-stop",
+          "markdownDescription": "Enables the pip_stop command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pip_stop command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pip-stop",
+          "markdownDescription": "Denies the pip_stop command without any pre-configured scope."
+        },
+        {
+          "description": "Allows all MPV player, AirPlay and picture in picture commands\n#### This default permission set includes:\n\n- `allow-mpv-load`\n- `allow-mpv-play`\n- `allow-mpv-pause`\n- `allow-mpv-stop`\n- `allow-mpv-seek`\n- `allow-mpv-set-volume`\n- `allow-mpv-set-bounds`\n- `allow-mpv-set-visible`\n- `allow-mpv-get-state`\n- `allow-mpv-get-media-info`\n- `allow-mpv-sub-add`\n- `allow-mpv-sub-remove`\n- `allow-mpv-select-subtitle`\n- `allow-mpv-select-audio`\n- `allow-mpv-set-sub-delay`\n- `allow-mpv-set-sub-pos`\n- `allow-mpv-set-leveling`\n- `allow-mpv-set-media-info`\n- `allow-mpv-set-skip-intervals`\n- `allow-mpv-set-speed`\n- `allow-airplay-set-detection`\n- `allow-airplay-choose`\n- `allow-airplay-get-route`\n- `allow-airplay-play`\n- `allow-airplay-pause`\n- `allow-airplay-seek`\n- `allow-airplay-select-subtitle`\n- `allow-airplay-select-audio`\n- `allow-airplay-stop`\n- `allow-airplay-get-state`\n- `allow-pip-get-state`\n- `allow-pip-start`\n- `allow-pip-stop`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows all MPV player and AirPlay commands\n#### This default permission set includes:\n\n- `allow-mpv-load`\n- `allow-mpv-play`\n- `allow-mpv-pause`\n- `allow-mpv-stop`\n- `allow-mpv-seek`\n- `allow-mpv-set-volume`\n- `allow-mpv-set-bounds`\n- `allow-mpv-set-visible`\n- `allow-mpv-get-state`\n- `allow-mpv-get-media-info`\n- `allow-mpv-sub-add`\n- `allow-mpv-sub-remove`\n- `allow-mpv-select-subtitle`\n- `allow-mpv-select-audio`\n- `allow-mpv-set-sub-delay`\n- `allow-mpv-set-sub-pos`\n- `allow-mpv-set-leveling`\n- `allow-mpv-set-media-info`\n- `allow-mpv-set-skip-intervals`\n- `allow-mpv-set-speed`\n- `allow-airplay-set-detection`\n- `allow-airplay-choose`\n- `allow-airplay-get-route`\n- `allow-airplay-play`\n- `allow-airplay-pause`\n- `allow-airplay-seek`\n- `allow-airplay-select-subtitle`\n- `allow-airplay-select-audio`\n- `allow-airplay-stop`\n- `allow-airplay-get-state`"
+          "markdownDescription": "Allows all MPV player, AirPlay and picture in picture commands\n#### This default permission set includes:\n\n- `allow-mpv-load`\n- `allow-mpv-play`\n- `allow-mpv-pause`\n- `allow-mpv-stop`\n- `allow-mpv-seek`\n- `allow-mpv-set-volume`\n- `allow-mpv-set-bounds`\n- `allow-mpv-set-visible`\n- `allow-mpv-get-state`\n- `allow-mpv-get-media-info`\n- `allow-mpv-sub-add`\n- `allow-mpv-sub-remove`\n- `allow-mpv-select-subtitle`\n- `allow-mpv-select-audio`\n- `allow-mpv-set-sub-delay`\n- `allow-mpv-set-sub-pos`\n- `allow-mpv-set-leveling`\n- `allow-mpv-set-media-info`\n- `allow-mpv-set-skip-intervals`\n- `allow-mpv-set-speed`\n- `allow-airplay-set-detection`\n- `allow-airplay-choose`\n- `allow-airplay-get-route`\n- `allow-airplay-play`\n- `allow-airplay-pause`\n- `allow-airplay-seek`\n- `allow-airplay-select-subtitle`\n- `allow-airplay-select-audio`\n- `allow-airplay-stop`\n- `allow-airplay-get-state`\n- `allow-pip-get-state`\n- `allow-pip-start`\n- `allow-pip-stop`"
         }
       ]
     }

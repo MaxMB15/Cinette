@@ -195,6 +195,18 @@ fn apply_surface(client: &Mpv, state: &SurfaceState) {
     }
 }
 
+/// Has mpv draw its frame again once a new size has settled. The surface only
+/// takes the size after a frame has gone to it, so the frame mpv draws for it
+/// comes out at the old one. A stream that plays soon shows the next, but a
+/// paused one would stay garbled or black. mpv draws again when a message
+/// goes, and this one is empty.
+fn redraw_soon(client: &Mpv) {
+    const MILLISECONDS: &str = "200";
+    if let Err(e) = client.command("show-text", &[" ", MILLISECONDS]) {
+        tracing::debug!("[MPV android] redrawing at the new size failed: {e}");
+    }
+}
+
 /// Called on the UI thread from `surfaceChanged` and, with no surface,
 /// `surfaceDestroyed`. `resized` means the surface is the one mpv has, at a
 /// new size. Otherwise mpv gets `surface`, or none, and lets go of the old
@@ -210,6 +222,7 @@ fn surface_changed(
         let size = surface_size(width, height);
         if let Some(client) = &state.client {
             let _ = client.set_property("android-surface-size", size.as_str());
+            redraw_soon(client);
         }
         state.size = Some(size);
         return;
@@ -461,6 +474,77 @@ fn run_watcher(client: Mpv, kill: Arc<AtomicBool>, mut first_frame: Option<Box<d
                 ..
             })) if !kill.load(Ordering::Acquire) => set_playing(!paused),
             _ => {}
+        }
+    }
+}
+
+/// Picture in picture through Android's own, in `PictureInPicture.kt`, which
+/// shrinks the whole app and has the video fill it. mpv draws into the same
+/// surface throughout, so the renderer has nothing to do for it.
+pub(crate) mod pip {
+    use super::run_command;
+    use crate::mpv::MpvState;
+    use crate::pip::PipAction;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::OnceLock;
+    use tauri::{AppHandle, Manager, Runtime};
+
+    /// Whether the device has it. TVs and phones with little memory may not.
+    static AVAILABLE: AtomicBool = AtomicBool::new(false);
+    static ENDED: OnceLock<Box<dyn Fn(PipAction) + Send + Sync>> = OnceLock::new();
+
+    pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) {
+        let app = app.clone();
+        let _ = ENDED.set(Box::new(move |action| {
+            // Off the UI thread, which a load can wait for with its locks held.
+            let app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(e) = app.state::<MpvState>().pip_action(action) {
+                    tracing::warn!("[MPV android] {action:?} from picture in picture failed: {e}");
+                }
+            });
+        }));
+    }
+
+    pub(crate) fn available() -> bool {
+        AVAILABLE.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn open(shape: f64, paused: bool) -> Result<(), String> {
+        run_command("enterPip", serde_json::json!({ "shape": shape, "playing": !paused }));
+        Ok(())
+    }
+
+    pub(crate) fn close() {
+        run_command("leavePip", serde_json::json!({}));
+    }
+
+    pub(crate) fn set_shape(shape: f64) {
+        run_command("reshapePip", serde_json::json!({ "shape": shape }));
+    }
+
+    /// The window hears it with `setPlaying`, which every pause sends.
+    pub(crate) fn set_paused(_paused: bool) {}
+
+    /// `MpvNative.pipAvailable()` in the Kotlin plugin, called as it loads.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_app_cinette_mpv_MpvNative_pipAvailable<'local>(
+        _env: jni::EnvUnowned<'local>,
+        _class: jni::objects::JClass<'local>,
+    ) {
+        AVAILABLE.store(true, Ordering::Release);
+    }
+
+    /// `MpvNative.pipEnded(boolean)` in the Kotlin plugin, called on the UI
+    /// thread when the window closed or went back to the app.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_app_cinette_mpv_MpvNative_pipEnded<'local>(
+        _env: jni::EnvUnowned<'local>,
+        _class: jni::objects::JClass<'local>,
+        closed: jni::sys::jboolean,
+    ) {
+        if let Some(ended) = ENDED.get() {
+            ended(if closed { PipAction::Close } else { PipAction::Return });
         }
     }
 }

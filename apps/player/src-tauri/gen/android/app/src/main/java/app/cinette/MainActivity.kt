@@ -1,5 +1,6 @@
 package app.cinette
 
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import android.system.Os
@@ -32,15 +33,25 @@ class MainActivity : TauriActivity() {
   /**
    * Keeps the page and the video between the system's bars and off a camera
    * cutout. Not every WebView tells the page how much room they take. A TV has
-   * none of them.
+   * none of them, and neither has picture in picture, though Android still
+   * reports the phone's there.
    */
   private fun keepClearOfSystemBars() {
     val content = findViewById<View>(android.R.id.content)
     ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
       val bars = insets.getInsets(Type.systemBars() or Type.displayCutout())
-      view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+      if (isInPictureInPictureMode) {
+        view.setPadding(0, 0, 0, 0)
+      } else {
+        view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+      }
       insets.inset(bars)
     }
+  }
+
+  override fun onPictureInPictureModeChanged(active: Boolean, config: Configuration) {
+    super.onPictureInPictureModeChanged(active, config)
+    ViewCompat.requestApplyInsets(findViewById(android.R.id.content))
   }
 
   /**

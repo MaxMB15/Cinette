@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-pip-stop"
+description = "Enables the pip_stop command without any pre-configured scope."
+commands.allow = ["pip_stop"]
+
+[[permission]]
+identifier = "deny-pip-stop"
+description = "Denies the pip_stop command without any pre-configured scope."
+commands.deny = ["pip_stop"]

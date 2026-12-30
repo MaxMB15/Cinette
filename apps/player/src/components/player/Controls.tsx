@@ -21,6 +21,7 @@ import {
 	ChevronLeft,
 	Ellipsis,
 	ListVideo,
+	PictureInPicture2,
 	type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -61,6 +62,9 @@ interface ControlsProps {
 	maxVolume?: number;
 	onToggleMute?: () => void;
 	onFullscreen?: () => void;
+	/** Moves the video into a small window over other apps, or back. */
+	onPip?: () => void;
+	pipActive?: boolean;
 	onInfo?: () => void;
 	onPrevEpisode?: () => void;
 	onNextEpisode?: () => void;
@@ -278,6 +282,8 @@ export const Controls = ({
 	onVolumeChange,
 	onToggleMute,
 	onFullscreen,
+	onPip,
+	pipActive = false,
 	onInfo,
 	onPrevEpisode,
 	onNextEpisode,
@@ -485,6 +491,9 @@ export const Controls = ({
 			value: autoplay ? "On" : "Off",
 			onSelect: toggleAutoplay,
 		});
+	const pipLabel = pipActive ? "Exit picture in picture" : "Picture in picture";
+	if (hasMore && onPip)
+		moreRows.push({ label: pipLabel, icon: PictureInPicture2, onSelect: onPip });
 	if (soundInMenu && toggleMute)
 		moreRows.push({
 			label: "Sound",
@@ -810,6 +819,19 @@ export const Controls = ({
 							title="Keyboard shortcuts (?)"
 						>
 							<Keyboard className="h-5 w-5" />
+						</Button>
+					)}
+
+					{onPip && !hasMore && (
+						<Button
+							variant="ghost"
+							size="icon"
+							className={cn(barButton, pipActive && "text-blue-400")}
+							onClick={onPip}
+							aria-label={pipLabel}
+							title={pipLabel}
+						>
+							<PictureInPicture2 className="h-5 w-5" />
 						</Button>
 					)}
 

@@ -587,6 +587,31 @@ impl MpvEngine {
             .map_err(|e| e.to_string())
     }
 
+    /// Whether mpv draws the subtitles in use, rather than the frontend.
+    pub fn set_subtitles_drawn(&self, drawn: bool) -> Result<(), String> {
+        self.mpv()?
+            .set_property("sub-visibility", drawn)
+            .map_err(|e| e.to_string())
+    }
+
+    /// The video's shape as its width over its height. `None` before mpv has
+    /// opened it.
+    pub fn video_aspect(&self) -> Option<f64> {
+        self.mpv().ok()?.get_property("video-params/aspect").ok()
+    }
+
+    /// Whether playback is paused. True without an instance.
+    pub fn is_paused(&self) -> bool {
+        self.mpv()
+            .ok()
+            .and_then(|mpv| mpv.get_property("pause").ok())
+            .unwrap_or(true)
+    }
+
+    pub fn mpv(&self) -> Result<&Mpv, String> {
+        self.mpv.as_ref().ok_or_else(|| "no mpv instance".to_string())
+    }
+
     /// Whether there's an mpv instance. A stop or a failed load leaves none.
     pub fn has_instance(&self) -> bool {
         self.mpv.is_some()

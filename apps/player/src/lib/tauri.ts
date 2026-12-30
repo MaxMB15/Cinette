@@ -113,6 +113,20 @@ export const mpvSetMediaInfo = (
 export const mpvSetSkipIntervals = (back: number, forward: number): Promise<void> =>
 	invoke("plugin:mpv|mpv_set_skip_intervals", { back, forward });
 
+/** Whether this device has picture in picture, and whether it's on. */
+export interface PipState {
+	available: boolean;
+	active: boolean;
+}
+
+export const pipGetState = (): Promise<PipState> => invoke("plugin:mpv|pip_get_state");
+
+/** Moves what plays into a small window over other apps. */
+export const pipStart = (): Promise<void> => invoke("plugin:mpv|pip_start");
+
+/** Brings the video back to the player. */
+export const pipStop = (): Promise<void> => invoke("plugin:mpv|pip_stop");
+
 export const mpvSetBounds = (x: number, y: number, w: number, h: number): Promise<void> =>
 	invoke("plugin:mpv|mpv_set_bounds", { x, y, w, h });
 

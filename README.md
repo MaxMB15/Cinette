@@ -117,6 +117,7 @@ When a new version is out, Cinette shows Update available. Install downloads it 
 - Skips intros, recaps and credits with a button or automatically, using times from [SkipDB](https://skipdb.tv) and [IntroDB](https://introdb.app)
 - Keyboard shortcuts for playback; press <kbd>?</kbd> in the player to see them
 - Subtitles from OpenSubtitles, with timing and position adjustment
+- Picture in picture on macOS, iPhone, iPad and Android phones and tablets
 - Keeps your screen awake while you watch
 
 **More**

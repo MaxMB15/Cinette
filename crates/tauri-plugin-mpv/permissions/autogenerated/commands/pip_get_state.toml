@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-pip-get-state"
+description = "Enables the pip_get_state command without any pre-configured scope."
+commands.allow = ["pip_get_state"]
+
+[[permission]]
+identifier = "deny-pip-get-state"
+description = "Denies the pip_get_state command without any pre-configured scope."
+commands.deny = ["pip_get_state"]

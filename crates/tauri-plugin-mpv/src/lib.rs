@@ -12,6 +12,7 @@ mod loadfile;
 mod lock;
 mod log_url;
 pub mod mpv;
+mod pip;
 mod reconnect;
 mod renderer;
 
@@ -24,6 +25,8 @@ mod options;
 mod android_bridge_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(any(target_os = "ios", all(target_os = "macos", test)))]
+mod sw_render;
 
 #[cfg(target_os = "android")]
 mod android;
@@ -97,6 +100,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             airplay::airplay_select_audio,
             airplay::airplay_stop,
             airplay::airplay_get_state,
+            pip::pip_get_state,
+            pip::pip_start,
+            pip::pip_stop,
         ])
         .setup(|app, _api| {
             #[cfg(target_os = "linux")]
@@ -107,6 +113,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
                 _api.register_ios_plugin(init_plugin_mpv)?;
                 ios::install(app);
             }
+            pip::install(app, &app.state::<MpvState>());
             airplay::install(app);
             #[cfg(target_os = "android")]
             {

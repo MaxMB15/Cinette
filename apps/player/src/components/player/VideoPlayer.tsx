@@ -16,6 +16,7 @@ import { PlayerInfo } from "./PlayerInfo";
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useMpv } from "@/hooks/useMpv";
+import { usePip } from "@/hooks/usePip";
 import { useLocalPlayback } from "@/hooks/useLocalPlayback";
 import { useAirPlay } from "@/hooks/useAirPlay";
 import { useCast } from "@/hooks/useCast";
@@ -72,6 +73,8 @@ import {
 	removeDownload,
 	warmStreamFormats,
 	mpvSetSpeed,
+	pipStart,
+	pipStop,
 } from "@/lib/tauri";
 import { parseSrt } from "@/lib/subtitle-parser";
 import type { Channel, SubtitleCue, SubtitleEntry } from "@/lib/types";
@@ -174,7 +177,7 @@ import { hasOpenFocusTrap } from "@/hooks/useFocusTrap";
 import type { EmbeddedSubtitles, SubtitlePick } from "@/hooks/useSubtitleSearch";
 import { useTvPlayer, type TvPlayerPanel } from "@/hooks/useTvPlayer";
 import { useLiveSeek } from "@/hooks/useLiveSeek";
-import { Airplay, Cast, ChevronLeft, MonitorSmartphone, X } from "lucide-react";
+import { Airplay, Cast, ChevronLeft, MonitorSmartphone, PictureInPicture2, X } from "lucide-react";
 
 /** How long a note about AirPlay or Cast stays up. */
 const NOTICE_MS = 6000;
@@ -277,6 +280,7 @@ const SKIPPING_OFF: SkipSegmentModes = { opening: "off", ending: "off" };
 
 export const PlayerView = () => {
 	const mpv = useMpv();
+	const pip = usePip();
 	const { channels } = useChannels();
 	const { byChannel } = useDownloads();
 	const startDownload = useStartDownload();
@@ -451,18 +455,22 @@ export const PlayerView = () => {
 		navState?.url ? null : readSubtitleSession()
 	);
 
+	// The video leaves for a window of its own, but on Android the whole app
+	// shrinks to it, and the page is hidden until it's back.
+	const videoAway = pip.active && platform !== "android";
+	const videoBehind = mpv.firstFrameReady && !videoAway;
+
 	// useLayoutEffect ensures the background is set BEFORE the browser paints,
 	// preventing a transparent flash when navigating to the player page.
 	useLayoutEffect(() => {
-		document.documentElement.style.backgroundColor = mpv.firstFrameReady
-			? "transparent"
-			: "black";
-		document.body.style.backgroundColor = mpv.firstFrameReady ? "transparent" : "black";
+		const background = videoBehind ? "transparent" : "black";
+		document.documentElement.style.backgroundColor = background;
+		document.body.style.backgroundColor = background;
 		return () => {
 			document.documentElement.style.backgroundColor = "";
 			document.body.style.backgroundColor = "";
 		};
-	}, [mpv.firstFrameReady]);
+	}, [videoBehind]);
 
 	usePlayerFocus(containerRef, mpv.state.currentUrl);
 
@@ -1487,6 +1495,15 @@ export const PlayerView = () => {
 		[isFullscreen, setFullscreen]
 	);
 
+	const togglePip = () => {
+		// The small window takes the video, which would leave a full screen black.
+		if (!pip.active && isFullscreen) setFullscreen(false);
+		(pip.active ? pipStop() : pipStart()).catch((e) => {
+			console.warn("[PlayerView] picture in picture failed:", e);
+			setNotice({ text: "Couldn't start picture in picture.", cast: false });
+		});
+	};
+
 	// An iPad Split View pane narrow enough for the phone layout has no full
 	// screen button, so it leaves full screen instead of keeping the sidebar
 	// hidden.
@@ -2310,6 +2327,23 @@ export const PlayerView = () => {
 							Select a channel to start watching
 						</p>
 					)}
+				{/* Above the row of controls in the middle on a touch screen. */}
+				{videoAway && !mpv.opening && !mpv.error && (
+					<div className="absolute inset-x-0 bottom-1/2 mb-12 flex flex-col items-center gap-3 text-center text-white">
+						<PictureInPicture2
+							className="h-12 w-12 text-white/70 [@media(height<30rem)]:hidden"
+							aria-hidden
+						/>
+						<p className="text-lg font-medium">Playing in picture in picture</p>
+						<Button
+							variant="secondary"
+							className="relative z-30 pointer-coarse:min-h-11"
+							onClick={togglePip}
+						>
+							Show it here
+						</Button>
+					</div>
+				)}
 				{mpv.opening && (
 					<OpeningIndicator key={mpv.loadId} onRetry={remote ? undefined : retryStream} />
 				)}
@@ -2541,6 +2575,13 @@ export const PlayerView = () => {
 					onVolumeChange={playback.setVolume}
 					onToggleMute={mpv.toggleMute}
 					onFullscreen={fullscreenButton ? toggleFullscreen : undefined}
+					onPip={
+						// There's nothing to move before the first picture.
+						pip.available && mpv.firstFrameReady && !mpv.fallbackActive
+							? togglePip
+							: undefined
+					}
+					pipActive={pip.active}
 					onInfo={hasInfo ? () => setShowInfoDrawer(true) : undefined}
 					{...episodes}
 					autoplay={autoplay}
@@ -2609,9 +2650,10 @@ export const PlayerView = () => {
 							/>
 						))}
 
-			{/* mpv's own window shows the subtitles itself, and a TV shows its own.
+			{/* mpv shows the subtitles itself in its own window and in picture in
+			    picture, and a TV shows its own.
 			    The overlay shows nothing without a line to show or place. */}
-			{!tv && !mpv.fallbackActive && (
+			{!tv && !mpv.fallbackActive && !pip.active && (
 				<SubtitleOverlay
 					cues={subtitleCues}
 					position={mpv.state.position}

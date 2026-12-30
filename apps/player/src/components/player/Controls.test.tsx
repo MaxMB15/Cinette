@@ -750,6 +750,20 @@ describe("Controls More menu on touch layouts", () => {
 		expect(row(/^Sound/)).toHaveTextContent("Off");
 	});
 
+	it("has picture in picture on an upright phone, and on the bar with more room", () => {
+		const onPip = vi.fn();
+		const view = renderTouch({ onPip });
+		expect(screen.queryByRole("button", { name: "Picture in picture" })).toBeNull();
+		fireEvent.click(more());
+		fireEvent.click(row(/^Picture in picture$/));
+		expect(onPip).toHaveBeenCalledTimes(1);
+		view.rerender({ pipActive: true });
+		fireEvent.click(more());
+		expect(row(/^Exit picture in picture$/)).toBeInTheDocument();
+		view.rerender({ onPip: undefined });
+		expect(screen.queryByRole("menuitem", { name: /picture/ })).toBeNull();
+	});
+
 	it("keeps the volume on the bar where it has a slider, as for a TV", () => {
 		renderTouch({ showVolumeSlider: true });
 		expect(screen.getByRole("button", { name: "Mute" })).toBeInTheDocument();
@@ -1447,5 +1461,28 @@ describe("Controls seek bar", () => {
 			bar.rerender({ currentUrl: "http://example.com/next.mkv" });
 			expect(bar.pointerTime()).toBeNull();
 		});
+	});
+});
+
+describe("Controls picture in picture on the bar", () => {
+	afterEach(cleanup);
+
+	it("moves the video out and back, and is blue while it's out", () => {
+		const onPip = vi.fn();
+		const view = renderControls({ onPip });
+		const out = screen.getByRole("button", { name: "Picture in picture" });
+		expect(out).not.toHaveClass("text-blue-400");
+		expect(out).toHaveAttribute("title", "Picture in picture");
+		fireEvent.click(out);
+		expect(onPip).toHaveBeenCalledTimes(1);
+		view.rerender({ pipActive: true });
+		expect(screen.getByRole("button", { name: "Exit picture in picture" })).toHaveClass(
+			"text-blue-400"
+		);
+	});
+
+	it("is left out where there's none", () => {
+		renderControls();
+		expect(screen.queryByRole("button", { name: /picture in picture/i })).toBeNull();
 	});
 });

@@ -21,6 +21,9 @@ How the iOS pieces fit together is in [architecture.md](architecture.md#ios).
 - An iPhone always gets the phone layout. An iPad picks the phone, tablet or desktop
   layout by window width, so Split View and rotation switch between them.
 - Audio keeps playing on the lock screen, which shows the channel name and logo.
+- Picture in picture uses AVKit, with frames mpv draws on the CPU. See
+  [Picture in picture](architecture.md#picture-in-picture). An iPhone Simulator has none,
+  so test it on an iPad Simulator or a real device.
 - Remote control runs the macOS code: Bonjour through `dns_sd.h`, which iOS allows
   for the service types in `NSBonjourServices` (`_cinette._tcp`; Cast's
   `_googlecast._tcp` joins it when the iOS app looks for receivers), and the same TCP

@@ -21,6 +21,7 @@ import {
 	type NavigateFunction,
 } from "react-router";
 import type * as Bridge from "@/lib/tauri";
+import type { PipState } from "@/lib/tauri";
 import type { useMpv } from "@/hooks/useMpv";
 import type { AirPlay } from "@/hooks/useAirPlay";
 import type { Cast } from "@/hooks/useCast";
@@ -119,6 +120,8 @@ const tauri = vi.hoisted(() => ({
 	mpvSetSubPos: vi.fn<typeof Bridge.mpvSetSubPos>(async () => {}),
 	mpvSetLeveling: vi.fn<typeof Bridge.mpvSetLeveling>(async () => {}),
 	mpvSetSpeed: vi.fn<typeof Bridge.mpvSetSpeed>(async () => {}),
+	pipStart: vi.fn<typeof Bridge.pipStart>(async () => {}),
+	pipStop: vi.fn<typeof Bridge.pipStop>(async () => {}),
 	recordPlayStart: vi.fn<typeof Bridge.recordPlayStart>(async () => {}),
 	recordPlayEnd: vi.fn<typeof Bridge.recordPlayEnd>(async () => {}),
 	fetchOmdbData: vi.fn<typeof Bridge.fetchOmdbData>(async () => null),
@@ -245,6 +248,30 @@ vi.mock("@/lib/tauri", () =>
 );
 
 vi.mock("@tauri-apps/plugin-os", () => ({ platform: () => env.os }));
+
+/** Stands in for usePip. Tests set what the device reports. */
+const fakePip = vi.hoisted(() => {
+	const none = { available: false, active: false };
+	let current: PipState = none;
+	const listeners = new Set<() => void>();
+	const set = (state: PipState) => {
+		current = state;
+		listeners.forEach((listener) => listener());
+	};
+	return {
+		get: () => current,
+		set,
+		reset: () => set(none),
+		subscribe: (listener: () => void) => {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+	};
+});
+vi.mock("@/hooks/usePip", async () => {
+	const { useSyncExternalStore } = await import("react");
+	return { usePip: () => useSyncExternalStore(fakePip.subscribe, fakePip.get) };
+});
 
 vi.mock("@/hooks/usePlatform", () => ({
 	usePlatform: () => ({ platform: env.os, layoutMode: env.layoutMode }),
@@ -2988,6 +3015,98 @@ describe("the mouse cursor in full screen", () => {
 		await setMpv({ fallbackActive: true });
 		act(() => vi.advanceTimersByTime(4000));
 		expect(playerArea()).not.toHaveClass("cursor-none");
+	});
+});
+
+describe("picture in picture", () => {
+	afterEach(() => fakePip.reset());
+	const setPip = (active: boolean) => act(async () => fakePip.set({ available: true, active }));
+	const button = (name: string) => screen.getByRole("button", { name });
+	const MESSAGE = "Playing in picture in picture";
+
+	it("is there once the video shows, on a device that has it", async () => {
+		await openItem(lanternKeeper());
+		const none = () =>
+			expect(screen.queryByRole("button", { name: "Picture in picture" })).toBeNull();
+		await setMpv({ firstFrameReady: true });
+		none();
+		await setMpv({ firstFrameReady: false });
+		await setPip(false);
+		none();
+		await setMpv({ firstFrameReady: true });
+		fireEvent.click(button("Picture in picture"));
+		expect(tauri.pipStart).toHaveBeenCalledTimes(1);
+		expect(fullscreenSpy).not.toHaveBeenCalled();
+	});
+
+	it("says where the video went, and brings it back", async () => {
+		await openItem(lanternKeeper());
+		await setMpv({ firstFrameReady: true });
+		expect(screen.queryByText(MESSAGE)).toBeNull();
+		expect(document.body.style.backgroundColor).toBe("transparent");
+		await setPip(true);
+		expect(screen.getByText(MESSAGE)).toBeInTheDocument();
+		// Nothing shows through from behind the page.
+		expect(document.body.style.backgroundColor).toBe("black");
+		expect(document.documentElement.style.backgroundColor).toBe("black");
+		fireEvent.click(button("Show it here"));
+		fireEvent.click(button("Exit picture in picture"));
+		expect(tauri.pipStop).toHaveBeenCalledTimes(2);
+		expect(tauri.pipStart).not.toHaveBeenCalled();
+		await setPip(false);
+		expect(screen.queryByText(MESSAGE)).toBeNull();
+		expect(document.body.style.backgroundColor).toBe("transparent");
+	});
+
+	it("leaves the middle to the spinner and to an error", async () => {
+		await openItem(lanternKeeper());
+		await setPip(true);
+		await setMpv({ opening: true });
+		expect(screen.queryByText(MESSAGE)).toBeNull();
+		await setMpv({ opening: false, error: "No stream" });
+		expect(screen.queryByText(MESSAGE)).toBeNull();
+	});
+
+	it("keeps the page as it is on Android, which hides it", async () => {
+		env.os = "android";
+		await openItem(lanternKeeper());
+		await setMpv({ firstFrameReady: true });
+		await setPip(true);
+		expect(screen.queryByText(MESSAGE)).toBeNull();
+		expect(document.body.style.backgroundColor).toBe("transparent");
+	});
+
+	it("leaves full screen first, but not on the way back", async () => {
+		await openItem(lanternKeeper(), { fullscreen: true });
+		await setMpv({ firstFrameReady: true });
+		await setPip(true);
+		fireEvent.click(button("Show it here"));
+		expect(fullscreenSpy).not.toHaveBeenCalled();
+		await setPip(false);
+		fireEvent.click(button("Picture in picture"));
+		expect(fullscreenSpy.mock.calls).toEqual([[false]]);
+	});
+
+	it("says so when it can't start", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		tauri.pipStart.mockRejectedValueOnce(new Error("no window"));
+		await openItem(lanternKeeper());
+		await setMpv({ firstFrameReady: true });
+		await setPip(false);
+		fireEvent.click(button("Picture in picture"));
+		await flush();
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't start picture in picture.");
+		expect(warn).toHaveBeenCalled();
+	});
+
+	it("leaves the subtitles to mpv", async () => {
+		tauri.fetchOmdbData.mockResolvedValue(lanternOmdb());
+		await openItem(lanternKeeper());
+		await setMpv({ state: playing(MOVIE_URL, 2, 3600) });
+		pickEnglishSubtitles();
+		expect(screen.getByText("Mind the lantern")).toBeInTheDocument();
+		await setPip(true);
+		expect(screen.queryByText("Mind the lantern")).not.toBeInTheDocument();
 	});
 });
 

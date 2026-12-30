@@ -28,6 +28,8 @@ exclude_re = [
     # Only iOS has a lock screen. Elsewhere these do nothing.
     'tauri-plugin-mpv/src/mpv\.rs:.*\bMpvState::(set_media_info|set_skip_intervals)\b',
     'tauri-plugin-mpv/src/commands\.rs:.*\bmpv_set_(media_info|skip_intervals)\b',
+    # These only reach picture in picture's window, which Linux has none of.
+    'tauri-plugin-mpv/src/mpv\.rs:.*\bMpvState::(fit_pip|show_paused_in_pip)\b',
     # This sets the process's locale once. Test processes already run in the
     # C locale, so a test can't tell whether it ran.
     'tauri-plugin-mpv/src/lib\.rs:.*\bensure_c_locale\b',
@@ -117,6 +119,11 @@ exclude_globs = [
     "crates/tauri-plugin-mpv/src/macos.rs",
     "crates/tauri-plugin-mpv/src/ios.rs",
     "crates/tauri-plugin-mpv/src/airplay/ios.rs",
+    "crates/tauri-plugin-mpv/src/pip/macos.rs",
+    # Picture in picture's stand-in for Linux, which has none.
+    "crates/tauri-plugin-mpv/src/pip/unavailable.rs",
+    # Draws for picture in picture on iOS. Its tests run on macOS.
+    "crates/tauri-plugin-mpv/src/sw_render.rs",
     "apps/player/src-tauri/src/airplay/ios.rs",
     "crates/tauri-plugin-mpv/src/airplay/macos.rs",
     "apps/player/src-tauri/src/airplay/macos.rs",

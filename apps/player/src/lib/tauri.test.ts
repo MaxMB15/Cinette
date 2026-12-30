@@ -199,6 +199,9 @@ describe("backend commands", () => {
 		["mpvGetState", () => tauri.mpvGetState(), "plugin:mpv|mpv_get_state"],
 		["mpvGetMediaInfo", () => tauri.mpvGetMediaInfo(), "plugin:mpv|mpv_get_media_info"],
 		["mpvSetSpeed", () => tauri.mpvSetSpeed(1.5), "plugin:mpv|mpv_set_speed", { speed: 1.5 }],
+		["pipGetState", () => tauri.pipGetState(), "plugin:mpv|pip_get_state"],
+		["pipStart", () => tauri.pipStart(), "plugin:mpv|pip_start"],
+		["pipStop", () => tauri.pipStop(), "plugin:mpv|pip_stop"],
 		[
 			"mpvSetVisible",
 			() => tauri.mpvSetVisible(false),
