@@ -4,31 +4,45 @@
 <html lang="en">
 	<head>
 		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<title>Cinette</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<title>Cinette: Free IPTV Player for Mac, iPhone, Android and Linux</title>
 		<meta
 			name="description"
-			content="A fast, private IPTV player for macOS and Linux. Add your M3U playlist or Xtream Codes account and watch live TV, movies and series in one app."
+			content="A free, open-source IPTV player for Mac, iPhone, iPad, Linux, Android and Fire TV. Add an M3U playlist or Xtream Codes login and watch live TV, movies and series."
 		/>
-		<meta name="color-scheme" content="light dark" />
-		<meta name="theme-color" content="#f9fafb" media="(prefers-color-scheme: light)" />
-		<meta name="theme-color" content="#0f1114" media="(prefers-color-scheme: dark)" />
+		<meta name="color-scheme" content="dark" />
+		<meta name="theme-color" content="#0f1318" />
 		<link rel="canonical" href="https://maxmb15.github.io/Cinette/" />
 		<meta property="og:type" content="website" />
-		<meta property="og:title" content="Cinette" />
+		<meta property="og:site_name" content="Cinette" />
+		<meta property="og:title" content="Cinette: a free IPTV player" />
 		<meta
 			property="og:description"
-			content="A fast, private IPTV player for macOS and Linux. Add your M3U playlist or Xtream Codes account and watch live TV, movies and series in one app."
+			content="Live TV, movies and series from your own M3U playlist or Xtream Codes login, on Mac, iPhone, iPad, Linux, Android and Fire TV."
 		/>
 		<meta property="og:url" content="https://maxmb15.github.io/Cinette/" />
-		<meta property="og:image" content="https://maxmb15.github.io/Cinette/assets/channels.jpg" />
+		<meta property="og:image" content="https://maxmb15.github.io/Cinette/og.png" />
+		<meta property="og:image:width" content="1200" />
+		<meta property="og:image:height" content="630" />
+		<meta
+			property="og:image:alt"
+			content="Cinette's TV guide next to the app on a Mac and an iPhone"
+		/>
 		<meta name="twitter:card" content="summary_large_image" />
+		<meta name="apple-itunes-app" content="app-id=6824008116" />
+		<link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
 		<link rel="icon" type="image/png" href="./assets/32x32.png" />
+		<link
+			rel="apple-touch-icon"
+			href="./assets/AppIcon-60x60@3x.png"
+		/>
+		<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://maxmb15.github.io/Cinette/#website","url":"https://maxmb15.github.io/Cinette/","name":"Cinette"},{"@type":"SoftwareApplication","@id":"https://maxmb15.github.io/Cinette/#app","name":"Cinette","url":"https://maxmb15.github.io/Cinette/","description":"A free, open-source IPTV player. Add an M3U playlist or Xtream Codes login and watch live TV, movies and series with a TV guide.","applicationCategory":"MultimediaApplication","operatingSystem":"macOS 15, iOS 17.5, iPadOS 17.5, Linux","softwareVersion":"0.8.0","downloadUrl":"https://github.com/MaxMB15/Cinette/releases/latest","image":"https://maxmb15.github.io/Cinette/og.png","license":"https://www.gnu.org/licenses/gpl-3.0.html","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"sameAs":["https://apps.apple.com/us/app/cinette/id6824008116","https://github.com/MaxMB15/Cinette"]}]}</script>
 		<script>
 			// Shows the download buttons for the visitor's system before the page
 			// draws. iPads ask for the Mac site, so a Mac with a touch screen is an
-			// iPad. Phones, TVs and Chromebooks that say Linux get every download,
-			// as they do without this script.
+			// iPad. Android covers Fire TV, whose browser says Android too. TVs,
+			// ChromeOS and Linux phones that say Linux get every download, as they
+			// do without this script.
 			(() => {
 				const ua = navigator.userAgent;
 				const apple = /Macintosh|iPhone|iPad|iPod/.test(ua);
@@ -37,22 +51,24 @@
 						? "ios"
 						: apple
 							? "mac"
-							: /Linux|X11/.test(ua) &&
-								  !/Android|CrOS|SmartTV|SMART-TV|Tizen|Web0S|Mobile/.test(ua)
-								? "linux"
-								: "other";
+							: /Android/.test(ua)
+								? "android"
+								: /Linux|X11/.test(ua) &&
+									  !/CrOS|SmartTV|SMART-TV|Tizen|Web0S|Mobile/.test(ua)
+									? "linux"
+									: "other";
 			})();
 		</script>
+		<script type="module" crossorigin src="./assets/index.js"></script>
 		<link rel="stylesheet" crossorigin href="./assets/index.css">
 	</head>
 	<body>
 		<a class="skip-link" href="#main">Skip to the content</a>
 
-		<header class="site-header">
-			<div class="wrap header-inner">
+		<header class="bar">
+			<div class="wrap">
 				<a class="brand" href="#top">
 					<img
-						class="app-icon"
 						src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADgElEQVR42u1bPUxTURQ+bYlQ0lISpNikoYkJVTGpi4CDbO0GizjpAnExJupgwiIsyGKYcHFSGHRTFpwsi3GRdjGaSNPBpLRGqSGhvIbSxhbvuUVT2vvoz+u777XvnuSlyWtK7/3uOd/5vvNKR/851xEYOMxg8BAACAAEAAIAAYAAQAAgABAACAAMGh2K/0BXDzi8frAODEO381JTF7f7dQ12v7zVLwB2zzXwTDyFMw63KouTtkP6zQDc/NDt18bkAEx7PHktwjk6A1cefYY+3w3tAHB4A6qlfbWwdPaQy04OYAm8JAO7CfdwLwHWl6a3NyEZXoH8odS0zeZSiVPftw2OwsU76/R7f318Bn8O9/kAYB2oZPufZAFS7BPfdDAVE9g5MgNnfTchHlwgXWPNmDrAfFwWSM5cdYBeopBLQ/z9Qt1Z2NoAHBVoGfwOr5ISXObHAXqJdDwMieAiHOx8004KK5XP9sEx+oqMn9tLEPW3STpKSDaV89l9KGQlQnhPmiKTuQOAJHV+6jlYCAilgboCL9sxicm1tmRohV4t5wbx1N2BOSqfyzfPVHyktV2+94F+TtdusNZwjT+E/pHpuj6T2FhsiNh0BwCmfSObV9sKcwHgNOOUigZJra9SwuvsJfVPCNEdmC/eb2KdawqAnHGKvZs9ccJZ0gHwws1XS3v0Im7/4xP3MskI7Qy6A4BlnHCTculdS80jidrKJa/JpM8MYBknTHtol5lgtcC6Lg/urlFLHZBL/ai4h4RnGAAyDJ3Oyoq2BeBgZ6vints/p7rC0w0AOCpjsfiQzDzPNf5A8ZxPVySIhId+vVwJogPEeV6avI8OELWC3TNGX9EHRF5OUl3QFo/GcFjBIkPKB6Sfo0/o8039F0yYIegYeZQJFwBQ3Hx/c5d4eakO/TBMy0RtELjZYZzaRF5MMDmBPfiQYC+60R5usFTvR1/doinfeyEAVpmHqQgSegUeHKDJSAw5AS9Mb0x11AU4EsuQlqlkvtcyAJRyA3aJeqWxpcuuLQB4UuVqznX9Pn1ml1e5ZjGcV6eZa+IGACtNsZ3Z6nwq02yS5dYF0M/L9XUtIpPcomviBsC/vq6XiK3PNtwuzcr6+qSmmYAnj2tQ0jlMSv9jpPiUJ0ANDGv6o47FLrbLWuaHqgMA4neCAgABgABAACAAEAAIAAQAAgABgACgBeMvVZJgfv0VO/AAAAAASUVORK5CYII="
 						width="28"
 						height="28"
@@ -60,11 +76,11 @@
 					/>
 					Cinette
 				</a>
-				<nav class="site-nav" aria-label="Sections">
-					<a class="nav-wide" href="#features">Features</a>
-					<a href="#download">Download</a>
-					<a class="nav-wide" href="#faq">FAQ</a>
-					<a href="https://github.com/MaxMB15/Cinette">GitHub</a>
+				<nav aria-label="Sections">
+					<a class="wide" href="#features">Features</a>
+					<a class="wide" href="#faq">FAQ</a>
+					<a class="wide" href="https://github.com/MaxMB15/Cinette">GitHub</a>
+					<a class="get" href="#download">Download</a>
 				</nav>
 			</div>
 		</header>
@@ -72,86 +88,147 @@
 		<main id="main">
 			<section class="hero" id="top" aria-labelledby="title">
 				<div class="wrap">
-					<img
-						class="app-icon"
-						src="data:image/png;base64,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"
-						width="88"
-						height="88"
-						alt=""
-					/>
-					<h1 class="hero-title" id="title">Cinette</h1>
-					<p class="hero-pitch">A fast, private IPTV player for macOS and Linux.</p>
-					<p class="hero-lead">
-						Add your M3U playlist or Xtream Codes account and watch live TV, movies and
-						series in one app. It's open source, with no accounts, ads or tracking.
-					</p>
-					<div class="hero-download">
-						<div class="os-pick" data-for="mac"><div class="btn-row"><a class="btn btn-primary" href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_aarch64.dmg"><svg class="btn-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><span class="btn-text"><span class="btn-title">Download for Mac</span><span class="btn-note">Apple Silicon, 50.9 MB</span></span></a><a class="btn btn-secondary" href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_x64.dmg"><span class="btn-text"><span class="btn-title">Intel Mac</span><span class="btn-note">64.3 MB</span></span></a></div><p class="hero-note">Version 0.8.0 for macOS 15 Sequoia or later. About This Mac in the Apple menu shows which chip your Mac has.</p></div><div class="os-pick" data-for="linux"><div class="btn-row"><a class="btn btn-primary" href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_amd64.AppImage"><svg class="btn-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><span class="btn-text"><span class="btn-title">Download for Linux</span><span class="btn-note">AppImage, 154.7 MB</span></span></a></div><p class="hero-note">Version 0.8.0 for x86_64. Packages for Debian, Ubuntu and Fedora are under <a href="#download">Download</a>.</p></div><div class="os-pick" data-for="ios"><div class="btn-row"><span class="btn btn-soon">Coming soon to the App Store</span></div><p class="hero-note">The iPhone and iPad app is on its way. Version 0.8.0 is out for <a href="#download">macOS and Linux</a>.</p></div><div class="os-pick" data-for="other"><div class="btn-row"><a class="btn btn-primary" href="#download">See all downloads</a></div><p class="hero-note">Version 0.8.0 is out for macOS and Linux. Windows and Android are planned.</p></div>
-					</div>
-					<div class="hero-shot">
-						<img
-							src="./assets/channels.jpg"
-							width="1600"
-							height="1000"
-							alt="The live TV tab: recently played channels, category filters, and a TV guide timeline for each channel"
-						/>
+					<div class="hero-copy">
+						<h1 id="title">Live TV, movies and series from your own playlist</h1>
+						<p class="lede">
+							Cinette is a free, open-source IPTV player for Mac, iPhone, iPad, Linux,
+							Android and Fire TV. Add an M3U playlist or Xtream Codes login, and see
+							what's on in a TV guide.
+						</p>
+						<div class="os-pick" data-for="mac"><div class="cta"><a class="btn btn-main" href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_aarch64.dmg"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>Download for Mac <small>Apple Silicon, 50.9 MB</small></a><a class="badge" href="https://apps.apple.com/us/app/cinette/id6824008116"><img src="./assets/app-store-badge.svg" alt="Download on the App Store" width="156" height="52"></a></div><p class="cta-note">Version 0.8.0 for macOS 15 Sequoia or later. For an Intel Mac, <a href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_x64.dmg">download the Intel build</a> (64.3 MB).</p></div><div class="os-pick" data-for="linux"><div class="cta"><a class="btn btn-main" href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_amd64.AppImage"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>Download for Linux <small>AppImage, 154.7 MB</small></a><a class="badge" href="https://apps.apple.com/us/app/cinette/id6824008116"><img src="./assets/app-store-badge.svg" alt="Download on the App Store" width="156" height="52"></a></div><p class="cta-note">Version 0.8.0 for x86_64. Packages for Debian, Ubuntu and Fedora are under <a href="#download">Download</a>.</p></div><div class="os-pick" data-for="android"><div class="cta"><a class="btn btn-main" href="#download">See all downloads</a><a class="badge" href="https://apps.apple.com/us/app/cinette/id6824008116"><img src="./assets/app-store-badge.svg" alt="Download on the App Store" width="156" height="52"></a></div><p class="cta-note">Version 0.8.0 is out for Mac and Linux, and the iPhone and iPad app is on the App Store.</p></div><div class="os-pick" data-for="ios"><div class="cta"><a class="badge" href="https://apps.apple.com/us/app/cinette/id6824008116"><img src="./assets/app-store-badge.svg" alt="Download on the App Store" width="156" height="52"></a></div><p class="cta-note">Free on the App Store for iOS and iPadOS 17.5 or later. Version 0.8.0 is also out for <a href="#download">Mac and Linux</a>.</p></div><div class="os-pick" data-for="other"><div class="cta"><a class="btn btn-main" href="#download">See all downloads</a><a class="badge" href="https://apps.apple.com/us/app/cinette/id6824008116"><img src="./assets/app-store-badge.svg" alt="Download on the App Store" width="156" height="52"></a></div><p class="cta-note">Version 0.8.0 is out for Mac and Linux, and the iPhone and iPad app is on the App Store.</p></div>
 					</div>
 				</div>
+				<div class="guide" aria-hidden="true"><div class="guide-inner"><div class="ruler"><span></span><div class="track"><span style="left:calc(10 * var(--m))">8:00 PM</span><span style="left:calc(40 * var(--m))">8:30 PM</span><span style="left:calc(70 * var(--m))">9:00 PM</span><span style="left:calc(100 * var(--m))">9:30 PM</span><span style="left:calc(130 * var(--m))">10:00 PM</span><span style="left:calc(160 * var(--m))">10:30 PM</span><span style="left:calc(190 * var(--m))">11:00 PM</span></div></div><div class="row" style="--r:0"><div class="ch"><img src="data:image/png;base64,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" alt="" width="30" height="30"><span><b>Meridian News 24</b><i>News</i></span></div><div class="track"><div class="prog" style="left:calc(0 * var(--m) + 2px);width:calc(10 * var(--m) - 4px)"><span></span></div><div class="prog now" style="left:calc(10 * var(--m) + 2px);width:calc(60 * var(--m) - 4px);--done:68.3%"><span>Meridian Tonight</span></div><div class="prog" style="left:calc(70 * var(--m) + 2px);width:calc(30 * var(--m) - 4px)"><span>World Desk</span></div><div class="prog" style="left:calc(100 * var(--m) + 2px);width:calc(30 * var(--m) - 4px)"><span>The Briefing</span></div><div class="prog" style="left:calc(130 * var(--m) + 2px);width:calc(30 * var(--m) - 4px)"><span>Weather Hour</span></div><div class="prog" style="left:calc(160 * var(--m) + 2px);width:calc(60 * var(--m) - 4px)"><span>Meridian Tonight</span></div></div></div><div class="row" style="--r:1"><div class="ch"><img src="data:image/png;base64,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" alt="" width="30" height="30"><span><b>Pulse Sports</b><i>Sports</i></span></div><div class="track"><div class="prog" style="left:calc(0 * var(--m) + 2px);width:calc(10 * var(--m) - 4px)"><span></span></div><div class="prog now" style="left:calc(10 * var(--m) + 2px);width:calc(120 * var(--m) - 4px);--done:34.2%"><span>Champions Cup: Semifinal</span></div><div class="prog" style="left:calc(130 * var(--m) + 2px);width:calc(60 * var(--m) - 4px)"><span>Pulse Tonight</span></div><div class="prog" style="left:calc(190 * var(--m) + 2px);width:calc(30 * var(--m) - 4px)"><span>Fight Night Preview</span></div></div></div><div class="row" style="--r:2"><div class="ch"><img src="data:image/png;base64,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" alt="" width="30" height="30"><span><b>Nova One</b><i>Entertainment</i></span></div><div class="track"><div class="prog" style="left:calc(0 * var(--m) + 2px);width:calc(25 * var(--m) - 4px)"><span>Night Owls</span></div><div class="prog now" style="left:calc(25 * var(--m) + 2px);width:calc(125 * var(--m) - 4px);--done:20.8%"><span>The Quiet Meridian</span></div><div class="prog" style="left:calc(150 * var(--m) + 2px);width:calc(60 * var(--m) - 4px)"><span>Late Show with Ray Okoro</span></div><div class="prog" style="left:calc(210 * var(--m) + 2px);width:calc(30 * var(--m) - 4px)"><span>Night Owls</span></div></div></div><div class="row" style="--r:3"><div class="ch"><img src="data:image/png;base64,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" alt="" width="30" height="30"><span><b>Lumen Cinema</b><i>Movies</i></span></div><div class="track"><div class="prog now" style="left:calc(0 * var(--m) + 2px);width:calc(131 * var(--m) - 4px);--done:38.9%"><span>Ember Valley</span></div><div class="prog" style="left:calc(131 * var(--m) + 2px);width:calc(122 * var(--m) - 4px)"><span>Glass Cathedral</span></div></div></div><div class="row" style="--r:4"><div class="ch"><img src="data:image/png;base64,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" alt="" width="30" height="30"><span><b>Velocity Motor</b><i>Sports</i></span></div><div class="track"><div class="prog" style="left:calc(0 * var(--m) + 2px);width:calc(25 * var(--m) - 4px)"><span>Rally Highlights</span></div><div class="prog now" style="left:calc(25 * var(--m) + 2px);width:calc(90 * var(--m) - 4px);--done:28.9%"><span>Grand Prix Qualifying</span></div><div class="prog" style="left:calc(115 * var(--m) + 2px);width:calc(30 * var(--m) - 4px)"><span>Pit Lane</span></div><div class="prog" style="left:calc(145 * var(--m) + 2px);width:calc(60 * var(--m) - 4px)"><span>Rally Highlights</span></div><div class="prog" style="left:calc(205 * var(--m) + 2px);width:calc(30 * var(--m) - 4px)"><span>Pit Lane</span></div></div></div><div class="row" style="--r:5"><div class="ch"><img src="data:image/png;base64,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" alt="" width="30" height="30"><span><b>Northwind News</b><i>News</i></span></div><div class="track"><div class="prog" style="left:calc(0 * var(--m) + 2px);width:calc(40 * var(--m) - 4px)"><span>Northwind Live</span></div><div class="prog now" style="left:calc(40 * var(--m) + 2px);width:calc(60 * var(--m) - 4px);--done:18.3%"><span>Northwind Evening</span></div><div class="prog" style="left:calc(100 * var(--m) + 2px);width:calc(30 * var(--m) - 4px)"><span>Late Edition</span></div><div class="prog" style="left:calc(130 * var(--m) + 2px);width:calc(60 * var(--m) - 4px)"><span>Northwind Evening</span></div><div class="prog" style="left:calc(190 * var(--m) + 2px);width:calc(90 * var(--m) - 4px)"><span>Northwind Live</span></div></div></div><div class="row" style="--r:6"><div class="ch"><img src="data:image/png;base64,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" alt="" width="30" height="30"><span><b>Atlas Nature</b><i>Documentary</i></span></div><div class="track"><div class="prog" style="left:calc(0 * var(--m) + 2px);width:calc(20 * var(--m) - 4px)"><span>Wild Coasts</span></div><div class="prog now" style="left:calc(20 * var(--m) + 2px);width:calc(60 * var(--m) - 4px);--done:51.7%"><span>Summit</span></div><div class="prog" style="left:calc(80 * var(--m) + 2px);width:calc(60 * var(--m) - 4px)"><span>Wild Coasts</span></div><div class="prog" style="left:calc(140 * var(--m) + 2px);width:calc(60 * var(--m) - 4px)"><span>Summit</span></div><div class="prog" style="left:calc(200 * var(--m) + 2px);width:calc(60 * var(--m) - 4px)"><span>Wild Coasts</span></div></div></div><div class="row" style="--r:7"><div class="ch"><img src="data:image/png;base64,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" alt="" width="30" height="30"><span><b>Echo Comedy</b><i>Entertainment</i></span></div><div class="track"><div class="prog" style="left:calc(0 * var(--m) + 2px);width:calc(10 * var(--m) - 4px)"><span></span></div><div class="prog now" style="left:calc(10 * var(--m) + 2px);width:calc(60 * var(--m) - 4px);--done:68.3%"><span>Stand-Up Hour</span></div><div class="prog" style="left:calc(70 * var(--m) + 2px);width:calc(30 * var(--m) - 4px)"><span>Flatmates</span></div><div class="prog" style="left:calc(100 * var(--m) + 2px);width:calc(30 * var(--m) - 4px)"><span>Flatmates</span></div><div class="prog" style="left:calc(130 * var(--m) + 2px);width:calc(30 * var(--m) - 4px)"><span>Office Hours</span></div><div class="prog" style="left:calc(160 * var(--m) + 2px);width:calc(60 * var(--m) - 4px)"><span>Stand-Up Hour</span></div></div></div><div class="nowline" style="left:calc(var(--chw) + 51 * var(--m))"><span>8:41 PM</span></div></div></div>
 			</section>
 
-			<section class="section" id="why" aria-labelledby="why-title">
+			<div class="showcase wrap">
+				<div class="window" id="win">
+					<div class="chrome"><i></i><i></i><i></i><span>Cinette</span></div>
+					<img
+						src="./assets/desk-movies.jpg"
+						srcset="./assets/desk-movies.jpg 1600w, ./assets/desk-movies-2560.jpg 2560w"
+						sizes="(min-width: 1240px) 1200px, calc(100vw - 40px)"
+						width="1600"
+						height="1000"
+						alt="Cinette on a Mac: the Movies tab with genre filters and a grid of movie posters"
+						fetchpriority="high"
+					/>
+				</div>
+			</div>
+
+			<section class="section" aria-labelledby="where-title">
 				<div class="wrap">
-					<h2 class="section-title" id="why-title">Why Cinette</h2>
-					<div class="why-grid copy">
-						<div>
-							<h3>It's fast</h3>
-							<p>
-								The app is built in Rust with <a href="https://tauri.app">Tauri</a>,
-								which uses the web view your system already has instead of shipping
-								its own copy of Chromium the way Electron apps do. Video plays
-								through <a href="https://mpv.io">mpv</a> with your computer's
-								hardware decoder, and mpv draws it itself instead of handing it to
-								the web page that holds the controls.
-							</p>
-							<p>
-								Playlists and TV guides are parsed in Rust and saved in a local
-								database, and the app only downloads them again when they're due on
-								the schedule you set. The channel list only draws the rows you can
-								see, however long the playlist is.
-							</p>
+					<div class="intro">
+						<h2 id="where-title">One app on the screens you already use</h2>
+						<p>
+							It's the same app on each, laid out for a mouse, a touch screen or a TV
+							remote.
+						</p>
+					</div>
+					<div class="devices">
+						<div class="device">
+							<svg
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="1.6"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<rect x="4" y="5" width="16" height="11" rx="1.5" />
+								<path d="M2 19h20" />
+							</svg>
+							<div>
+								<b>Mac</b><small>macOS 15 or later, Apple Silicon and Intel</small>
+							</div>
+							<a href="#download">Download</a>
 						</div>
-						<div>
-							<h3>It collects nothing</h3>
-							<p>
-								There are no accounts, ads, analytics or telemetry, and the
-								developer gets no data from the app. Your playlists, logins,
-								favorites and history stay on your computer.
-							</p>
-							<p>
-								You don't have to take that on trust. All of the code is
-								<a href="https://github.com/MaxMB15/Cinette">on GitHub</a>
-								for anyone to read, every release is built from it by GitHub
-								Actions, and the
-								<a
-									href="https://github.com/MaxMB15/Cinette/blob/main/docs/privacy.md"
-									>privacy policy</a
-								>
-								lists each service the app talks to and what it sends.
-							</p>
+						<div class="device">
+							<svg
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="1.6"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<rect x="7" y="2.5" width="10" height="19" rx="2.5" />
+								<path d="M10.5 5h3" />
+							</svg>
+							<div>
+								<b>iPhone and iPad</b><small>iOS and iPadOS 17.5 or later</small>
+							</div>
+							<a href="https://apps.apple.com/us/app/cinette/id6824008116"
+								>App Store</a
+							>
 						</div>
-						<div>
-							<h3>You set it up your way</h3>
-							<p>
-								Choose how often each provider and its guide refresh. Pin, rename,
-								reorder and create categories. Pick whether intros, recaps and
-								credits are skipped automatically, with a button or not at all, and
-								how far the back and forward buttons jump.
-							</p>
-							<p>
-								Set the default volume and hardware decoding, where downloads go,
-								how many run at once and how long they're kept, and how early
-								recordings start and how late they run.
-							</p>
+						<div class="device">
+							<svg
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="1.6"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<rect x="3" y="4" width="18" height="16" rx="2" />
+								<path d="m7 10 3 2.5L7 15m5 0h5" />
+							</svg>
+							<div>
+								<b>Linux</b><small>AppImage, Debian, Ubuntu and Fedora</small>
+							</div>
+							<a href="#download">Download</a>
+						</div>
+						<div class="device">
+							<svg
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="1.6"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<rect x="2" y="4" width="20" height="13" rx="1.5" />
+								<path d="M8 21h8M12 17v4" />
+							</svg>
+							<div>
+								<b>Fire TV and Google TV</b
+								><small>Fire OS 7 or Android TV 9 or later</small>
+							</div>
+							<a href="#install-tv">TV steps</a>
+						</div>
+						<div class="device">
+							<svg
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="1.6"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<rect x="6" y="2.5" width="12" height="19" rx="2" />
+								<path d="M11 18.5h2" />
+							</svg>
+							<div>
+								<b>Android phones and tablets</b><small>Android 9 or later</small>
+							</div>
+							<a href="#download">Download</a>
+						</div>
+						<div class="device">
+							<svg
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="1.6"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<path
+									d="M3 5.5 10.5 4.5v7H3zM12 4.3 21 3v8.5h-9zM3 13h7.5v7L3 19zM12 13h9v8l-9-1.3z"
+								/>
+							</svg>
+							<div><b>Windows</b><small>Not out yet</small></div>
+							<em>Planned</em>
 						</div>
 					</div>
 				</div>
@@ -159,21 +236,157 @@
 
 			<section class="section" id="features" aria-labelledby="features-title">
 				<div class="wrap">
-					<h2 class="section-title" id="features-title">Features</h2>
-					<div class="feature-grid copy">
+					<div class="intro">
+						<h2 id="features-title">Made for watching, not for managing</h2>
+					</div>
+					<div class="stage">
+						<div class="steps">
+							<article class="step" data-shot="0">
+								<div class="bar-track"><div class="bar-fill"></div></div>
+								<h3>See what's on across every channel</h3>
+								<p>
+									The guide shows now and next for each live channel on one
+									timeline, and you can search by program name. Cinette uses the
+									XMLTV guide that comes with your playlist, or one you add.
+								</p>
+								<div class="shot handset">
+									<img
+										src="./assets/phone-live.jpg"
+										width="552"
+										height="1200"
+										loading="lazy"
+										alt="The live TV guide on iPhone: channels with what's on now and next"
+									/>
+								</div>
+							</article>
+							<article class="step" data-shot="1">
+								<div class="bar-track"><div class="bar-fill"></div></div>
+								<h3>Know a movie before you press play</h3>
+								<p>
+									Movies and series come with the plot, cast and ratings from IMDb
+									and Rotten Tomatoes. Anything you start picks up where you
+									stopped, and series go on to the next episode by themselves,
+									skipping intros and credits if you like.
+								</p>
+								<div class="shot handset">
+									<img
+										src="./assets/phone-series-detail.jpg"
+										width="552"
+										height="1200"
+										loading="lazy"
+										alt="A series' details on iPhone: poster, ratings, cast, plot and seasons"
+									/>
+								</div>
+							</article>
+							<article class="step" data-shot="2">
+								<div class="bar-track"><div class="bar-fill"></div></div>
+								<h3>Plays nearly any stream</h3>
+								<p>
+									Video runs through mpv with hardware decoding, so HLS, MPEG-TS,
+									RTMP and RTSP all play. When the stream or your Wi-Fi drops,
+									Cinette reconnects and carries on. Add subtitles from
+									OpenSubtitles and switch audio tracks while you watch.
+								</p>
+								<div class="shot handset land">
+									<img
+										src="./assets/phone-player.jpg"
+										width="1600"
+										height="736"
+										loading="lazy"
+										alt="A movie playing on iPhone in landscape, with the seek bar and controls"
+									/>
+								</div>
+							</article>
+						</div>
+						<div class="stage-view" aria-hidden="true">
+							<div class="window">
+								<div class="chrome"><i></i><i></i><i></i><span>Cinette</span></div>
+								<div class="frames">
+									<img
+										class="on"
+										src="./assets/desk-live.jpg"
+										width="1600"
+										height="1000"
+										alt=""
+									/>
+									<img
+										src="./assets/desk-series-detail.jpg"
+										width="1600"
+										height="1000"
+										loading="lazy"
+										alt=""
+									/>
+									<img
+										src="./assets/desk-player.jpg"
+										width="1600"
+										height="1000"
+										loading="lazy"
+										alt=""
+									/>
+								</div>
+							</div>
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<section class="section" aria-labelledby="tv-title">
+				<div class="wrap duo">
+					<div class="intro">
+						<h2 id="tv-title">Start on your phone, finish on the TV</h2>
+						<p>
+							Send a channel, movie or episode to an Apple TV with AirPlay, or from a
+							Mac or Linux PC to a Chromecast. A movie or episode carries on from
+							where it was. With Cinette on the TV too, your phone becomes the remote:
+							play, pause, seek and change subtitles from the couch.
+						</p>
+					</div>
+					<div class="duo-art" aria-hidden="true">
+						<div class="tv">
+							<img
+								src="./assets/still-84.jpg"
+								width="1400"
+								height="787"
+								loading="lazy"
+								alt=""
+							/>
+							<div class="tv-ui">
+								<b>Harbor Lights, Container 41</b>
+								<div class="seek"><i></i></div>
+							</div>
+						</div>
+						<div class="handset">
+							<img
+								src="./assets/phone-remote.jpg"
+								width="552"
+								height="1200"
+								loading="lazy"
+								alt=""
+							/>
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<section class="section" aria-labelledby="list-title">
+				<div class="wrap">
+					<div class="intro">
+						<h2 id="list-title">What's in the app</h2>
+					</div>
+					<div class="groups">
 						<div>
 							<h3>Your playlists</h3>
 							<ul>
 								<li>
 									M3U and M3U+ playlists from a URL or a file, and Xtream Codes
-									accounts
+									logins
 								</li>
 								<li>
 									Several providers side by side, each refreshed on a schedule you
 									choose
 								</li>
 								<li>
-									XMLTV TV guide (EPG), shown as a timeline of what's on for each
+									An XMLTV TV guide, shown as a timeline of what's on for each
 									live channel
 								</li>
 							</ul>
@@ -182,39 +395,28 @@
 							<h3>Browsing</h3>
 							<ul>
 								<li>
-									Separate tabs for live TV, movies and series, plus favorites,
-									downloads and watch history
+									Tabs for live TV, movies and series, plus favorites and watch
+									history
 								</li>
 								<li>Search by channel or title, and on live TV by program name</li>
 								<li>
 									Pin, rename, reorder and create categories, so a playlist with
 									thousands of channels stays manageable
 								</li>
+								<li>Optional category sorting with Google Gemini</li>
 							</ul>
 						</div>
 						<div>
 							<h3>Playback</h3>
 							<ul>
 								<li>
-									Plays nearly every IPTV stream format, including HLS, MPEG-TS,
-									RTMP and RTSP, through mpv with hardware decoding
+									Resumes movies and episodes, with next episode and autoplay for
+									series
 								</li>
 								<li>
-									Reconnects on its own when the stream or your network drops, and
-									picks up where it left off
-								</li>
-								<li>
-									Resumes movies and episodes where you stopped, with next episode
-									and autoplay for series
-								</li>
-								<li>
-									Skips intros, recaps and credits with a button or automatically,
+									Skips intros, recaps and credits with a button or by itself,
 									using times from <a href="https://skipdb.tv">SkipDB</a> and
 									<a href="https://introdb.app">IntroDB</a>
-								</li>
-								<li>
-									Keyboard shortcuts for playback, which <kbd>?</kbd> in the
-									player lists
 								</li>
 								<li>
 									Subtitles from OpenSubtitles, with timing and position
@@ -224,122 +426,82 @@
 							</ul>
 						</div>
 						<div>
-							<h3>More</h3>
+							<h3>Between your devices</h3>
+							<ul>
+								<li>AirPlay from iPhone, iPad and Mac</li>
+								<li>Chromecast from Mac and Linux</li>
+								<li>Control Cinette on another device from your phone</li>
+								<li>Copy your watch history or providers to another device</li>
+							</ul>
+						</div>
+						<div>
+							<h3>On Mac and Linux</h3>
 							<ul>
 								<li>Download movies, episodes or whole seasons to watch offline</li>
 								<li>
 									Record a live channel now, a program from the guide or any time
 									range
 								</li>
-								<li>Plot, cast and ratings for movies and series from OMDb</li>
-								<li>Optional category sorting with Google Gemini</li>
-								<li>Automatic updates</li>
+								<li>
+									Keyboard shortcuts for playback, which <kbd>?</kbd> in the
+									player lists
+								</li>
 							</ul>
 						</div>
 					</div>
 					<p class="note">
 						OpenSubtitles, OMDb and Gemini each need a free API key, which you add in
-						Settings. Skip times need the OMDb key too.
+						Settings. Ratings and skip times need the OMDb key.
 					</p>
 				</div>
 			</section>
 
-			<section class="section" id="screenshots" aria-labelledby="screenshots-title">
+			<section class="section" aria-labelledby="privacy-title">
 				<div class="wrap">
-					<h2 class="section-title" id="screenshots-title">Screenshots</h2>
-					<div class="shot-grid">
-						<figure>
-							<img
-								src="./assets/movies.jpg"
-								width="1600"
-								height="1000"
-								loading="lazy"
-								alt="The movies tab: a poster grid with genre filters, favorites and download status"
-							/>
-							<figcaption>
-								Movies, with genre filters and what you've downloaded
-							</figcaption>
-						</figure>
-						<figure>
-							<img
-								src="./assets/movie-details.jpg"
-								width="1600"
-								height="1000"
-								loading="lazy"
-								alt="A movie's details: poster, rating, cast, plot, source picker, and Play and Download buttons"
-							/>
-							<figcaption>A movie's details, with ratings, cast and plot</figcaption>
-						</figure>
-						<figure>
-							<img
-								src="./assets/series.jpg"
-								width="1600"
-								height="1000"
-								loading="lazy"
-								alt="The series tab: recently played shows and a grid of series with favorite and download buttons"
-							/>
-							<figcaption>Series, starting with the ones you watched last</figcaption>
-						</figure>
-						<figure>
-							<img
-								src="./assets/series-details.jpg"
-								width="1600"
-								height="1000"
-								loading="lazy"
-								alt="A series' details: rating, creator, cast, plot, a partially downloaded tag, and a download button for each season"
-							/>
-							<figcaption>
-								A series' details, with a download button for each season
-							</figcaption>
-						</figure>
-						<figure>
-							<img
-								src="./assets/playlists.jpg"
-								width="1600"
-								height="1000"
-								loading="lazy"
-								alt="The playlists page: the form for adding an M3U or Xtream Codes provider, and two providers already added"
-							/>
-							<figcaption>
-								Adding an M3U playlist or an Xtream Codes account
-							</figcaption>
-						</figure>
-						<figure>
-							<img
-								src="./assets/settings.jpg"
-								width="1600"
-								height="1000"
-								loading="lazy"
-								alt="Settings: hardware decoding, default volume, and the Gemini and OMDb API key fields"
-							/>
-							<figcaption>Settings for playback and the optional API keys</figcaption>
-						</figure>
+					<div class="intro">
+						<h2 id="privacy-title">Cinette doesn't know who you are</h2>
+						<p>
+							There's no account to make, and your playlists, logins and history stay
+							on your devices. Many apps start measuring you as soon as you open them,
+							with an ID to follow what you do. Cinette has no such ID. The one thing
+							it can tell us is that someone used it today, and only if you say yes
+							when it asks. That shows us how popular it is, so we can put more time
+							into making it better. All the code is
+							<a href="https://github.com/MaxMB15/Cinette">on GitHub</a>, and the
+							<a href="https://github.com/MaxMB15/Cinette/blob/main/docs/privacy.md"
+								>privacy policy</a
+							>
+							lists each service the app talks to and what it sends.
+						</p>
 					</div>
-					<p class="note">Screenshots use made-up channels and titles.</p>
+					<div class="facts">
+						<div><b>No account</b><span>Open the app and add a playlist.</span></div>
+						<div>
+							<b>No ads, no tracking</b
+							><span>It asks before it counts you, and can never identify you.</span>
+						</div>
+						<div>
+							<b>Open source</b
+							><span
+								><span class="nw">GPL-3.0</span>, so anyone can read and check the
+								code.</span
+							>
+						</div>
+					</div>
 				</div>
 			</section>
 
-			<section class="section band" id="download" aria-labelledby="download-title">
+			<section class="section" id="download" aria-labelledby="download-title">
 				<div class="wrap">
-					<h2 class="section-title" id="download-title">Download</h2>
-					<p class="release-meta">Version 0.8.0, released October 17, 2026. <a href="https://github.com/MaxMB15/Cinette/releases/tag/v0.8.0">Release notes</a></p>
-					<div class="platforms">
-						<div class="platform"><h3>macOS</h3><p class="requirement">macOS 15 Sequoia or later</p><ul class="file-list"><li><a class="file-row" href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_aarch64.dmg"><span class="file-label">Apple Silicon</span><span class="file-name">Cinette_<wbr>aarch64.dmg</span><span class="file-size">50.9 MB</span></a></li><li><a class="file-row" href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_x64.dmg"><span class="file-label">Intel</span><span class="file-name">Cinette_<wbr>x64.dmg</span><span class="file-size">64.3 MB</span></a></li></ul><p class="platform-note">Pick the build for your Mac's chip, which About This Mac shows.</p></div><div class="platform"><h3>Linux</h3><p class="requirement">x86_64</p><ul class="file-list"><li><a class="file-row" href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_amd64.AppImage"><span class="file-label">AppImage</span><span class="file-name">Cinette_<wbr>amd64.AppImage</span><span class="file-size">154.7 MB</span></a></li><li><a class="file-row" href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_amd64.deb"><span class="file-label">Debian and Ubuntu</span><span class="file-name">Cinette_<wbr>amd64.deb</span><span class="file-size">12.7 MB</span></a></li><li><a class="file-row" href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_x86_64.rpm"><span class="file-label">Fedora</span><span class="file-name">Cinette_<wbr>x86_64.rpm</span><span class="file-size">12.7 MB</span></a></li></ul></div>
-						<div class="platform">
-							<h3>Other devices</h3>
-							<p class="requirement">Not out yet</p>
-							<ul class="later-list">
-								<li>
-									<span>iPhone and iPad</span
-									><span>Coming soon to the App Store</span>
-								</li>
-								<li><span>Windows</span><span>Planned</span></li>
-								<li><span>Android and Fire TV</span><span>Planned</span></li>
-							</ul>
-						</div>
+					<div class="intro">
+						<h2 id="download-title">Download Cinette</h2>
+						<p class="release-meta">Version 0.8.0, released October 17, 2026. <a href="https://github.com/MaxMB15/Cinette/releases/tag/v0.8.0">Release notes</a></p>
+					</div>
+					<div class="dl">
+						<div class="dl-row"><div><h3>Mac</h3><p class="req">macOS 15 Sequoia or later</p></div><div><div class="files"><a class="file main" href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_aarch64.dmg">Apple Silicon <small>50.9 MB</small></a><a class="file" href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_x64.dmg">Intel <small>64.3 MB</small></a></div><p class="dl-note">Pick the build for your Mac's chip, which About This Mac shows.</p></div></div><div class="dl-row"><div><h3>iPhone and iPad</h3><p class="req">iOS and iPadOS 17.5 or later</p></div><div><div class="files"><a class="badge" href="https://apps.apple.com/us/app/cinette/id6824008116"><img src="./assets/app-store-badge.svg" alt="Download on the App Store" width="156" height="52"></a></div></div></div><div class="dl-row"><div><h3>Linux</h3><p class="req">x86_64</p></div><div><div class="files"><a class="file main" href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_amd64.AppImage">AppImage <small>154.7 MB</small></a><a class="file" href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_amd64.deb">Debian and Ubuntu <small>12.7 MB</small></a><a class="file" href="https://github.com/MaxMB15/Cinette/releases/download/v0.8.0/Cinette_x86_64.rpm">Fedora <small>12.7 MB</small></a></div></div></div>
 					</div>
 					<details class="checksums"><summary>SHA-256 checksums</summary><dl><div><dt>Cinette_aarch64.dmg</dt><dd><code>9855f8e9f48e69d9637d134948b404b276e3a159a4c4b21bccd8c269f8ab71fd</code></dd></div><div><dt>Cinette_x64.dmg</dt><dd><code>2329dee6217c3c2b2f62a86772d14954e7acd440a740ba9e69ea5c3af0c23d85</code></dd></div><div><dt>Cinette_amd64.AppImage</dt><dd><code>147734753bdff7c23bde844356da290f5f97e44819fb4049e455b5c7baf64ab4</code></dd></div><div><dt>Cinette_amd64.deb</dt><dd><code>eda04867eedbd4880b0142cd24f679d179bee4b33021d29b4888c1669831f623</code></dd></div><div><dt>Cinette_x86_64.rpm</dt><dd><code>e3f86eb657fdab8556b3b6ae15c122694ecbe8d8fb62e5c7453dca372d81d824</code></dd></div></dl></details>
-					<div class="note copy">
+					<div class="note">
 						<p>
 							These links always point at the newest version. Older versions and
 							release notes are on the
@@ -357,61 +519,94 @@
 
 			<section class="section" id="install" aria-labelledby="install-title">
 				<div class="wrap">
-					<h2 class="section-title" id="install-title">Installing</h2>
-					<div class="install-grid copy">
+					<div class="intro">
+						<h2 id="install-title">Installing</h2>
+					</div>
+					<div class="install">
 						<div>
-							<h3>macOS</h3>
+							<h3>Mac</h3>
 							<p>Open the DMG and drag Cinette into Applications.</p>
 							<details class="disclosure">
 								<summary>macOS says the app can't be opened or is damaged</summary>
-								<div class="answer copy">
-									<p>
-										Releases that aren't notarized by Apple are blocked by
-										Gatekeeper the first time you open them. To open the app
-										anyway, follow these steps.
-									</p>
-									<ol>
-										<li>Try to open Cinette once and close the warning.</li>
-										<li>
-											Open System Settings and go to Privacy &amp; Security.
-											Scroll down and click <strong>Open Anyway</strong> next
-											to the message about Cinette.
-										</li>
-										<li>Confirm with your password or Touch ID.</li>
-									</ol>
-									<p>
-										If macOS says the app is damaged, run this in Terminal and
-										open it again.
-									</p>
-									<pre><code>xattr -dr com.apple.quarantine /Applications/Cinette.app</code></pre>
-								</div>
+								<p>
+									Releases that aren't notarized by Apple are blocked by
+									Gatekeeper the first time you open them. To open the app anyway,
+									follow these steps.
+								</p>
+								<ol>
+									<li>Try to open Cinette once and close the warning.</li>
+									<li>
+										Open System Settings and go to Privacy &amp; Security.
+										Scroll down and click <strong>Open Anyway</strong> next to
+										the message about Cinette.
+									</li>
+									<li>Confirm with your password or Touch ID.</li>
+								</ol>
+								<p>
+									If macOS says the app is damaged, run this in Terminal and open
+									it again.
+								</p>
+								<pre><code>xattr -dr com.apple.quarantine /Applications/Cinette.app</code></pre>
 							</details>
 						</div>
 						<div>
-							<h3>Linux AppImage</h3>
-							<p>It includes libmpv, so there's nothing else to install.</p>
+							<h3>Linux</h3>
+							<p>The AppImage includes libmpv, so there's nothing else to install.</p>
 							<pre><code>chmod +x Cinette_amd64.AppImage
 ./Cinette_amd64.AppImage</code></pre>
 							<p>
-								The AppImage needs glibc 2.38 or later, which Ubuntu 24.04, Debian
-								13 and current Fedora releases have.
+								It needs glibc 2.38 or later, which Ubuntu 24.04, Debian 13 and
+								current Fedora releases have.
 							</p>
-							<h3>Debian and Ubuntu</h3>
 							<p>
-								<code>sudo apt install ./Cinette_amd64.deb</code> installs the app
-								and the libraries it needs, including libmpv. It needs Debian 12,
-								Ubuntu 24.04 or a later release.
-							</p>
-							<h3>Fedora</h3>
-							<p><code>sudo dnf install ./Cinette_x86_64.rpm</code></p>
-							<p>
-								Both packages need WebKitGTK 2.40 or later, which all of these
-								releases have.
+								On Debian and Ubuntu,
+								<code>sudo apt install ./Cinette_amd64.deb</code>
+								installs the app and the libraries it needs, including libmpv. It
+								needs Debian 12, Ubuntu 24.04 or a later release. On Fedora, run
+								<code>sudo dnf install ./Cinette_x86_64.rpm</code>. Both packages
+								need WebKitGTK 2.40 or later, which all of these releases have.
 							</p>
 							<p>
 								Ubuntu 22.04 and releases based on it, such as Linux Mint 21 and
 								Pop!_OS 22.04, aren't supported. Their libmpv is too old for the
 								app, and their glibc is too old for the AppImage.
+							</p>
+						</div>
+						<div id="install-tv">
+							<h3>Fire TV, Google TV and Android TV</h3>
+							<p>
+								Most TVs and streaming sticks run 32-bit Android, so they take the
+								TV and Fire TV build.
+							</p>
+							<ol>
+								<li>
+									Install an app that can download files, such as Downloader by
+									AFTVnews, from the Amazon Appstore or Google Play.
+								</li>
+								<li>
+									Let that app install apps. On a Fire TV, that's Settings → My
+									Fire TV → Developer Options → Install unknown apps. If Developer
+									Options isn't there, open About under My Fire TV and select your
+									Fire TV's name seven times. On Google TV and Android TV, it's
+									Settings → Apps → Security &amp; restrictions → Unknown sources.
+								</li>
+								<li>
+									In Downloader, enter this address and install the file it
+									downloads.
+									<pre><code>https://github.com/MaxMB15/Cinette/releases/latest/download/Cinette_armeabi-v7a.apk</code></pre>
+								</li>
+							</ol>
+						</div>
+						<div>
+							<h3>Android phones and tablets</h3>
+							<p>
+								Open the phone and tablet build's link on the device, and let your
+								browser install apps when Android asks.
+							</p>
+							<p>
+								When a new version is out, Cinette shows Update available. Install
+								downloads it and opens Android's installer, where you press Install
+								or Update.
 							</p>
 						</div>
 					</div>
@@ -420,24 +615,20 @@
 
 			<section class="section" id="getting-started" aria-labelledby="getting-started-title">
 				<div class="wrap">
-					<h2 class="section-title" id="getting-started-title">Getting started</h2>
-					<ol class="steps">
+					<div class="intro">
+						<h2 id="getting-started-title">Getting started</h2>
+					</div>
+					<ol class="start">
 						<li>
-							<p>
-								Open <strong>Playlists</strong> and add a provider. That can be an
-								M3U URL, an M3U file, or an Xtream Codes server with your username
-								and password.
-							</p>
+							Open <strong>Playlists</strong> and add a provider. That can be an M3U
+							URL, an M3U file, or an Xtream Codes server with your username and
+							password.
 						</li>
 						<li>
-							<p>
-								If your playlist doesn't come with a TV guide, open the provider's
-								settings and add an EPG (XMLTV) URL.
-							</p>
+							If your playlist doesn't come with a TV guide, open the provider's
+							settings and add an EPG (XMLTV) URL.
 						</li>
-						<li>
-							<p>Go to <strong>Channels</strong> and pick something to watch.</p>
-						</li>
+						<li>Go to <strong>Channels</strong> and pick something to watch.</li>
 					</ol>
 					<p class="note">
 						Cinette doesn't come with any channels or content. You need a playlist from
@@ -448,237 +639,237 @@
 
 			<section class="section" id="faq" aria-labelledby="faq-title">
 				<div class="wrap">
-					<h2 class="section-title" id="faq-title">FAQ</h2>
-					<div class="disclosure-list">
-						<details class="disclosure">
+					<div class="intro">
+						<h2 id="faq-title">Questions</h2>
+					</div>
+					<div class="faq">
+						<details>
+							<summary>Does Cinette come with channels?</summary>
+							<p>
+								No. Cinette is only a player. You add a playlist from a provider
+								you're allowed to use, as an M3U link or file, or as an Xtream Codes
+								login.
+							</p>
+						</details>
+						<details>
+							<summary>Is it free?</summary>
+							<p>
+								Yes. There's no paid version, subscription or ads. If you find it
+								useful, you can
+								<a href="https://buymeacoffee.com/MaxMB15">buy me a coffee</a>.
+							</p>
+						</details>
+						<details>
+							<summary>How do I install it on a Fire TV?</summary>
+							<p>
+								Install Downloader from the Amazon Appstore, let it install apps,
+								and open the TV build's link in it.
+								<a href="#install-tv">The TV steps</a> go through it.
+							</p>
+						</details>
+						<details>
 							<summary>Does Cinette collect any data?</summary>
-							<div class="answer copy">
-								<p>
-									No. There are no accounts, analytics or telemetry. The app
-									connects to the providers you add, to GitHub to check for
-									updates, and to OMDb, OpenSubtitles or Google Gemini only if you
-									add a key for them. When OMDb finds a title, the app also
-									fetches extra ratings for it from
-									<a href="https://whatson-api.onrender.com">whatson-api</a>, and
-									times to skip from SkipDB and IntroDB. Your playlists, favorites
-									and history stay in a database on your computer.
-								</p>
-							</div>
+							<p>
+								Not about you. There are no accounts, and we never see what you
+								watch. The app asks once if it may count you as someone who used
+								Cinette today. If you say yes, it sends that at most once a day,
+								with the kind of device and the version, and no ID, so we can never
+								identify you from it. If you say no, it sends nothing. The app
+								connects to the providers you add, to GitHub to check for updates,
+								and to OMDb, OpenSubtitles or Google Gemini only if you add a key
+								for them. When OMDb finds a title, the app also fetches extra
+								ratings for it from
+								<a href="https://whatson-api.onrender.com">whatson-api</a>, and
+								times to skip from SkipDB and IntroDB. Your playlists, favorites and
+								history stay in a database on your device.
+							</p>
 						</details>
-						<details class="disclosure">
+						<details>
 							<summary>Where does the app keep its data?</summary>
-							<div class="answer copy">
-								<p>
-									In
-									<code>~/Library/Application Support/app.cinette</code> on macOS
-									and <code>~/.local/share/app.cinette</code> on Linux. Downloads
-									go to the <code>downloads</code> folder inside it. Before 0.8.0,
-									these folders were named <code>com.maxvideoplayer.app</code>,
-									and the first launch of 0.8.0 renames them.
-								</p>
-							</div>
+							<p>
+								In <code>~/Library/Application Support/app.cinette</code> on macOS
+								and <code>~/.local/share/app.cinette</code> on Linux. Downloads go
+								to the <code>downloads</code> folder inside it. Before 0.8.0, these
+								folders were named <code>com.maxvideoplayer.app</code>, and the
+								first launch of 0.8.0 renames them. On iPhone, iPad and Android,
+								deleting the app deletes its data.
+							</p>
 						</details>
-						<details class="disclosure">
+						<details>
 							<summary>Is this the app that was called Max Video Player?</summary>
-							<div class="answer copy">
-								<p>
-									Yes. Max Video Player was renamed Cinette, and updating keeps
-									your playlists, favorites, settings and downloads. They move to
-									the folders above.
-								</p>
-								<p>
-									On a Mac, an update from inside the app keeps the old file name,
-									so the app is still called Max Video Player in Applications. You
-									can rename it to Cinette there. If you install Cinette from the
-									DMG instead, delete the old Max Video Player app. On Linux,
-									installing the
-									<code>cinette</code> package removes the
-									<code>max-video-player</code> package.
-								</p>
-							</div>
+							<p>
+								Yes. Max Video Player was renamed Cinette, and updating keeps your
+								playlists, favorites, settings and downloads. They move to the
+								folders above.
+							</p>
+							<p>
+								On a Mac, an update from inside the app keeps the old file name, so
+								the app is still called Max Video Player in Applications. You can
+								rename it to Cinette there. If you install Cinette from the DMG
+								instead, delete the old Max Video Player app. On Linux, installing
+								the <code>cinette</code> package removes the
+								<code>max-video-player</code> package.
+							</p>
 						</details>
-						<details class="disclosure">
+						<details>
 							<summary>A stream won't play</summary>
-							<div class="answer copy">
-								<p>
-									Check whether the same URL plays in
-									<a href="https://mpv.io">mpv</a> or VLC. If it does,
-									<a
-										href="https://github.com/MaxMB15/Cinette/issues/new?template=bug_report.yml"
-										>open a bug report</a
-									>
-									with your OS and app version. Leave out your playlist URL and
-									login details.
-								</p>
-							</div>
+							<p>
+								Check whether the same URL plays in
+								<a href="https://mpv.io">mpv</a> or VLC. If it does,
+								<a
+									href="https://github.com/MaxMB15/Cinette/issues/new?template=bug_report.yml"
+									>open a bug report</a
+								>
+								with your device and app version. Leave out your playlist URL and
+								login details.
+							</p>
 						</details>
-						<details class="disclosure">
+						<details>
 							<summary>
 								The app won't open on my Mac after updating to 0.5.0 or 0.5.1
 							</summary>
-							<div class="answer copy">
-								<p>
-									Versions 0.5.0 and 0.5.1 crash at launch, before they can check
-									for updates. Install the
-									<a href="#download">latest version</a> over the old one. Your
-									playlists and settings are kept.
-								</p>
-							</div>
+							<p>
+								Versions 0.5.0 and 0.5.1 crash at launch, before they can check for
+								updates. Install the <a href="#download">latest version</a> over the
+								old one. Your playlists and settings are kept.
+							</p>
 						</details>
 					</div>
 				</div>
 			</section>
 
-			<section
-				class="section band"
-				aria-label="Privacy, contributing, disclaimer and license"
-			>
+			<section class="section" aria-label="Privacy, contributing, disclaimer and license">
 				<div class="wrap fine-print">
 					<div id="privacy">
-						<h2 class="section-title">Privacy</h2>
-						<div class="copy">
-							<p>
-								The app sends nothing to the developer. The
-								<a
-									href="https://github.com/MaxMB15/Cinette/blob/main/docs/privacy.md"
-									>privacy policy</a
-								>
-								lists what it keeps on your device, which services it connects to
-								and what it sends them.
-							</p>
-							<p>
-								This website has no cookies, analytics or scripts from other sites.
-								GitHub Pages hosts it, so
-								<a
-									href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement"
-									>GitHub's privacy statement</a
-								>
-								covers the requests your browser makes to it.
-							</p>
-						</div>
+						<h2>Privacy</h2>
+						<p>
+							Cinette never collects data about you. The
+							<a href="https://github.com/MaxMB15/Cinette/blob/main/docs/privacy.md"
+								>privacy policy</a
+							>
+							lists what it keeps on your device, which services it connects to and
+							what it sends them, and the one count it asks your permission for.
+						</p>
+						<p>
+							This website has no cookies, analytics or scripts from other sites.
+							GitHub Pages hosts it, so
+							<a
+								href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement"
+								>GitHub's privacy statement</a
+							>
+							covers the requests your browser makes to it.
+						</p>
 					</div>
 					<div id="contributing">
-						<h2 class="section-title">Contributing</h2>
-						<div class="copy">
-							<p>
-								Bug reports, ideas and pull requests are welcome. Read
-								<a
-									href="https://github.com/MaxMB15/Cinette/blob/main/CONTRIBUTING.md"
-									>CONTRIBUTING.md</a
-								>
-								to get started, and
-								<a
-									href="https://github.com/MaxMB15/Cinette/blob/main/docs/development.md"
-									>docs/development.md</a
-								>
-								to build the app from source. Report security issues privately as
-								described in
-								<a href="https://github.com/MaxMB15/Cinette/blob/main/SECURITY.md"
-									>SECURITY.md</a
-								>.
-							</p>
-							<p>
-								If you find the app useful, you can
-								<a href="https://buymeacoffee.com/MaxMB15">buy me a coffee</a>.
-							</p>
-						</div>
+						<h2>Contributing</h2>
+						<p>
+							Bug reports, ideas and pull requests are welcome. Read
+							<a href="https://github.com/MaxMB15/Cinette/blob/main/CONTRIBUTING.md"
+								>CONTRIBUTING.md</a
+							>
+							to get started, and
+							<a
+								href="https://github.com/MaxMB15/Cinette/blob/main/docs/development.md"
+								>docs/development.md</a
+							>
+							to build the app from source. Report security issues privately as
+							described in
+							<a href="https://github.com/MaxMB15/Cinette/blob/main/SECURITY.md"
+								>SECURITY.md</a
+							>.
+						</p>
+						<p>
+							If you find the app useful, you can
+							<a href="https://buymeacoffee.com/MaxMB15">buy me a coffee</a>.
+						</p>
 					</div>
 					<div id="disclaimer">
-						<h2 class="section-title">Disclaimer</h2>
-						<div class="copy">
-							<p>
-								Cinette is only a player. It doesn't include, host, sell or link to
-								any channels, playlists or streams. You add your own sources, and
-								the author has no control over, and no knowledge of, what you add or
-								watch.
-							</p>
-							<p>
-								The app is meant for content you have the legal right to watch, such
-								as a service you subscribe to legally or streams you own. It isn't
-								meant for pirated or otherwise illegally obtained content, and the
-								author doesn't support using it that way.
-							</p>
-							<p>
-								You're responsible for what you play with it and for following the
-								copyright and broadcasting laws where you live.
-							</p>
-							<p>
-								The app is provided as is, without warranty of any kind. As far as
-								the law allows, the author and contributors aren't liable for any
-								claim, damage or other loss arising from the app, from how anyone
-								uses it, or from any content played with it. The
-								<a href="https://github.com/MaxMB15/Cinette/blob/main/LICENSE"
-									>license</a
-								>
-								has the full terms, and
-								<a href="https://github.com/MaxMB15/Cinette/blob/main/NOTICE"
-									>NOTICE</a
-								>
-								has the full legal notice.
-							</p>
-						</div>
+						<h2>Disclaimer</h2>
+						<p>
+							Cinette is only a player. It doesn't include, host, sell or link to any
+							channels, playlists or streams. You add your own sources, and the author
+							has no control over, and no knowledge of, what you add or watch.
+						</p>
+						<p>
+							The app is meant for content you have the legal right to watch, such as
+							a service you subscribe to legally or streams you own. It isn't meant
+							for pirated or otherwise illegally obtained content, and the author
+							doesn't support using it that way.
+						</p>
+						<p>
+							You're responsible for what you play with it and for following the
+							copyright and broadcasting laws where you live.
+						</p>
+						<p>
+							The app is provided as is, without warranty of any kind. As far as the
+							law allows, the author and contributors aren't liable for any claim,
+							damage or other loss arising from the app, from how anyone uses it, or
+							from any content played with it. The
+							<a href="https://github.com/MaxMB15/Cinette/blob/main/LICENSE"
+								>license</a
+							>
+							has the full terms, and
+							<a href="https://github.com/MaxMB15/Cinette/blob/main/NOTICE">NOTICE</a>
+							has the full legal notice.
+						</p>
 					</div>
 					<div id="license">
-						<h2 class="section-title">License</h2>
-						<div class="copy">
-							<p>
-								Cinette is free software. Anyone can use it for any purpose, and you
-								can study, change and share the code under the
-								<a href="https://github.com/MaxMB15/Cinette/blob/main/LICENSE"
-									>GNU General Public License version 3</a
-								>. Anything you distribute that's based on it has to use the same
-								license and come with its source code.
-							</p>
-							<p>
-								The license has a few
-								<a href="https://github.com/MaxMB15/Cinette/blob/main/NOTICE"
-									>additional terms</a
-								>, which section 7 of the GPL allows.
-							</p>
-							<ul>
-								<li>
-									Modified versions have to keep the credit "Based on Cinette by
-									Max Boksem" on their About screen.
-								</li>
-								<li>
-									Modified versions need their own name and icon. The license
-									grants no trademark rights in the Cinette or Max Video Player
-									names or logos. See
-									<a
-										href="https://github.com/MaxMB15/Cinette/blob/main/TRADEMARKS.md"
-										>TRADEMARKS.md</a
-									>.
-								</li>
-								<li>
-									The author's name and the names Cinette and Max Video Player
-									can't be used to endorse or promote another product without
-									permission. Accurate statements such as "based on Cinette" don't
-									need it.
-								</li>
-							</ul>
-							<p>
-								If you need other terms, for example to ship it in a closed-source
-								product, a commercial license is available. Get in touch through
-								<a href="https://github.com/MaxMB15">github.com/MaxMB15</a>.
-							</p>
-							<p>
-								Releases up to and including 0.5.3 were published under the PolyForm
-								Noncommercial License 1.0.0.
-							</p>
-							<p>
-								Under either name, it's an independent project and isn't affiliated
-								with MaxPlayer, Max, Warner Bros. Discovery, or any product with a
-								similar name.
-							</p>
-						</div>
+						<h2>License</h2>
+						<p>
+							Cinette is free software. Anyone can use it for any purpose, and you can
+							study, change and share the code under the
+							<a href="https://github.com/MaxMB15/Cinette/blob/main/LICENSE"
+								>GNU General Public License version 3</a
+							>. Anything you distribute that's based on it has to use the same
+							license and come with its source code.
+						</p>
+						<p>
+							The license has a few
+							<a href="https://github.com/MaxMB15/Cinette/blob/main/NOTICE"
+								>additional terms</a
+							>, which section 7 of the GPL allows.
+						</p>
+						<ul>
+							<li>
+								Modified versions have to keep the credit "Based on Cinette by Max
+								Boksem" on their About screen.
+							</li>
+							<li>
+								Modified versions need their own name and icon. The license grants
+								no trademark rights in the Cinette or Max Video Player names or
+								logos. See
+								<a href="https://github.com/MaxMB15/Cinette/blob/main/TRADEMARKS.md"
+									>TRADEMARKS.md</a
+								>.
+							</li>
+							<li>
+								The author's name and the names Cinette and Max Video Player can't
+								be used to endorse or promote another product without permission.
+								Accurate statements such as "based on Cinette" don't need it.
+							</li>
+						</ul>
+						<p>
+							If you need other terms, for example to ship it in a closed-source
+							product, a commercial license is available. Get in touch through
+							<a href="https://github.com/MaxMB15">github.com/MaxMB15</a>.
+						</p>
+						<p>
+							Releases up to and including 0.5.3 were published under the PolyForm
+							Noncommercial License 1.0.0.
+						</p>
+						<p>
+							Under either name, it's an independent project and isn't affiliated with
+							MaxPlayer, Max, Warner Bros. Discovery, or any product with a similar
+							name.
+						</p>
 					</div>
 				</div>
 			</section>
 		</main>
 
-		<footer class="site-footer">
+		<footer>
 			<div class="wrap">
-				<nav class="footer-nav" aria-label="Project">
+				<nav aria-label="Project">
 					<a href="https://github.com/MaxMB15/Cinette">GitHub</a>
 					<a href="https://github.com/MaxMB15/Cinette/releases">Releases</a>
 					<a href="https://github.com/MaxMB15/Cinette/blob/main/CHANGELOG.md"
@@ -687,9 +878,10 @@
 					<a href="https://github.com/MaxMB15/Cinette/blob/main/CONTRIBUTING.md"
 						>Contributing</a
 					>
+					<a href="#privacy">Privacy</a>
 					<a href="https://buymeacoffee.com/MaxMB15">Buy me a coffee</a>
 				</nav>
-				<p class="footer-credit copy">
+				<p>
 					Built with <a href="https://tauri.app">Tauri</a>,
 					<a href="https://mpv.io">mpv</a>, <a href="https://ffmpeg.org">FFmpeg</a> and
 					<a href="https://react.dev">React</a>.
