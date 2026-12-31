@@ -165,8 +165,9 @@ html.tv {
 }
 /* Outside any layer, so a Tailwind class can only override it with `!`. A
    dialog has the focus itself while there's nothing in it to take it, such as
-   while its list loads, and needs no line around it. */
-html.tv :focus-visible:not([role="dialog"]) {
+   while its list loads, and needs no line around it. `:where` adds nothing to
+   the rule's weight, so the ones below that take the line away still win. */
+html.tv :focus-visible:not(:where([role="dialog"])) {
 	outline: 0.2rem solid var(--tv-cursor);
 	outline-offset: 0.1rem;
 }

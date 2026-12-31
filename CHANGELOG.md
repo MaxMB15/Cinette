@@ -4,6 +4,8 @@ All notable changes to Cinette, formerly called Max Video Player, are listed her
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-30
+
 ### Added
 
 - Cinette now runs on Fire TV, Google TV, Android TV and Android phones and tablets, with Android 9 or Fire OS 7 or later. Each release has two APKs, one for TVs and streaming sticks and one for phones and tablets, and the README says how to install them. On a TV, the remote's arrows move between controls, Back closes what's on top, and the media keys work in the player. Downloads and recordings aren't there yet. The app updates itself: when a new version is out it shows Update available, and Install opens Android's installer, where you confirm it. The first time, Android asks you to let Cinette install apps.
