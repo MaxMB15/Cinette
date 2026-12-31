@@ -2,7 +2,7 @@
 <!doctype html>
 <html lang="en">
 
-<head>
+<head><meta name="robots" content="noindex">
     <title>Code coverage report for src/lib/skip.ts</title>
     <meta charset="utf-8" />
     <link rel="stylesheet" href="../../prettify.css" />
@@ -25,7 +25,7 @@
             <div class='fl pad1y space-right2'>
                 <span class="strong">100% </span>
                 <span class="quiet">Statements</span>
-                <span class='fraction'>9/9</span>
+                <span class='fraction'>10/10</span>
             </div>
         
             
@@ -39,7 +39,7 @@
             <div class='fl pad1y space-right2'>
                 <span class="strong">100% </span>
                 <span class="quiet">Functions</span>
-                <span class='fraction'>1/1</span>
+                <span class='fraction'>2/2</span>
             </div>
         
             
@@ -108,7 +108,23 @@
 <a name='L43'></a><a href='#L43'>43</a>
 <a name='L44'></a><a href='#L44'>44</a>
 <a name='L45'></a><a href='#L45'>45</a>
-<a name='L46'></a><a href='#L46'>46</a></td><td class="line-coverage quiet"><span class="cline-any cline-neutral">&nbsp;</span>
+<a name='L46'></a><a href='#L46'>46</a>
+<a name='L47'></a><a href='#L47'>47</a>
+<a name='L48'></a><a href='#L48'>48</a>
+<a name='L49'></a><a href='#L49'>49</a>
+<a name='L50'></a><a href='#L50'>50</a>
+<a name='L51'></a><a href='#L51'>51</a>
+<a name='L52'></a><a href='#L52'>52</a>
+<a name='L53'></a><a href='#L53'>53</a>
+<a name='L54'></a><a href='#L54'>54</a>
+<a name='L55'></a><a href='#L55'>55</a>
+<a name='L56'></a><a href='#L56'>56</a>
+<a name='L57'></a><a href='#L57'>57</a>
+<a name='L58'></a><a href='#L58'>58</a>
+<a name='L59'></a><a href='#L59'>59</a>
+<a name='L60'></a><a href='#L60'>60</a>
+<a name='L61'></a><a href='#L61'>61</a>
+<a name='L62'></a><a href='#L62'>62</a></td><td class="line-coverage quiet"><span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
@@ -135,6 +151,20 @@
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">20x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-yes">2x</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
@@ -142,16 +172,18 @@
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-yes">20x</span>
-<span class="cline-any cline-yes">20x</span>
-<span class="cline-any cline-yes">20x</span>
-<span class="cline-any cline-yes">20x</span>
-<span class="cline-any cline-yes">20x</span>
+<span class="cline-any cline-yes">34x</span>
+<span class="cline-any cline-yes">34x</span>
+<span class="cline-any cline-yes">34x</span>
+<span class="cline-any cline-yes">34x</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-yes">20x</span>
-<span class="cline-any cline-yes">20x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">34x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">34x</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span></td><td class="text"><pre class="prettyprint lang-js">// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
@@ -173,17 +205,31 @@ export interface SkipRun {
 	total: number;
 }
 &nbsp;
+/** How far a skip can go, in seconds of the stream's position. */
+export interface SkipBounds {
+	start: number;
+	end: number;
+}
+&nbsp;
+/**
+ * A movie or episode's bounds: from the start to a second before the end, or
+ * with no end when the duration is unknown.
+ */
+export const videoBounds = (duration: number): SkipBounds =&gt; ({
+	start: 0,
+	end: duration &gt; 0 ? duration - 1 : Infinity,
+});
+&nbsp;
 /**
  * Works out where a skip lands. The position is only polled once a second and
  * lags behind a seek, so a skip soon after another one in the same direction
- * starts from where that one was going. A skip stops at the start, or a second
- * before the end when the duration is known, and the run's total counts only
- * the distance it really moved.
+ * starts from where that one was going. A skip stops at the bounds, and the
+ * run's total counts only the distance it really moved.
  */
 export const nextSkip = (
 	last: SkipRun | null,
 	position: number,
-	duration: number,
+	bounds: SkipBounds,
 	seconds: number,
 	now: number
 ): SkipRun =&gt; {
@@ -191,11 +237,13 @@ export const nextSkip = (
 	const run = last &amp;&amp; now - last.at &lt; SKIP_RUN_MS &amp;&amp; last.direction === direction ? last : null;
 	const origin = run ? run.origin : position;
 	const from = run ? run.target : position;
-	const end = duration &gt; 0 ? duration - 1 : Infinity;
-	// Clamping only ever shortens a skip. It never turns a forward skip from
-	// past the end into a step back.
+	// Clamping only ever shortens a skip. It never turns a skip from past
+	// the bounds into a step the other way.
 	const target =
-		seconds &lt; 0 ? Math.max(0, from + seconds) : Math.max(from, Math.min(from + seconds, end));
+		// Stryker disable next-line EqualityOperator: a skip of 0 seconds stays where it is either way.
+		seconds &lt; 0
+			? Math.min(from, Math.max(bounds.start, from + seconds))
+			: Math.max(from, Math.min(from + seconds, bounds.end));
 	return { direction, origin, target, at: now, total: Math.round(target - origin) };
 };
 &nbsp;</pre></td></tr></table></pre>
@@ -205,7 +253,7 @@ export const nextSkip = (
             <div class='footer quiet pad2 space-top1 center small'>
                 Code coverage generated by
                 <a href="https://istanbul.js.org/" target="_blank" rel="noopener noreferrer">istanbul</a>
-                at 2026-10-17T23:00:06.928Z
+                at 2026-12-31T03:53:30.878Z
             </div>
         <script src="../../prettify.js"></script>
         <script>

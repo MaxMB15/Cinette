@@ -1,20 +1,20 @@
-<svg width="142.8" height="20" viewBox="0 0 1428 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Rust coverage: 93.23%">
-  <title>Rust coverage: 93.23%</title>
-  <linearGradient id="cTFuU" x2="0" y2="100%">
+<svg width="142.8" height="20" viewBox="0 0 1428 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Rust coverage: 94.28%">
+  <title>Rust coverage: 94.28%</title>
+  <linearGradient id="dGjFp" x2="0" y2="100%">
     <stop offset="0" stop-opacity=".1" stop-color="#EEE"/>
     <stop offset="1" stop-opacity=".1"/>
   </linearGradient>
-  <mask id="gOoLE"><rect width="1428" height="200" rx="30" fill="#FFF"/></mask>
-  <g mask="url(#gOoLE)">
+  <mask id="biLZz"><rect width="1428" height="200" rx="30" fill="#FFF"/></mask>
+  <g mask="url(#biLZz)">
     <rect width="888" height="200" fill="#555"/>
     <rect width="540" height="200" fill="#97c40f" x="888"/>
-    <rect width="1428" height="200" fill="url(#cTFuU)"/>
+    <rect width="1428" height="200" fill="url(#dGjFp)"/>
   </g>
   <g aria-hidden="true" fill="#fff" text-anchor="start" font-family="Verdana,DejaVu Sans,sans-serif" font-size="110">
     <text x="60" y="148" textLength="788" fill="#000" opacity="0.25">Rust coverage</text>
     <text x="50" y="138" textLength="788">Rust coverage</text>
-    <text x="943" y="148" textLength="440" fill="#000" opacity="0.25">93.23%</text>
-    <text x="933" y="138" textLength="440">93.23%</text>
+    <text x="943" y="148" textLength="440" fill="#000" opacity="0.25">94.28%</text>
+    <text x="933" y="138" textLength="440">94.28%</text>
   </g>
   
 </svg>
