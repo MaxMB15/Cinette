@@ -89,7 +89,7 @@ Ubuntu 22.04 and releases based on it, such as Linux Mint 21 and Pop!_OS 22.04, 
 
 1. Install an app that can download files, such as Downloader by AFTVnews, from the Appstore or Google Play.
 2. Let that app install apps. On a Fire TV, that's Settings → My Fire TV → Developer Options → Install unknown apps. If Developer Options isn't there, open About under My Fire TV and select your Fire TV's name seven times. On Google TV and Android TV, it's Settings → Apps → Security & restrictions → Unknown sources.
-3. In Downloader, enter `https://github.com/MaxMB15/Cinette/releases/latest/download/Cinette_armeabi-v7a.apk` and install the file it downloads.
+3. In Downloader, enter the code **6966589** and install the file it downloads. It always gets the newest version. If the code doesn't work, enter `https://github.com/MaxMB15/Cinette/releases/latest/download/Cinette_armeabi-v7a.apk` instead.
 
 **Android phones and tablets.** Open the phone and tablet APK's link on the device, and let your browser install apps when Android asks.
 

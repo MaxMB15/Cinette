@@ -207,3 +207,15 @@ test("links to other sites use https", () => {
 		expect(href).toMatch(/^https:\/\//);
 	}
 });
+
+test("the TV steps give one Downloader code, and the address to copy instead", () => {
+	const code = PAGE.querySelector("#tv-code")!.textContent.trim();
+	expect(code).toMatch(/^\d+$/);
+	expect(PAGE.querySelector("#faq")!.textContent).toContain(`enter the code ${code} in it`);
+	const copy = PAGE.querySelector<HTMLButtonElement>("[data-copy]")!;
+	// The script shows it once it can copy.
+	expect(copy.hidden).toBe(true);
+	expect(PAGE.getElementById(copy.dataset.copy!)!.textContent).toBe(
+		"https://github.com/MaxMB15/Cinette/releases/latest/download/Cinette_armeabi-v7a.apk"
+	);
+});
