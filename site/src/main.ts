@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Max Boksem. See NOTICE for additional terms under GPLv3 section 7.
 
-// The page's font and the effects that follow the scroll. The page reads the
-// same without this script.
+// The page's font, the effects that follow the scroll and the copy button. The
+// page reads the same without this script.
 
 import "@fontsource-variable/archivo/wdth.css";
 import { animate, scroll } from "motion";
+import { setUpCopy } from "./lib/copy";
 
 const hero = document.querySelector<HTMLElement>(".hero");
 const win = document.getElementById("win");
@@ -38,6 +39,10 @@ if (matchMedia("(prefers-reduced-motion: no-preference)").matches) {
 			});
 		}
 	}
+}
+
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
+	setUpCopy(button, navigator.clipboard);
 }
 
 // The window next to the features shows the screen for the one in the middle

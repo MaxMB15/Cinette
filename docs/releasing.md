@@ -98,6 +98,11 @@ fourteen assets:
 | `Cinette_<version>_aarch64.app.tar.gz.sig`, `Cinette_<version>_x64.app.tar.gz.sig`, `Cinette_linux.tar.gz.sig` | Signatures for the three updates |
 | `latest.json` | Update manifest: version, signatures and download links, the APKs included |
 
+Downloader code 6966589, on the website and in the README, leads to
+`releases/latest/download/Cinette_armeabi-v7a.apk`, so it follows each release by
+itself. Where it leads can't be changed. A new name for the file or the repo's owner
+needs a new code from [go.aftvnews.com](https://go.aftvnews.com).
+
 Don't rename these again. Every installed copy fetches `latest.json` by that name
 to find updates, so renaming it would cut them all off. The README and the website
 link to the installers by name, and so do links on other sites.
